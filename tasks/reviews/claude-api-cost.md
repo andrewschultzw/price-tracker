@@ -1,9 +1,11 @@
 # Monthly Claude API cost review
 
-The AI Buyer's Assistant (PR #11) wires Claude Haiku 4.5 into the scrape
-pipeline to generate per-tracker verdicts (BUY / WAIT / HOLD), alert-time
-copy, and nightly summary backfills. Estimated spend at current scale was
-~$0.20/month. This review confirms that's still true and catches:
+The AI Buyer's Assistant (PR #11) wires Claude into the scrape pipeline to
+generate per-tracker verdicts (BUY / WAIT / HOLD), alert-time copy, and nightly
+summary backfills. Since 2026-12: Haiku 5.5 (`AI_MODEL`) for verdicts + alert
+copy, Sonnet 5.5 (`AI_SUMMARY_MODEL`) for summaries. Estimated spend at current
+scale was ~$0.20/month on Haiku 4.5; Haiku 5.5 is 10x cheaper per token, so the
+mix should land well under that. This review confirms that's still true and catches:
 
 - **Cost drift** — a Haiku call escaped a guard and is firing on every scrape
   instead of on price-change only.
