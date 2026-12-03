@@ -67,7 +67,10 @@ Compose the summary.`;
   return {
     system: ephemeralSystem(systemText),
     user: userText,
-    maxTokens: 220,
+    // Runs on Sonnet 5.5 with adaptive thinking (client.ts routeSettings), which
+    // counts toward max_tokens. The paragraph itself is ~100 tokens and the
+    // 400-char check below is the real length limit.
+    maxTokens: 2048,
     maxOutputChars: 400,
     promptName: 'summary',
   };

@@ -65,6 +65,7 @@ export type AIGenerationCategory =
   | 'rate_limit'
   | 'api_error'
   | 'validation_error'
+  | 'refusal'
   | 'kill_switch';
 
 export class AIGenerationError extends Error {

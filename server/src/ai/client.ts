@@ -40,6 +40,33 @@ export function _resetClientForTesting(): void {
   clientInstance = null;
 }
 
+// Per-route request settings. Haiku 5.5 and Sonnet 5.5 think by default, and
+// thinking counts toward max_tokens, which these prompts keep tiny (60-220).
+// - Haiku routes: thinking off at low effort, the way Haiku 4.5 ran, so alert
+//   copy stays well inside its 3s timeout.
+// - Sonnet 5.5 rejects thinking {type:'disabled'} (its off switch,
+//   'between_tools', needs a newer SDK), so the summary route runs adaptive at
+//   low effort and its prompt leaves room for thinking (prompts.ts).
+type RouteSettings = Pick<
+  Anthropic.MessageCreateParamsNonStreaming,
+  'model' | 'thinking' | 'output_config'
+>;
+
+function routeSettings(promptName: ClaudePromptInput['promptName']): RouteSettings {
+  if (promptName === 'summary') {
+    return {
+      model: config.aiSummaryModel,
+      thinking: { type: 'adaptive' },
+      output_config: { effort: 'low' },
+    };
+  }
+  return {
+    model: config.aiModel,
+    thinking: { type: 'disabled' },
+    output_config: { effort: 'low' },
+  };
+}
+
 function categorize(err: unknown): AIGenerationCategory {
   if (err && typeof err === 'object' && 'status' in err) {
     const status = (err as { status?: number }).status;
@@ -74,14 +101,23 @@ async function callOnce(input: ClaudePromptInput, shorten: boolean): Promise<Cla
     : input.user;
 
   const resp = await getClient().messages.create({
-    model: config.aiModel,
+    ...routeSettings(input.promptName),
     max_tokens: input.maxTokens,
     system: input.system,
     messages: [{ role: 'user', content: userText }],
   });
 
-  const block = resp.content?.[0];
-  const text = block && block.type === 'text' ? block.text : '';
+  if (resp.stop_reason === 'refusal') {
+    throw new AIGenerationError(
+      'refusal',
+      `model declined (${resp.stop_details?.category ?? 'no category'})`,
+    );
+  }
+
+  // A response can begin with thinking blocks: take the answer from text blocks only.
+  const text = (resp.content ?? [])
+    .map(block => (block.type === 'text' ? block.text : ''))
+    .join('');
   const usage = resp.usage as
     | { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number }
     | undefined;
@@ -109,7 +145,7 @@ export async function callClaude(input: ClaudePromptInput): Promise<ClaudeRespon
     logger.info(
       {
         prompt: input.promptName,
-        model: config.aiModel,
+        model: routeSettings(input.promptName).model,
         input_tokens: result.inputTokens,
         output_tokens: result.outputTokens,
         cached_tokens: result.cachedTokens,
@@ -121,6 +157,11 @@ export async function callClaude(input: ClaudePromptInput): Promise<ClaudeRespon
     return result;
   } catch (err) {
     firstErr = err;
+    // A refusal won't change on a retry of the same prompt.
+    if (err instanceof AIGenerationError && err.category === 'refusal') {
+      logger.warn({ prompt: input.promptName, msg: err.message }, 'ai_call_refused');
+      throw err;
+    }
     if (err instanceof AIGenerationError && err.category === 'validation_error') {
       // Oversized or invalid output: retry with "be shorter" nudge
       try {

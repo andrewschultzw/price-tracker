@@ -70,7 +70,10 @@ export const config = {
   // beforeEach) take effect at call-time. Don't add a cached `aiEnabled` field
   // here — it would be a stale snapshot under tests.
   anthropicApiKey: process.env.ANTHROPIC_API_KEY || '',
-  aiModel: process.env.AI_MODEL || 'claude-haiku-4-5-20251001',
+  // Verdict + alert copy: short, high-volume, alert copy races a 3s timeout.
+  aiModel: process.env.AI_MODEL || 'claude-haiku-5-5',
+  // Nightly summaries: the longest text, no tight timeout.
+  aiSummaryModel: process.env.AI_SUMMARY_MODEL || 'claude-sonnet-5-5',
   aiAlertCopyTimeoutMs: 3000,
   aiSummaryStalenessDays: 7,
   // Verdict staleness window for the nightly backfill sweep. Same default

@@ -101,4 +101,55 @@ describe('callClaude', () => {
     createMock.mockRejectedValue(new Error('boom'));
     await expect(callClaude(STUB_PROMPT)).rejects.toMatchObject({ category: 'api_error' });
   });
+
+  it('reads the answer from text blocks even when a thinking block comes first', async () => {
+    createMock.mockResolvedValueOnce({
+      content: [
+        { type: 'thinking', thinking: '', signature: 'sig' },
+        { type: 'text', text: 'Good time to buy.' },
+      ],
+      stop_reason: 'end_turn',
+      usage: { input_tokens: 100, output_tokens: 20 },
+    });
+    const out = await callClaude(STUB_PROMPT);
+    expect(out.text).toBe('Good time to buy.');
+  });
+
+  it('sends verdict and alert prompts to the Haiku model with thinking off at low effort', async () => {
+    createMock.mockResolvedValue({
+      content: [{ type: 'text', text: 'ok' }],
+      usage: { input_tokens: 1, output_tokens: 1 },
+    });
+    await callClaude(STUB_PROMPT);
+    await callClaude({ ...STUB_PROMPT, promptName: 'alert' });
+    for (const [params] of createMock.mock.calls) {
+      expect(params.model).toBe('claude-haiku-5-5');
+      expect(params.thinking).toEqual({ type: 'disabled' });
+      expect(params.output_config).toEqual({ effort: 'low' });
+      expect(params.max_tokens).toBe(STUB_PROMPT.maxTokens);
+    }
+  });
+
+  it('sends summary prompts to the Sonnet model with adaptive thinking at low effort', async () => {
+    createMock.mockResolvedValueOnce({
+      content: [{ type: 'text', text: 'summary' }],
+      usage: { input_tokens: 1, output_tokens: 1 },
+    });
+    await callClaude({ ...STUB_PROMPT, promptName: 'summary' });
+    const [params] = createMock.mock.calls[0];
+    expect(params.model).toBe('claude-sonnet-5-5');
+    expect(params.thinking).toEqual({ type: 'adaptive' });
+    expect(params.output_config).toEqual({ effort: 'low' });
+  });
+
+  it('throws refusal without retrying when the model declines', async () => {
+    createMock.mockResolvedValue({
+      content: [],
+      stop_reason: 'refusal',
+      stop_details: { type: 'refusal', category: 'general_harms', explanation: null },
+      usage: { input_tokens: 100, output_tokens: 0 },
+    });
+    await expect(callClaude(STUB_PROMPT)).rejects.toMatchObject({ category: 'refusal' });
+    expect(createMock).toHaveBeenCalledTimes(1);
+  });
 });
