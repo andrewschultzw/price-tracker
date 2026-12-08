@@ -787,17 +787,33 @@ const migrations: Migration[] = [
         run('ALTER TABLE price_history ADD COLUMN source TEXT');
       }
 
-      // 3. Move today's auto-paused sellers to dormant, due now.
+      // 3. Move today's auto-paused sellers to dormant.
       //
-      // Telling auto from manual: the only code that ever wrote
-      // tracker_urls.status = 'paused' is the auto-pause path in
-      // scheduler/cron.ts (#51). A manual pause is PUT /api/trackers/:id
-      // with status 'paused', which writes trackers.status only and never
-      // touches the seller rows. So a paused SELLER is always an auto-pause.
+      // Telling auto from manual: two things wrote tracker_urls.status =
+      // 'paused'. The auto-pause path in scheduler/cron.ts (#51), which
+      // fires only at consecutive_failures >= 3 (maxConsecutiveFailures;
+      // a later Check Now only raises the count), and migration v4, which
+      // created each tracker's first seller by COPYING trackers.status, so
+      // a tracker paused by hand before v4 got a paused seller too (with
+      // the tracker's old failure count, almost always 0). A manual pause
+      // since then is PUT /api/trackers/:id, which writes trackers.status
+      // only. So: paused with >= 3 failures is an auto-pause (the same test
+      // digest/data.ts uses); any other paused seller is a copied manual
+      // pause and goes back to active, the pause staying on the tracker.
+      // The literal 3 is deliberate: a migration must not change meaning if
+      // the config value changes later.
+      //
+      // Due times are spread over the next hour (by seller id) so the
+      // first tick after deploy doesn't fire every retry at Amazon at once.
       const sellers = db.prepare(
         `UPDATE tracker_urls
             SET status = 'dormant', dormant_step = 1,
-                next_retry_at = datetime('now'), updated_at = datetime('now')
+                next_retry_at = datetime('now', '+' || (id % 60) || ' minutes'),
+                updated_at = datetime('now')
+          WHERE status = 'paused' AND consecutive_failures >= 3`,
+      ).run();
+      const copiedManual = db.prepare(
+        `UPDATE tracker_urls SET status = 'active', updated_at = datetime('now')
           WHERE status = 'paused'`,
       ).run();
 
@@ -807,7 +823,8 @@ const migrations: Migration[] = [
       // sellers recover. Undo the roll-up for those: every seller is now
       // dormant, so the tracker rolls up to 'error'. A tracker that is
       // paused while any seller is NOT dormant was paused by hand (the
-      // roll-up gives 'active' for mixed states) and stays paused.
+      // roll-up gives 'active' for mixed states, and a v4-copied pause is
+      // active again above) and stays paused.
       //
       // The one case this can't tell apart: Andy pausing a tracker by hand
       // AFTER all its sellers had auto-paused. The UI already showed such a
@@ -824,7 +841,10 @@ const migrations: Migration[] = [
             )`,
       ).run();
       logger.info(
-        { sellersToDormant: sellers.changes, trackersUnpaused: trackers.changes },
+        {
+          sellersToDormant: sellers.changes, copiedManualPausesCleared: copiedManual.changes,
+          trackersUnpaused: trackers.changes,
+        },
         'Moved auto-paused sellers to dormant',
       );
     },

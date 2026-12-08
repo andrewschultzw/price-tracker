@@ -113,8 +113,10 @@ describe('migration v23 — dormant state and failure_kind', () => {
     expect(s.status).toBe('dormant');
     expect(s.dormant_step).toBe(1);
     expect(s.consecutive_failures).toBe(3);
+    // Due within the next hour, spread by seller id (seller id % 60 minutes).
     const dueInMs = new Date(s.next_retry_at!.replace(' ', 'T') + 'Z').getTime() - Date.now();
-    expect(dueInMs).toBeLessThanOrEqual(1_000);
+    expect(dueInMs).toBeGreaterThan((autoPaused % 60) * 60_000 - 5_000);
+    expect(dueInMs).toBeLessThanOrEqual((autoPaused % 60) * 60_000 + 1_000);
     expect(seller(healthy).status).toBe('active');
     expect(
       (getDb().prepare('SELECT COUNT(*) AS n FROM price_history WHERE tracker_url_id = ?').get(autoPaused) as { n: number }).n,
@@ -146,6 +148,36 @@ describe('migration v23 — dormant state and failure_kind', () => {
     // The seller still moves to dormant, but the paused tracker keeps the
     // scheduler away from it until Andy resumes.
     expect(seller(dormantUnderManual).status).toBe('dormant');
+  });
+
+  it('keeps a pre-v4 manual pause: v4 copied the paused status onto the first seller', () => {
+    rewindToV22();
+    const userId = seedUser();
+    // Migration v4 created the position-0 seller with tracker status copied
+    // and the tracker's (zero) failure count.
+    const copied = seedTracker(userId, 'paused');
+    const copiedSeller = seedSeller(copied, 'paused', 0);
+    // Same, but a later manual Check Now failed twice: still under the
+    // auto-pause threshold, still a manual pause.
+    const copiedWithFailures = seedTracker(userId, 'paused');
+    const copiedSeller2 = seedSeller(copiedWithFailures, 'paused', 2);
+
+    runMigrations();
+
+    expect(trackerStatus(copied)).toBe('paused');
+    expect(seller(copiedSeller).status).toBe('active');
+    expect(seller(copiedSeller).next_retry_at).toBeNull();
+    expect(trackerStatus(copiedWithFailures)).toBe('paused');
+    expect(seller(copiedSeller2).status).toBe('active');
+  });
+
+  it('spreads the migrated sellers over the next hour instead of all due at once', () => {
+    rewindToV22();
+    const trackerId = seedTracker(seedUser(), 'active');
+    const ids = Array.from({ length: 5 }, () => seedSeller(trackerId, 'paused', 3));
+    runMigrations();
+    const due = new Set(ids.map(id => seller(id).next_retry_at));
+    expect(due.size).toBe(5);
   });
 
   it('leaves purchased trackers alone', () => {
