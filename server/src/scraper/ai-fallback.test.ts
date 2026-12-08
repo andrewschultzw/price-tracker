@@ -35,7 +35,11 @@ function answer(over: Partial<{ price: string | null; currency: string | null; i
   };
 }
 
-function seedSeller(history: number[] = []): number {
+/**
+ * A seller with deterministic price history (source NULL). The default single
+ * $249.99 read opens the fallback for PAGE; pass [] for a never-read seller.
+ */
+function seedSeller(history: number[] = [249.99]): number {
   const userId = Number(getDb().prepare(
     `INSERT INTO users (email, password_hash, display_name, role, is_active)
      VALUES ('a@example.com', 'h', 'A', 'user', 1)`,
@@ -134,10 +138,22 @@ describe('aiFallbackExtract', () => {
     expect(req.schema).toMatchObject({ required: ['price', 'currency', 'in_stock', 'page_kind'] });
   });
 
-  it('accepts on a brand-new seller with no history (nothing to compare against)', async () => {
-    const sellerId = seedSeller();
+  it('never calls the model or spends the cap for a seller with no deterministic price', async () => {
+    const sellerId = seedSeller([]);
     vi.mocked(callClaudeJson).mockResolvedValue(answer());
-    expect(await aiFallbackExtract(PAGE, 'u', sellerId)).toMatchObject({ accepted: true, price: 249.99 });
+    expect(await aiFallbackExtract(PAGE, 'u', sellerId)).toBeNull();
+    expect(vi.mocked(callClaudeJson)).not.toHaveBeenCalled();
+    const row = getDb().prepare('SELECT ai_fallback_count FROM tracker_urls WHERE id = ?').get(sellerId) as { ai_fallback_count: number };
+    expect(row.ai_fallback_count).toBe(0);
+  });
+
+  it('AI-only history does not count as a deterministic price', async () => {
+    const sellerId = seedSeller([]);
+    const trackerId = (getDb().prepare('SELECT tracker_id FROM tracker_urls WHERE id = ?').get(sellerId) as { tracker_id: number }).tracker_id;
+    addPriceRecord(trackerId, 249.99, 'USD', sellerId, 'ai_fallback');
+    vi.mocked(callClaudeJson).mockResolvedValue(answer());
+    expect(await aiFallbackExtract(PAGE, 'u', sellerId)).toBeNull();
+    expect(vi.mocked(callClaudeJson)).not.toHaveBeenCalled();
   });
 
   it('rejects a price that does not appear in the page text', async () => {
@@ -203,7 +219,7 @@ describe('aiFallbackExtract', () => {
   });
 
   it('parses a decimal-comma price on a regional page', async () => {
-    const sellerId = seedSeller();
+    const sellerId = seedSeller([1299.99]);
     const page = '<main><h1>Widget</h1><span>1.299,99 €</span></main>';
     vi.mocked(callClaudeJson).mockResolvedValue(answer({ price: '1.299,99 €', currency: 'EUR' }));
     expect(await aiFallbackExtract(page, 'u', sellerId)).toEqual({ accepted: true, price: 1299.99, currency: 'EUR' });
@@ -248,6 +264,9 @@ describe('aiFallbackExtract', () => {
     const other = Number(getDb().prepare(
       `INSERT INTO tracker_urls (tracker_id, url, position) SELECT tracker_id, 'https://b.example.com/w', 1 FROM tracker_urls WHERE id = ?`,
     ).run(sellerId).lastInsertRowid);
+    getDb().prepare(
+      'INSERT INTO price_history (tracker_id, tracker_url_id, price) SELECT tracker_id, id, 249.99 FROM tracker_urls WHERE id = ?',
+    ).run(other);
     expect(await aiFallbackExtract(PAGE, 'u', other)).not.toBeNull();
 
     // Yesterday's count doesn't carry over.

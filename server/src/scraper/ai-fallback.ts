@@ -2,7 +2,11 @@ import { z } from 'zod';
 import { callClaudeJson } from '../ai/client.js';
 import { config } from '../config.js';
 import { logger } from '../logger.js';
-import { getRecentSuccessfulPricesForSeller, reserveAiFallbackCall } from '../db/queries.js';
+import {
+  getRecentSuccessfulPricesForSeller,
+  hasDeterministicPriceForSeller,
+  reserveAiFallbackCall,
+} from '../db/queries.js';
 import { isPlausibilityGuardSuspicious, computePlausibilityBaseline } from './plausibility-guard.js';
 import type { FailureKind } from './failure-kind.js';
 
@@ -24,7 +28,9 @@ import type { FailureKind } from './failure-kind.js';
  *
  * Off (returns null, so the caller behaves exactly as before) when AI is
  * disabled, the key is missing, the seller is unknown (test-scrape), the
- * per-seller daily cap is spent, or the call fails for any reason.
+ * seller has no deterministic price yet (the fallback never rescues a seller
+ * that has never been read), the per-seller daily cap is spent, or the call
+ * fails for any reason.
  */
 
 export const AI_FALLBACK_SOURCE = 'ai_fallback';
@@ -185,6 +191,13 @@ export async function aiFallbackExtract(
 ): Promise<AiFallbackResult | null> {
   if (process.env.AI_ENABLED !== 'true' || !process.env.ANTHROPIC_API_KEY) return null;
   if (sellerId === undefined) return null;
+  // Only for sellers that already have a deterministic price. With none,
+  // the scheduler's gate (cron.ts) would discard the answer anyway, so
+  // don't spend the cap or the call: the read fails as no_price, as before.
+  if (!hasDeterministicPriceForSeller(sellerId)) {
+    logger.info({ trackerUrlId: sellerId, url }, 'ai_fallback_skipped_no_deterministic_price');
+    return null;
+  }
 
   const pageText = htmlToVisibleText(html);
   if (!pageText) return null;
