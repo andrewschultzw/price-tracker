@@ -6,6 +6,7 @@ import {
   listAllSlugs,
   getCommunityDealFeed,
 } from '../db/queries.js';
+import { publicProductKey } from '../lib/normalize-url.js';
 
 /**
  * Public, anonymous endpoints for product price history at /p/<slug>. NO
@@ -28,15 +29,19 @@ router.get('/products/:slug', (req: Request, res: Response) => {
     res.status(404).json({ error: 'Product not found' });
     return;
   }
-  const stats = getStatsForNormalizedUrl(product.normalized_url);
-  const price_history = getDailyMinHistoryForNormalizedUrl(product.normalized_url);
+  // product.key follows the page's tracker (its current normalized_url), so
+  // a scheduler re-key after a redirect doesn't empty the page.
+  const stats = getStatsForNormalizedUrl(product.key);
+  const price_history = getDailyMinHistoryForNormalizedUrl(product.key);
   // 15-minute cache: aggregations are cheap to recompute; this just smooths
   // burst traffic from search engines and from a dashboard linking back.
   res.set('Cache-Control', 'public, max-age=900, s-maxage=900');
   res.json({
     slug: product.slug,
     display_name: product.display_name,
-    normalized_url: product.normalized_url,
+    // Cleaned: an old stored key could still carry share parameters
+    // (an Amazon list id, an affiliate linkId).
+    normalized_url: publicProductKey(product.key),
     lowest_current_price: stats.lowest_current_price,
     lowest_ever_price: stats.lowest_ever_price,
     sample_count: stats.sample_count,

@@ -1,9 +1,11 @@
 import { canonicalDomain } from './domains.js';
+import { extractAmazonAsin, isAmazonStorefrontUrl } from './affiliate.js';
 
 /**
- * Tracking / affiliate query parameters to strip during normalization.
- * Extend this list if new retailer tracking noise is observed — never
- * remove an entry without verifying it doesn't disambiguate a product.
+ * Tracking / affiliate query parameters to strip during normalization, on
+ * every host (exact, case-sensitive match). Extend this list if new
+ * retailer tracking noise is observed — never remove an entry without
+ * verifying it doesn't disambiguate a product.
  */
 const TRACKING_PARAMS = new Set([
   'tag', 'ref', 'ref_', '_encoding', 'psc', 'srsltid',
@@ -11,13 +13,82 @@ const TRACKING_PARAMS = new Set([
   '_gl',
 ]);
 
-function isTrackingParam(key: string): boolean {
+/**
+ * Params stripped on Amazon storefront hosts only (compared lower-cased:
+ * Amazon writes linkId, linkCode). The share-sheet ones matter most: Amazon
+ * links without an ASIN in the path keep their query string, and these must
+ * never reach a public page (colid/coliid name a private list,
+ * linkId/linkCode an affiliate). The rest is search context. None of them
+ * is stripped elsewhere: on another store `colid` could be a colour id.
+ */
+const AMAZON_PARAMS = new Set([
+  'social_share', 'linkcode', 'linkid', 'ascsubtag', 'creative', 'creativeasin',
+  'colid', 'coliid', 'crid', 'dib', 'dib_tag', 'content-id', 'ref_src',
+  'th', 'qid', 'sr', 'keywords', 'sprefix', 'refinements', 'rnid', 'smid', 'spia', 'sp_csd', 'sbo',
+]);
+
+function isTrackingParam(key: string, amazon: boolean): boolean {
   if (TRACKING_PARAMS.has(key)) return true;
   if (key.startsWith('utm_')) return true;
   // Known Google Analytics cookie names only. A broader `_ga*` prefix
   // would match benign product params like `_gaffe`.
   if (key === '_ga' || key === '_gat' || key === '_gid') return true;
+  if (amazon) {
+    const k = key.toLowerCase();
+    if (AMAZON_PARAMS.has(k) || k.startsWith('pd_rd_') || k.startsWith('pf_rd_')) return true;
+  }
   return false;
+}
+
+/** Hosts that are the US Amazon store (the one the scraper prices). */
+const AMAZON_US_HOSTS = new Set([
+  'amazon.com', 'www.amazon.com', 'smile.amazon.com', 'm.amazon.com', 'amzn.com', 'www.amzn.com',
+]);
+
+/**
+ * Reduce an Amazon product link to its canonical form, keyed on the ASIN:
+ * `https://www.amazon.com/dp/<ASIN>`. Handles /dp/, /gp/product/,
+ * /gp/aw/d/, /exec/obidos/ASIN/, slugged /<Title>/dp/<ASIN>/ paths and
+ * smile./m. hosts, and drops every query parameter (share and tracking
+ * noise: linkCode, linkId, colid, coliid, ref, tag, th, psc, ...).
+ *
+ * Regional storefronts (amazon.co.uk, amazon.de, ...) keep their own host
+ * (`https://www.amazon.co.uk/dp/<ASIN>`): moving them to .com would change
+ * which store, price and currency the scraper reads.
+ *
+ * Returns null for non-Amazon URLs, for Amazon URLs with no ASIN in the
+ * path, and for amzn.to / a.co short links, which only a fetch can
+ * resolve; the scheduler re-keys those from the page's final URL after the
+ * first scrape.
+ */
+export function normalizeAmazonUrl(url: string): string | null {
+  const host = safeHost(url).toLowerCase();
+  const us = AMAZON_US_HOSTS.has(host);
+  if (!us && !isAmazonStorefrontUrl(url)) return null;
+  const asin = extractAmazonAsin(url);
+  if (!asin) return null;
+  if (us) return `https://www.amazon.com/dp/${asin}`;
+  // A regional storefront keeps its store: www.amazon.co.uk, not .com.
+  // Other subdomains (music.amazon.com, ...) aren't product stores.
+  const bare = host.replace(/^(?:www|smile|m)\./, '');
+  if (!/^amazon\.[a-z.]+$/.test(bare) || bare === 'amazon.com') return null;
+  return `https://www.${bare}/dp/${asin}`;
+}
+
+function safeHost(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * The URL to store for a seller: Amazon product links in their canonical
+ * ASIN form, everything else unchanged.
+ */
+export function canonicalSellerUrl(url: string): string {
+  return normalizeAmazonUrl(url) ?? url;
 }
 
 /**
@@ -26,8 +97,11 @@ function isTrackingParam(key: string): boolean {
  * Pure; deterministic; returns null on malformed input so callers can
  * store null and skip overlap matching safely.
  *
- * Pipeline: parse → canonical domain → lowercase path → drop tracking
- * params → sort remaining params → strip trailing slash and fragment.
+ * Amazon product links key on the ASIN alone (`amazon.com/dp/<asin>`), so
+ * every link form, slug and share parameter set for one product collapses
+ * to one key. Everything else: parse → canonical domain → lowercase path →
+ * drop tracking params → sort remaining params → strip trailing slash and
+ * fragment.
  *
  * Short-link resolution (a.co → amazon.com/dp/...) happens at scrape
  * time in the scheduler, not here. This helper operates on whatever
@@ -45,12 +119,21 @@ export function normalizeTrackerUrl(url: string): string | null {
   const domain = canonicalDomain(url);
   if (!domain) return null;
 
+  // Any Amazon storefront (amazon.in, amazon.nl, ... too, which aren't in
+  // the domain alias table) gets the Amazon params stripped; the ASIN key
+  // applies to the stores that canonicalize to amazon.com.
+  const amazon = domain === 'amazon.com' || isAmazonStorefrontUrl(url);
+  if (domain === 'amazon.com') {
+    const asin = extractAmazonAsin(url);
+    if (asin) return `amazon.com/dp/${asin.toLowerCase()}`;
+  }
+
   let path = parsed.pathname.toLowerCase();
   if (path.length > 1 && path.endsWith('/')) path = path.slice(0, -1);
 
   const kept: [string, string][] = [];
   parsed.searchParams.forEach((value, key) => {
-    if (!isTrackingParam(key)) kept.push([key, value]);
+    if (!isTrackingParam(key, amazon)) kept.push([key, value]);
   });
   kept.sort(([a], [b]) => a.localeCompare(b));
 
@@ -59,4 +142,14 @@ export function normalizeTrackerUrl(url: string): string | null {
     : '';
 
   return `${domain}${path}${query}`;
+}
+
+/**
+ * A stored normalized key, cleaned for showing on a public page. Keys
+ * written before the ASIN keying (migration v24) could still carry share
+ * parameters such as an Amazon list id; re-normalizing strips them. Keys
+ * are `domain/path?query`, so prefixing a scheme makes them parseable.
+ */
+export function publicProductKey(key: string): string {
+  return normalizeTrackerUrl(`https://${key}`) ?? key;
 }

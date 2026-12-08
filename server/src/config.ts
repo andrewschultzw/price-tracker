@@ -27,6 +27,11 @@ export const config = {
   // channel (~170 threshold alerts x3 channels in one week, 2026-11).
   notificationCooldownHours: 72,
   maxConsecutiveFailures: 3,
+  // Dormant backoff (days until the next retry) by dormant_step 1, 2, 3.
+  // A seller that hits maxConsecutiveFailures, or whose listing is gone,
+  // goes dormant at step 1; each failed retry moves one step on and stays
+  // at the last. A success returns it to active and resets the step.
+  dormantBackoffDays: [1, 3, 7] as const,
   maxConcurrentScrapes: 2,
   // Scrape retry policy. We retry the page fetch on transient failures
   // (network errors, timeouts, 5xx) but not on deterministic ones (4xx,
@@ -82,6 +87,11 @@ export const config = {
   // heavier summary sweep if cost or volume profiles diverge.
   aiVerdictStalenessDays: 7,
   aiVerdictMinDataDays: 14,
+  // Price-extraction fallback (scraper/ai-fallback.ts): Haiku calls allowed
+  // per seller per UTC day when every deterministic strategy fails. At the
+  // default 6h interval a seller is checked ~4x/day, so 2 covers a bad day
+  // without paying for every tick of a page that never parses.
+  aiFallbackDailyCapPerSeller: parseInt(process.env.AI_FALLBACK_DAILY_CAP || '2', 10),
   // Web Push (PWA notifications)
   webPushVapidPublic: process.env.WEB_PUSH_VAPID_PUBLIC_KEY || '',
   webPushVapidPrivate: process.env.WEB_PUSH_VAPID_PRIVATE_KEY || '',

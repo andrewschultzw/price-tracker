@@ -1,7 +1,7 @@
 import { getDb } from './connection.js';
 import { logger } from '../logger.js';
 import { encrypt, isEncrypted } from '../crypto/settings-crypto.js';
-import { normalizeTrackerUrl } from '../lib/normalize-url.js';
+import { normalizeTrackerUrl, normalizeAmazonUrl, publicProductKey } from '../lib/normalize-url.js';
 import { buildSlug } from '../lib/build-slug.js';
 
 interface Migration {
@@ -725,6 +725,265 @@ const migrations: Migration[] = [
         // every user's badge lights up with their whole alert history on upgrade.
         db.prepare("UPDATE notifications SET read_at = datetime('now')").run();
       }
+    },
+  },
+  {
+    version: 23,
+    description: 'Tracker health: dormant seller state with backoff, failure_kind, AI-fallback columns',
+    up: () => {
+      const db = getDb();
+      const run = (sql: string): void => { db.prepare(sql).run(); };
+
+      // 1. Admit 'dormant' in tracker_urls.status. Same writable_schema
+      //    pattern as v17 (a table rebuild would cascade through the FKs on
+      //    price_history / notifications). Only tracker_urls changes: the
+      //    tracker-level status keeps its enum (all-dormant rolls up to
+      //    'error', see refreshTrackerAggregates). Fresh installs already
+      //    have the wider CHECK, so the UPDATE matches nothing there.
+      const oldCheck = `CHECK(status IN ('active', 'paused', 'error', 'blocked'))`;
+      const newCheck = `CHECK(status IN ('active', 'paused', 'error', 'blocked', 'dormant'))`;
+      const currentVersion = (db.pragma('schema_version') as { schema_version: number }[])[0].schema_version;
+      db.unsafeMode(true);
+      try {
+        run('PRAGMA writable_schema = ON');
+        try {
+          db.prepare(
+            `UPDATE sqlite_schema
+               SET sql = replace(sql, @oldCheck, @newCheck)
+               WHERE type = 'table'
+                 AND name = 'tracker_urls'
+                 AND sql LIKE '%' || @oldCheck || '%'`,
+          ).run({ oldCheck, newCheck });
+        } finally {
+          run('PRAGMA writable_schema = OFF');
+        }
+        run(`PRAGMA schema_version = ${currentVersion + 1}`);
+      } finally {
+        db.unsafeMode(false);
+      }
+
+      // 2. New columns (idempotent: fresh installs get them from schema.ts).
+      const tuCols = (db.pragma('table_info(tracker_urls)') as { name: string }[]).map(c => c.name);
+      if (!tuCols.includes('dormant_step')) {
+        run('ALTER TABLE tracker_urls ADD COLUMN dormant_step INTEGER NOT NULL DEFAULT 0');
+      }
+      if (!tuCols.includes('next_retry_at')) {
+        run('ALTER TABLE tracker_urls ADD COLUMN next_retry_at TEXT');
+      }
+      if (!tuCols.includes('failure_kind')) {
+        run(`ALTER TABLE tracker_urls ADD COLUMN failure_kind TEXT
+          CHECK(failure_kind IN ('listing_gone','captcha','blocked','no_price','timeout','network'))`);
+      }
+      if (!tuCols.includes('ai_fallback_day')) {
+        run('ALTER TABLE tracker_urls ADD COLUMN ai_fallback_day TEXT');
+      }
+      if (!tuCols.includes('ai_fallback_count')) {
+        run('ALTER TABLE tracker_urls ADD COLUMN ai_fallback_count INTEGER NOT NULL DEFAULT 0');
+      }
+      const phCols = (db.pragma('table_info(price_history)') as { name: string }[]).map(c => c.name);
+      if (!phCols.includes('source')) {
+        // Which extraction strategy produced the reading ('json-ld',
+        // 'ai_fallback', ...). NULL for rows recorded before v23.
+        run('ALTER TABLE price_history ADD COLUMN source TEXT');
+      }
+
+      // 3. Move today's auto-paused sellers to dormant.
+      //
+      // Telling auto from manual: two things wrote tracker_urls.status =
+      // 'paused'. The auto-pause path in scheduler/cron.ts (#51), which
+      // fires only at consecutive_failures >= 3 (maxConsecutiveFailures;
+      // a later Check Now only raises the count), and migration v4, which
+      // created each tracker's first seller by COPYING trackers.status, so
+      // a tracker paused by hand before v4 got a paused seller too (with
+      // the tracker's old failure count, almost always 0). A manual pause
+      // since then is PUT /api/trackers/:id, which writes trackers.status
+      // only. So: paused with >= 3 failures is an auto-pause (the same test
+      // digest/data.ts uses); any other paused seller is a copied manual
+      // pause and goes back to active, the pause staying on the tracker.
+      // The literal 3 is deliberate: a migration must not change meaning if
+      // the config value changes later.
+      //
+      // Due times are spread over the next hour (by seller id) so the
+      // first tick after deploy doesn't fire every retry at Amazon at once.
+      const sellers = db.prepare(
+        `UPDATE tracker_urls
+            SET status = 'dormant', dormant_step = 1,
+                next_retry_at = datetime('now', '+' || (id % 60) || ' minutes'),
+                updated_at = datetime('now')
+          WHERE status = 'paused' AND consecutive_failures >= 3`,
+      ).run();
+      const copiedManual = db.prepare(
+        `UPDATE tracker_urls SET status = 'active', updated_at = datetime('now')
+          WHERE status = 'paused'`,
+      ).run();
+
+      // A tracker whose sellers were ALL auto-paused got trackers.status =
+      // 'paused' from refreshTrackerAggregates' roll-up, which looks exactly
+      // like a manual pause and kept it out of the scheduler even after its
+      // sellers recover. Undo the roll-up for those: every seller is now
+      // dormant, so the tracker rolls up to 'error'. A tracker that is
+      // paused while any seller is NOT dormant was paused by hand (the
+      // roll-up gives 'active' for mixed states, and a v4-copied pause is
+      // active again above) and stays paused.
+      //
+      // The one case this can't tell apart: Andy pausing a tracker by hand
+      // AFTER all its sellers had auto-paused. The UI already showed such a
+      // tracker as paused (offering Resume, not Pause), so that sequence
+      // needs a deliberate extra step; we read it as the auto-pause.
+      const trackers = db.prepare(
+        `UPDATE trackers
+            SET status = 'error', updated_at = datetime('now')
+          WHERE status = 'paused'
+            AND EXISTS (SELECT 1 FROM tracker_urls tu WHERE tu.tracker_id = trackers.id)
+            AND NOT EXISTS (
+              SELECT 1 FROM tracker_urls tu
+               WHERE tu.tracker_id = trackers.id AND tu.status <> 'dormant'
+            )`,
+      ).run();
+      logger.info(
+        {
+          sellersToDormant: sellers.changes, copiedManualPausesCleared: copiedManual.changes,
+          trackersUnpaused: trackers.changes,
+        },
+        'Moved auto-paused sellers to dormant',
+      );
+    },
+  },
+  {
+    version: 24,
+    description: 'Key Amazon on ASIN: canonical seller URLs and keys; public pages bound to trackers',
+    up: () => {
+      const db = getDb();
+      const run = (sql: string): void => { db.prepare(sql).run(); };
+      // Every real DB has these tables by now; partial test fixtures that
+      // pre-mark old migrations applied may not.
+      const hasTable = (name: string): boolean =>
+        !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
+      const hasSlugs = hasTable('public_product_slugs');
+      const bindSlugs = (): number => hasSlugs
+        ? db.prepare(
+          `UPDATE public_product_slugs
+              SET tracker_id = (SELECT MIN(t.id) FROM trackers t WHERE t.normalized_url = public_product_slugs.normalized_url)
+            WHERE tracker_id IS NULL`,
+        ).run().changes
+        : 0;
+
+      // 1. Bind each public page to a tracker, BEFORE any key changes, so
+      //    pages keep resolving whatever happens to the keys below. The
+      //    oldest tracker sharing the key is the one the page was made for.
+      if (hasSlugs) {
+        const slugCols = (db.pragma('table_info(public_product_slugs)') as { name: string }[]).map(c => c.name);
+        if (!slugCols.includes('tracker_id')) {
+          run('ALTER TABLE public_product_slugs ADD COLUMN tracker_id INTEGER REFERENCES trackers(id) ON DELETE SET NULL');
+        }
+        run('CREATE INDEX IF NOT EXISTS idx_public_product_slugs_tracker_id ON public_product_slugs(tracker_id)');
+      }
+      const bound = bindSlugs();
+
+      // 2. Amazon seller URLs to https://www.amazon.com/dp/<ASIN>. Two
+      //    sellers on one tracker can collapse to the same URL (the same
+      //    product pasted twice with different share links). Rule: keep the
+      //    seller with the lowest position (the primary wins), move the
+      //    other's price history, notifications, purchases and purchase
+      //    intents onto it, then delete it. Nothing is lost, and both rows
+      //    would only ever scrape the same page again. Sellers with
+      //    DIFFERENT conditions (new vs warehouse) are never merged: their
+      //    history means different things to the record-low logic.
+      const sellers = db.prepare(
+        'SELECT id, tracker_id, url, position, condition FROM tracker_urls ORDER BY tracker_id, position, id',
+      ).all() as Array<{ id: number; tracker_id: number; url: string; position: number; condition: string }>;
+      const setUrl = db.prepare("UPDATE tracker_urls SET url = ?, updated_at = datetime('now') WHERE id = ?");
+      const moveRefs = ['price_history', 'notifications', 'purchases', 'purchase_intents']
+        .filter(hasTable)
+        .map(table => db.prepare(`UPDATE ${table} SET tracker_url_id = ? WHERE tracker_url_id = ?`));
+      const deleteSeller = db.prepare('DELETE FROM tracker_urls WHERE id = ?');
+      const keepers = new Map<string, number>(); // tracker|url|condition -> kept seller id
+      let rewritten = 0;
+      let merged = 0;
+      for (const s of sellers) {
+        const canon = normalizeAmazonUrl(s.url);
+        if (!canon) continue; // not an Amazon product link: untouched
+        const k = `${s.tracker_id}\u0000${canon}\u0000${s.condition}`;
+        const keeper = keepers.get(k);
+        if (keeper !== undefined) {
+          for (const stmt of moveRefs) stmt.run(keeper, s.id);
+          deleteSeller.run(s.id);
+          merged++;
+          logger.info({ trackerId: s.tracker_id, keptSellerId: keeper, mergedSellerId: s.id }, 'Merged duplicate Amazon seller');
+          continue;
+        }
+        keepers.set(k, s.id);
+        if (canon !== s.url) {
+          setUrl.run(canon, s.id);
+          rewritten++;
+        }
+      }
+
+      // 3. trackers.url mirrors the primary seller's URL.
+      const trackers = db.prepare('SELECT id, url, normalized_url FROM trackers').all() as Array<{
+        id: number; url: string; normalized_url: string | null;
+      }>;
+      const setTrackerUrl = db.prepare("UPDATE trackers SET url = ?, updated_at = datetime('now') WHERE id = ?");
+      const setKey = db.prepare('UPDATE trackers SET normalized_url = ? WHERE id = ?');
+      let trackerUrls = 0;
+      let rekeyed = 0;
+      for (const t of trackers) {
+        const canon = normalizeAmazonUrl(t.url);
+        if (canon && canon !== t.url) {
+          setTrackerUrl.run(canon, t.id);
+          trackerUrls++;
+        }
+        // 4. Re-key from the stored key, not from trackers.url: for short
+        //    links (a.co, amzn.to) the scheduler already resolved the key
+        //    from the page's final URL, and trackers.url still holds the
+        //    short link.
+        if (t.normalized_url) {
+          const key = publicProductKey(t.normalized_url);
+          if (key !== t.normalized_url) {
+            setKey.run(key, t.id);
+            rekeyed++;
+          }
+        }
+      }
+
+      // 5. Page keys follow. OR IGNORE: when two pages now share a product
+      //    the older keeps the key; the other keeps its old key and still
+      //    resolves through its tracker_id (and its old key is cleaned on
+      //    the way out: publicProductKey in the route).
+      const slugs = (hasSlugs
+        ? db.prepare('SELECT slug, normalized_url FROM public_product_slugs ORDER BY created_at ASC, slug ASC').all()
+        : []) as Array<{ slug: string; normalized_url: string }>;
+      let slugsRekeyed = 0;
+      for (const sl of slugs) {
+        const key = publicProductKey(sl.normalized_url);
+        if (key === sl.normalized_url) continue;
+        const res = db.prepare('UPDATE OR IGNORE public_product_slugs SET normalized_url = ? WHERE slug = ?')
+          .run(key, sl.slug);
+        if (res.changes > 0) {
+          slugsRekeyed++;
+        } else {
+          // The key went to an older page. This one keeps its old key but
+          // is bound to the tracker now holding the new one, so it still
+          // shows the product's data.
+          db.prepare(
+            `UPDATE public_product_slugs
+                SET tracker_id = (SELECT MIN(t.id) FROM trackers t WHERE t.normalized_url = ?)
+              WHERE slug = ? AND tracker_id IS NULL`,
+          ).run(key, sl.slug);
+        }
+      }
+
+      // 6. Pages that had already lost their tracker to an earlier re-key
+      //    (the bug this fixes) may match one again under the new keys.
+      const rebound = bindSlugs();
+
+      logger.info(
+        {
+          slugsBound: bound, slugsRebound: rebound, sellersRewritten: rewritten,
+          sellersMerged: merged, trackerUrls, rekeyed, slugsRekeyed,
+        },
+        'Keyed Amazon trackers on ASIN',
+      );
     },
   },
 ];

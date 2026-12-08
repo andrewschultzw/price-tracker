@@ -3,6 +3,10 @@
 // stop being scraped while keeping their history intact.
 export type TrackerStatus = 'active' | 'paused' | 'error' | 'blocked' | 'purchased';
 
+// Why a seller's last check failed (server migration v23). Mirrors
+// server/src/scraper/failure-kind.ts.
+export type FailureKind = 'listing_gone' | 'captcha' | 'blocked' | 'no_price' | 'timeout' | 'network';
+
 export interface Tracker {
   id: number;
   name: string;
@@ -26,6 +30,8 @@ export interface Tracker {
   // Sellers affirmatively out of stock (server migration v21, phase 4).
   oos_seller_count?: number;
   best_seller_url?: string | null;
+  // List endpoint only: why the first failing seller failed (v23).
+  failure_kind?: FailureKind | null;
   // AI Buyer's Assistant fields (server migration v8). All optional in the
   // type because legacy responses + endpoints that don't populate them may
   // omit them. Snake_case mirrors the server pass-through convention.
@@ -91,7 +97,10 @@ export interface TrackerUrl {
   last_checked_at: string | null;
   last_error: string | null;
   consecutive_failures: number;
-  status: 'active' | 'paused' | 'error' | 'blocked';
+  // 'dormant' (v23): retried on a 1/3/7-day backoff until a check succeeds.
+  status: 'active' | 'paused' | 'error' | 'blocked' | 'dormant';
+  next_retry_at?: string | null;
+  failure_kind?: FailureKind | null;
   condition: TrackerUrlCondition;
   created_at: string;
   updated_at: string;
@@ -109,6 +118,8 @@ export interface PriceRecord {
   seller_url?: string | null;
   price: number;
   currency: string;
+  // Extraction strategy (v23); 'ai_fallback' marks a model-read price.
+  source?: string | null;
   scraped_at: string;
 }
 

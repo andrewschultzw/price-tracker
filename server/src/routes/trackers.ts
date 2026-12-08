@@ -6,10 +6,11 @@ import {
   getTrackerUrlsForTracker, addTrackerUrl, deleteTrackerUrl, refreshTrackerAggregates,
   updateTrackerUrlCondition,
   getOverlapForTracker, getOverlapCountsForUser,
-  getSlugByNormalizedUrl,
+  getSlugForTracker,
   searchTrackersByName,
 } from '../db/queries.js';
-import { checkTracker, checkTrackerUrl } from '../scheduler/cron.js';
+import { checkTracker, enqueueSellerCheck } from '../scheduler/cron.js';
+import { logger } from '../logger.js';
 import { getDailyMinHistoryForTracker, getRecentLowTiers, getTrackerIdByNormalizedUrl } from '../db/queries.js';
 import { normalizeTrackerUrl } from '../lib/normalize-url.js';
 import {
@@ -196,11 +197,11 @@ router.get('/:id/stats', (req: Request, res: Response) => {
 
 router.get('/:id/public-slug', (req: Request, res: Response) => {
   const tracker = getTrackerById(Number(req.params.id), req.user!.userId);
-  if (!tracker || !tracker.normalized_url) {
+  if (!tracker) {
     res.status(404).json({ error: 'No public page' });
     return;
   }
-  const slug = getSlugByNormalizedUrl(tracker.normalized_url);
+  const slug = getSlugForTracker(tracker.id, tracker.normalized_url);
   if (!slug) {
     res.status(404).json({ error: 'No public page' });
     return;
@@ -310,13 +311,18 @@ router.post('/:id/urls', async (req: Request, res: Response) => {
   // Scrape immediately so the user sees a price right away instead of
   // waiting for the next cron tick. bypassCooldown=true because this is
   // a manual action and suppressing a below-threshold alert for a seller
-  // the user just added would be surprising.
+  // the user just added would be surprising. Through the scrape queue, like
+  // every other check, so a tick during this request can't start a second
+  // scrape of the same seller.
   try {
-    await checkTrackerUrl(newSeller.id, true);
+    await enqueueSellerCheck(newSeller.id, true);
   } catch (err) {
     // Don't fail the request — the seller is created, just unpopulated.
     // The scheduler will pick it up.
-    void err;
+    logger.warn(
+      { trackerId: tracker.id, trackerUrlId: newSeller.id, err: err instanceof Error ? err.message : String(err) },
+      'Immediate check of a new seller failed',
+    );
   }
 
   const updated = getTrackerUrlsForTracker(tracker.id);

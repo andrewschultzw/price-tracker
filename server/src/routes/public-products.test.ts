@@ -76,6 +76,37 @@ describe('GET /api/public/products/:slug', () => {
     }
   });
 
+  it('never shows an Amazon list id or affiliate link id, even from an old stored key', async () => {
+    const userId = seedUser('a@x.com');
+    const t = createTracker({
+      name: 'Shared Widget',
+      url: 'https://www.amazon.com/hz/wishlist/ls?colid=FAKELIST&coliid=IFAKE&linkId=fakelink&tag=fake-20',
+      user_id: userId,
+    });
+    // A pre-v24 page whose stored key still carries the share parameters.
+    getDb().prepare(
+      `INSERT INTO public_product_slugs (slug, normalized_url, display_name, created_at)
+       VALUES ('old-shared-widget', 'amazon.com/hz/wishlist/ls?colid=FAKELIST&coliid=IFAKE&linkid=fakelink', 'Shared Widget', 1)`,
+    ).run();
+    for (const slug of ['old-shared-widget', createSlugForUrl(t.normalized_url, t.name)!.slug]) {
+      const res = await request(makeApp()).get(`/api/public/products/${slug}`);
+      expect(res.status).toBe(200);
+      expect(res.text).not.toMatch(/FAKELIST|IFAKE|fakelink|fake-20|colid|linkid/i);
+    }
+  });
+
+  it('follows its tracker after the tracker is re-keyed', async () => {
+    const userId = seedUser('a@x.com');
+    const t = createTracker({ name: 'Moved Widget', url: 'https://shop.example.com/old', user_id: userId });
+    const created = createSlugForUrl(t.normalized_url, t.name, t.id);
+    getDb().prepare(`UPDATE trackers SET normalized_url = 'shop.example.com/new', last_price = 42 WHERE id = ?`).run(t.id);
+    addPriceRecord(t.id, 42);
+
+    const res = await request(makeApp()).get(`/api/public/products/${created!.slug}`);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ normalized_url: 'shop.example.com/new', lowest_current_price: 42, sample_count: 1 });
+  });
+
   it('does NOT require auth — no Cookie / no Authorization / no X-API-Key still works', async () => {
     const userId = seedUser('a@x.com');
     const t = createTracker({

@@ -1,9 +1,15 @@
 import { canonicalDomain } from './domains.js';
 
+// Mirrors server/src/lib/normalize-url.ts (normalizeTrackerUrl) and the
+// ASIN patterns in server/src/lib/affiliate.ts. The badge and duplicate
+// check compare this key to the server's normalized_url, so the two must
+// agree; normalize-url.test.ts here is the drift detector.
+
 /**
- * Tracking / affiliate query parameters to strip during normalization.
- * Extend this list if new retailer tracking noise is observed — never
- * remove an entry without verifying it doesn't disambiguate a product.
+ * Tracking / affiliate query parameters to strip during normalization, on
+ * every host (exact, case-sensitive match). Extend this list if new
+ * retailer tracking noise is observed — never remove an entry without
+ * verifying it doesn't disambiguate a product.
  */
 const TRACKING_PARAMS = new Set([
   'tag', 'ref', 'ref_', '_encoding', 'psc', 'srsltid',
@@ -11,14 +17,45 @@ const TRACKING_PARAMS = new Set([
   '_gl',
 ]);
 
-function isTrackingParam(key: string): boolean {
+/**
+ * Params stripped on Amazon storefront hosts only, compared lower-cased
+ * (share-sheet list and affiliate ids, then search context). Never
+ * stripped elsewhere: on another store `colid` could be a colour id.
+ */
+const AMAZON_PARAMS = new Set([
+  'social_share', 'linkcode', 'linkid', 'ascsubtag', 'creative', 'creativeasin',
+  'colid', 'coliid', 'crid', 'dib', 'dib_tag', 'content-id', 'ref_src',
+  'th', 'qid', 'sr', 'keywords', 'sprefix', 'refinements', 'rnid', 'smid', 'spia', 'sp_csd', 'sbo',
+]);
+
+/** Same list as AMAZON_HOST_SUFFIXES in server/src/lib/affiliate.ts. */
+const AMAZON_HOST_SUFFIXES: readonly string[] = [
+  'amazon.com', 'amazon.co.uk', 'amazon.ca', 'amazon.de', 'amazon.fr', 'amazon.it', 'amazon.es',
+  'amazon.co.jp', 'amazon.com.au', 'amazon.in', 'amazon.com.mx', 'amazon.com.br', 'amazon.nl',
+  'amazon.se', 'amazon.pl',
+];
+
+function isAmazonStorefrontHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return AMAZON_HOST_SUFFIXES.some(s => host === s || host.endsWith('.' + s));
+}
+
+function isTrackingParam(key: string, amazon: boolean): boolean {
   if (TRACKING_PARAMS.has(key)) return true;
   if (key.startsWith('utm_')) return true;
   // Known Google Analytics cookie names only. A broader `_ga*` prefix
   // would match benign product params like `_gaffe`.
   if (key === '_ga' || key === '_gat' || key === '_gid') return true;
+  if (amazon) {
+    const k = key.toLowerCase();
+    if (AMAZON_PARAMS.has(k) || k.startsWith('pd_rd_') || k.startsWith('pf_rd_')) return true;
+  }
   return false;
 }
+
+const AMAZON_ASIN_PATH_RE =
+  /\/(?:dp|gp\/product|gp\/aw\/d|exec\/obidos\/asin|product-reviews)\/([A-Z0-9]{10})(?:[/?#]|$)/i;
+const AMAZON_TITLE_DP_RE = /\/[^/]+\/dp\/([A-Z0-9]{10})(?:[/?#]|$)/i;
 
 /**
  * Produce a canonical key for a tracker URL so two users adding the
@@ -26,8 +63,10 @@ function isTrackingParam(key: string): boolean {
  * Pure; deterministic; returns null on malformed input so callers can
  * store null and skip overlap matching safely.
  *
- * Pipeline: parse → canonical domain → lowercase path → drop tracking
- * params → sort remaining params → strip trailing slash and fragment.
+ * Amazon product links key on the ASIN alone (`amazon.com/dp/<asin>`).
+ * Everything else: parse → canonical domain → lowercase path → drop
+ * tracking params → sort remaining params → strip trailing slash and
+ * fragment.
  *
  * Short-link resolution (a.co → amazon.com/dp/...) happens at scrape
  * time in the scheduler, not here. This helper operates on whatever
@@ -45,12 +84,18 @@ export function normalizeTrackerUrl(url: string): string | null {
   const domain = canonicalDomain(url);
   if (!domain) return null;
 
+  const amazon = domain === 'amazon.com' || isAmazonStorefrontHost(parsed.hostname);
+  if (domain === 'amazon.com') {
+    const m = parsed.pathname.match(AMAZON_ASIN_PATH_RE) ?? parsed.pathname.match(AMAZON_TITLE_DP_RE);
+    if (m) return `amazon.com/dp/${m[1].toLowerCase()}`;
+  }
+
   let path = parsed.pathname.toLowerCase();
   if (path.length > 1 && path.endsWith('/')) path = path.slice(0, -1);
 
   const kept: [string, string][] = [];
   parsed.searchParams.forEach((value, key) => {
-    if (!isTrackingParam(key)) kept.push([key, value]);
+    if (!isTrackingParam(key, amazon)) kept.push([key, value]);
   });
   kept.sort(([a], [b]) => a.localeCompare(b));
 

@@ -52,7 +52,8 @@ describe('createSlugForUrl', () => {
     expect(second!.display_name).toBe('First Name');
     expect(second!.slug).toBe(first!.slug);
     // Only one row should exist.
-    expect(listAllSlugs()).toHaveLength(1);
+    const n = getDb().prepare('SELECT COUNT(*) AS n FROM public_product_slugs').get() as { n: number };
+    expect(n.n).toBe(1);
   });
 });
 
@@ -60,7 +61,8 @@ describe('getProductBySlug', () => {
   it('returns the row by slug', () => {
     const created = createSlugForUrl('amazon.com/dp/B0XYZ', 'Test');
     const fetched = getProductBySlug(created!.slug);
-    expect(fetched).toEqual(created);
+    // An unbound page shows data for its own stored key.
+    expect(fetched).toEqual({ ...created, key: 'amazon.com/dp/B0XYZ' });
   });
 
   it('returns null for unknown slug', () => {
@@ -70,8 +72,9 @@ describe('getProductBySlug', () => {
 
 describe('listAllSlugs', () => {
   it('returns slugs ordered by creation time ascending', () => {
-    createSlugForUrl('amazon.com/dp/A', 'A');
-    createSlugForUrl('amazon.com/dp/B', 'B');
+    const userId = seedUser('s@x.com');
+    createTracker({ name: 'A', url: 'https://example.com/a', user_id: userId });
+    createTracker({ name: 'B', url: 'https://example.com/b', user_id: userId });
     const all = listAllSlugs();
     expect(all).toHaveLength(2);
     expect(all.every(r => typeof r.slug === 'string' && typeof r.created_at === 'number')).toBe(true);

@@ -38,6 +38,7 @@ function conditionLabel(c: TrackerUrlCondition): string {
 import StatusBadge from '../components/StatusBadge'
 import { AIInsightsCard } from '../components/AIInsightsCard'
 import useTitle from '../useTitle'
+import { FAILURE_KIND_LABELS } from '../lib/failure-kind'
 
 // PriceChart pulls in recharts (~180 KB). Lazy load it so the initial
 // TrackerDetail render can paint everything else while recharts streams
@@ -234,7 +235,9 @@ export default function TrackerDetail() {
 
   const handleToggleStatus = async () => {
     if (!tracker) return
-    const newStatus = tracker.status === 'active' ? 'paused' : 'active'
+    // Pause from any live state (an all-dormant tracker shows as 'error' and
+    // must still be pausable); Resume only from a manual pause or purchase.
+    const newStatus = tracker.status === 'paused' || tracker.status === 'purchased' ? 'active' : 'paused'
     await updateTracker(trackerId, { status: newStatus } as Partial<Tracker>)
     await load()
   }
@@ -468,7 +471,9 @@ export default function TrackerDetail() {
                 Check Now
               </button>
               <button onClick={handleToggleStatus} className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-surface-hover text-text-muted hover:text-text rounded-lg text-sm font-medium transition-colors">
-                {tracker.status === 'active' ? <><Pause className="w-4 h-4" /> Pause</> : <><Play className="w-4 h-4" /> Resume</>}
+                {tracker.status === 'paused' || tracker.status === 'purchased'
+                  ? <><Play className="w-4 h-4" /> Resume</>
+                  : <><Pause className="w-4 h-4" /> Pause</>}
               </button>
               <button onClick={startEdit} className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-surface-hover text-text-muted hover:text-text rounded-lg text-sm font-medium transition-colors">
                 <Pencil className="w-4 h-4" /> Edit
@@ -570,8 +575,17 @@ export default function TrackerDetail() {
                       {timeAgo(s.last_checked_at)}
                     </td>
                     <td className="py-2 pl-4">
-                      {s.last_error ? (
-                        <span className="text-danger text-xs" title={s.last_error}>error</span>
+                      {s.status === 'dormant' ? (
+                        <span
+                          className="text-danger text-xs"
+                          title={`${s.last_error ?? ''}${s.next_retry_at ? ` · next retry ${s.next_retry_at} UTC` : ''}`}
+                        >
+                          dormant{s.failure_kind ? ` · ${FAILURE_KIND_LABELS[s.failure_kind]}` : ''}
+                        </span>
+                      ) : s.last_error ? (
+                        <span className="text-danger text-xs" title={s.last_error}>
+                          {s.failure_kind ? FAILURE_KIND_LABELS[s.failure_kind] : 'error'}
+                        </span>
                       ) : (
                         <span className="text-text-muted text-xs capitalize">{s.status}</span>
                       )}

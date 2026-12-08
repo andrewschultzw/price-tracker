@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { normalizeTrackerUrl } from './normalize-url.js';
+import { normalizeTrackerUrl, normalizeAmazonUrl, canonicalSellerUrl, publicProductKey } from './normalize-url.js';
 
 describe('normalizeTrackerUrl', () => {
   it('returns null on malformed input', () => {
@@ -57,5 +57,113 @@ describe('normalizeTrackerUrl', () => {
   it('canonicalizes short-link hostnames but keeps the opaque path', () => {
     const out = normalizeTrackerUrl('https://a.co/d/xyz');
     expect(out).toBe('amazon.com/d/xyz');
+  });
+});
+
+// Made-up ASINs and ids throughout: this repo is public.
+const ASIN = 'B0FAKE1234';
+const CANON = `https://www.amazon.com/dp/${ASIN}`;
+const KEY = `amazon.com/dp/${ASIN.toLowerCase()}`;
+
+describe('normalizeAmazonUrl', () => {
+  it.each([
+    ['plain /dp/', `https://www.amazon.com/dp/${ASIN}`],
+    ['bare host', `https://amazon.com/dp/${ASIN}`],
+    ['/gp/product/', `https://www.amazon.com/gp/product/${ASIN}`],
+    ['/gp/aw/d/ (mobile)', `https://www.amazon.com/gp/aw/d/${ASIN}`],
+    ['/exec/obidos/ASIN/', `https://www.amazon.com/exec/obidos/ASIN/${ASIN}`],
+    ['slugged /Title/dp/ASIN/', `https://www.amazon.com/Fake-Widget-3000-Blue/dp/${ASIN}/`],
+    ['slug with /ref= tail', `https://www.amazon.com/Fake-Widget/dp/${ASIN}/ref=sr_1_3`],
+    ['smile.', `https://smile.amazon.com/dp/${ASIN}`],
+    ['m.', `https://m.amazon.com/dp/${ASIN}`],
+    ['amzn.com', `https://amzn.com/dp/${ASIN}`],
+    ['lowercase asin', `https://www.amazon.com/dp/${ASIN.toLowerCase()}`],
+  ])('reduces %s to /dp/<ASIN>', (_name, url) => {
+    expect(normalizeAmazonUrl(url)).toBe(CANON);
+  });
+
+  it('strips every share and tracking parameter', () => {
+    const shared =
+      `https://www.amazon.com/Fake-Widget/dp/${ASIN}/ref=cm_sw_r_cp_ud_dp_FAKE?` +
+      'social_share=cm_sw_r_cp_ud_dp_FAKE&linkCode=ll1&linkId=0123456789abcdef0123456789abcdef' +
+      '&tag=fakeassociate-20&crid=FAKECRID&dib=eyJ2IjoiMSJ9.FAKE&dib_tag=se&colid=FAKELISTID123' +
+      '&coliid=IFAKEITEM456&th=1&psc=1&pd_rd_w=abc&pd_rd_r=def&pf_rd_p=ghi&qid=1700000000' +
+      '&sr=8-3&keywords=fake+widget&content-id=amzn1.sym.fake&ref_=ast_sto_dp';
+    expect(normalizeAmazonUrl(shared)).toBe(CANON);
+    expect(normalizeTrackerUrl(shared)).toBe(KEY);
+  });
+
+  it('keeps a regional store on its own host', () => {
+    expect(normalizeAmazonUrl(`https://www.amazon.co.uk/Fake/dp/${ASIN}?th=1`))
+      .toBe(`https://www.amazon.co.uk/dp/${ASIN}`);
+    expect(normalizeAmazonUrl(`https://amazon.de/gp/product/${ASIN}`))
+      .toBe(`https://www.amazon.de/dp/${ASIN}`);
+  });
+
+  it('leaves short links, ASIN-less Amazon pages and other retailers alone', () => {
+    expect(normalizeAmazonUrl('https://amzn.to/3FakeLnk')).toBeNull();
+    expect(normalizeAmazonUrl('https://a.co/d/fAkEcOdE')).toBeNull();
+    expect(normalizeAmazonUrl('https://www.amazon.com/s?k=fake+widget')).toBeNull();
+    expect(normalizeAmazonUrl(`https://www.example.com/dp/${ASIN}`)).toBeNull();
+    expect(normalizeAmazonUrl('not a url')).toBeNull();
+  });
+
+  it('canonicalSellerUrl rewrites Amazon product links only', () => {
+    expect(canonicalSellerUrl(`https://www.amazon.com/Fake/dp/${ASIN}?tag=x-20`)).toBe(CANON);
+    expect(canonicalSellerUrl('https://a.co/d/fAkEcOdE')).toBe('https://a.co/d/fAkEcOdE');
+    expect(canonicalSellerUrl('https://www.newegg.com/p/N82E1?Item=N82E1')).toBe('https://www.newegg.com/p/N82E1?Item=N82E1');
+  });
+});
+
+describe('normalizeTrackerUrl keys Amazon on the ASIN', () => {
+  it('gives every link form of one product the same key', () => {
+    const forms = [
+      `https://www.amazon.com/dp/${ASIN}`,
+      `https://www.amazon.com/gp/product/${ASIN}?psc=1`,
+      `https://www.amazon.com/Fake-Widget-3000/dp/${ASIN}/ref=sr_1_1?qid=1&sr=8-1`,
+      `https://smile.amazon.com/gp/aw/d/${ASIN}`,
+      `https://www.amazon.co.uk/dp/${ASIN}`,
+    ];
+    for (const f of forms) expect(normalizeTrackerUrl(f)).toBe(KEY);
+  });
+
+  it('strips list ids and affiliate link ids from ASIN-less Amazon links too', () => {
+    expect(normalizeTrackerUrl('https://www.amazon.com/hz/wishlist/ls?colid=FAKELIST&coliid=IFAKE&linkId=abc&tag=x-20'))
+      .toBe('amazon.com/hz/wishlist/ls');
+  });
+
+  it('does not strip Amazon-only search params from other retailers', () => {
+    expect(normalizeTrackerUrl('https://shop.example.com/item?th=2&sr=big')).toBe('shop.example.com/item?sr=big&th=2');
+  });
+
+  it('does not strip Amazon share params from other retailers (colid can be a colour id there)', () => {
+    expect(normalizeTrackerUrl('https://shop.example.com/p?Ref=abc&id=5&colid=red&creative=x&linkId=1'))
+      .toBe('shop.example.com/p?colid=red&creative=x&id=5&linkId=1&Ref=abc');
+    // The global list is still exact-case, as before this change.
+    expect(normalizeTrackerUrl('https://shop.example.com/p?TAG=x&tag=y')).toBe('shop.example.com/p?TAG=x');
+  });
+
+  it('strips Amazon params on regional stores outside the alias table', () => {
+    expect(normalizeTrackerUrl(`https://www.amazon.in/hz/wishlist/ls?colid=FAKELIST&linkId=abc&qid=5`))
+      .toBe('amazon.in/hz/wishlist/ls');
+    expect(normalizeTrackerUrl(`https://www.amazon.in/dp/${ASIN}?th=1&qid=5`)).toBe(`amazon.in/dp/${ASIN.toLowerCase()}`);
+  });
+});
+
+describe('publicProductKey', () => {
+  it('re-keys a pre-v24 key that still carries share parameters', () => {
+    expect(publicProductKey(`amazon.com/fake-widget/dp/${ASIN.toLowerCase()}?colid=FAKELIST&coliid=IFAKE`)).toBe(KEY);
+    expect(publicProductKey('amazon.com/hz/wishlist/ls?colid=FAKELIST&linkid=abc')).toBe('amazon.com/hz/wishlist/ls');
+  });
+
+  it('leaves a non-Amazon key unchanged (v24 must not re-key other stores)', () => {
+    for (const key of ['shop.example.com/item?color=red&linkid=abc', 'shop.example.com/p?colid=red&creative=x&id=5&Ref=abc']) {
+      expect(publicProductKey(key)).toBe(key);
+    }
+  });
+
+  it('is idempotent on a clean key', () => {
+    expect(publicProductKey(KEY)).toBe(KEY);
+    expect(publicProductKey('newegg.com/p/n82e1?Item=N82E1')).toBe('newegg.com/p/n82e1?Item=N82E1');
   });
 });
