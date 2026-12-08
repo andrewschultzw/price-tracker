@@ -189,8 +189,9 @@ describe('aiFallbackExtract', () => {
     expect(await aiFallbackExtract(injected, 'u', sellerId)).toMatchObject({
       accepted: false, reason: 'price failed plausibility',
     });
-    // With no history it can pass here; the scheduler then stores it but
-    // never alerts or arms on it (cron-queue.test.ts covers that).
+    // With no history it can pass here. The scheduler's AI gate then stops
+    // it: nothing is stored and nothing acts on it while the seller has no
+    // deterministic price (cron-ai-fallback-gate.test.ts covers that).
   });
 
   it('rejects in_stock: null (the model is not sure it is in stock)', async () => {

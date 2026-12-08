@@ -13,16 +13,20 @@ vi.mock('../notifications/discord.js', () => ({
 import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
-import { createTracker, setSetting, updateTracker, getTrackerUrlById } from '../db/queries.js';
+import {
+  createTracker, setSetting, updateTracker, updateTrackerUrl, addTrackerUrl, getTrackerUrlById, getTrackerById,
+} from '../db/queries.js';
 import { checkTrackerUrl } from './cron.js';
 import { extractPrice } from '../scraper/extractor.js';
 import { sendDiscordPriceAlert } from '../notifications/discord.js';
 
 /**
- * An AI-fallback price on a seller with no deterministic price yet has
- * nothing to be checked against (the plausibility guard needs history), and
- * page text can steer the model. It is stored and shown, but must not alert,
- * arm a purchase or fire anything on its own.
+ * The AI gate. An AI-fallback price on a seller with no deterministic price
+ * yet has nothing to be checked against, and page text can steer the model.
+ * It must save nothing shared (price_history, the seller's last price and
+ * availability, the tracker's price and lows) and act on nothing; only the
+ * check is recorded as healthy. Once the seller has a deterministic price,
+ * AI readings are stored and acted on like any other.
  */
 
 const ASIN_URL = 'https://www.amazon.com/dp/B0FAKE1234';
@@ -42,7 +46,11 @@ function seedHistory(trackerId: number, sellerId: number, price: number, source:
 
 const count = (sql: string, id: number): number => (getDb().prepare(sql).get(id) as { n: number }).n;
 
-describe('AI-fallback readings without a deterministic baseline', () => {
+function mockScrape(price: number, strategy: string): void {
+  vi.mocked(extractPrice).mockResolvedValueOnce({ price, currency: 'USD', strategy, finalUrl: ASIN_URL });
+}
+
+describe('the AI gate', () => {
   let userId: number;
 
   beforeEach(() => {
@@ -65,58 +73,97 @@ describe('AI-fallback readings without a deterministic baseline', () => {
     resetCrypto();
   });
 
-  function makeTracker(): { id: number; sellerId: number } {
+  it('a gated AI read on a new seller stores nothing shared, and a later genuine low on another seller still alerts', async () => {
+    // Round-2 probe: seller A has 100 days at $100.
+    const t = createTracker({ name: 'Widget', url: ASIN_URL, user_id: userId });
+    const a = primarySellerId(t.id);
+    seedHistory(t.id, a, 100, null, 100);
+    mockScrape(100, 'json-ld');
+    await checkTrackerUrl(a);
+    vi.mocked(sendDiscordPriceAlert).mockClear();
+    const before = getTrackerById(t.id, userId)!;
+
+    // New seller B: its first read is an AI "$0.50" (say, injected text).
+    const b = addTrackerUrl(t.id, 'https://shop.example.com/widget').id;
+    updateTrackerUrl(b, { consecutive_failures: 2, failure_kind: 'no_price', last_error: 'no price' });
+    mockScrape(0.5, 'ai_fallback');
+    await checkTrackerUrl(b);
+
+    expect(sendDiscordPriceAlert).not.toHaveBeenCalled();
+    expect(count('SELECT COUNT(*) AS n FROM price_history WHERE tracker_url_id = ?', b)).toBe(0);
+    const sb = getTrackerUrlById(b)!;
+    expect(sb.last_price).toBeNull();
+    expect(sb.availability).not.toBe('in_stock');
+    // The check itself is healthy.
+    expect(sb.last_checked_at).not.toBeNull();
+    expect(sb.consecutive_failures).toBe(0);
+    expect(sb.failure_kind).toBeNull();
+    expect(sb.last_error).toBeNull();
+    // The tracker's price is unchanged by B.
+    expect(getTrackerById(t.id, userId)!.last_price).toBe(before.last_price);
+    expect(count('SELECT COUNT(*) AS n FROM price_history WHERE tracker_id = ? AND price < 1', t.id)).toBe(0);
+
+    // A genuine record low on A still alerts.
+    mockScrape(80, 'json-ld');
+    await checkTrackerUrl(a);
+    expect(sendDiscordPriceAlert).toHaveBeenCalledTimes(1);
+    expect(getTrackerById(t.id, userId)!.last_price).toBe(80);
+  });
+
+  it('a gated AI read on an out-of-stock seller does not eat the later restock alert', async () => {
+    const t = createTracker({ name: 'Widget', url: ASIN_URL, user_id: userId });
+    const s = primarySellerId(t.id);
+    updateTrackerUrl(s, { availability: 'out_of_stock' });
+
+    mockScrape(95, 'ai_fallback');
+    await checkTrackerUrl(s);
+    expect(sendDiscordPriceAlert).not.toHaveBeenCalled();
+    expect(getTrackerUrlById(s)!.availability).toBe('out_of_stock');
+
+    mockScrape(95, 'json-ld');
+    await checkTrackerUrl(s);
+    expect(sendDiscordPriceAlert).toHaveBeenCalledTimes(1);
+    expect(getDb().prepare('SELECT alert_type FROM notifications WHERE tracker_id = ?').get(t.id))
+      .toEqual({ alert_type: 'back_in_stock' });
+  });
+
+  it('a gated AI read neither alerts nor arms a purchase', async () => {
     const t = createTracker({ name: 'Widget', url: ASIN_URL, threshold_price: 100, user_id: userId });
     updateTracker(t.id, { buy_armed: 1, buy_quantity: 1 }, userId);
-    return { id: t.id, sellerId: primarySellerId(t.id) };
-  }
-
-  function mockScrape(price: number, strategy: string): void {
-    vi.mocked(extractPrice).mockResolvedValue({ price, currency: 'USD', strategy, finalUrl: ASIN_URL });
-  }
-
-  it('stores a below-threshold AI price on a new seller but neither alerts nor arms', async () => {
-    const { id, sellerId } = makeTracker();
+    const s = primarySellerId(t.id);
     mockScrape(0.5, 'ai_fallback');
 
-    await checkTrackerUrl(sellerId);
-
-    expect(getTrackerUrlById(sellerId)!.last_price).toBe(0.5);
-    expect(count("SELECT COUNT(*) AS n FROM price_history WHERE tracker_url_id = ? AND source = 'ai_fallback'", sellerId)).toBe(1);
-    expect(sendDiscordPriceAlert).not.toHaveBeenCalled();
-    expect(count('SELECT COUNT(*) AS n FROM notifications WHERE tracker_id = ?', id)).toBe(0);
-    expect(count('SELECT COUNT(*) AS n FROM purchase_intents WHERE tracker_id = ?', id)).toBe(0);
-  });
-
-  it('still does not act when the seller has only AI readings so far', async () => {
-    const { id, sellerId } = makeTracker();
-    seedHistory(id, sellerId, 95, 'ai_fallback', 3);
-    mockScrape(90, 'ai_fallback');
-
-    await checkTrackerUrl(sellerId);
+    await checkTrackerUrl(s);
 
     expect(sendDiscordPriceAlert).not.toHaveBeenCalled();
-    expect(count('SELECT COUNT(*) AS n FROM purchase_intents WHERE tracker_id = ?', id)).toBe(0);
+    expect(count('SELECT COUNT(*) AS n FROM notifications WHERE tracker_id = ?', t.id)).toBe(0);
+    expect(count('SELECT COUNT(*) AS n FROM purchase_intents WHERE tracker_id = ?', t.id)).toBe(0);
   });
 
-  it('acts on an AI price once the seller has a deterministic price', async () => {
-    const { id, sellerId } = makeTracker();
-    seedHistory(id, sellerId, 99, null, 5); // pre-v23 rows: source NULL = deterministic
+  it('once the seller has a deterministic price, an AI read is stored and acted on', async () => {
+    const t = createTracker({ name: 'Widget', url: ASIN_URL, threshold_price: 100, user_id: userId });
+    updateTracker(t.id, { buy_armed: 1, buy_quantity: 1 }, userId);
+    const s = primarySellerId(t.id);
+    seedHistory(t.id, s, 99, null, 5); // rows from before v23: source NULL = deterministic
     mockScrape(95, 'ai_fallback');
 
-    await checkTrackerUrl(sellerId);
+    await checkTrackerUrl(s);
 
+    expect(count("SELECT COUNT(*) AS n FROM price_history WHERE tracker_url_id = ? AND source = 'ai_fallback'", s)).toBe(1);
+    expect(getTrackerUrlById(s)!.last_price).toBe(95);
     // Armed trackers arm a purchase instead of a plain alert.
-    expect(count('SELECT COUNT(*) AS n FROM purchase_intents WHERE tracker_id = ?', id)).toBe(1);
+    expect(count('SELECT COUNT(*) AS n FROM purchase_intents WHERE tracker_id = ?', t.id)).toBe(1);
   });
 
-  it('a deterministic price on a new seller acts as before', async () => {
-    const { id, sellerId } = makeTracker();
-    updateTracker(id, { buy_armed: 0 }, userId);
-    mockScrape(95, 'json-ld');
+  it('AI-only history does not open the gate', async () => {
+    const t = createTracker({ name: 'Widget', url: ASIN_URL, user_id: userId });
+    const s = primarySellerId(t.id);
+    seedHistory(t.id, s, 95, 'ai_fallback', 3); // e.g. written before the gate existed
+    mockScrape(90, 'ai_fallback');
 
-    await checkTrackerUrl(sellerId);
+    await checkTrackerUrl(s);
 
-    expect(sendDiscordPriceAlert).toHaveBeenCalledTimes(1);
+    expect(count('SELECT COUNT(*) AS n FROM price_history WHERE tracker_url_id = ?', s)).toBe(3);
+    expect(sendDiscordPriceAlert).not.toHaveBeenCalled();
   });
 });

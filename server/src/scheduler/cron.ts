@@ -480,11 +480,26 @@ export async function checkTrackerUrl(
       // this tracker's rows.
       const priorDailyMins = getDailyMinHistoryForTracker(tracker.id);
 
-      // An AI-fallback reading on a seller with no deterministic price yet
-      // has nothing to be checked against: store it and show it, but don't
-      // let it alert, arm a purchase or fire a basket on its own. A later
-      // deterministic read (or an AI read once one exists) can.
-      const actOnPrice = result.strategy !== AI_FALLBACK_SOURCE || hasDeterministicPriceForSeller(seller.id);
+      // The AI gate. An AI-fallback reading on a seller with no deterministic
+      // price yet has nothing to be checked against, and page text can steer
+      // the model. It saves nothing shared: no price_history row, no seller
+      // last_price or availability (which would eat a later restock alert),
+      // no tracker price or lows (which would suppress later genuine alerts
+      // on other sellers). Only the check itself is recorded as healthy, and
+      // the would-be price is logged (the call's token cost is logged by the
+      // AI client as ai_call_ok). A deterministic read later opens the gate.
+      if (result.strategy === AI_FALLBACK_SOURCE && !hasDeterministicPriceForSeller(seller.id)) {
+        updateTrackerUrl(seller.id, {
+          last_checked_at: new Date().toISOString().replace('T', ' ').slice(0, 19),
+          ...HEALTHY_SELLER_RESET,
+        });
+        refreshTrackerAggregates(tracker.id);
+        logger.info(
+          { trackerId: tracker.id, trackerUrlId: seller.id, price: result.price, currency: result.currency },
+          'ai_fallback_gated: no deterministic price for this seller yet; reading not stored or acted on',
+        );
+        return;
+      }
 
       addPriceRecord(tracker.id, result.price, result.currency, seller.id, result.strategy);
 
@@ -524,7 +539,7 @@ export async function checkTrackerUrl(
 
       // Project basket re-eval — fire-and-forget for every active project
       // containing this tracker. Independent of AI flag.
-      const activeProjectIds = actOnPrice ? getActiveProjectIdsForTracker(tracker.id) : [];
+      const activeProjectIds = getActiveProjectIdsForTracker(tracker.id);
       for (const projectId of activeProjectIds) {
         void evaluateAndFireForProject(projectId).catch(() => {
           // firer logs internally — outer catch is the fire-and-forget backstop
@@ -535,12 +550,6 @@ export async function checkTrackerUrl(
         { trackerId: tracker.id, trackerUrlId: seller.id, price: result.price, strategy: result.strategy },
         'Seller price check complete',
       );
-      if (!actOnPrice) {
-        logger.info(
-          { trackerId: tracker.id, trackerUrlId: seller.id, price: result.price },
-          'ai_fallback_unconfirmed: no deterministic price yet, alerts and purchase arming skipped',
-        );
-      }
 
       // Per-seller threshold + cooldown + fanout. The threshold on the
       // tracker applies to every seller — any seller dropping below it is
@@ -554,7 +563,6 @@ export async function checkTrackerUrl(
       // `recentPrices.slice(1)` would discard a real prior price. Block
       // here instead.
       const thresholdHit =
-        actOnPrice &&
         !!tracker.threshold_price &&
         result.price > 0 &&
         result.price <= tracker.threshold_price;
@@ -567,7 +575,7 @@ export async function checkTrackerUrl(
       // a misread "$4.12 all-time low" gets held for confirmation exactly
       // like a misread threshold hit.
       let low: LowAlert | null = null;
-      if (actOnPrice && result.price > 0 && seller.condition === 'new' && tracker.low_alert_mode !== 'off') {
+      if (result.price > 0 && seller.condition === 'new' && tracker.low_alert_mode !== 'off') {
         const stats = computePriceStats(priorDailyMins, Date.now());
         const tier = evaluateLowTier(result.price, stats, tracker.low_alert_mode);
         if (tier) {
@@ -583,7 +591,7 @@ export async function checkTrackerUrl(
       // transition, and it REPLACES any threshold/record-low alert this tick
       // — "back in stock at $X" is the news; the price rides along. The
       // per-(tracker,seller,channel) cooldown applies as usual.
-      const restocked = actOnPrice && priorAvailability === 'out_of_stock' && result.price > 0;
+      const restocked = priorAvailability === 'out_of_stock' && result.price > 0;
 
       if (restocked) {
         if (!hasAnyChannel(channels)) {
@@ -751,7 +759,7 @@ export async function checkTrackerUrl(
             }
           }
         }
-      } else if (actOnPrice && seller.pending_confirmation_at !== null) {
+      } else if (seller.pending_confirmation_at !== null) {
         // Pending flag was set on a prior tick when price was below
         // threshold; this scrape brought it back above threshold, so
         // the prior observation was a transient anomaly. Clear the

@@ -135,10 +135,15 @@ describe('scheduler queue: a seller is never queued twice', () => {
 
   it('records the extraction strategy as the price source (ai_fallback stays visible)', async () => {
     const { sellerId } = seedSeller();
-    vi.mocked(extractPrice).mockResolvedValueOnce({ ...PRICED, strategy: 'ai_fallback' });
+    // A deterministic read first: an AI read is stored only once the seller
+    // has one (the AI gate, cron-ai-fallback-gate.test.ts).
+    vi.mocked(extractPrice).mockResolvedValueOnce(PRICED);
     await enqueueSellerCheck(sellerId);
-    const row = getDb().prepare('SELECT source FROM price_history WHERE tracker_url_id = ?').get(sellerId) as { source: string };
-    expect(row.source).toBe('ai_fallback');
+    vi.mocked(extractPrice).mockResolvedValueOnce({ ...PRICED, strategy: 'ai_fallback' });
+    await enqueueSellerCheck(sellerId, true);
+    const rows = getDb().prepare('SELECT source FROM price_history WHERE tracker_url_id = ? ORDER BY id')
+      .all(sellerId) as { source: string }[];
+    expect(rows.map(r => r.source)).toEqual(['json-ld', 'ai_fallback']);
     // The scheduler passes the seller id so the extractor can cap AI calls per seller.
     expect(vi.mocked(extractPrice)).toHaveBeenCalledWith('https://example.com/item', null, { sellerId });
   });
