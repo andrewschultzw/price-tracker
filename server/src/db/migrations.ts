@@ -727,6 +727,108 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    version: 23,
+    description: 'Tracker health: dormant seller state with backoff, failure_kind, AI-fallback columns',
+    up: () => {
+      const db = getDb();
+      const run = (sql: string): void => { db.prepare(sql).run(); };
+
+      // 1. Admit 'dormant' in tracker_urls.status. Same writable_schema
+      //    pattern as v17 (a table rebuild would cascade through the FKs on
+      //    price_history / notifications). Only tracker_urls changes: the
+      //    tracker-level status keeps its enum (all-dormant rolls up to
+      //    'error', see refreshTrackerAggregates). Fresh installs already
+      //    have the wider CHECK, so the UPDATE matches nothing there.
+      const oldCheck = `CHECK(status IN ('active', 'paused', 'error', 'blocked'))`;
+      const newCheck = `CHECK(status IN ('active', 'paused', 'error', 'blocked', 'dormant'))`;
+      const currentVersion = (db.pragma('schema_version') as { schema_version: number }[])[0].schema_version;
+      db.unsafeMode(true);
+      try {
+        run('PRAGMA writable_schema = ON');
+        try {
+          db.prepare(
+            `UPDATE sqlite_schema
+               SET sql = replace(sql, @oldCheck, @newCheck)
+               WHERE type = 'table'
+                 AND name = 'tracker_urls'
+                 AND sql LIKE '%' || @oldCheck || '%'`,
+          ).run({ oldCheck, newCheck });
+        } finally {
+          run('PRAGMA writable_schema = OFF');
+        }
+        run(`PRAGMA schema_version = ${currentVersion + 1}`);
+      } finally {
+        db.unsafeMode(false);
+      }
+
+      // 2. New columns (idempotent: fresh installs get them from schema.ts).
+      const tuCols = (db.pragma('table_info(tracker_urls)') as { name: string }[]).map(c => c.name);
+      if (!tuCols.includes('dormant_step')) {
+        run('ALTER TABLE tracker_urls ADD COLUMN dormant_step INTEGER NOT NULL DEFAULT 0');
+      }
+      if (!tuCols.includes('next_retry_at')) {
+        run('ALTER TABLE tracker_urls ADD COLUMN next_retry_at TEXT');
+      }
+      if (!tuCols.includes('failure_kind')) {
+        run(`ALTER TABLE tracker_urls ADD COLUMN failure_kind TEXT
+          CHECK(failure_kind IN ('listing_gone','captcha','blocked','no_price','timeout','network'))`);
+      }
+      if (!tuCols.includes('ai_fallback_day')) {
+        run('ALTER TABLE tracker_urls ADD COLUMN ai_fallback_day TEXT');
+      }
+      if (!tuCols.includes('ai_fallback_count')) {
+        run('ALTER TABLE tracker_urls ADD COLUMN ai_fallback_count INTEGER NOT NULL DEFAULT 0');
+      }
+      const phCols = (db.pragma('table_info(price_history)') as { name: string }[]).map(c => c.name);
+      if (!phCols.includes('source')) {
+        // Which extraction strategy produced the reading ('json-ld',
+        // 'ai_fallback', ...). NULL for rows recorded before v23.
+        run('ALTER TABLE price_history ADD COLUMN source TEXT');
+      }
+
+      // 3. Move today's auto-paused sellers to dormant, due now.
+      //
+      // Telling auto from manual: the only code that ever wrote
+      // tracker_urls.status = 'paused' is the auto-pause path in
+      // scheduler/cron.ts (#51). A manual pause is PUT /api/trackers/:id
+      // with status 'paused', which writes trackers.status only and never
+      // touches the seller rows. So a paused SELLER is always an auto-pause.
+      const sellers = db.prepare(
+        `UPDATE tracker_urls
+            SET status = 'dormant', dormant_step = 1,
+                next_retry_at = datetime('now'), updated_at = datetime('now')
+          WHERE status = 'paused'`,
+      ).run();
+
+      // A tracker whose sellers were ALL auto-paused got trackers.status =
+      // 'paused' from refreshTrackerAggregates' roll-up, which looks exactly
+      // like a manual pause and kept it out of the scheduler even after its
+      // sellers recover. Undo the roll-up for those: every seller is now
+      // dormant, so the tracker rolls up to 'error'. A tracker that is
+      // paused while any seller is NOT dormant was paused by hand (the
+      // roll-up gives 'active' for mixed states) and stays paused.
+      //
+      // The one case this can't tell apart: Andy pausing a tracker by hand
+      // AFTER all its sellers had auto-paused. The UI already showed such a
+      // tracker as paused (offering Resume, not Pause), so that sequence
+      // needs a deliberate extra step; we read it as the auto-pause.
+      const trackers = db.prepare(
+        `UPDATE trackers
+            SET status = 'error', updated_at = datetime('now')
+          WHERE status = 'paused'
+            AND EXISTS (SELECT 1 FROM tracker_urls tu WHERE tu.tracker_id = trackers.id)
+            AND NOT EXISTS (
+              SELECT 1 FROM tracker_urls tu
+               WHERE tu.tracker_id = trackers.id AND tu.status <> 'dormant'
+            )`,
+      ).run();
+      logger.info(
+        { sellersToDormant: sellers.changes, trackersUnpaused: trackers.changes },
+        'Moved auto-paused sellers to dormant',
+      );
+    },
+  },
 ];
 
 export function runMigrations(): void {

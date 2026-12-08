@@ -12,6 +12,7 @@ import DashboardToolbar from '../components/DashboardToolbar'
 import useTitle from '../useTitle'
 import { buildDashboardLayout, isErrored, isBelowTarget } from '../lib/dashboard-sort'
 import { parseFilter, parseSort, filterTrackers, filterCounts, sortTrackers, FILTER_LABELS } from '../lib/dashboard-filter'
+import { countByFailureKind } from '../lib/failure-kind'
 
 export default function Dashboard() {
   const [trackers, setTrackers] = useState<Tracker[]>([])
@@ -85,6 +86,7 @@ export default function Dashboard() {
   // render is negligible compared with the bug a hooks-order mismatch
   // causes: React unmounts the whole tree and you get a blank page.
   const counts = useMemo(() => filterCounts(trackers), [trackers])
+  const failureGroups = useMemo(() => countByFailureKind(trackers.filter(isErrored)), [trackers])
   const visibleTrackers = useMemo(
     () => sortTrackers(filterTrackers(trackers, filter, query), sort),
     [trackers, filter, query, sort],
@@ -161,7 +163,19 @@ export default function Dashboard() {
       />
 
       {filter === 'errors' && counts.errors > 0 && (
-        <div className="flex justify-end mb-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div className="flex flex-wrap gap-2" aria-label="Errors by cause">
+            {failureGroups.map(g => (
+              <span
+                key={g.kind}
+                data-testid={`failure-kind-${g.kind}`}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium text-danger bg-danger/10"
+              >
+                {g.label}
+                <span className="font-semibold">{g.count}</span>
+              </span>
+            ))}
+          </div>
           <button
             type="button"
             onClick={handleCheckAll}

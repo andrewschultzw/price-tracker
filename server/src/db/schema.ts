@@ -57,7 +57,19 @@ export function initializeSchema(): void {
       last_checked_at TEXT,
       last_error TEXT,
       consecutive_failures INTEGER NOT NULL DEFAULT 0,
-      status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'paused', 'error', 'blocked')),
+      -- 'dormant' (migration v23): failed repeatedly or the listing is gone;
+      -- retried on a 1/3/7-day backoff (dormant_step, next_retry_at) instead
+      -- of every interval. 'paused' is the legacy auto-pause; v23 moved those
+      -- rows to 'dormant' and nothing writes it any more.
+      status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'paused', 'error', 'blocked', 'dormant')),
+      dormant_step INTEGER NOT NULL DEFAULT 0,
+      next_retry_at TEXT,
+      -- Why the last check failed (migration v23). NULL after a success.
+      failure_kind TEXT CHECK(failure_kind IN ('listing_gone','captcha','blocked','no_price','timeout','network')),
+      -- AI price-extraction fallback: calls made on ai_fallback_day (UTC
+      -- YYYY-MM-DD), for the per-seller daily cap (migration v23).
+      ai_fallback_day TEXT,
+      ai_fallback_count INTEGER NOT NULL DEFAULT 0,
       -- Plausibility guard state. Non-NULL means a previous scrape produced
       -- a suspiciously low price that's below the alert threshold; the next
       -- successful scrape for this seller acts as the confirmation read. See
@@ -91,6 +103,9 @@ export function initializeSchema(): void {
       tracker_url_id INTEGER REFERENCES tracker_urls(id) ON DELETE SET NULL,
       price REAL NOT NULL,
       currency TEXT NOT NULL DEFAULT 'USD',
+      -- Extraction strategy that produced the reading (migration v23);
+      -- 'ai_fallback' marks a price read by the model.
+      source TEXT,
       scraped_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 

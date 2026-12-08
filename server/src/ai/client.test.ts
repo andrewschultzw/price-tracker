@@ -13,7 +13,8 @@ vi.mock('@anthropic-ai/sdk', () => {
   };
 });
 
-import { callClaude, _resetClientForTesting } from './client.js';
+import { callClaude, callClaudeJson, _resetClientForTesting } from './client.js';
+import { config } from '../config.js';
 
 const STUB_PROMPT = {
   system: [{ type: 'text', text: 'system block', cache_control: { type: 'ephemeral' } }],
@@ -151,5 +152,50 @@ describe('callClaude', () => {
     });
     await expect(callClaude(STUB_PROMPT)).rejects.toMatchObject({ category: 'refusal' });
     expect(createMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('callClaudeJson', () => {
+  const INPUT = {
+    system: 'read the page',
+    user: 'page text',
+    schema: { type: 'object', properties: { price: { type: ['string', 'null'] } }, required: ['price'], additionalProperties: false },
+    maxTokens: 300,
+    promptName: 'price_extract' as const,
+  };
+
+  it('asks for structured output on the configured Haiku model and parses the JSON', async () => {
+    createMock.mockResolvedValueOnce({
+      stop_reason: 'end_turn',
+      content: [{ type: 'text', text: '{"price":"$9.99"}' }],
+      usage: { input_tokens: 800, output_tokens: 12 },
+    });
+    const out = await callClaudeJson(INPUT);
+    expect(out.data).toEqual({ price: '$9.99' });
+    expect(out.inputTokens).toBe(800);
+    const req = createMock.mock.calls[0][0];
+    expect(req.model).toBe(config.aiModel);
+    expect(req.output_config.format).toEqual({ type: 'json_schema', schema: INPUT.schema });
+  });
+
+  it('honours the kill switches without calling the API', async () => {
+    process.env.AI_ENABLED = 'false';
+    await expect(callClaudeJson(INPUT)).rejects.toMatchObject({ category: 'kill_switch' });
+    process.env.AI_ENABLED = 'true';
+    delete process.env.ANTHROPIC_API_KEY;
+    await expect(callClaudeJson(INPUT)).rejects.toMatchObject({ category: 'kill_switch' });
+    expect(createMock).not.toHaveBeenCalled();
+  });
+
+  it('turns refusals, truncation, bad JSON and API errors into AIGenerationError, with no retry', async () => {
+    createMock.mockResolvedValueOnce({ stop_reason: 'refusal', stop_details: { category: 'cyber' }, content: [] });
+    await expect(callClaudeJson(INPUT)).rejects.toMatchObject({ category: 'refusal' });
+    createMock.mockResolvedValueOnce({ stop_reason: 'max_tokens', content: [{ type: 'text', text: '{"pri' }] });
+    await expect(callClaudeJson(INPUT)).rejects.toMatchObject({ category: 'validation_error' });
+    createMock.mockResolvedValueOnce({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'not json' }] });
+    await expect(callClaudeJson(INPUT)).rejects.toMatchObject({ category: 'validation_error' });
+    createMock.mockRejectedValueOnce(Object.assign(new Error('rate limited'), { status: 429 }));
+    await expect(callClaudeJson(INPUT)).rejects.toMatchObject({ category: 'rate_limit' });
+    expect(createMock).toHaveBeenCalledTimes(4);
   });
 });

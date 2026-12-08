@@ -336,6 +336,28 @@ describe('Dashboard', () => {
     });
   });
 
+  describe('Errors by cause (errors filter)', () => {
+    it('groups errored trackers into failure_kind badges', async () => {
+      renderAt('/?filter=errors', [
+        { ...erroredTracker, failure_kind: 'listing_gone' },
+        { ...erroredTracker, id: 8, name: 'Gone Too', failure_kind: 'listing_gone' },
+        { ...activeButErroredTracker, failure_kind: 'captcha' },
+        baseTracker,
+      ]);
+      await waitFor(() => screen.getByRole('heading', { name: /dashboard/i }));
+
+      expect(screen.getByTestId('failure-kind-listing_gone')).toHaveTextContent('Listing gone2');
+      expect(screen.getByTestId('failure-kind-captcha')).toHaveTextContent('Captcha1');
+      expect(screen.queryByTestId('failure-kind-no_price')).not.toBeInTheDocument();
+    });
+
+    it('shows no badges outside the errors filter', async () => {
+      renderAt('/', [{ ...erroredTracker, failure_kind: 'timeout' }]);
+      await waitFor(() => screen.getByRole('heading', { name: /dashboard/i }));
+      expect(screen.queryByTestId('failure-kind-timeout')).not.toBeInTheDocument();
+    });
+  });
+
   describe('Check All Now (errors filter)', () => {
     const toolbarGroup = () => screen.getByRole('group', { name: /filter by status/i });
 

@@ -1,6 +1,7 @@
 import { chromium, Browser, BrowserContext } from 'playwright';
 import { getNextUserAgent } from './user-agents.js';
 import { ScrapeError } from './retry.js';
+import { failureKindForHttpStatus } from './failure-kind.js';
 import { logger } from '../logger.js';
 
 // --- hard timeouts -----------------------------------------------------------
@@ -132,7 +133,8 @@ async function loadPage(context: BrowserContext, url: string): Promise<FetchResu
     // Playwright throws on network errors, DNS failures, and timeouts.
     // These are transient — classify as retryable.
     const msg = err instanceof Error ? err.message : String(err);
-    throw new ScrapeError(`Failed to load ${url}: ${msg}`, true);
+    const kind = /timeout/i.test(msg) ? 'timeout' : 'network';
+    throw new ScrapeError(`Failed to load ${url}: ${msg}`, true, undefined, false, kind);
   }
 
   if (response) {
@@ -151,13 +153,16 @@ async function loadPage(context: BrowserContext, url: string): Promise<FetchResu
           false,
           status,
           true,
+          'blocked',
         );
       }
-      throw new ScrapeError(`HTTP ${status} from ${url}`, false, status);
+      throw new ScrapeError(
+        `HTTP ${status} from ${url}`, false, status, false, failureKindForHttpStatus(status),
+      );
     }
     if (status >= 500) {
       // Server errors may clear up — retry.
-      throw new ScrapeError(`HTTP ${status} from ${url}`, true, status);
+      throw new ScrapeError(`HTTP ${status} from ${url}`, true, status, false, 'network');
     }
   }
 
@@ -179,7 +184,7 @@ async function loadPage(context: BrowserContext, url: string): Promise<FetchResu
   // agent, since the context is recreated per attempt), which
   // frequently clears the intercept.
   if (isBotCheckPage(html, response?.url() ?? url)) {
-    throw new ScrapeError(`Bot check / captcha page detected for ${url}`, true);
+    throw new ScrapeError(`Bot check / captcha page detected for ${url}`, true, undefined, false, 'captcha');
   }
   return { html, finalUrl: response?.url() ?? url };
 }
@@ -210,6 +215,9 @@ export async function fetchPageContent(url: string): Promise<FetchResult> {
       throw new ScrapeError(
         `Scrape of ${url} exceeded ${SCRAPE_HARD_TIMEOUT_MS}ms hard timeout`,
         true,
+        undefined,
+        false,
+        'timeout',
       );
     }
     throw err;

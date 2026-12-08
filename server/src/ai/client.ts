@@ -131,6 +131,102 @@ async function callOnce(input: ClaudePromptInput, shorten: boolean): Promise<Cla
   };
 }
 
+export interface ClaudeJsonInput {
+  system: string;
+  user: string;
+  /** JSON schema for output_config.format (structured outputs). */
+  schema: Record<string, unknown>;
+  maxTokens: number;
+  promptName: 'price_extract';
+}
+
+export interface ClaudeJsonResponse {
+  /** The parsed JSON answer. Callers still validate its shape and values. */
+  data: unknown;
+  inputTokens: number;
+  outputTokens: number;
+  cachedTokens: number;
+  latencyMs: number;
+}
+
+/**
+ * One structured-output call on config.aiModel (Haiku), for answers the code
+ * acts on rather than shows. Same kill switches and the same ai_call_ok
+ * token log as callClaude. No retry: the only caller (the price-extraction
+ * fallback) is optional, and failing behaves exactly as if AI were off.
+ * Throws AIGenerationError on every failure.
+ */
+export async function callClaudeJson(input: ClaudeJsonInput): Promise<ClaudeJsonResponse> {
+  if (process.env.AI_ENABLED !== 'true') {
+    throw new AIGenerationError('kill_switch', 'AI_ENABLED is false');
+  }
+  if (!process.env.ANTHROPIC_API_KEY) {
+    throw new AIGenerationError('kill_switch', 'ANTHROPIC_API_KEY not set');
+  }
+
+  const startMs = Date.now();
+  let resp: Anthropic.Message;
+  try {
+    resp = await getClient().messages.create({
+      model: config.aiModel,
+      thinking: { type: 'disabled' },
+      max_tokens: input.maxTokens,
+      system: input.system,
+      messages: [{ role: 'user', content: input.user }],
+      output_config: {
+        effort: 'low',
+        format: { type: 'json_schema', schema: input.schema },
+      },
+    });
+  } catch (err) {
+    throw new AIGenerationError(categorize(err), 'structured call failed', err);
+  }
+
+  if (resp.stop_reason === 'refusal') {
+    throw new AIGenerationError(
+      'refusal',
+      `model declined (${resp.stop_details?.category ?? 'no category'})`,
+    );
+  }
+  if (resp.stop_reason === 'max_tokens') {
+    throw new AIGenerationError('validation_error', 'structured output truncated at max_tokens');
+  }
+
+  const text = (resp.content ?? [])
+    .map(block => (block.type === 'text' ? block.text : ''))
+    .join('');
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch (err) {
+    throw new AIGenerationError('validation_error', 'structured output was not JSON', err);
+  }
+
+  const usage = resp.usage as
+    | { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number }
+    | undefined;
+  const result: ClaudeJsonResponse = {
+    data,
+    inputTokens: usage?.input_tokens ?? 0,
+    outputTokens: usage?.output_tokens ?? 0,
+    cachedTokens: usage?.cache_read_input_tokens ?? 0,
+    latencyMs: Date.now() - startMs,
+  };
+  logger.info(
+    {
+      prompt: input.promptName,
+      model: config.aiModel,
+      input_tokens: result.inputTokens,
+      output_tokens: result.outputTokens,
+      cached_tokens: result.cachedTokens,
+      latency_ms: result.latencyMs,
+      status: 'success',
+    },
+    'ai_call_ok',
+  );
+  return result;
+}
+
 export async function callClaude(input: ClaudePromptInput): Promise<ClaudeResponse> {
   if (process.env.AI_ENABLED !== 'true') {
     throw new AIGenerationError('kill_switch', 'AI_ENABLED is false');

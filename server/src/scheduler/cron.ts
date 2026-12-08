@@ -27,6 +27,7 @@ import {
 import type { Tracker, TrackerUrl } from '../db/queries.js';
 import { extractPrice } from '../scraper/extractor.js';
 import { ScrapeError } from '../scraper/retry.js';
+import { classifyFailure, type FailureKind } from '../scraper/failure-kind.js';
 import { RETAILER_BLOCKED_ERROR_MESSAGE } from '../scraper/blocked-retailers.js';
 import {
   isPlausibilityGuardSuspicious,
@@ -51,6 +52,58 @@ const PUBLIC_ORIGIN = 'https://prices.schultzsolutions.tech';
 
 const queue = new PQueue({ concurrency: config.maxConcurrentScrapes });
 let task: cron.ScheduledTask | null = null;
+
+/** Seller fields every successful check (priced or out of stock) resets. */
+const HEALTHY_SELLER_RESET = {
+  last_error: null,
+  consecutive_failures: 0,
+  status: 'active',
+  dormant_step: 0,
+  next_retry_at: null,
+  failure_kind: null,
+} as const;
+
+function sqlTimestamp(ms: number): string {
+  return new Date(ms).toISOString().replace('T', ' ').slice(0, 19);
+}
+
+export interface DormantBackoff {
+  /** 1-based index into config.dormantBackoffDays. */
+  step: number;
+  nextRetryAt: string;
+  /** True on the transition into dormant (the one time we alert). */
+  entered: boolean;
+}
+
+/**
+ * Where a failed check leaves the seller's dormant backoff, or null to stay
+ * on the normal schedule.
+ *   - Already dormant, scheduled retry: one step on (1d → 3d → 7d, then
+ *     7d for good).
+ *   - Already dormant, manual Check Now: no change, so mashing the button
+ *     can't push a seller to the weekly step (null keeps the schedule).
+ *   - Not dormant: enter at step 1 when the listing is gone (no point in
+ *     fast retries) or the failure limit is reached.
+ */
+export function nextDormantState(
+  seller: Pick<TrackerUrl, 'status' | 'dormant_step'>,
+  failureKind: FailureKind,
+  failures: number,
+  manual: boolean,
+  nowMs: number = Date.now(),
+): DormantBackoff | null {
+  const days = config.dormantBackoffDays;
+  const at = (step: number): string => sqlTimestamp(nowMs + days[step - 1] * 86_400_000);
+  if (seller.status === 'dormant') {
+    if (manual) return null;
+    const step = Math.min(Math.max(seller.dormant_step, 1) + 1, days.length);
+    return { step, nextRetryAt: at(step), entered: false };
+  }
+  if (failureKind === 'listing_gone' || failures >= config.maxConsecutiveFailures) {
+    return { step: 1, nextRetryAt: at(1), entered: true };
+  }
+  return null;
+}
 
 const PLAUSIBILITY_GUARD_MEDIAN_WINDOW = 10;
 const PLAUSIBILITY_CONFIRM_DELAY_BASE_MS = 90_000;
@@ -384,7 +437,7 @@ export async function checkTrackerUrl(
     );
 
     try {
-      const outcome = await extractPrice(seller.url, tracker.css_selector);
+      const outcome = await extractPrice(seller.url, tracker.css_selector, { sellerId: seller.id });
 
       // Affirmative out-of-stock (phase 4): a HEALTHY state, not a failure.
       // No price row (a cached list price on a dead page is not a price),
@@ -402,9 +455,7 @@ export async function checkTrackerUrl(
         const wentOos = seller.availability !== 'out_of_stock';
         updateTrackerUrl(seller.id, {
           last_checked_at: new Date().toISOString().replace('T', ' ').slice(0, 19),
-          last_error: null,
-          consecutive_failures: 0,
-          status: 'active',
+          ...HEALTHY_SELLER_RESET,
           pending_confirmation_price: null,
           pending_confirmation_at: null,
           availability: 'out_of_stock',
@@ -427,7 +478,7 @@ export async function checkTrackerUrl(
       // this tracker's rows.
       const priorDailyMins = getDailyMinHistoryForTracker(tracker.id);
 
-      addPriceRecord(tracker.id, result.price, result.currency, seller.id);
+      addPriceRecord(tracker.id, result.price, result.currency, seller.id, result.strategy);
 
       // A successfully priced page is an in-stock signal (phase 4). The
       // prior state decides whether this scrape is a restock transition;
@@ -436,9 +487,7 @@ export async function checkTrackerUrl(
       updateTrackerUrl(seller.id, {
         last_price: result.price,
         last_checked_at: new Date().toISOString().replace('T', ' ').slice(0, 19),
-        last_error: null,
-        consecutive_failures: 0,
-        status: 'active',
+        ...HEALTHY_SELLER_RESET,
         availability: 'in_stock',
         ...(priorAvailability !== 'in_stock'
           ? { availability_changed_at: new Date().toISOString().replace('T', ' ').slice(0, 19) }
@@ -723,6 +772,7 @@ export async function checkTrackerUrl(
           last_checked_at: new Date().toISOString().replace('T', ' ').slice(0, 19),
           last_error: RETAILER_BLOCKED_ERROR_MESSAGE,
           status: 'blocked',
+          failure_kind: 'blocked',
           // Reset the failure counter so a seller that flipped from
           // 'error' (real scrape failures) to 'blocked' (WAF block) is
           // no longer counted in errored_seller_count or "Errors" UI.
@@ -743,41 +793,48 @@ export async function checkTrackerUrl(
       }
 
       const failures = seller.consecutive_failures + 1;
-
-      // A seller that keeps failing gets auto-paused rather than parked in a
-      // perpetually re-alerting 'error' state. Paused sellers are excluded from
-      // the scrape loop (see getDueTrackerUrls), so this stops both the wasted
-      // scrapes and the error-alert spam: we notify exactly once, on the
-      // transition into paused, then stay silent until the user unpauses.
-      // Mirrors the 'blocked' fast-path above. The `!== 'paused'` guard means a
-      // manual "Check Now" on an already-paused seller won't re-alert.
-      const justAutoPaused =
-        failures >= config.maxConsecutiveFailures && seller.status !== 'paused';
-      const newStatus = justAutoPaused ? 'paused' : seller.status;
+      const failureKind = classifyFailure(err);
+      const backoff = nextDormantState(seller, failureKind, failures, bypassCooldown);
+      const newStatus = backoff ? 'dormant' : seller.status;
 
       updateTrackerUrl(seller.id, {
         last_checked_at: new Date().toISOString().replace('T', ' ').slice(0, 19),
         last_error: errorMsg,
         consecutive_failures: failures,
+        failure_kind: failureKind,
         status: newStatus,
+        ...(backoff ? { dormant_step: backoff.step, next_retry_at: backoff.nextRetryAt } : {}),
       });
       refreshTrackerAggregates(tracker.id);
 
       logger.error(
-        { trackerId: tracker.id, trackerUrlId: seller.id, failures, status: newStatus, err: errorMsg },
+        {
+          trackerId: tracker.id,
+          trackerUrlId: seller.id,
+          failures,
+          failureKind,
+          status: newStatus,
+          dormantStep: backoff?.step,
+          nextRetryAt: backoff?.nextRetryAt,
+          err: errorMsg,
+        },
         'Seller price check failed',
       );
 
-      if (justAutoPaused) {
+      // Notify exactly once, on the transition into dormant; retries while
+      // dormant stay silent until one succeeds.
+      if (backoff?.entered) {
         if (!hasAnyChannel(channels)) {
           logger.warn(
             { trackerId: tracker.id, trackerUrlId: seller.id, trackerName: tracker.name, userId: tracker.user_id },
-            'Seller auto-paused after repeated failures but no notification channels are configured — alert skipped',
+            'Seller went dormant but no notification channels are configured — alert skipped',
           );
         } else {
-          // Reuse the error-alert path, but make the copy say it auto-paused so
-          // the single notice is actionable ("unpause to resume").
-          const noticeMsg = `${errorMsg} — auto-paused after ${failures} failed checks; unpause to resume.`;
+          const why = failureKind === 'listing_gone'
+            ? 'the listing looks gone'
+            : `${failures} failed checks`;
+          const days = config.dormantBackoffDays.join('/');
+          const noticeMsg = `${errorMsg} — dormant after ${why}; retrying on a ${days}-day backoff. Check Now retries immediately.`;
           const alertTracker = buildAlertTracker(tracker, { ...seller, last_error: errorMsg, consecutive_failures: failures }, null);
           await fireErrorAlerts(alertTracker, noticeMsg, channels);
         }
@@ -807,18 +864,66 @@ export async function checkTracker(
 ): Promise<void> {
   const { getTrackerUrlsForTracker } = await import('../db/queries.js');
   const sellers = getTrackerUrlsForTracker(trackerId);
-  await Promise.all(sellers.map(s => checkTrackerUrl(s.id, bypassCooldown)));
+  await Promise.all(sellers.map(s => enqueueSellerCheck(s.id, bypassCooldown)));
 }
 
-function tick(): void {
+/**
+ * Sellers queued or running, keyed by id, with the promise of their check.
+ * Every check goes through enqueueSellerCheck, so a seller is never queued
+ * twice: last_checked_at only moves when a check ENDS, and before this the
+ * minute tick re-queued a slow seller on every pass, so one bad page ran
+ * 2-3 times back to back and hit the failure limit within minutes.
+ */
+const inFlight = new Map<number, Promise<void>>();
+
+/**
+ * Queue a check of one seller on the shared p-queue unless it is already
+ * queued or running, in which case the caller gets the existing check's
+ * promise (so Check Now waits for the tick's run instead of starting a
+ * second one; that run keeps the tick's cooldown setting). Manual checks
+ * jump the queue (priority 1) so the button doesn't wait behind a tick.
+ */
+export function enqueueSellerCheck(sellerId: number, manual: boolean = false): Promise<void> {
+  const existing = inFlight.get(sellerId);
+  if (existing) return existing;
+  const run = queue
+    .add(() => checkTrackerUrl(sellerId, manual), { priority: manual ? 1 : 0 })
+    .then(() => undefined)
+    .finally(() => {
+      inFlight.delete(sellerId);
+    });
+  inFlight.set(sellerId, run);
+  return run;
+}
+
+/** Fire-and-forget form for the scheduler's own callers: logs, never throws. */
+function enqueueInBackground(sellerId: number, reason: string): void {
+  enqueueSellerCheck(sellerId).catch(err => {
+    logger.error(
+      { trackerUrlId: sellerId, reason, err: err instanceof Error ? err.message : String(err) },
+      'Seller check failed outside the scrape error path',
+    );
+  });
+}
+
+/** Test hook: ids currently queued or running. */
+export function _inFlightSellerIds(): number[] {
+  return [...inFlight.keys()];
+}
+
+export function tick(): void {
   const due = getDueTrackerUrls();
   if (due.length === 0) return;
 
-  logger.debug({ count: due.length }, 'Due sellers found');
-
+  let skipped = 0;
   for (const seller of due) {
-    queue.add(() => checkTrackerUrl(seller.id));
+    if (inFlight.has(seller.id)) {
+      skipped++;
+      continue;
+    }
+    enqueueInBackground(seller.id, 'tick');
   }
+  logger.debug({ due: due.length, skippedInFlight: skipped }, 'Due sellers queued');
 }
 
 /**
@@ -834,7 +939,7 @@ function scheduleConfirmationRescrape(sellerId: number): void {
     PLAUSIBILITY_CONFIRM_DELAY_BASE_MS +
     Math.random() * PLAUSIBILITY_CONFIRM_DELAY_JITTER_MS;
   setTimeout(() => {
-    queue.add(() => checkTrackerUrl(sellerId));
+    enqueueInBackground(sellerId, 'plausibility_confirmation');
   }, delayMs);
 }
 
@@ -866,7 +971,7 @@ function recoverPendingConfirmations(): void {
         },
         'Re-enqueueing stale pending confirmation after restart',
       );
-      queue.add(() => checkTrackerUrl(seller.id));
+      enqueueInBackground(seller.id, 'pending_confirmation_recovery');
       recovered++;
     }
   }

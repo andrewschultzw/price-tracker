@@ -8,6 +8,7 @@ import {
   createTracker,
   addTrackerUrl,
   updateTrackerUrl,
+  updateTracker,
   refreshTrackerAggregates,
   getTrackerById,
   getTrackerUrlsForTracker,
@@ -146,7 +147,9 @@ describe('refreshTrackerAggregates', () => {
       expect(refreshed.last_price).toBe(42);
     });
 
-    it("sets status='paused' only when ALL sellers are paused", () => {
+    it("never rolls seller states up to 'paused' (that is the manual pause)", () => {
+      // Legacy auto-paused sellers must not make the tracker look manually
+      // paused: that kept it out of the scheduler for good (pre-v23 bug).
       const userId = seedTestUser();
       const tracker = createTracker({
         name: 'All paused',
@@ -160,7 +163,49 @@ describe('refreshTrackerAggregates', () => {
       updateTrackerUrl(s2.id, { status: 'paused' });
 
       refreshTrackerAggregates(tracker.id);
-      expect(getTrackerById(tracker.id)!.status).toBe('paused');
+      expect(getTrackerById(tracker.id)!.status).toBe('error');
+    });
+
+    it("sets status='error' when every seller is dormant", () => {
+      const userId = seedTestUser();
+      const tracker = createTracker({ name: 'All dormant', url: 'https://a.com/1', user_id: userId });
+      const primary = getTrackerUrlsForTracker(tracker.id)[0];
+      updateTrackerUrl(primary.id, { status: 'dormant', dormant_step: 1 });
+      refreshTrackerAggregates(tracker.id);
+      expect(getTrackerById(tracker.id)!.status).toBe('error');
+    });
+
+    it("dormant + active → status='active' (the live seller's price shows)", () => {
+      const userId = seedTestUser();
+      const tracker = createTracker({ name: 'Half dormant', url: 'https://a.com/1', user_id: userId });
+      const primary = getTrackerUrlsForTracker(tracker.id)[0];
+      updateTrackerUrl(primary.id, { status: 'dormant', dormant_step: 2 });
+      const s2 = addTrackerUrl(tracker.id, 'https://b.com/2');
+      updateTrackerUrl(s2.id, { status: 'active', last_price: 30 });
+      refreshTrackerAggregates(tracker.id);
+      const t = getTrackerById(tracker.id)!;
+      expect(t.status).toBe('active');
+      expect(t.last_price).toBe(30);
+    });
+
+    it("keeps a manual pause: seller results never overwrite trackers.status='paused'", () => {
+      const userId = seedTestUser();
+      const tracker = createTracker({ name: 'Paused by hand', url: 'https://a.com/1', user_id: userId });
+      updateTracker(tracker.id, { status: 'paused' });
+      const primary = getTrackerUrlsForTracker(tracker.id)[0];
+      updateTrackerUrl(primary.id, { status: 'active', last_price: 10 });
+      refreshTrackerAggregates(tracker.id);
+      const t = getTrackerById(tracker.id)!;
+      expect(t.status).toBe('paused');
+      expect(t.last_price).toBe(10);
+    });
+
+    it("keeps 'purchased'", () => {
+      const userId = seedTestUser();
+      const tracker = createTracker({ name: 'Bought', url: 'https://a.com/1', user_id: userId });
+      updateTracker(tracker.id, { status: 'purchased' });
+      refreshTrackerAggregates(tracker.id);
+      expect(getTrackerById(tracker.id)!.status).toBe('purchased');
     });
 
     it("mixed paused + active → status='active'", () => {
@@ -221,9 +266,9 @@ describe('refreshTrackerAggregates', () => {
       expect(refreshed.last_price).toBe(42);
     });
 
-    it("mixed paused + errored → status='active' (defensive fallthrough)", () => {
-      // Not a realistic state but the function should not crash and
-      // should fall through to 'active' rather than picking one of them.
+    it("mixed legacy paused + errored → status='error' (no live seller)", () => {
+      // Not a realistic state but the function should not crash; with no
+      // active seller the tracker is broken.
       const userId = seedTestUser();
       const tracker = createTracker({
         name: 'Mixed weird',
@@ -237,7 +282,7 @@ describe('refreshTrackerAggregates', () => {
       updateTrackerUrl(s2.id, { status: 'error', last_error: 'uh' });
 
       refreshTrackerAggregates(tracker.id);
-      expect(getTrackerById(tracker.id)!.status).toBe('active');
+      expect(getTrackerById(tracker.id)!.status).toBe('error');
     });
   });
 

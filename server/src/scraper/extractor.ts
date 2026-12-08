@@ -8,6 +8,7 @@ import { extractWithCssSelector } from './strategies/css-selector.js';
 import { extractProductTitle } from './strategies/product-title.js';
 import { extractAvailability } from './strategies/availability.js';
 import { withRetry, ScrapeError } from './retry.js';
+import { aiFallbackExtract, failureKindForPageKind, AI_FALLBACK_SOURCE } from './ai-fallback.js';
 import { config } from '../config.js';
 import { logger } from '../logger.js';
 
@@ -116,7 +117,17 @@ export function parsePrice(text: string): number | null {
 /**
  * Extract price from a URL using the pipeline of strategies.
  */
-export async function extractPrice(url: string, cssSelector?: string | null): Promise<ScrapeOutcome> {
+export interface ExtractOptions {
+  /** The seller being checked. Enables the AI fallback (capped per seller);
+   *  omitted by the share-flow test-scrape, which never calls the model. */
+  sellerId?: number;
+}
+
+export async function extractPrice(
+  url: string,
+  cssSelector?: string | null,
+  opts: ExtractOptions = {},
+): Promise<ScrapeOutcome> {
   // If user provided a CSS selector, try that first with a separate page load
   if (cssSelector) {
     logger.debug({ url, strategy: 'css-selector' }, 'Trying user CSS selector');
@@ -190,11 +201,29 @@ export async function extractPrice(url: string, cssSelector?: string | null): Pr
     }
   }
 
+  // Every deterministic strategy failed. Last resort: the model reads the
+  // visible text (ai-fallback.ts). Null means it didn't run (AI off, no
+  // seller, cap spent, call failed) and we fail exactly as before.
+  const ai = await aiFallbackExtract(html, finalUrl, opts.sellerId);
+  if (ai?.accepted) {
+    return {
+      price: ai.price,
+      currency: ai.currency,
+      strategy: AI_FALLBACK_SOURCE,
+      finalUrl,
+      title: extractProductTitle(html),
+    };
+  }
+  const kind = ai ? failureKindForPageKind(ai.pageKind) : 'no_price';
+
   if (onAmazonHost) {
     throw new ScrapeError(
       `Amazon page rendered without a recognizable price block (${finalUrl}); page-wide regex fallback skipped to avoid coupon/financing copy false positives`,
       false,
+      undefined,
+      false,
+      kind,
     );
   }
-  throw new Error(`Could not extract price from ${url}`);
+  throw new ScrapeError(`Could not extract price from ${url}`, false, undefined, false, kind);
 }

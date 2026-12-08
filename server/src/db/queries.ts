@@ -3,6 +3,7 @@ import { normalizeTrackerUrl } from '../lib/normalize-url.js';
 import { buildSlug } from '../lib/build-slug.js';
 import { randomBytes, createHash } from 'crypto';
 import { logger } from '../logger.js';
+import type { FailureKind } from '../scraper/failure-kind.js';
 import {
   isBlockedRetailerHost,
   RETAILER_BLOCKED_ERROR_MESSAGE,
@@ -121,7 +122,15 @@ export interface TrackerUrl {
   pending_confirmation_at: string | null;
   // 'blocked' means the retailer's WAF blanket-blocks our egress IP.
   // See Tracker.status for the same enum on the parent table.
-  status: 'active' | 'paused' | 'error' | 'blocked';
+  // 'dormant' (v23): repeatedly failing or listing gone; retried on the
+  // 1/3/7-day backoff in next_retry_at rather than every interval.
+  // 'paused' is legacy (v23 migrated it away; nothing writes it now).
+  status: 'active' | 'paused' | 'error' | 'blocked' | 'dormant';
+  dormant_step: number;
+  next_retry_at: string | null;
+  failure_kind: FailureKind | null;
+  ai_fallback_day: string | null;
+  ai_fallback_count: number;
   condition: TrackerUrlCondition;
   // Back-in-stock (migration v21). Positive-signal state machine; 'unknown'
   // never fires transitions.
@@ -143,6 +152,9 @@ export interface TrackerWithSellerSummary extends Tracker {
   // The seller currently offering the lowest price (non-null last_price).
   // Drives the dashboard card's "@ seller" indicator.
   best_seller_url: string | null;
+  // Why the first failing seller (by position) failed; null when none is
+  // failing. Drives the group-by-cause badges in the dashboard's Errors view.
+  failure_kind: FailureKind | null;
 }
 
 export interface PriceRecord {
@@ -151,6 +163,8 @@ export interface PriceRecord {
   tracker_url_id: number | null;
   price: number;
   currency: string;
+  // Extraction strategy (v23); 'ai_fallback' marks a model-read price.
+  source: string | null;
   scraped_at: string;
 }
 
@@ -237,13 +251,16 @@ export function getAllTrackers(userId: number): TrackerWithSellerSummary[] {
       COALESCE(agg.seller_count, 0) as seller_count,
       COALESCE(agg.errored_seller_count, 0) as errored_seller_count,
       COALESCE(agg.oos_seller_count, 0) as oos_seller_count,
-      best.url as best_seller_url
+      best.url as best_seller_url,
+      (SELECT fk.failure_kind FROM tracker_urls fk
+        WHERE fk.tracker_id = t.id AND fk.failure_kind IS NOT NULL
+        ORDER BY fk.position LIMIT 1) as failure_kind
     FROM trackers t
     LEFT JOIN (
       SELECT
         tracker_id,
         COUNT(*) as seller_count,
-        SUM(CASE WHEN status = 'error' OR (last_error IS NOT NULL AND consecutive_failures > 0) THEN 1 ELSE 0 END) as errored_seller_count,
+        SUM(CASE WHEN status IN ('error', 'dormant') OR (last_error IS NOT NULL AND consecutive_failures > 0) THEN 1 ELSE 0 END) as errored_seller_count,
         SUM(CASE WHEN availability = 'out_of_stock' THEN 1 ELSE 0 END) as oos_seller_count
       FROM tracker_urls
       GROUP BY tracker_id
@@ -426,12 +443,15 @@ export interface DueTrackerUrl extends TrackerUrl {
 }
 
 /**
- * Find all seller rows that are due for a check. Due means the parent
- * tracker is active (not paused) and either we've never scraped this
- * seller or it's been more than check_interval_minutes since last check.
- * The seller itself doesn't need to be status='active' — we still retry
- * errored sellers on each cycle so they can self-heal (the scrape retry
- * already handles transient failures).
+ * Find all seller rows that are due for a check. The parent tracker must not
+ * be paused (Andy's manual pause, never auto-retried) or purchased. Then:
+ *   - active / error sellers are due when never scraped or when
+ *     check_interval_minutes (+ jitter, or the doorbuster interval) has
+ *     passed since the last check;
+ *   - dormant sellers are due once next_retry_at has passed (the 1/3/7-day
+ *     backoff set by the scheduler);
+ *   - blocked sellers (retailer WAF) and legacy 'paused' sellers never are.
+ *     Manual "Check Now" still reaches all of them.
  */
 export function getDueTrackerUrls(): DueTrackerUrl[] {
   // Per-seller cadence inherits from the parent tracker. When the parent's
@@ -445,8 +465,11 @@ export function getDueTrackerUrls(): DueTrackerUrl[] {
            t.user_id as tracker_user_id
     FROM tracker_urls tu
     INNER JOIN trackers t ON t.id = tu.tracker_id
-    WHERE t.status NOT IN ('paused', 'purchased') AND tu.status NOT IN ('paused', 'blocked')
+    WHERE t.status NOT IN ('paused', 'purchased')
     AND (
+      (tu.status = 'dormant'
+        AND (tu.next_retry_at IS NULL OR datetime(tu.next_retry_at) <= datetime('now')))
+      OR (tu.status IN ('active', 'error') AND (
       tu.last_checked_at IS NULL
       OR datetime(
            tu.last_checked_at,
@@ -459,8 +482,27 @@ export function getDueTrackerUrls(): DueTrackerUrl[] {
              ELSE (t.check_interval_minutes + t.jitter_minutes)
            END || ' minutes'
          ) <= datetime('now')
+      ))
     )
   `).all() as DueTrackerUrl[];
+}
+
+/**
+ * Claim one AI price-extraction call for a seller under the per-UTC-day cap.
+ * A single UPDATE, so two concurrent checks can't both take the last slot.
+ * Returns false when today's cap is spent (or the seller is gone).
+ */
+export function reserveAiFallbackCall(sellerId: number, cap: number): boolean {
+  if (cap <= 0) return false;
+  const day = new Date().toISOString().slice(0, 10);
+  const result = getDb().prepare(`
+    UPDATE tracker_urls
+       SET ai_fallback_count = CASE WHEN ai_fallback_day = @day THEN ai_fallback_count + 1 ELSE 1 END,
+           ai_fallback_day = @day
+     WHERE id = @id
+       AND (ai_fallback_day IS NULL OR ai_fallback_day <> @day OR ai_fallback_count < @cap)
+  `).run({ id: sellerId, day, cap });
+  return result.changes === 1;
 }
 
 export function getTrackerUrlById(id: number): TrackerUrl | undefined {
@@ -620,6 +662,9 @@ export function updateTrackerUrl(id: number, data: Partial<{
   pending_confirmation_at: string | null;
   availability: string;
   availability_changed_at: string | null;
+  dormant_step: number;
+  next_retry_at: string | null;
+  failure_kind: FailureKind | null;
 }>): TrackerUrl | undefined {
   const fields: string[] = [];
   const values: Record<string, unknown> = { id };
@@ -649,8 +694,9 @@ export function updateTrackerNormalizedUrl(trackerId: number, normalizedUrl: str
  * Rules:
  *   - last_price    = MIN non-null across sellers
  *   - last_checked_at = MAX across sellers
- *   - status        = 'error' if all sellers errored, else 'paused' if all
- *                     paused, else 'active'
+ *   - status        = unchanged if the tracker is 'paused' or 'purchased';
+ *                     else 'active' if any seller is active, 'blocked' if
+ *                     every seller is blocked, otherwise 'error'
  *   - last_error    = first non-null last_error (for quick "something's
  *                     wrong" surfacing)
  *   - consecutive_failures = MAX across sellers
@@ -669,16 +715,28 @@ export function refreshTrackerAggregates(trackerId: number): void {
     .sort()
     .pop() ?? null;
 
-  const statuses = new Set(sellers.map(s => s.status));
-  let aggStatus: 'active' | 'paused' | 'error' | 'blocked' | 'purchased';
-  // Single-status roll-ups are easy. Mixed states (some active + some
-  // blocked) prefer 'active' so the tracker stays live and shows the
-  // working seller's price — one of N sellers being WAF-blocked
-  // shouldn't hide the others.
-  if (statuses.size === 1 && statuses.has('error')) aggStatus = 'error';
-  else if (statuses.size === 1 && statuses.has('paused')) aggStatus = 'paused';
-  else if (statuses.size === 1 && statuses.has('blocked')) aggStatus = 'blocked';
-  else aggStatus = 'active';
+  // 'paused' (Andy's manual pause) and 'purchased' are tracker-level states
+  // the user owns: seller results never overwrite them. Before v23 a manual
+  // pause was silently undone by the next Check Now, and a tracker whose
+  // sellers all auto-paused rolled up to 'paused', indistinguishable from a
+  // manual pause and never retried.
+  const current = db.prepare('SELECT status FROM trackers WHERE id = ?').get(trackerId) as
+    | { status: Tracker['status'] }
+    | undefined;
+  let aggStatus: Tracker['status'];
+  if (current?.status === 'paused' || current?.status === 'purchased') {
+    aggStatus = current.status;
+  } else if (sellers.some(s => s.status === 'active')) {
+    // Any live seller keeps the tracker live and showing that seller's
+    // price; one of N sellers being blocked or dormant shouldn't hide it.
+    aggStatus = 'active';
+  } else if (sellers.every(s => s.status === 'blocked')) {
+    aggStatus = 'blocked';
+  } else {
+    // No live seller: every one is dormant, errored or blocked (or legacy
+    // paused). The tracker is broken until a retry succeeds.
+    aggStatus = 'error';
+  }
 
   const firstError = sellers.find(s => s.last_error != null)?.last_error ?? null;
   const maxFailures = Math.max(...sellers.map(s => s.consecutive_failures));
@@ -699,12 +757,15 @@ export function addPriceRecord(
   price: number,
   currency: string = 'USD',
   trackerUrlId: number | null = null,
+  // Extraction strategy that produced the price ('ai_fallback' for a
+  // model-read price). Null for callers that don't know (manual entries).
+  source: string | null = null,
 ): PriceRecord {
   const stmt = getDb().prepare(`
-    INSERT INTO price_history (tracker_id, tracker_url_id, price, currency)
-    VALUES (?, ?, ?, ?)
+    INSERT INTO price_history (tracker_id, tracker_url_id, price, currency, source)
+    VALUES (?, ?, ?, ?, ?)
   `);
-  const result = stmt.run(trackerId, trackerUrlId, price, currency);
+  const result = stmt.run(trackerId, trackerUrlId, price, currency, source);
   return getDb().prepare('SELECT * FROM price_history WHERE id = ?').get(Number(result.lastInsertRowid)) as PriceRecord;
 }
 

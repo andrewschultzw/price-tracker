@@ -14,6 +14,8 @@
  *    real delays.
  */
 
+import type { FailureKind } from './failure-kind.js';
+
 export class ScrapeError extends Error {
   constructor(
     message: string,
@@ -25,6 +27,9 @@ export class ScrapeError extends Error {
     // future ticks rather than counted as flaky errors. Never retryable:
     // the next attempt is the same IP hitting the same WAF.
     public readonly retailerBlocked: boolean = false,
+    // Why it failed, for tracker_urls.failure_kind. Optional: untagged
+    // errors are classified from httpStatus / message (failure-kind.ts).
+    public readonly kind?: FailureKind,
   ) {
     super(message);
     this.name = 'ScrapeError';
