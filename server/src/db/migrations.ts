@@ -1,7 +1,7 @@
 import { getDb } from './connection.js';
 import { logger } from '../logger.js';
 import { encrypt, isEncrypted } from '../crypto/settings-crypto.js';
-import { normalizeTrackerUrl } from '../lib/normalize-url.js';
+import { normalizeTrackerUrl, normalizeAmazonUrl, publicProductKey } from '../lib/normalize-url.js';
 import { buildSlug } from '../lib/build-slug.js';
 
 interface Migration {
@@ -826,6 +826,143 @@ const migrations: Migration[] = [
       logger.info(
         { sellersToDormant: sellers.changes, trackersUnpaused: trackers.changes },
         'Moved auto-paused sellers to dormant',
+      );
+    },
+  },
+  {
+    version: 24,
+    description: 'Key Amazon on ASIN: canonical seller URLs and keys; public pages bound to trackers',
+    up: () => {
+      const db = getDb();
+      const run = (sql: string): void => { db.prepare(sql).run(); };
+      // Every real DB has these tables by now; partial test fixtures that
+      // pre-mark old migrations applied may not.
+      const hasTable = (name: string): boolean =>
+        !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
+      const hasSlugs = hasTable('public_product_slugs');
+      const bindSlugs = (): number => hasSlugs
+        ? db.prepare(
+          `UPDATE public_product_slugs
+              SET tracker_id = (SELECT MIN(t.id) FROM trackers t WHERE t.normalized_url = public_product_slugs.normalized_url)
+            WHERE tracker_id IS NULL`,
+        ).run().changes
+        : 0;
+
+      // 1. Bind each public page to a tracker, BEFORE any key changes, so
+      //    pages keep resolving whatever happens to the keys below. The
+      //    oldest tracker sharing the key is the one the page was made for.
+      if (hasSlugs) {
+        const slugCols = (db.pragma('table_info(public_product_slugs)') as { name: string }[]).map(c => c.name);
+        if (!slugCols.includes('tracker_id')) {
+          run('ALTER TABLE public_product_slugs ADD COLUMN tracker_id INTEGER REFERENCES trackers(id) ON DELETE SET NULL');
+        }
+        run('CREATE INDEX IF NOT EXISTS idx_public_product_slugs_tracker_id ON public_product_slugs(tracker_id)');
+      }
+      const bound = bindSlugs();
+
+      // 2. Amazon seller URLs to https://www.amazon.com/dp/<ASIN>. Two
+      //    sellers on one tracker can collapse to the same URL (the same
+      //    product pasted twice with different share links). Rule: keep the
+      //    seller with the lowest position (the primary wins), move the
+      //    other's price history, notifications, purchases and purchase
+      //    intents onto it, then delete it. Nothing is lost, and both rows
+      //    would only ever scrape the same page again. Sellers with
+      //    DIFFERENT conditions (new vs warehouse) are never merged: their
+      //    history means different things to the record-low logic.
+      const sellers = db.prepare(
+        'SELECT id, tracker_id, url, position, condition FROM tracker_urls ORDER BY tracker_id, position, id',
+      ).all() as Array<{ id: number; tracker_id: number; url: string; position: number; condition: string }>;
+      const setUrl = db.prepare("UPDATE tracker_urls SET url = ?, updated_at = datetime('now') WHERE id = ?");
+      const moveRefs = ['price_history', 'notifications', 'purchases', 'purchase_intents']
+        .filter(hasTable)
+        .map(table => db.prepare(`UPDATE ${table} SET tracker_url_id = ? WHERE tracker_url_id = ?`));
+      const deleteSeller = db.prepare('DELETE FROM tracker_urls WHERE id = ?');
+      const keepers = new Map<string, number>(); // tracker|url|condition -> kept seller id
+      let rewritten = 0;
+      let merged = 0;
+      for (const s of sellers) {
+        const canon = normalizeAmazonUrl(s.url);
+        if (!canon) continue; // not an Amazon product link: untouched
+        const k = `${s.tracker_id}\u0000${canon}\u0000${s.condition}`;
+        const keeper = keepers.get(k);
+        if (keeper !== undefined) {
+          for (const stmt of moveRefs) stmt.run(keeper, s.id);
+          deleteSeller.run(s.id);
+          merged++;
+          logger.info({ trackerId: s.tracker_id, keptSellerId: keeper, mergedSellerId: s.id }, 'Merged duplicate Amazon seller');
+          continue;
+        }
+        keepers.set(k, s.id);
+        if (canon !== s.url) {
+          setUrl.run(canon, s.id);
+          rewritten++;
+        }
+      }
+
+      // 3. trackers.url mirrors the primary seller's URL.
+      const trackers = db.prepare('SELECT id, url, normalized_url FROM trackers').all() as Array<{
+        id: number; url: string; normalized_url: string | null;
+      }>;
+      const setTrackerUrl = db.prepare("UPDATE trackers SET url = ?, updated_at = datetime('now') WHERE id = ?");
+      const setKey = db.prepare('UPDATE trackers SET normalized_url = ? WHERE id = ?');
+      let trackerUrls = 0;
+      let rekeyed = 0;
+      for (const t of trackers) {
+        const canon = normalizeAmazonUrl(t.url);
+        if (canon && canon !== t.url) {
+          setTrackerUrl.run(canon, t.id);
+          trackerUrls++;
+        }
+        // 4. Re-key from the stored key, not from trackers.url: for short
+        //    links (a.co, amzn.to) the scheduler already resolved the key
+        //    from the page's final URL, and trackers.url still holds the
+        //    short link.
+        if (t.normalized_url) {
+          const key = publicProductKey(t.normalized_url);
+          if (key !== t.normalized_url) {
+            setKey.run(key, t.id);
+            rekeyed++;
+          }
+        }
+      }
+
+      // 5. Page keys follow. OR IGNORE: when two pages now share a product
+      //    the older keeps the key; the other keeps its old key and still
+      //    resolves through its tracker_id (and its old key is cleaned on
+      //    the way out: publicProductKey in the route).
+      const slugs = (hasSlugs
+        ? db.prepare('SELECT slug, normalized_url FROM public_product_slugs ORDER BY created_at ASC, slug ASC').all()
+        : []) as Array<{ slug: string; normalized_url: string }>;
+      let slugsRekeyed = 0;
+      for (const sl of slugs) {
+        const key = publicProductKey(sl.normalized_url);
+        if (key === sl.normalized_url) continue;
+        const res = db.prepare('UPDATE OR IGNORE public_product_slugs SET normalized_url = ? WHERE slug = ?')
+          .run(key, sl.slug);
+        if (res.changes > 0) {
+          slugsRekeyed++;
+        } else {
+          // The key went to an older page. This one keeps its old key but
+          // is bound to the tracker now holding the new one, so it still
+          // shows the product's data.
+          db.prepare(
+            `UPDATE public_product_slugs
+                SET tracker_id = (SELECT MIN(t.id) FROM trackers t WHERE t.normalized_url = ?)
+              WHERE slug = ? AND tracker_id IS NULL`,
+          ).run(key, sl.slug);
+        }
+      }
+
+      // 6. Pages that had already lost their tracker to an earlier re-key
+      //    (the bug this fixes) may match one again under the new keys.
+      const rebound = bindSlugs();
+
+      logger.info(
+        {
+          slugsBound: bound, slugsRebound: rebound, sellersRewritten: rewritten,
+          sellersMerged: merged, trackerUrls, rekeyed, slugsRekeyed,
+        },
+        'Keyed Amazon trackers on ASIN',
       );
     },
   },

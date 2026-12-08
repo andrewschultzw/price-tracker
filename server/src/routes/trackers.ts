@@ -6,7 +6,7 @@ import {
   getTrackerUrlsForTracker, addTrackerUrl, deleteTrackerUrl, refreshTrackerAggregates,
   updateTrackerUrlCondition,
   getOverlapForTracker, getOverlapCountsForUser,
-  getSlugByNormalizedUrl,
+  getSlugForTracker,
   searchTrackersByName,
 } from '../db/queries.js';
 import { checkTracker, checkTrackerUrl } from '../scheduler/cron.js';
@@ -196,11 +196,11 @@ router.get('/:id/stats', (req: Request, res: Response) => {
 
 router.get('/:id/public-slug', (req: Request, res: Response) => {
   const tracker = getTrackerById(Number(req.params.id), req.user!.userId);
-  if (!tracker || !tracker.normalized_url) {
+  if (!tracker) {
     res.status(404).json({ error: 'No public page' });
     return;
   }
-  const slug = getSlugByNormalizedUrl(tracker.normalized_url);
+  const slug = getSlugForTracker(tracker.id, tracker.normalized_url);
   if (!slug) {
     res.status(404).json({ error: 'No public page' });
     return;

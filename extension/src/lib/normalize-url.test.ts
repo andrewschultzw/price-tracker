@@ -24,6 +24,26 @@ describe('normalizeTrackerUrl — parity with server', () => {
     expect(normalizeTrackerUrl('')).toBeNull();
   });
 
+  it('keys every Amazon link form of one product on the ASIN', () => {
+    const forms = [
+      'https://www.amazon.com/dp/B0FAKE1234',
+      'https://www.amazon.com/gp/product/B0FAKE1234?psc=1',
+      'https://www.amazon.com/Fake-Widget-3000/dp/B0FAKE1234/ref=sr_1_1?qid=1&sr=8-1',
+      'https://smile.amazon.com/gp/aw/d/B0FAKE1234',
+      'https://www.amazon.co.uk/dp/B0FAKE1234',
+    ];
+    for (const f of forms) expect(normalizeTrackerUrl(f)).toBe('amazon.com/dp/b0fake1234');
+  });
+
+  it('strips list ids and affiliate link ids from ASIN-less Amazon links', () => {
+    expect(normalizeTrackerUrl('https://www.amazon.com/hz/wishlist/ls?colid=FAKELIST&coliid=IFAKE&linkId=abc&tag=x-20'))
+      .toBe('amazon.com/hz/wishlist/ls');
+  });
+
+  it('does not strip Amazon-only search params from other retailers', () => {
+    expect(normalizeTrackerUrl('https://shop.example.com/item?th=2&sr=big')).toBe('shop.example.com/item?sr=big&th=2');
+  });
+
   it('strips trailing slash on path', () => {
     expect(normalizeTrackerUrl('https://newegg.com/p/A/'))
       .toBe('newegg.com/p/a');

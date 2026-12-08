@@ -1,5 +1,5 @@
 import { getDb } from './connection.js';
-import { normalizeTrackerUrl } from '../lib/normalize-url.js';
+import { normalizeTrackerUrl, canonicalSellerUrl, publicProductKey } from '../lib/normalize-url.js';
 import { buildSlug } from '../lib/build-slug.js';
 import { randomBytes, createHash } from 'crypto';
 import { logger } from '../logger.js';
@@ -304,14 +304,16 @@ export function createTracker(data: {
 }): Tracker {
   const db = getDb();
   const interval = data.check_interval_minutes ?? 360;
-  const normalizedUrl = normalizeTrackerUrl(data.url);
+  // Amazon product links are stored in their canonical /dp/<ASIN> form.
+  const url = canonicalSellerUrl(data.url);
+  const normalizedUrl = normalizeTrackerUrl(url);
   const tracker = db.transaction(() => {
     const result = db.prepare(`
       INSERT INTO trackers (name, url, normalized_url, threshold_price, check_interval_minutes, jitter_minutes, css_selector, user_id)
       VALUES (@name, @url, @normalized_url, @threshold_price, @check_interval_minutes, @jitter_minutes, @css_selector, @user_id)
     `).run({
       name: data.name,
-      url: data.url,
+      url,
       normalized_url: normalizedUrl,
       threshold_price: data.threshold_price ?? null,
       check_interval_minutes: interval,
@@ -323,13 +325,13 @@ export function createTracker(data: {
     // Known-blocked retailer host? Mark the seller (and via aggregation,
     // the tracker) as 'blocked' on insert so the UI shows the right state
     // immediately rather than failing through 3 cron ticks first.
-    if (isBlockedRetailerHost(data.url)) {
+    if (isBlockedRetailerHost(url)) {
       db.prepare(
         `INSERT INTO tracker_urls (tracker_id, url, position, status, last_error)
          VALUES (?, ?, 0, 'blocked', ?)`,
-      ).run(trackerId, data.url, RETAILER_BLOCKED_ERROR_MESSAGE);
+      ).run(trackerId, url, RETAILER_BLOCKED_ERROR_MESSAGE);
     } else {
-      db.prepare(`INSERT INTO tracker_urls (tracker_id, url, position) VALUES (?, ?, 0)`).run(trackerId, data.url);
+      db.prepare(`INSERT INTO tracker_urls (tracker_id, url, position) VALUES (?, ?, 0)`).run(trackerId, url);
     }
     return getTrackerById(trackerId, data.user_id)!;
   })();
@@ -344,7 +346,7 @@ export function createTracker(data: {
   // Wrapped in try/catch so a slug failure never breaks tracker creation.
   if (normalizedUrl) {
     try {
-      createSlugForUrl(normalizedUrl, data.name);
+      createSlugForUrl(normalizedUrl, data.name, tracker.id);
     } catch (err) {
       logger.warn({ err, normalizedUrl }, 'Failed to create public_product_slug at tracker creation');
     }
@@ -382,6 +384,7 @@ export function updateTracker(id: number, data: Partial<{
 }>, userId?: number): Tracker | undefined {
   const fields: string[] = [];
   const values: Record<string, unknown> = { id };
+  if (data.url !== undefined) data = { ...data, url: canonicalSellerUrl(data.url) };
 
   for (const [key, value] of Object.entries(data)) {
     if (value !== undefined) {
@@ -566,6 +569,7 @@ export function addTrackerUrl(
   condition: TrackerUrlCondition = 'new',
 ): TrackerUrl {
   const db = getDb();
+  url = canonicalSellerUrl(url);
   const maxPos = db.prepare(
     'SELECT COALESCE(MAX(position), -1) as mp FROM tracker_urls WHERE tracker_id = ?',
   ).get(trackerId) as { mp: number };
@@ -686,7 +690,17 @@ export function updateTrackerUrl(id: number, data: Partial<{
  * stored (e.g., a.co short link redirects to amazon.com/dp/...).
  */
 export function updateTrackerNormalizedUrl(trackerId: number, normalizedUrl: string | null): void {
-  getDb().prepare('UPDATE trackers SET normalized_url = ? WHERE id = ?').run(normalizedUrl, trackerId);
+  const db = getDb();
+  db.prepare('UPDATE trackers SET normalized_url = ? WHERE id = ?').run(normalizedUrl, trackerId);
+  // Keep the stored key of the tracker's public page in step, so the
+  // community feed join (on normalized_url) still finds it. OR IGNORE: if
+  // another page already owns the new key, this one keeps its old key and
+  // still resolves through tracker_id (getProductBySlug).
+  if (normalizedUrl) {
+    db.prepare(
+      'UPDATE OR IGNORE public_product_slugs SET normalized_url = ? WHERE tracker_id = ?',
+    ).run(normalizedUrl, trackerId);
+  }
 }
 
 /**
@@ -1573,6 +1587,9 @@ export interface PublicProductSlug {
   normalized_url: string;
   display_name: string;
   created_at: number;
+  // The tracker the page follows (migration v24). NULL for pages whose
+  // tracker was deleted; those fall back to normalized_url.
+  tracker_id: number | null;
 }
 
 /**
@@ -1587,28 +1604,50 @@ export interface PublicProductSlug {
 export function createSlugForUrl(
   normalized_url: string | null | undefined,
   display_name: string,
+  tracker_id: number | null = null,
 ): PublicProductSlug | null {
   if (!normalized_url) return null;
   const db = getDb();
   const slug = buildSlug(display_name, normalized_url);
   db.prepare(
-    `INSERT OR IGNORE INTO public_product_slugs (slug, normalized_url, display_name, created_at)
-     VALUES (?, ?, ?, ?)`,
-  ).run(slug, normalized_url, display_name, Date.now());
+    `INSERT OR IGNORE INTO public_product_slugs (slug, normalized_url, display_name, created_at, tracker_id)
+     VALUES (?, ?, ?, ?, ?)`,
+  ).run(slug, normalized_url, display_name, Date.now(), tracker_id);
+  // An existing page for this product whose tracker is gone adopts the new
+  // tracker, so the page follows it from now on.
+  if (tracker_id !== null) {
+    db.prepare(
+      `UPDATE public_product_slugs SET tracker_id = ? WHERE normalized_url = ? AND tracker_id IS NULL`,
+    ).run(tracker_id, normalized_url);
+  }
   // Re-fetch by normalized_url so we always return the canonical row (in
   // case the slug we just built lost a race to a previous insert with a
   // different display name).
   return getDb().prepare(
-    `SELECT slug, normalized_url, display_name, created_at
+    `SELECT slug, normalized_url, display_name, created_at, tracker_id
      FROM public_product_slugs WHERE normalized_url = ?`,
   ).get(normalized_url) as PublicProductSlug | null;
 }
 
-export function getProductBySlug(slug: string): PublicProductSlug | null {
+/**
+ * A slug row plus the key its page shows data for. Pages are bound to a
+ * tracker (migration v24), so `key` is that tracker's CURRENT
+ * normalized_url: when the scheduler re-keys the tracker after a redirect
+ * the page follows it instead of going blank. Falls back to the slug's own
+ * stored key when the tracker is gone.
+ */
+export interface ResolvedPublicProduct extends PublicProductSlug {
+  key: string;
+}
+
+export function getProductBySlug(slug: string): ResolvedPublicProduct | null {
   const row = getDb().prepare(
-    `SELECT slug, normalized_url, display_name, created_at
-     FROM public_product_slugs WHERE slug = ?`,
-  ).get(slug) as PublicProductSlug | undefined;
+    `SELECT pps.slug, pps.normalized_url, pps.display_name, pps.created_at, pps.tracker_id,
+            COALESCE(t.normalized_url, pps.normalized_url) AS key
+       FROM public_product_slugs pps
+       LEFT JOIN trackers t ON t.id = pps.tracker_id
+      WHERE pps.slug = ?`,
+  ).get(slug) as ResolvedPublicProduct | undefined;
   return row ?? null;
 }
 
@@ -1619,14 +1658,28 @@ export function getSlugByNormalizedUrl(normalized_url: string): string | null {
   return row?.slug ?? null;
 }
 
+/** The public page for a tracker: the one bound to it, else the one for its key. */
+export function getSlugForTracker(trackerId: number, normalized_url: string | null): string | null {
+  const bound = getDb().prepare(
+    `SELECT slug FROM public_product_slugs WHERE tracker_id = ? ORDER BY created_at ASC LIMIT 1`,
+  ).get(trackerId) as { slug: string } | undefined;
+  if (bound) return bound.slug;
+  return normalized_url ? getSlugByNormalizedUrl(normalized_url) : null;
+}
+
 /**
- * Every slug row, ordered oldest-first. Powers the sitemap.xml handler.
- * Kept narrow on purpose — no display name, no URL — sitemap only needs
- * the slug + creation time.
+ * Every slug that still has data behind it, ordered oldest-first. Powers
+ * the sitemap.xml handler. A slug is orphaned (and left out) when its
+ * tracker is gone and no other tracker shares its stored key. Kept narrow
+ * on purpose — no display name, no URL — sitemap only needs the slug +
+ * creation time.
  */
 export function listAllSlugs(): Array<{ slug: string; created_at: number }> {
   return getDb().prepare(
-    `SELECT slug, created_at FROM public_product_slugs ORDER BY created_at ASC`,
+    `SELECT pps.slug, pps.created_at FROM public_product_slugs pps
+      WHERE EXISTS (SELECT 1 FROM trackers t WHERE t.id = pps.tracker_id)
+         OR EXISTS (SELECT 1 FROM trackers t WHERE t.normalized_url = pps.normalized_url)
+      ORDER BY pps.created_at ASC`,
   ).all() as Array<{ slug: string; created_at: number }>;
 }
 
@@ -1785,7 +1838,7 @@ export interface DealFeedEntry {
  * normalized_url→slug fan-in).
  */
 export function getCommunityDealFeed(limit: number = 50): DealFeedEntry[] {
-  return getDb().prepare(`
+  const rows = getDb().prepare(`
     SELECT pps.slug,
            pps.display_name,
            pps.normalized_url,
@@ -1808,6 +1861,8 @@ export function getCommunityDealFeed(limit: number = 50): DealFeedEntry[] {
      ORDER BY drop_pct DESC, n.sent_at DESC
      LIMIT ?
   `).all(limit) as DealFeedEntry[];
+  // Public output: never a stored key with share parameters in it.
+  return rows.map(r => ({ ...r, normalized_url: publicProductKey(r.normalized_url) }));
 }
 
 // === Wishlist / gift mode (migration v16) ===
