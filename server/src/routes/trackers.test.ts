@@ -15,7 +15,7 @@ import { getTrackerById } from '../db/queries.js';
 // We're testing the route, not the scraper.
 vi.mock('../scheduler/cron.js', () => ({
   checkTracker: vi.fn().mockResolvedValue(undefined),
-  checkTrackerUrl: vi.fn().mockResolvedValue(undefined),
+  enqueueSellerCheck: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('../scraper/extractor.js', () => ({
   extractPrice: vi.fn().mockResolvedValue({ price: 0, currency: 'USD', strategy: 'stub', finalUrl: '' }),
@@ -154,6 +154,33 @@ describe('POST /api/trackers/:id/urls — condition handling', () => {
     const sellers = res.body as Array<{ url: string; condition: string }>;
     const newSeller = sellers.find(s => s.url === 'https://amazon.com/warehouse/X');
     expect(newSeller!.condition).toBe('warehouse');
+  });
+
+  it('checks the new seller through the scrape queue (dedupe with ticks), as a manual check', async () => {
+    const { enqueueSellerCheck } = await import('../scheduler/cron.js');
+    vi.mocked(enqueueSellerCheck).mockClear();
+    const u = seedUser('a@x.com');
+    const t = seedTracker(u);
+    const app = await makeApp();
+    const res = await request(app)
+      .post(`/api/trackers/${t}/urls`)
+      .set('Cookie', authCookie(u))
+      .send({ url: 'https://newegg.com/p/Q' });
+    expect(res.status).toBe(201);
+    const added = (res.body as Array<{ id: number; url: string }>).find(s => s.url === 'https://newegg.com/p/Q')!;
+    expect(enqueueSellerCheck).toHaveBeenCalledWith(added.id, true);
+  });
+
+  it('still answers 201 when the immediate check fails', async () => {
+    const { enqueueSellerCheck } = await import('../scheduler/cron.js');
+    vi.mocked(enqueueSellerCheck).mockRejectedValueOnce(new Error('boom'));
+    const u = seedUser('a@x.com');
+    const t = seedTracker(u);
+    const res = await request(await makeApp())
+      .post(`/api/trackers/${t}/urls`)
+      .set('Cookie', authCookie(u))
+      .send({ url: 'https://newegg.com/p/R' });
+    expect(res.status).toBe(201);
   });
 
   it('returns 400 when condition value is not in the allowed enum', async () => {

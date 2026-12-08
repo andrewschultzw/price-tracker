@@ -21,7 +21,7 @@ import { config } from '../config.js';
 
 vi.mock('../scheduler/cron.js', () => ({
   checkTracker: vi.fn().mockResolvedValue(undefined),
-  checkTrackerUrl: vi.fn().mockResolvedValue(undefined),
+  enqueueSellerCheck: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('../scraper/extractor.js', () => ({
   extractPrice: vi.fn().mockResolvedValue({ price: 0, currency: 'USD', strategy: 'stub', finalUrl: '' }),
