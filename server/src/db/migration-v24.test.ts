@@ -119,6 +119,18 @@ describe('migration v24 — Amazon keyed on ASIN', () => {
     expect(tracker(t)).toEqual({ url: 'https://amzn.to/fakeShort', normalized_url: KEY });
   });
 
+  it('does not re-key non-Amazon trackers or pages whose params look like Amazon share params', () => {
+    rewindToV23();
+    const key = 'shop.example.com/p?colid=red&creative=x&id=5';
+    const t = seedTracker(seedUser(), 'https://shop.example.com/p?id=5&colid=red&creative=x', key);
+    seedSlug('red-widget', key, 1);
+
+    runMigrations();
+
+    expect(tracker(t).normalized_url).toBe(key);
+    expect(getProductBySlug('red-widget')!.normalized_url).toBe(key);
+  });
+
   it('merges two sellers that collapse to one URL into the lower position, keeping all price history', () => {
     rewindToV23();
     const t = seedTracker(seedUser(), SHARE_A, OLD_KEY);

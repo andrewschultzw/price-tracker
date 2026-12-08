@@ -7,31 +7,49 @@ import { canonicalDomain } from './domains.js';
 
 /**
  * Tracking / affiliate query parameters to strip during normalization, on
- * every host. Extend this list if new retailer tracking noise is observed —
- * never remove an entry without verifying it doesn't disambiguate a product.
+ * every host (exact, case-sensitive match). Extend this list if new
+ * retailer tracking noise is observed — never remove an entry without
+ * verifying it doesn't disambiguate a product.
  */
 const TRACKING_PARAMS = new Set([
   'tag', 'ref', 'ref_', '_encoding', 'psc', 'srsltid',
   'cm_sp', 'cm_cat', 'cm_ite', 'cm_lm', 'cm_pla', 'cm_re',
   '_gl',
-  'social_share', 'linkcode', 'linkid', 'ascsubtag', 'creative', 'creativeasin',
-  'colid', 'coliid', 'crid', 'dib', 'dib_tag', 'content-id', 'ref_src',
 ]);
 
-/** Further params stripped on Amazon hosts only. */
-const AMAZON_EXTRA_PARAMS = new Set([
+/**
+ * Params stripped on Amazon storefront hosts only, compared lower-cased
+ * (share-sheet list and affiliate ids, then search context). Never
+ * stripped elsewhere: on another store `colid` could be a colour id.
+ */
+const AMAZON_PARAMS = new Set([
+  'social_share', 'linkcode', 'linkid', 'ascsubtag', 'creative', 'creativeasin',
+  'colid', 'coliid', 'crid', 'dib', 'dib_tag', 'content-id', 'ref_src',
   'th', 'qid', 'sr', 'keywords', 'sprefix', 'refinements', 'rnid', 'smid', 'spia', 'sp_csd', 'sbo',
 ]);
 
+/** Same list as AMAZON_HOST_SUFFIXES in server/src/lib/affiliate.ts. */
+const AMAZON_HOST_SUFFIXES: readonly string[] = [
+  'amazon.com', 'amazon.co.uk', 'amazon.ca', 'amazon.de', 'amazon.fr', 'amazon.it', 'amazon.es',
+  'amazon.co.jp', 'amazon.com.au', 'amazon.in', 'amazon.com.mx', 'amazon.com.br', 'amazon.nl',
+  'amazon.se', 'amazon.pl',
+];
+
+function isAmazonStorefrontHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return AMAZON_HOST_SUFFIXES.some(s => host === s || host.endsWith('.' + s));
+}
+
 function isTrackingParam(key: string, amazon: boolean): boolean {
-  const k = key.toLowerCase();
-  if (TRACKING_PARAMS.has(k)) return true;
-  if (k.startsWith('utm_')) return true;
-  if (k.startsWith('pd_rd_') || k.startsWith('pf_rd_')) return true;
+  if (TRACKING_PARAMS.has(key)) return true;
+  if (key.startsWith('utm_')) return true;
   // Known Google Analytics cookie names only. A broader `_ga*` prefix
   // would match benign product params like `_gaffe`.
-  if (k === '_ga' || k === '_gat' || k === '_gid') return true;
-  if (amazon && AMAZON_EXTRA_PARAMS.has(k)) return true;
+  if (key === '_ga' || key === '_gat' || key === '_gid') return true;
+  if (amazon) {
+    const k = key.toLowerCase();
+    if (AMAZON_PARAMS.has(k) || k.startsWith('pd_rd_') || k.startsWith('pf_rd_')) return true;
+  }
   return false;
 }
 
@@ -66,8 +84,8 @@ export function normalizeTrackerUrl(url: string): string | null {
   const domain = canonicalDomain(url);
   if (!domain) return null;
 
-  const amazon = domain === 'amazon.com';
-  if (amazon) {
+  const amazon = domain === 'amazon.com' || isAmazonStorefrontHost(parsed.hostname);
+  if (domain === 'amazon.com') {
     const m = parsed.pathname.match(AMAZON_ASIN_PATH_RE) ?? parsed.pathname.match(AMAZON_TITLE_DP_RE);
     if (m) return `amazon.com/dp/${m[1].toLowerCase()}`;
   }

@@ -44,6 +44,18 @@ describe('normalizeTrackerUrl — parity with server', () => {
     expect(normalizeTrackerUrl('https://shop.example.com/item?th=2&sr=big')).toBe('shop.example.com/item?sr=big&th=2');
   });
 
+  it('does not strip Amazon share params from other retailers', () => {
+    expect(normalizeTrackerUrl('https://shop.example.com/p?Ref=abc&id=5&colid=red&creative=x&linkId=1'))
+      .toBe('shop.example.com/p?colid=red&creative=x&id=5&linkId=1&Ref=abc');
+    expect(normalizeTrackerUrl('https://shop.example.com/p?TAG=x&tag=y')).toBe('shop.example.com/p?TAG=x');
+  });
+
+  it('strips Amazon params on regional stores outside the alias table', () => {
+    expect(normalizeTrackerUrl('https://www.amazon.in/hz/wishlist/ls?colid=FAKELIST&linkId=abc&qid=5'))
+      .toBe('amazon.in/hz/wishlist/ls');
+    expect(normalizeTrackerUrl('https://www.amazon.in/dp/B0FAKE1234?th=1&qid=5')).toBe('amazon.in/dp/b0fake1234');
+  });
+
   it('strips trailing slash on path', () => {
     expect(normalizeTrackerUrl('https://newegg.com/p/A/'))
       .toBe('newegg.com/p/a');

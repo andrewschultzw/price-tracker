@@ -135,12 +135,31 @@ describe('normalizeTrackerUrl keys Amazon on the ASIN', () => {
   it('does not strip Amazon-only search params from other retailers', () => {
     expect(normalizeTrackerUrl('https://shop.example.com/item?th=2&sr=big')).toBe('shop.example.com/item?sr=big&th=2');
   });
+
+  it('does not strip Amazon share params from other retailers (colid can be a colour id there)', () => {
+    expect(normalizeTrackerUrl('https://shop.example.com/p?Ref=abc&id=5&colid=red&creative=x&linkId=1'))
+      .toBe('shop.example.com/p?colid=red&creative=x&id=5&linkId=1&Ref=abc');
+    // The global list is still exact-case, as before this change.
+    expect(normalizeTrackerUrl('https://shop.example.com/p?TAG=x&tag=y')).toBe('shop.example.com/p?TAG=x');
+  });
+
+  it('strips Amazon params on regional stores outside the alias table', () => {
+    expect(normalizeTrackerUrl(`https://www.amazon.in/hz/wishlist/ls?colid=FAKELIST&linkId=abc&qid=5`))
+      .toBe('amazon.in/hz/wishlist/ls');
+    expect(normalizeTrackerUrl(`https://www.amazon.in/dp/${ASIN}?th=1&qid=5`)).toBe(`amazon.in/dp/${ASIN.toLowerCase()}`);
+  });
 });
 
 describe('publicProductKey', () => {
   it('re-keys a pre-v24 key that still carries share parameters', () => {
     expect(publicProductKey(`amazon.com/fake-widget/dp/${ASIN.toLowerCase()}?colid=FAKELIST&coliid=IFAKE`)).toBe(KEY);
-    expect(publicProductKey('shop.example.com/item?linkid=abc&color=red')).toBe('shop.example.com/item?color=red');
+    expect(publicProductKey('amazon.com/hz/wishlist/ls?colid=FAKELIST&linkid=abc')).toBe('amazon.com/hz/wishlist/ls');
+  });
+
+  it('leaves a non-Amazon key unchanged (v24 must not re-key other stores)', () => {
+    for (const key of ['shop.example.com/item?color=red&linkid=abc', 'shop.example.com/p?colid=red&creative=x&id=5&Ref=abc']) {
+      expect(publicProductKey(key)).toBe(key);
+    }
   });
 
   it('is idempotent on a clean key', () => {

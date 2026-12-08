@@ -3,37 +3,40 @@ import { extractAmazonAsin, isAmazonStorefrontUrl } from './affiliate.js';
 
 /**
  * Tracking / affiliate query parameters to strip during normalization, on
- * every host. Extend this list if new retailer tracking noise is observed —
- * never remove an entry without verifying it doesn't disambiguate a product.
- * The Amazon share-sheet ones are here too: Amazon links without an ASIN in
- * the path keep their query string, and these must never reach a public
- * page (colid/coliid name a private list, linkId/linkCode an affiliate).
+ * every host (exact, case-sensitive match). Extend this list if new
+ * retailer tracking noise is observed — never remove an entry without
+ * verifying it doesn't disambiguate a product.
  */
 const TRACKING_PARAMS = new Set([
   'tag', 'ref', 'ref_', '_encoding', 'psc', 'srsltid',
   'cm_sp', 'cm_cat', 'cm_ite', 'cm_lm', 'cm_pla', 'cm_re',
   '_gl',
-  'social_share', 'linkcode', 'linkid', 'ascsubtag', 'creative', 'creativeasin',
-  'colid', 'coliid', 'crid', 'dib', 'dib_tag', 'content-id', 'ref_src',
 ]);
 
 /**
- * Further params stripped on Amazon hosts only: search context that is
- * noise there but could identify a product on some other retailer.
+ * Params stripped on Amazon storefront hosts only (compared lower-cased:
+ * Amazon writes linkId, linkCode). The share-sheet ones matter most: Amazon
+ * links without an ASIN in the path keep their query string, and these must
+ * never reach a public page (colid/coliid name a private list,
+ * linkId/linkCode an affiliate). The rest is search context. None of them
+ * is stripped elsewhere: on another store `colid` could be a colour id.
  */
-const AMAZON_EXTRA_PARAMS = new Set([
+const AMAZON_PARAMS = new Set([
+  'social_share', 'linkcode', 'linkid', 'ascsubtag', 'creative', 'creativeasin',
+  'colid', 'coliid', 'crid', 'dib', 'dib_tag', 'content-id', 'ref_src',
   'th', 'qid', 'sr', 'keywords', 'sprefix', 'refinements', 'rnid', 'smid', 'spia', 'sp_csd', 'sbo',
 ]);
 
 function isTrackingParam(key: string, amazon: boolean): boolean {
-  const k = key.toLowerCase();
-  if (TRACKING_PARAMS.has(k)) return true;
-  if (k.startsWith('utm_')) return true;
-  if (k.startsWith('pd_rd_') || k.startsWith('pf_rd_')) return true;
+  if (TRACKING_PARAMS.has(key)) return true;
+  if (key.startsWith('utm_')) return true;
   // Known Google Analytics cookie names only. A broader `_ga*` prefix
   // would match benign product params like `_gaffe`.
-  if (k === '_ga' || k === '_gat' || k === '_gid') return true;
-  if (amazon && AMAZON_EXTRA_PARAMS.has(k)) return true;
+  if (key === '_ga' || key === '_gat' || key === '_gid') return true;
+  if (amazon) {
+    const k = key.toLowerCase();
+    if (AMAZON_PARAMS.has(k) || k.startsWith('pd_rd_') || k.startsWith('pf_rd_')) return true;
+  }
   return false;
 }
 
@@ -116,8 +119,11 @@ export function normalizeTrackerUrl(url: string): string | null {
   const domain = canonicalDomain(url);
   if (!domain) return null;
 
-  const amazon = domain === 'amazon.com';
-  if (amazon) {
+  // Any Amazon storefront (amazon.in, amazon.nl, ... too, which aren't in
+  // the domain alias table) gets the Amazon params stripped; the ASIN key
+  // applies to the stores that canonicalize to amazon.com.
+  const amazon = domain === 'amazon.com' || isAmazonStorefrontUrl(url);
+  if (domain === 'amazon.com') {
     const asin = extractAmazonAsin(url);
     if (asin) return `amazon.com/dp/${asin.toLowerCase()}`;
   }
