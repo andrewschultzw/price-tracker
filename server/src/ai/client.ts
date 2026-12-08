@@ -152,10 +152,14 @@ export interface ClaudeJsonResponse {
 /**
  * One structured-output call on config.aiModel (Haiku), for answers the code
  * acts on rather than shows. Same kill switches and the same ai_call_ok
- * token log as callClaude. No retry: the only caller (the price-extraction
- * fallback) is optional, and failing behaves exactly as if AI were off.
- * Throws AIGenerationError on every failure.
+ * token log as callClaude. No retry and a short timeout (the SDK defaults
+ * are 2 retries and 10 minutes, overridden per request below): the only
+ * caller, the price-extraction fallback, runs inside a scrape-queue slot and
+ * is optional, so a slow API must not hold the queue, and failing behaves
+ * exactly as if AI were off. Throws AIGenerationError on every failure.
  */
+export const CLAUDE_JSON_REQUEST_OPTIONS = { timeout: 15_000, maxRetries: 0 } as const;
+
 export async function callClaudeJson(input: ClaudeJsonInput): Promise<ClaudeJsonResponse> {
   if (process.env.AI_ENABLED !== 'true') {
     throw new AIGenerationError('kill_switch', 'AI_ENABLED is false');
@@ -177,7 +181,7 @@ export async function callClaudeJson(input: ClaudeJsonInput): Promise<ClaudeJson
         effort: 'low',
         format: { type: 'json_schema', schema: input.schema },
       },
-    });
+    }, CLAUDE_JSON_REQUEST_OPTIONS);
   } catch (err) {
     throw new AIGenerationError(categorize(err), 'structured call failed', err);
   }

@@ -525,6 +525,19 @@ export function getTrackerUrlsForTracker(trackerId: number): TrackerUrl[] {
  * other sellers on the same tracker — different sellers have different
  * pricing baselines and shouldn't pollute each other's median.
  */
+/**
+ * True when the seller has at least one positive price that did NOT come
+ * from the AI fallback. Rows from before price_history.source existed
+ * (NULL) were all deterministic reads.
+ */
+export function hasDeterministicPriceForSeller(sellerId: number): boolean {
+  return !!getDb().prepare(
+    `SELECT 1 FROM price_history
+      WHERE tracker_url_id = ? AND price > 0 AND (source IS NULL OR source <> 'ai_fallback')
+      LIMIT 1`,
+  ).get(sellerId);
+}
+
 export function getRecentSuccessfulPricesForSeller(
   sellerId: number,
   limit: number,

@@ -11,12 +11,16 @@ import type { FailureKind } from './failure-kind.js';
  * extractor.ts has failed, show Haiku the page's visible text and ask for a
  * structured answer. Nothing the model says is trusted on its own:
  *
- *   - the price must appear verbatim in the text we sent (no invented or
- *     computed numbers),
+ *   - the price must be price-shaped (decimal part required) and appear
+ *     verbatim in the text we sent as a whole number, not inside a longer
+ *     one (no invented, computed or truncated numbers),
  *   - it must parse, sit in the extractor's sanity range, and pass the
  *     plausibility guard against the seller's recent prices (both
  *     directions: a misread far above the norm would pollute history),
  *   - the model must call the page a product page that is in stock.
+ *
+ * Even then, the scheduler won't let an AI reading alert or arm a purchase
+ * on a seller that has no deterministic price yet (cron.ts, actOnPrice).
  *
  * Off (returns null, so the caller behaves exactly as before) when AI is
  * disabled, the key is missing, the seller is unknown (test-scrape), the
@@ -98,15 +102,62 @@ export function failureKindForPageKind(pageKind: PageKind): FailureKind {
   return 'no_price';
 }
 
-function parseVerbatimPrice(raw: string): number | null {
+/**
+ * What a price the model copies must look like: an optional currency symbol
+ * or ISO code (before or after), digits (optionally grouped in threes by
+ * ',' '.' or a space), and a two-digit decimal part. A bare "1" or "99" is
+ * not accepted: too easy to find by accident in unrelated page text.
+ */
+const PRICE_SHAPE =
+  /^(?:(?:[$€£¥]|[A-Z]{3}|US\$|C\$|A\$)\s?)?(?:\d{1,3}(?:[,.  ]\d{3})+|\d+)[.,]\d{2}(?:\s?(?:[$€£¥]|[A-Z]{3}))?$/;
+
+export function isPriceShaped(raw: string): boolean {
+  return PRICE_SHAPE.test(raw);
+}
+
+/**
+ * True when `raw` occurs in `text` as a whole price, not as part of a longer
+ * number: not preceded by a digit or a digit separator, and not followed by
+ * a digit or by a separator plus a digit. "$1" and "9.99" don't match inside
+ * "$199.99".
+ */
+export function containsWholePrice(text: string, raw: string): boolean {
+  for (let i = text.indexOf(raw); i !== -1; i = text.indexOf(raw, i + 1)) {
+    const before = text[i - 1] ?? '';
+    const after = text.slice(i + raw.length, i + raw.length + 2);
+    const startsWithDigit = /^\d/.test(raw);
+    if (startsWithDigit && /[\d.,]/.test(before)) continue;
+    if (/^\d/.test(after) || /^[.,]\d/.test(after)) continue;
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Parse a price-shaped string. When both ',' and '.' appear, whichever comes
+ * last is the decimal mark ("1,299.99" and "1.299,99" are both 1299.99). A
+ * lone separator followed by exactly two digits is a decimal mark; one
+ * followed by three is a thousands group.
+ */
+export function parseVerbatimPrice(raw: string): number | null {
   const cleaned = raw.replace(/[^0-9.,]/g, '');
   if (!cleaned) return null;
-  // "1,299.99" / "1299.99" / "1,299". A lone comma with two trailing digits
-  // is a decimal comma ("12,99").
-  let normalized = cleaned;
-  if (cleaned.includes(',') && cleaned.includes('.')) normalized = cleaned.replace(/,/g, '');
-  else if (/^\d+,\d{2}$/.test(cleaned)) normalized = cleaned.replace(',', '.');
-  else normalized = cleaned.replace(/,/g, '');
+  let normalized: string;
+  const lastComma = cleaned.lastIndexOf(',');
+  const lastDot = cleaned.lastIndexOf('.');
+  if (lastComma !== -1 && lastDot !== -1) {
+    const decimal = lastComma > lastDot ? ',' : '.';
+    const group = decimal === ',' ? '.' : ',';
+    normalized = cleaned.split(group).join('').replace(decimal, '.');
+  } else if (lastComma !== -1 || lastDot !== -1) {
+    const sep = lastComma !== -1 ? ',' : '.';
+    const parts = cleaned.split(sep);
+    normalized = parts.length === 2 && parts[1].length === 2
+      ? parts.join('.')
+      : parts.join('');
+  } else {
+    normalized = cleaned;
+  }
   const n = Number(normalized);
   if (!Number.isFinite(n)) return null;
   return Math.round(n * 100) / 100;
@@ -172,10 +223,12 @@ export async function aiFallbackExtract(
     return { accepted: false, pageKind: answer.page_kind, reason };
   };
 
-  if (answer.page_kind !== 'product' || answer.in_stock === false) return reject('not an in-stock product page');
+  // in_stock must be a definite yes: null (the model isn't sure) is not.
+  if (answer.page_kind !== 'product' || answer.in_stock !== true) return reject('not an in-stock product page');
   if (!answer.price) return reject('no price');
   const raw = answer.price.trim();
-  if (!raw || !pageText.includes(raw)) return reject('price string not found in page text');
+  if (!isPriceShaped(raw)) return reject('price string is not price-shaped');
+  if (!containsWholePrice(pageText, raw)) return reject('price string not found in page text');
   const price = parseVerbatimPrice(raw);
   if (price === null) return reject('price did not parse');
   if (!isPlausible(price, sellerId)) return reject('price failed plausibility');

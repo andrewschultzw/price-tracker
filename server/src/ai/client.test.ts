@@ -176,6 +176,8 @@ describe('callClaudeJson', () => {
     const req = createMock.mock.calls[0][0];
     expect(req.model).toBe(config.aiModel);
     expect(req.output_config.format).toEqual({ type: 'json_schema', schema: INPUT.schema });
+    // A short timeout and no SDK retries, so a slow API can't hold a scrape slot.
+    expect(createMock.mock.calls[0][1]).toEqual({ timeout: 15_000, maxRetries: 0 });
   });
 
   it('honours the kill switches without calling the API', async () => {
