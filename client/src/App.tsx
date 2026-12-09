@@ -1,12 +1,8 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
-import { Routes, Route, Link, Navigate, useLocation } from 'react-router-dom'
-import { BarChart3, Plus, Settings as SettingsIcon, Shield, LogOut, Menu, X, Inbox, Package, TrendingUp, ShoppingBag } from 'lucide-react'
-import { useAuth } from './context/AuthContext'
+import { lazy, Suspense } from 'react'
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import ProtectedRoute from './components/ProtectedRoute'
 import AdminRoute from './components/AdminRoute'
-import NotificationBell from './components/NotificationBell'
-import UserMenu from './components/UserMenu'
-import useNotificationCount from './useNotificationCount'
+import SiteHeader from './components/SiteHeader'
 
 // Dashboard is the landing page — loaded eagerly so first paint is
 // as fast as possible and the hero content doesn't briefly flash a
@@ -28,8 +24,9 @@ import Setup from './pages/Setup'
 import PublicProduct from './pages/PublicProduct'
 import AffiliateDisclosure from './components/AffiliateDisclosure'
 
-// Community deals — anonymous /deals public feed. Lazy-loaded since most
-// users hit the dashboard first; the deal feed is a secondary entry point.
+// Community deals — public /deals feed, open to anonymous and signed-in users.
+// Lazy-loaded since most users hit the dashboard first; the deal feed is a
+// secondary entry point.
 const CommunityDeals = lazy(() => import('./pages/CommunityDeals'))
 
 // Public anonymous wishlist (/wishlist/:token). Lazy-loaded — most app
@@ -56,48 +53,16 @@ function RouteFallback() {
   return <div className="flex items-center justify-center h-64 text-text-muted">Loading...</div>
 }
 
-// The drawer's Notifications entry — a component (not a navLink call) so the
-// notification-count hook only runs while the drawer is actually open, and
-// never on the public pages where the authed history endpoint would 401.
-// Mirrors NotificationBell's badge, same 9+ cap.
-function DrawerNotificationsLink() {
-  const location = useLocation()
-  const count = useNotificationCount()
-  const active = location.pathname === '/notifications'
-  return (
-    <Link
-      to="/notifications"
-      className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors
-        ${active ? 'bg-primary text-white' : 'text-text-muted hover:text-text hover:bg-surface-hover'}`}
-    >
-      <Inbox className="w-4 h-4" />
-      Notifications
-      {count > 0 && (
-        <span className="ml-auto min-w-[18px] h-[18px] px-1 rounded-full bg-danger text-white text-[10px] font-bold flex items-center justify-center">
-          {count > 9 ? '9+' : count}
-        </span>
-      )}
-    </Link>
-  )
-}
+// Only the pre-auth pages and the SEO / gift-giver landing pages bypass the
+// app shell: they are deliberately chrome-free. Everything else, including the
+// pages anonymous visitors may open (/deals, /savings), renders inside the
+// shell, so the header, nav and signed-in state are the same on every page.
+const BARE_PATH_PREFIXES = ['/login', '/register', '/setup', '/p/', '/wishlist/']
 
 function App() {
   const location = useLocation()
-  const { user, logout } = useAuth()
-  const [menuOpen, setMenuOpen] = useState(false)
 
-  // Auto-close the mobile menu whenever the route changes
-  useEffect(() => { setMenuOpen(false) }, [location.pathname])
-
-  // Public-only routes (login, registration, setup, anonymous product pages,
-  // anonymous community deal feed) bypass the authenticated app shell
-  // entirely. /p/* and /deals are intentionally available to BOTH signed-in
-  // and anonymous users — we always render the same simplified view so
-  // there's no header/nav variance for SEO crawlers and so a logged-in user
-  // can also share an anonymous link without seeing their own dashboard
-  // chrome bleed in.
-  const PUBLIC_PATH_PREFIXES = ['/login', '/register', '/setup', '/p/', '/deals', '/wishlist/', '/savings']
-  if (PUBLIC_PATH_PREFIXES.some(p => location.pathname === p || location.pathname.startsWith(p))) {
+  if (BARE_PATH_PREFIXES.some(p => location.pathname === p || location.pathname.startsWith(p))) {
     return (
       <>
         <Suspense fallback={<RouteFallback />}>
@@ -106,9 +71,7 @@ function App() {
             <Route path="/register" element={<Register />} />
             <Route path="/setup" element={<Setup />} />
             <Route path="/p/:slug" element={<PublicProduct />} />
-            <Route path="/deals" element={<CommunityDeals />} />
             <Route path="/wishlist/:token" element={<WishlistPublic />} />
-            <Route path="/savings" element={<Savings />} />
           </Routes>
         </Suspense>
         <AffiliateDisclosure />
@@ -116,91 +79,16 @@ function App() {
     )
   }
 
-  const navLink = (to: string, label: string, icon: React.ReactNode) => {
-    const active = location.pathname === to
-    return (
-      <Link
-        to={to}
-        className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors
-          ${active ? 'bg-primary text-white' : 'text-text-muted hover:text-text hover:bg-surface-hover'}`}
-      >
-        {icon}
-        {label}
-      </Link>
-    )
-  }
-
   return (
     <div className="min-h-screen bg-bg">
-      <nav className="border-b border-border bg-surface">
-        <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between">
-          <Link to="/" className="text-lg font-bold text-text no-underline flex items-center gap-2">
-            <BarChart3 className="w-6 h-6 text-primary" />
-            Price Tracker
-          </Link>
-
-          {/* Desktop nav */}
-          <div className="hidden md:flex items-center gap-2">
-            {navLink('/', 'Dashboard', <BarChart3 className="w-4 h-4" />)}
-            {navLink('/deals', 'Deals', <TrendingUp className="w-4 h-4" />)}
-            {navLink('/projects', 'Projects', <Package className="w-4 h-4" />)}
-            <Link
-              to="/add"
-              className="flex items-center gap-2 px-4 py-2 ml-2 bg-primary hover:bg-primary-dark text-white rounded-lg text-sm font-medium transition-colors no-underline"
-            >
-              <Plus className="w-4 h-4" />
-              Add Tracker
-            </Link>
-            <NotificationBell />
-            <UserMenu />
-          </div>
-
-          {/* Mobile hamburger toggle */}
-          <button
-            onClick={() => setMenuOpen(o => !o)}
-            className="md:hidden flex items-center justify-center p-2 rounded-lg text-text-muted hover:text-text hover:bg-surface-hover transition-colors"
-            aria-label={menuOpen ? 'Close menu' : 'Open menu'}
-            aria-expanded={menuOpen}
-          >
-            {menuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
-          </button>
-        </div>
-
-        {/* Mobile dropdown panel */}
-        {menuOpen && (
-          <div className="md:hidden border-t border-border bg-surface">
-            <div className="max-w-6xl mx-auto px-4 py-3 flex flex-col gap-1">
-              {navLink('/', 'Dashboard', <BarChart3 className="w-4 h-4" />)}
-              {navLink('/deals', 'Deals', <TrendingUp className="w-4 h-4" />)}
-              {navLink('/projects', 'Projects', <Package className="w-4 h-4" />)}
-              {navLink('/add', 'Add Tracker', <Plus className="w-4 h-4" />)}
-
-              <div className="my-2 border-t border-border" />
-
-              <DrawerNotificationsLink />
-              {navLink('/purchased', 'Purchased', <ShoppingBag className="w-4 h-4" />)}
-              {navLink('/settings', 'Settings', <SettingsIcon className="w-4 h-4" />)}
-              {user?.role === 'admin' && navLink('/admin', 'Admin', <Shield className="w-4 h-4" />)}
-
-              {user && (
-                <div className="flex items-center justify-between mt-2 pt-3 border-t border-border">
-                  <span className="text-sm text-text-muted px-4">{user.display_name}</span>
-                  <button
-                    onClick={logout}
-                    className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm text-text-muted hover:text-text hover:bg-surface-hover transition-colors"
-                  >
-                    <LogOut className="w-4 h-4" />
-                    Logout
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-      </nav>
+      <SiteHeader />
       <main className="max-w-6xl mx-auto px-4 py-6 min-h-[calc(100vh-8rem)]">
         <Suspense fallback={<RouteFallback />}>
           <Routes>
+            {/* Public: open to anonymous and signed-in users alike. */}
+            <Route path="/deals" element={<CommunityDeals />} />
+            <Route path="/savings" element={<Savings />} />
+
             <Route path="/" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
             <Route path="/add" element={<ProtectedRoute><AddTracker /></ProtectedRoute>} />
             <Route path="/share" element={<ProtectedRoute><Share /></ProtectedRoute>} />

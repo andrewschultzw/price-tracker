@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BarChart3, ArrowRight } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { getCommunityDeals, type DealFeedEntry } from '../api';
 
 /**
@@ -66,22 +66,8 @@ export default function CommunityDealsPage() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-bg">
-      {/* Simplified public header — matches PublicProduct's shape so SEO
-          crawlers see a consistent header across the public surface. */}
-      <header className="border-b border-border bg-surface">
-        <div className="max-w-4xl mx-auto px-4 py-3 flex items-center justify-between">
-          <Link to="/" className="flex items-center gap-2 text-lg font-bold text-text no-underline">
-            <BarChart3 className="w-6 h-6 text-primary" />
-            Price Tracker
-          </Link>
-          <Link to="/login" className="text-sm text-primary hover:underline">
-            Sign in
-          </Link>
-        </div>
-      </header>
-
-      <main className="max-w-4xl mx-auto px-4 py-8">
+    // Rendered inside App's shell (SiteHeader + <main>), like every other page.
+    <div>
         <div className="mb-6">
           <h1 className="text-2xl font-bold text-text mb-1">Community Deals</h1>
           <p className="text-text-muted text-sm">
@@ -112,7 +98,6 @@ export default function CommunityDealsPage() {
             ))}
           </div>
         )}
-      </main>
     </div>
   );
 }
