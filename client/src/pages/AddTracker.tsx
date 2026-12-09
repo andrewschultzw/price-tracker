@@ -1,9 +1,25 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { Search, Loader2, CheckCircle } from 'lucide-react'
+import { Loader2, CheckCircle, ChevronDown, ChevronRight, RotateCw } from 'lucide-react'
 import { createTracker, testScrape, getTrackerUrls, updateTrackerUrlCondition } from '../api'
 import type { ScrapeResult, TrackerUrlCondition } from '../types'
 import useTitle from '../useTitle'
+import {
+  DISCOUNT_OPTIONS,
+  discountedPrice,
+  intervalError,
+  isDetectableUrl,
+} from '../lib/add-tracker'
+
+// How long the URL must sit still before detection starts. Long enough that
+// typing a URL by hand doesn't fire mid-word; short enough that a paste feels
+// instant.
+export const DETECT_DEBOUNCE_MS = 500
+
+const detectKey = (url: string, selector: string) => `${url}\n${selector}`
+
+const fieldClass =
+  'bg-surface border border-border rounded-lg px-4 py-2.5 text-text placeholder-text-muted/50 focus:outline-none focus:border-primary'
 
 export default function AddTracker() {
   useTitle('Add Tracker')
@@ -13,53 +29,153 @@ export default function AddTracker() {
   const [searchParams] = useSearchParams()
   const [url, setUrl] = useState(() => searchParams.get('url') ?? '')
   const [name, setName] = useState(() => searchParams.get('name') ?? '')
-
-  // Share-flow arrivals (?url= present, no name yet) get an automatic test
-  // scrape so the live price AND the product name appear without a tap.
-  // Once per mount; a user-typed name suppresses it (they're mid-edit, not
-  // arriving from a share).
-  const autoTested = useRef(false)
-  useEffect(() => {
-    if (!autoTested.current && searchParams.get('url') && !name) {
-      autoTested.current = true
-      void handleTest()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
   const [thresholdPrice, setThresholdPrice] = useState('')
+  // Which quick-discount chip (percent) produced the current target price.
+  // Cleared the moment the user edits the price by hand.
+  const [discount, setDiscount] = useState<number | null>(null)
   const [interval, setInterval] = useState('360')
   const [cssSelector, setCssSelector] = useState('')
   const [condition, setCondition] = useState<TrackerUrlCondition>('new')
-  const [testing, setTesting] = useState(false)
-  const [testResult, setTestResult] = useState<ScrapeResult | null>(null)
-  const [testError, setTestError] = useState('')
+  const [detecting, setDetecting] = useState(false)
+  const [detectResult, setDetectResult] = useState<ScrapeResult | null>(null)
+  const [detectError, setDetectError] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [advancedToggled, setAdvancedToggled] = useState(false)
+  const [advancedServerError, setAdvancedServerError] = useState(false)
 
-  const handleTest = async () => {
-    if (!url) return
-    setTesting(true)
-    setTestResult(null)
-    setTestError('')
-    try {
-      const result = await testScrape(url, cssSelector || undefined)
-      setTestResult(result)
-      // Share-flow autofill: the scrape now returns the product's own name
-      // (JSON-LD/og:title). Fill the name field only if the user hasn't
-      // typed one — their input always wins over the page's.
-      if (result.title) {
-        setName(prev => prev || result.title!)
-      }
-    } catch (err) {
-      setTestError(err instanceof Error ? err.message : 'Scrape failed')
-    } finally {
-      setTesting(false)
+  // Detection bookkeeping (refs: none of it should trigger a render).
+  // lastKey: the URL+selector detection last ran for — the "don't fire twice"
+  //   guard. requestId: bumped on every invalidation so a late response for an
+  //   old URL is ignored. inflight: one scrape promise per distinct URL+selector
+  //   for the life of the page, so retyping a URL never costs a second call.
+  const lastKey = useRef('')
+  const requestId = useRef(0)
+  const inflight = useRef(new Map<string, Promise<ScrapeResult>>())
+  // A name the user typed (or the share flow supplied) always wins over the
+  // page's; a name we autofilled may be replaced when the URL changes.
+  const nameTouched = useRef(Boolean(searchParams.get('name')))
+
+  const detectedPrice =
+    detectResult && !detectResult.outOfStock && detectResult.price != null
+      ? detectResult.price
+      : null
+
+  const intervalErr = intervalError(interval)
+  const advancedHasError = Boolean(intervalErr || advancedServerError)
+  // Errors are never hidden: an invalid Advanced value forces the section open.
+  const advancedOpen = advancedToggled || advancedHasError
+
+  const applyResult = (result: ScrapeResult) => {
+    setDetectResult(result)
+    // The scrape returns the product's own name (JSON-LD/og:title). Fill it
+    // only if the user hasn't typed one.
+    if (result.title && !nameTouched.current) {
+      setName(result.title)
     }
+  }
+
+  const detect = async (target: string, selector: string) => {
+    const key = detectKey(target, selector)
+    const id = ++requestId.current
+    lastKey.current = key
+    setDetecting(true)
+    setDetectResult(null)
+    setDetectError('')
+    try {
+      let promise = inflight.current.get(key)
+      if (!promise) {
+        promise = testScrape(target, selector || undefined)
+        inflight.current.set(key, promise)
+        // A failed scrape isn't cached: "Try again" must really retry.
+        promise.catch(() => inflight.current.delete(key))
+      }
+      const result = await promise
+      if (id !== requestId.current) return // URL changed while we waited
+      applyResult(result)
+    } catch (err) {
+      if (id !== requestId.current) return
+      setDetectError(err instanceof Error ? err.message : 'Could not read this page')
+    } finally {
+      if (id === requestId.current) setDetecting(false)
+    }
+  }
+
+  // Auto-detect: once the URL has been still for DETECT_DEBOUNCE_MS and looks
+  // complete. The selector override is the one from the render that changed the
+  // URL; changing it later re-detects on blur (see handleSelectorBlur), never per keystroke, because
+  // each selector scrape is a full page load on the server. `detect` is
+  // intentionally not a dependency: re-running on its identity would refire.
+  useEffect(() => {
+    const target = url.trim()
+    const selector = cssSelector.trim()
+    if (!isDetectableUrl(target) || detectKey(target, selector) === lastKey.current) return
+    const timer = setTimeout(() => void detect(target, selector), DETECT_DEBOUNCE_MS)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [url])
+
+  // Whatever we knew about the previous URL/selector is stale: drop the result,
+  // the error, any in-flight response, and a price derived from a chip. A URL
+  // change also drops a name we autofilled (never one the user typed); a
+  // selector change keeps it, since the name comes from the URL.
+  const invalidateDetection = (urlChanged: boolean) => {
+    requestId.current++
+    lastKey.current = ''
+    setDetecting(false)
+    setDetectResult(null)
+    setDetectError('')
+    if (discount !== null) {
+      setDiscount(null)
+      setThresholdPrice('')
+    }
+    if (urlChanged && !nameTouched.current) setName('')
+  }
+
+  const handleUrlChange = (value: string) => {
+    setUrl(value)
+    // Same URL again (e.g. an edit undone): keep the result.
+    if (detectKey(value.trim(), cssSelector.trim()) === lastKey.current) return
+    invalidateDetection(true)
+  }
+
+  // Re-run detection with the new selector once the user leaves the field,
+  // but only if a detection already ran for this URL with a different one.
+  const handleSelectorBlur = () => {
+    const target = url.trim()
+    const selector = cssSelector.trim()
+    if (lastKey.current === '' || !isDetectableUrl(target)) return
+    if (detectKey(target, selector) === lastKey.current) return
+    invalidateDetection(false)
+    void detect(target, selector)
+  }
+
+  const handleNameChange = (value: string) => {
+    nameTouched.current = value !== ''
+    setName(value)
+  }
+
+  const handleDiscount = (percent: number) => {
+    if (detectedPrice == null) return
+    const target = discountedPrice(detectedPrice, percent)
+    if (target == null) return
+    setDiscount(percent)
+    setThresholdPrice(target.toFixed(2))
+  }
+
+  const handleThresholdChange = (value: string) => {
+    setDiscount(null)
+    setThresholdPrice(value)
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!url || !name) return
+    if (intervalErr) {
+      setAdvancedToggled(true)
+      setError('Fix the highlighted fields under Advanced.')
+      return
+    }
     setSaving(true)
     setError('')
     try {
@@ -68,7 +184,7 @@ export default function AddTracker() {
         url,
         threshold_price: thresholdPrice ? parseFloat(thresholdPrice) : null,
         check_interval_minutes: parseInt(interval),
-        css_selector: cssSelector || null,
+        css_selector: cssSelector.trim() || null,
       })
       // The server creates the primary tracker_url with condition='new' by
       // default; if the user picked a non-'new' condition, patch it now.
@@ -87,7 +203,15 @@ export default function AddTracker() {
       }
       navigate(`/tracker/${tracker.id}`)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create tracker')
+      const message = err instanceof Error ? err.message : 'Failed to create tracker'
+      // A server-side complaint about a field that lives under Advanced must
+      // not stay hidden behind the collapsed section.
+      if (/selector|interval/i.test(message)) {
+        setAdvancedServerError(true)
+        // Stay open after the flag clears (e.g. once the user edits the field).
+        setAdvancedToggled(true)
+      }
+      setError(message)
     } finally {
       setSaving(false)
     }
@@ -98,27 +222,27 @@ export default function AddTracker() {
       <h1 className="text-2xl font-bold mb-6">Add Tracker</h1>
       <form onSubmit={handleSubmit} className="space-y-5">
         <div>
-          <label className="block text-sm font-medium text-text-muted mb-1.5">Product URL</label>
-          <div className="flex gap-2">
-            <input
-              type="url"
-              value={url}
-              onChange={e => setUrl(e.target.value)}
-              placeholder="https://www.amazon.com/dp/..."
-              required
-              className="flex-1 bg-surface border border-border rounded-lg px-4 py-2.5 text-text placeholder-text-muted/50 focus:outline-none focus:border-primary"
-            />
-            <button
-              type="button"
-              onClick={handleTest}
-              disabled={!url || testing}
-              className="flex items-center gap-2 px-4 py-2.5 bg-surface border border-border rounded-lg text-sm font-medium text-text-muted hover:text-text hover:border-primary/50 transition-colors disabled:opacity-50"
-            >
-              {testing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-              Test
-            </button>
+          <label htmlFor="add-url" className="block text-sm font-medium text-text-muted mb-1.5">
+            Product URL
+          </label>
+          <input
+            id="add-url"
+            type="url"
+            value={url}
+            onChange={e => handleUrlChange(e.target.value)}
+            placeholder="https://www.amazon.com/dp/..."
+            required
+            className={`w-full ${fieldClass}`}
+          />
+          <div role="status">
+            {detecting && (
+              <div className="mt-2 flex items-center gap-2 text-sm text-primary bg-primary/10 rounded-lg px-3 py-2">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Checking the price…
+              </div>
+            )}
           </div>
-          {testResult && (testResult.outOfStock ? (
+          {detectResult && (detectResult.outOfStock ? (
             <div className="mt-2 text-sm text-warning bg-warning/10 rounded-lg px-3 py-2">
               Product found but currently out of stock — you can still track it and
               get a back-in-stock alert.
@@ -126,18 +250,31 @@ export default function AddTracker() {
           ) : (
             <div className="mt-2 flex items-center gap-2 text-sm text-success bg-success/10 rounded-lg px-3 py-2">
               <CheckCircle className="w-4 h-4" />
-              Found: ${testResult.price!.toFixed(2)} (via {testResult.strategy})
+              Found: ${detectResult.price!.toFixed(2)} (via {detectResult.strategy})
             </div>
           ))}
-          {testError && (
-            <div className="mt-2 text-sm text-danger bg-danger/10 rounded-lg px-3 py-2">{testError}</div>
+          {detectError && (
+            <div
+              role="alert"
+              className="mt-2 flex items-center justify-between gap-3 text-sm text-danger bg-danger/10 rounded-lg px-3 py-2"
+            >
+              <span>{detectError}</span>
+              <button
+                type="button"
+                onClick={() => void detect(url.trim(), cssSelector.trim())}
+                className="flex shrink-0 items-center gap-1 text-xs font-medium underline hover:no-underline"
+              >
+                <RotateCw className="w-3 h-3" />
+                Try again
+              </button>
+            </div>
           )}
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-text-muted mb-1.5">
+          <label htmlFor="add-name" className="block text-sm font-medium text-text-muted mb-1.5">
             Name
-            {testing && !name && (
+            {detecting && !name && (
               <span className="ml-2 inline-flex items-center gap-1 text-xs text-primary font-normal">
                 <Loader2 className="w-3 h-3 animate-spin" />
                 detecting product…
@@ -145,23 +282,25 @@ export default function AddTracker() {
             )}
           </label>
           <input
+            id="add-name"
             type="text"
             value={name}
-            onChange={e => setName(e.target.value)}
-            placeholder={testing && !name ? 'Detecting product name…' : 'Sony WH-1000XM5'}
+            onChange={e => handleNameChange(e.target.value)}
+            placeholder={detecting && !name ? 'Detecting product name…' : 'Sony WH-1000XM5'}
             required
-            className="w-full bg-surface border border-border rounded-lg px-4 py-2.5 text-text placeholder-text-muted/50 focus:outline-none focus:border-primary"
+            className={`w-full ${fieldClass}`}
           />
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-text-muted mb-1.5">
+          <label htmlFor="add-condition" className="block text-sm font-medium text-text-muted mb-1.5">
             Condition <span className="text-text-muted/50">(of this listing)</span>
           </label>
           <select
+            id="add-condition"
             value={condition}
             onChange={e => setCondition(e.target.value as TrackerUrlCondition)}
-            className="w-full bg-surface border border-border rounded-lg px-4 py-2.5 text-text focus:outline-none focus:border-primary"
+            className={`w-auto max-w-full ${fieldClass} text-text`}
           >
             <option value="new">New</option>
             <option value="warehouse">Warehouse (Amazon Warehouse / used-like-new)</option>
@@ -170,47 +309,94 @@ export default function AddTracker() {
           </select>
         </div>
 
-        <div className="grid grid-cols-2 gap-4">
-          <div>
-            <label className="block text-sm font-medium text-text-muted mb-1.5">Target Price ($)</label>
-            <input
-              type="number"
-              value={thresholdPrice}
-              onChange={e => setThresholdPrice(e.target.value)}
-              placeholder="199.99"
-              step="0.01"
-              min="0"
-              className="w-full bg-surface border border-border rounded-lg px-4 py-2.5 text-text placeholder-text-muted/50 focus:outline-none focus:border-primary"
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-text-muted mb-1.5">Check Interval</label>
-            <select
-              value={interval}
-              onChange={e => setInterval(e.target.value)}
-              className="w-full bg-surface border border-border rounded-lg px-4 py-2.5 text-text focus:outline-none focus:border-primary"
-            >
-              <option value="30">Every 30 min</option>
-              <option value="60">Every hour</option>
-              <option value="180">Every 3 hours</option>
-              <option value="360">Every 6 hours</option>
-              <option value="720">Every 12 hours</option>
-              <option value="1440">Daily</option>
-            </select>
+        <div>
+          <label htmlFor="add-target" className="block text-sm font-medium text-text-muted mb-1.5">
+            Target Price ($)
+          </label>
+          <input
+            id="add-target"
+            type="number"
+            value={thresholdPrice}
+            onChange={e => handleThresholdChange(e.target.value)}
+            placeholder="199.99"
+            step="0.01"
+            min="0"
+            className={`w-full ${fieldClass}`}
+          />
+          <div role="group" aria-label="Quick discounts" className="mt-2 flex flex-wrap items-center gap-2">
+            <span className="text-xs text-text-muted">Quick:</span>
+            {DISCOUNT_OPTIONS.map(percent => {
+              const selected = discount === percent
+              return (
+                <button
+                  key={percent}
+                  type="button"
+                  onClick={() => handleDiscount(percent)}
+                  disabled={detectedPrice == null}
+                  aria-pressed={selected}
+                  title={detectedPrice == null ? 'Available once a price is detected' : undefined}
+                  className={`px-3 py-1 rounded-full text-sm font-medium border transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+                    selected
+                      ? 'bg-primary border-primary text-white'
+                      : 'bg-surface border-border text-text-muted hover:text-text hover:border-primary/50'
+                  }`}
+                >
+                  {percent}% off
+                </button>
+              )
+            })}
           </div>
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-text-muted mb-1.5">
-            CSS Selector <span className="text-text-muted/50">(optional override)</span>
-          </label>
-          <input
-            type="text"
-            value={cssSelector}
-            onChange={e => setCssSelector(e.target.value)}
-            placeholder=".price-current, [data-price]"
-            className="w-full bg-surface border border-border rounded-lg px-4 py-2.5 text-text placeholder-text-muted/50 focus:outline-none focus:border-primary"
-          />
+          <button
+            type="button"
+            onClick={() => { if (!advancedHasError) setAdvancedToggled(open => !open) }}
+            aria-expanded={advancedOpen}
+            aria-controls="add-advanced"
+            className="flex items-center gap-1 text-sm font-medium text-text-muted hover:text-text"
+          >
+            {advancedOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+            Advanced
+          </button>
+          {advancedOpen && (
+            <div id="add-advanced" className="mt-3 space-y-5">
+              <div>
+                <label htmlFor="add-interval" className="block text-sm font-medium text-text-muted mb-1.5">
+                  Check Interval
+                </label>
+                <select
+                  id="add-interval"
+                  value={interval}
+                  onChange={e => { setAdvancedServerError(false); setError(''); setInterval(e.target.value) }}
+                  aria-invalid={Boolean(intervalErr)}
+                  className={`w-full ${fieldClass} text-text`}
+                >
+                  <option value="30">Every 30 min</option>
+                  <option value="60">Every hour</option>
+                  <option value="180">Every 3 hours</option>
+                  <option value="360">Every 6 hours</option>
+                  <option value="720">Every 12 hours</option>
+                  <option value="1440">Daily</option>
+                </select>
+                {intervalErr && <p className="mt-1 text-sm text-danger">{intervalErr}</p>}
+              </div>
+              <div>
+                <label htmlFor="add-selector" className="block text-sm font-medium text-text-muted mb-1.5">
+                  CSS Selector <span className="text-text-muted/50">(optional override)</span>
+                </label>
+                <input
+                  id="add-selector"
+                  type="text"
+                  value={cssSelector}
+                  onChange={e => { setError(''); setAdvancedServerError(false); setCssSelector(e.target.value) }}
+                  onBlur={handleSelectorBlur}
+                  placeholder=".price-current, [data-price]"
+                  className={`w-full ${fieldClass}`}
+                />
+              </div>
+            </div>
+          )}
         </div>
 
         {error && (

@@ -1,0 +1,352 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { render, screen, fireEvent, act } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import AddTracker, { DETECT_DEBOUNCE_MS } from './AddTracker'
+import * as api from '../api'
+import type { ScrapeResult } from '../types'
+
+const URL_A = 'https://shop.example.com/item/a'
+const URL_B = 'https://shop.example.com/item/b'
+
+function renderPage(initial = '/add') {
+  return render(
+    <MemoryRouter initialEntries={[initial]}>
+      <AddTracker />
+    </MemoryRouter>,
+  )
+}
+
+const urlInput = () => screen.getByLabelText('Product URL')
+const targetInput = () => screen.getByLabelText(/Target Price/) as HTMLInputElement
+const type = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } })
+const settle = (ms = DETECT_DEBOUNCE_MS) => act(() => vi.advanceTimersByTimeAsync(ms))
+
+function deferred<T>() {
+  let resolve!: (v: T) => void
+  let reject!: (e: Error) => void
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
+
+const found = (price: number, title: string | null = null): ScrapeResult => ({
+  price,
+  strategy: 'json-ld',
+  title,
+})
+
+beforeEach(() => {
+  vi.restoreAllMocks()
+  vi.useFakeTimers()
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('AddTracker: no manual Test button', () => {
+  it('has no Test button', () => {
+    renderPage()
+    expect(screen.queryByRole('button', { name: /^test$/i })).toBeNull()
+  })
+})
+
+describe('AddTracker: auto-detect', () => {
+  it('fires once the URL has settled, not on every keystroke', async () => {
+    const spy = vi.spyOn(api, 'testScrape').mockResolvedValue(found(50))
+    renderPage()
+    type(urlInput(), 'https://shop.exa')
+    await settle(100)
+    type(urlInput(), URL_A)
+    await settle(DETECT_DEBOUNCE_MS - 1)
+    expect(spy).not.toHaveBeenCalled()
+    await settle(1)
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy).toHaveBeenCalledWith(URL_A, undefined)
+    expect(screen.getByText(/Found: \$50\.00/)).toBeInTheDocument()
+  })
+
+  it('ignores incomplete URLs', async () => {
+    const spy = vi.spyOn(api, 'testScrape').mockResolvedValue(found(50))
+    renderPage()
+    for (const partial of ['https', 'https://', 'https://www', 'https://www.example.c']) {
+      type(urlInput(), partial)
+      await settle(DETECT_DEBOUNCE_MS * 2)
+    }
+    expect(spy).not.toHaveBeenCalled()
+  })
+
+  it('does not fire twice for the same URL (including retyping it)', async () => {
+    const spy = vi.spyOn(api, 'testScrape').mockResolvedValue(found(50))
+    renderPage()
+    type(urlInput(), URL_A)
+    await settle(DETECT_DEBOUNCE_MS * 2)
+    // Same value again, then a edit-and-undo inside the debounce window.
+    type(urlInput(), URL_A)
+    type(urlInput(), URL_A + 'x')
+    type(urlInput(), URL_A)
+    await settle(DETECT_DEBOUNCE_MS * 2)
+    expect(spy).toHaveBeenCalledTimes(1)
+    // Going to B and back to A reuses A's result instead of scraping again.
+    type(urlInput(), URL_B)
+    await settle(DETECT_DEBOUNCE_MS * 2)
+    type(urlInput(), URL_A)
+    await settle(DETECT_DEBOUNCE_MS * 2)
+    expect(spy).toHaveBeenCalledTimes(2)
+    expect(spy.mock.calls.map(c => c[0])).toEqual([URL_A, URL_B])
+  })
+
+  it('ignores a stale response when the URL changed mid-flight', async () => {
+    const a = deferred<ScrapeResult>()
+    const b = deferred<ScrapeResult>()
+    vi.spyOn(api, 'testScrape').mockImplementation(async u => (u === URL_A ? a.promise : b.promise))
+    renderPage()
+    type(urlInput(), URL_A)
+    await settle()
+    type(urlInput(), URL_B)
+    await settle()
+    // B answers first, then the late A answer arrives and must be dropped.
+    await act(async () => { b.resolve(found(20, 'Product B')) })
+    await act(async () => { a.resolve(found(999, 'Product A')) })
+    expect(screen.getByText(/Found: \$20\.00/)).toBeInTheDocument()
+    expect(screen.queryByText(/999/)).toBeNull()
+    expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Product B')
+  })
+
+  it('shows loading, then a clear error with a Try again that retries', async () => {
+    const first = deferred<ScrapeResult>()
+    const spy = vi.spyOn(api, 'testScrape')
+      .mockImplementationOnce(() => first.promise)
+      .mockResolvedValueOnce(found(30))
+    renderPage()
+    type(urlInput(), URL_A)
+    await settle()
+    expect(screen.getByRole('status')).toHaveTextContent(/checking the price/i)
+    await act(async () => { first.reject(new Error('Page blocked')) })
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
+    expect(screen.getByRole('alert')).toHaveTextContent('Page blocked')
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }))
+    await settle(0)
+    expect(spy).toHaveBeenCalledTimes(2)
+    expect(screen.getByText(/Found: \$30\.00/)).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('starts detection for a prefilled (share-flow) URL and fills the name', async () => {
+    const spy = vi.spyOn(api, 'testScrape').mockResolvedValue(found(42, 'Nice Widget'))
+    renderPage(`/add?url=${encodeURIComponent(URL_A)}`)
+    await settle()
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Nice Widget')
+  })
+
+  it('clears an autofilled name when the URL changes, so it cannot go stale', async () => {
+    vi.spyOn(api, 'testScrape').mockResolvedValueOnce(found(10, 'Product A')).mockRejectedValueOnce(new Error('nope'))
+    renderPage()
+    type(urlInput(), URL_A)
+    await settle()
+    expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Product A')
+    type(urlInput(), URL_B)
+    expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('')
+    await settle()
+    expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('')
+  })
+
+  it('keeps a typed name when the URL changes', async () => {
+    vi.spyOn(api, 'testScrape').mockResolvedValue(found(10, 'Product A'))
+    renderPage()
+    type(screen.getByLabelText('Name'), 'Mine')
+    type(urlInput(), URL_A)
+    await settle()
+    type(urlInput(), URL_B)
+    expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Mine')
+  })
+
+  it('re-detects on selector blur, not while typing, and keeps the name', async () => {
+    const spy = vi.spyOn(api, 'testScrape')
+      .mockResolvedValueOnce(found(10, 'Product A'))
+      .mockResolvedValueOnce(found(12))
+    renderPage()
+    type(urlInput(), URL_A)
+    await settle()
+    expect(spy).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }))
+    const selector = screen.getByLabelText(/CSS Selector/)
+    for (const sel of ['.p', '.pr', '.price']) {
+      type(selector, sel)
+      await settle(DETECT_DEBOUNCE_MS * 2) // pauses longer than the URL debounce
+    }
+    expect(spy).toHaveBeenCalledTimes(1)
+    fireEvent.blur(selector)
+    await settle(0)
+    expect(spy).toHaveBeenCalledTimes(2)
+    expect(spy).toHaveBeenLastCalledWith(URL_A, '.price')
+    expect(screen.getByText(/Found: \$12\.00/)).toBeInTheDocument()
+    expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Product A')
+    // Blurring again with nothing changed costs nothing.
+    fireEvent.blur(selector)
+    await settle()
+    expect(spy).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not scrape on selector blur before any URL was detected', async () => {
+    const spy = vi.spyOn(api, 'testScrape').mockResolvedValue(found(10))
+    renderPage()
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }))
+    const selector = screen.getByLabelText(/CSS Selector/)
+    type(selector, '.price')
+    fireEvent.blur(selector)
+    await settle()
+    expect(spy).not.toHaveBeenCalled()
+  })
+
+  it('does not overwrite a name the user typed', async () => {
+    vi.spyOn(api, 'testScrape').mockResolvedValue(found(42, 'Page Title'))
+    renderPage()
+    type(screen.getByLabelText('Name'), 'My name')
+    type(urlInput(), URL_A)
+    await settle()
+    expect(screen.getByText(/Found/)).toBeInTheDocument()
+    expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('My name')
+  })
+})
+
+describe('AddTracker: quick discounts', () => {
+  const chip = (percent: number) => screen.getByRole('button', { name: `${percent}% off` })
+
+  it('are disabled until a price has been detected', async () => {
+    vi.spyOn(api, 'testScrape').mockResolvedValue(found(80))
+    renderPage()
+    for (const p of [5, 10, 15]) expect(chip(p)).toBeDisabled()
+    type(urlInput(), URL_A)
+    await settle()
+    screen.getByText(/Found/)
+    for (const p of [5, 10, 15]) expect(chip(p)).toBeEnabled()
+  })
+
+  it('stay disabled when the product is out of stock (no price)', async () => {
+    vi.spyOn(api, 'testScrape').mockResolvedValue({ outOfStock: true })
+    renderPage()
+    type(urlInput(), URL_A)
+    await settle()
+    screen.getByText(/out of stock/i)
+    expect(chip(10)).toBeDisabled()
+  })
+
+  it('set the target to the detected price minus the discount, to the cent', async () => {
+    vi.spyOn(api, 'testScrape').mockResolvedValue(found(19.99))
+    renderPage()
+    type(urlInput(), URL_A)
+    await settle()
+    screen.getByText(/Found/)
+    fireEvent.click(chip(15))
+    expect(targetInput().value).toBe('16.99')
+    expect(chip(15)).toHaveAttribute('aria-pressed', 'true')
+    expect(chip(10)).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(chip(5))
+    expect(targetInput().value).toBe('18.99')
+    expect(chip(5)).toHaveAttribute('aria-pressed', 'true')
+    expect(chip(15)).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('deselect when the price is edited by hand, and manual entry works', async () => {
+    vi.spyOn(api, 'testScrape').mockResolvedValue(found(100))
+    renderPage()
+    type(urlInput(), URL_A)
+    await settle()
+    screen.getByText(/Found/)
+    fireEvent.click(chip(10))
+    expect(targetInput().value).toBe('90.00')
+    type(targetInput(), '85')
+    expect(targetInput().value).toBe('85')
+    for (const p of [5, 10, 15]) expect(chip(p)).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('are cleared (with their price) when the URL changes', async () => {
+    vi.spyOn(api, 'testScrape').mockResolvedValue(found(100))
+    renderPage()
+    type(urlInput(), URL_A)
+    await settle()
+    screen.getByText(/Found/)
+    fireEvent.click(chip(10))
+    type(urlInput(), URL_B)
+    expect(targetInput().value).toBe('')
+    expect(chip(10)).toBeDisabled()
+    expect(chip(10)).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('leave a manually typed price alone when the URL changes', async () => {
+    vi.spyOn(api, 'testScrape').mockResolvedValue(found(100))
+    renderPage()
+    type(targetInput(), '70')
+    type(urlInput(), URL_A)
+    await settle()
+    type(urlInput(), URL_B)
+    expect(targetInput().value).toBe('70')
+  })
+})
+
+describe('AddTracker: Advanced section', () => {
+  const toggle = () => screen.getByRole('button', { name: 'Advanced' })
+
+  it('is collapsed by default, hiding Check Interval and CSS Selector', () => {
+    renderPage()
+    expect(toggle()).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByLabelText('Check Interval')).toBeNull()
+    expect(screen.queryByLabelText(/CSS Selector/)).toBeNull()
+  })
+
+  it('opens and closes on click', () => {
+    renderPage()
+    fireEvent.click(toggle())
+    expect(toggle()).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByLabelText('Check Interval')).toBeInTheDocument()
+    expect(screen.getByLabelText(/CSS Selector/)).toBeInTheDocument()
+    fireEvent.click(toggle())
+    expect(screen.queryByLabelText('Check Interval')).toBeNull()
+  })
+
+  it('opens when the server rejects a field that lives under Advanced', async () => {
+    vi.spyOn(api, 'testScrape').mockResolvedValue(found(10))
+    vi.spyOn(api, 'createTracker').mockRejectedValue(new Error('Invalid css_selector'))
+    renderPage()
+    type(urlInput(), URL_A)
+    type(screen.getByLabelText('Name'), 'Thing')
+    fireEvent.click(screen.getByRole('button', { name: 'Create Tracker' }))
+    await settle(0)
+    expect(screen.getByText('Invalid css_selector')).toBeInTheDocument()
+    expect(toggle()).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByLabelText(/CSS Selector/)).toBeInTheDocument()
+    // Editing the field clears the error but must not collapse the section
+    // under the user's cursor, and the stale message goes away.
+    type(screen.getByLabelText(/CSS Selector/), '.price')
+    expect(toggle()).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByLabelText(/CSS Selector/)).toBeInTheDocument()
+    expect(screen.queryByText('Invalid css_selector')).toBeNull()
+  })
+
+  it('still submits the values chosen in Advanced', async () => {
+    const create = vi.spyOn(api, 'createTracker').mockResolvedValue({ id: 7 } as never)
+    renderPage()
+    fireEvent.click(toggle())
+    type(screen.getByLabelText('Check Interval'), '60')
+    type(screen.getByLabelText(/CSS Selector/), '.price')
+    fireEvent.click(toggle()) // collapse again; values must persist
+    type(urlInput(), URL_A)
+    type(screen.getByLabelText('Name'), 'Thing')
+    fireEvent.click(screen.getByRole('button', { name: 'Create Tracker' }))
+    await settle(0)
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ check_interval_minutes: 60, css_selector: '.price' }),
+    )
+  })
+})
+
+describe('AddTracker: Condition select', () => {
+  it('is sized to its content, not stretched to the full row', () => {
+    renderPage()
+    const select = screen.getByLabelText(/Condition/)
+    expect(select.className).toContain('w-auto')
+    expect(select.className).toContain('max-w-full')
+    expect(select.className).not.toMatch(/(^|\s)w-full(\s|$)/)
+  })
+})
