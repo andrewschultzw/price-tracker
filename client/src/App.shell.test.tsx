@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import App from './App';
 import { AuthProvider } from './context/AuthContext';
 import * as api from './api';
@@ -37,6 +37,16 @@ function mockApi(signedIn: boolean) {
   else vi.mocked(api.getMe).mockRejectedValue(new Error('Not authenticated'));
   vi.mocked(api.getCommunityDeals).mockResolvedValue({ entries: [], generated_at: '2026-05-06T12:00:00.000Z' });
   vi.mocked(api.getPublicSavings).mockResolvedValue(someSavings);
+  vi.mocked(api.getPublicProduct).mockResolvedValue({
+    slug: 'example-widget-abc123',
+    display_name: 'Example Widget',
+    normalized_url: 'shop.example/widget',
+    lowest_current_price: 10,
+    lowest_ever_price: 8,
+    sample_count: 5,
+    first_observed: '2026-01-15',
+    price_history: [],
+  });
   vi.mocked(api.getNotificationHistory).mockResolvedValue([]);
   vi.mocked(api.getUnreadNotificationCount).mockResolvedValue({ count: 0 });
 }
@@ -56,22 +66,28 @@ beforeEach(() => {
   vi.restoreAllMocks();
 });
 
-describe.each(['/deals', '/savings'])('%s while signed in', path => {
+const PUBLIC_PATHS = ['/deals', '/savings', '/p/example-widget-abc123'];
+
+describe.each(PUBLIC_PATHS)('%s while signed in', path => {
   it('shows the signed-in header (user menu, full nav) and no Sign in link', async () => {
     renderAt(path, true);
 
     // The hamburger only renders for a signed-in user.
     await waitFor(() => expect(screen.getByRole('button', { name: 'Open menu' })).toBeInTheDocument());
+    // Let the page's own data load settle so no state update lands after the assertions.
+    if (path.startsWith('/p/')) await screen.findByRole('heading', { name: 'Example Widget' });
 
     const nav = document.querySelector('nav') as HTMLElement;
     expect(within(nav).queryByRole('link', { name: /sign in/i })).not.toBeInTheDocument();
+    // The in-page "Want alerts? Sign in" prompt is for anonymous visitors only.
+    expect(screen.queryByRole('link', { name: /sign in/i })).not.toBeInTheDocument();
     expect(within(nav).getByRole('link', { name: 'Dashboard' })).toBeInTheDocument();
     expect(within(nav).getByRole('link', { name: 'Projects' })).toBeInTheDocument();
     expect(within(nav).getByRole('link', { name: /add tracker/i })).toBeInTheDocument();
   });
 });
 
-describe.each(['/deals', '/savings'])('%s while anonymous', path => {
+describe.each(PUBLIC_PATHS)('%s while anonymous', path => {
   it('shows the Sign in link and only the public nav', async () => {
     renderAt(path, false);
 
@@ -147,5 +163,93 @@ describe('active nav item', () => {
     expect(within(drawer).getByRole('link', { name: 'Deals' })).toHaveAttribute('aria-current', 'page');
     expect(within(drawer).getByRole('link', { name: 'Dashboard' })).not.toHaveAttribute('aria-current');
     expect(within(drawer).getByRole('link', { name: 'Deals' })).not.toHaveClass('bg-primary');
+  });
+});
+
+// Sign-in return path: signing in from a public page returns to it; anything
+// that isn't a same-origin relative path falls back to the dashboard.
+function LocationProbe() {
+  const location = useLocation();
+  return <div data-testid="location-probe">{location.pathname}{location.search}</div>;
+}
+
+function renderLoginFlow(entry: string | { pathname: string; state: unknown }) {
+  mockApi(false);
+  vi.mocked(api.login).mockClear();
+  vi.mocked(api.login).mockResolvedValue(authedUser);
+  vi.mocked(api.getTrackers).mockResolvedValue([]);
+  vi.mocked(api.getTrackerStats).mockResolvedValue({});
+  vi.mocked(api.getSettings).mockResolvedValue({});
+  vi.mocked(api.getOverlapCounts).mockResolvedValue({});
+  return render(
+    <MemoryRouter initialEntries={[entry]}>
+      <AuthProvider>
+        <App />
+        <LocationProbe />
+      </AuthProvider>
+    </MemoryRouter>,
+  );
+}
+
+async function submitLogin() {
+  const user = userEvent.setup();
+  // Login's labels aren't associated with their inputs, so select by type.
+  await screen.findByRole('heading', { name: 'Sign In' });
+  await user.type(document.querySelector('input[type="email"]') as HTMLInputElement, 'dev@example.com');
+  await user.type(document.querySelector('input[type="password"]') as HTMLInputElement, 'not-a-real-password');
+  await user.click(screen.getByRole('button', { name: /sign in/i }));
+}
+
+describe.each(PUBLIC_PATHS)('sign in from %s', path => {
+  it('returns to that page after login', async () => {
+    const user = userEvent.setup();
+    renderLoginFlow(path);
+    const nav = document.querySelector('nav') as HTMLElement;
+    await user.click(await within(nav).findByRole('link', { name: /sign in/i }));
+    expect(screen.getByTestId('location-probe')).toHaveTextContent('/login');
+
+    await submitLogin();
+
+    await waitFor(() => expect(screen.getByTestId('location-probe')).toHaveTextContent(path));
+    expect(vi.mocked(api.login)).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('sign in from the product page body prompt', () => {
+  it('shows the prompt to anonymous visitors and returns to the product after login', async () => {
+    const user = userEvent.setup();
+    renderLoginFlow('/p/example-widget-abc123');
+    await screen.findByRole('heading', { name: 'Example Widget' });
+    const main = document.querySelector('main') as HTMLElement;
+    await user.click(within(main).getByRole('link', { name: /sign in/i }));
+
+    await submitLogin();
+
+    await waitFor(() => expect(screen.getByTestId('location-probe')).toHaveTextContent('/p/example-widget-abc123'));
+  });
+});
+
+describe('login return path validation', () => {
+  it('keeps the query string of an allowed path', async () => {
+    renderLoginFlow({ pathname: '/login', state: { from: '/deals?x=1' } });
+    await submitLogin();
+    await waitFor(() => expect(screen.getByTestId('location-probe')).toHaveTextContent('/deals?x=1'));
+  });
+
+  it.each([
+    ['protocol-relative URL', '//evil.example/deals'],
+    ['absolute URL', 'https://evil.example/'],
+    ['backslash trick', '/\\evil.example'],
+    ['non-string', { path: '/deals' }],
+  ])('falls back to / for a %s', async (_name, from) => {
+    renderLoginFlow({ pathname: '/login', state: { from } });
+    await submitLogin();
+    await waitFor(() => expect(screen.getByTestId('location-probe')).toHaveTextContent(/^\/$/));
+  });
+
+  it('goes to / when there is no return path', async () => {
+    renderLoginFlow('/login');
+    await submitLogin();
+    await waitFor(() => expect(screen.getByTestId('location-probe')).toHaveTextContent(/^\/$/));
   });
 });
