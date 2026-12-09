@@ -7,9 +7,9 @@ import useTitle from '../useTitle';
 /**
  * Public-facing cumulative-savings page. Backed by
  * `/api/public/savings` — no auth, no PII (no product/retailer
- * names). Hero number on top, cumulative area chart below. The page
- * is intentionally minimal so it can be linked from social/SEO without
- * exposing the rest of the app's chrome to anonymous visitors.
+ * names). Hero number on top, cumulative area chart below. Renders inside
+ * App's shell like every other page, so visitors get the standard header
+ * (and a way back into the app) whether or not they're signed in.
  */
 export default function Savings() {
   const [data, setData] = useState<SavingsSummary | null>(null);
