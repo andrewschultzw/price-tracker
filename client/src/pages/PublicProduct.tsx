@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { BarChart3 } from 'lucide-react';
+import { Link, useLocation, useParams } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 import { getPublicProduct, type PublicProduct } from '../api';
 
 // Lazy-load PriceChart so the recharts bundle doesn't pull into the
@@ -81,24 +81,8 @@ export default function PublicProductPage() {
   }, [state]);
 
   return (
-    <div className="min-h-screen bg-bg">
-      {/* Simplified public header — no nav, just title + Sign-in link. */}
-      <header className="border-b border-border bg-surface">
-        <div className="max-w-4xl mx-auto px-4 py-3 flex items-center justify-between">
-          <Link to="/" className="flex items-center gap-2 text-lg font-bold text-text no-underline">
-            <BarChart3 className="w-6 h-6 text-primary" />
-            Price Tracker
-          </Link>
-          <Link
-            to="/login"
-            className="text-sm text-primary hover:underline"
-          >
-            Sign in
-          </Link>
-        </div>
-      </header>
-
-      <main className="max-w-4xl mx-auto px-4 py-8">
+    // Rendered inside App's shell (SiteHeader + <main>), like every other page.
+    <div className="max-w-4xl mx-auto py-2">
         {state.kind === 'loading' && (
           <div className="flex items-center justify-center h-64 text-text-muted">Loading…</div>
         )}
@@ -116,12 +100,13 @@ export default function PublicProductPage() {
           </div>
         )}
         {state.kind === 'ready' && <ProductView product={state.product} />}
-      </main>
     </div>
   );
 }
 
 function ProductView({ product }: { product: PublicProduct }) {
+  const { pathname, search } = useLocation();
+  const { user, loading } = useAuth();
   // Adapt server's { date, price } shape to the PriceRecord shape PriceChart
   // expects (it uses `scraped_at` and ignores ids/currency for our needs).
   const chartData = product.price_history.map((row, i) => ({
@@ -155,8 +140,14 @@ function ProductView({ product }: { product: PublicProduct }) {
       </div>
 
       <p className="text-xs text-text-muted">
-        Aggregated daily-low across all sellers tracked by Price Tracker users. Want
-        alerts for this product? <Link to="/login" className="text-primary hover:underline">Sign in</Link>.
+        Aggregated daily-low across all sellers tracked by Price Tracker users.
+        {/* Not while /me is in flight: a signed-in visitor mustn't see a Sign in prompt flash. */}
+        {!user && !loading && (
+          <>
+            {' '}Want alerts for this product?{' '}
+            <Link to="/login" state={{ from: pathname + search }} className="text-primary hover:underline">Sign in</Link>.
+          </>
+        )}
       </p>
 
       <div className="mt-6 pt-4 border-t border-border text-center">

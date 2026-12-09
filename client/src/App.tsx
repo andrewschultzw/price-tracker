@@ -19,8 +19,9 @@ import Login from './pages/Login'
 import Register from './pages/Register'
 import Setup from './pages/Setup'
 
-// Public product pages — anonymous /p/<slug> SEO surface. Eagerly imported
-// since the entire route IS the page; no benefit to a chunk split here.
+// Public product pages — /p/<slug> SEO surface, open to anonymous and signed-in
+// users. Eagerly imported since the entire route IS the page; no benefit to a
+// chunk split here.
 import PublicProduct from './pages/PublicProduct'
 import AffiliateDisclosure from './components/AffiliateDisclosure'
 
@@ -55,9 +56,9 @@ function RouteFallback() {
 
 // Only the pre-auth pages and the SEO / gift-giver landing pages bypass the
 // app shell: they are deliberately chrome-free. Everything else, including the
-// pages anonymous visitors may open (/deals, /savings), renders inside the
+// pages anonymous visitors may open (/deals, /savings, /p/<slug>), renders inside the
 // shell, so the header, nav and signed-in state are the same on every page.
-const BARE_PATH_PREFIXES = ['/login', '/register', '/setup', '/p/', '/wishlist/']
+const BARE_PATH_PREFIXES = ['/login', '/register', '/setup', '/wishlist/']
 
 function App() {
   const location = useLocation()
@@ -70,7 +71,6 @@ function App() {
             <Route path="/login" element={<Login />} />
             <Route path="/register" element={<Register />} />
             <Route path="/setup" element={<Setup />} />
-            <Route path="/p/:slug" element={<PublicProduct />} />
             <Route path="/wishlist/:token" element={<WishlistPublic />} />
           </Routes>
         </Suspense>
@@ -88,6 +88,7 @@ function App() {
             {/* Public: open to anonymous and signed-in users alike. */}
             <Route path="/deals" element={<CommunityDeals />} />
             <Route path="/savings" element={<Savings />} />
+            <Route path="/p/:slug" element={<PublicProduct />} />
 
             <Route path="/" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
             <Route path="/add" element={<ProtectedRoute><AddTracker /></ProtectedRoute>} />

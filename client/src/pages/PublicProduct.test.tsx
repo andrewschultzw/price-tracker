@@ -2,14 +2,21 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import PublicProduct from './PublicProduct';
+import { AuthProvider } from '../context/AuthContext';
 import * as api from '../api';
 
+// The page reads AuthContext (signed-in visitors don't get the "Sign in for
+// alerts" prompt), so it needs a provider; these tests are anonymous visitors.
 function renderAt(path: string) {
+  vi.spyOn(api, 'getSetupStatus').mockResolvedValue({ needsSetup: false, hasSetupToken: false });
+  vi.spyOn(api, 'getMe').mockRejectedValue(new Error('Not authenticated'));
   return render(
     <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route path="/p/:slug" element={<PublicProduct />} />
-      </Routes>
+      <AuthProvider>
+        <Routes>
+          <Route path="/p/:slug" element={<PublicProduct />} />
+        </Routes>
+      </AuthProvider>
     </MemoryRouter>,
   );
 }

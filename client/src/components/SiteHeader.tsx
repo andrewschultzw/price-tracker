@@ -85,6 +85,7 @@ function Brand() {
 // Anonymous visitors (e.g. on the public /deals and /savings pages): same bar,
 // same brand and Deals link, but only a Sign in action on the right.
 function AnonymousHeader({ loading }: { loading: boolean }) {
+  const { pathname, search } = useLocation()
   return (
     <nav className="border-b border-border bg-surface">
       <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
@@ -96,6 +97,7 @@ function AnonymousHeader({ loading }: { loading: boolean }) {
           {!loading && (
             <Link
               to="/login"
+              state={{ from: pathname + search }}
               className="flex items-center px-4 py-2 ml-1 bg-primary hover:bg-primary-dark text-white rounded-lg text-sm font-medium transition-colors no-underline"
             >
               Sign in

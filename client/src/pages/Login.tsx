@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { BarChart3, LogIn } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { safeReturnPath } from '../lib/safe-return-path';
 
 export default function Login() {
   const [email, setEmail] = useState('');
@@ -20,9 +21,10 @@ export default function Login() {
       await login(email, password);
       // Return to where ProtectedRoute intercepted (path + query preserved —
       // the share-target flow depends on the query surviving this round-trip).
-      // Only ever an in-app string we set ourselves; never an absolute URL.
-      const from = (location.state as { from?: string } | null)?.from;
-      navigate(from && from.startsWith('/') ? from : '/');
+      // location.state is set by our own links, but treat it as untrusted:
+      // safeReturnPath only lets same-origin relative paths through.
+      const from = (location.state as { from?: unknown } | null)?.from;
+      navigate(safeReturnPath(from));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Login failed');
     } finally {
