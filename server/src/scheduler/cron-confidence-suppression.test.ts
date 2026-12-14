@@ -23,6 +23,12 @@ vi.mock('../notifications/email.js', () => ({
   sendEmailPriceAlert: vi.fn().mockResolvedValue(true),
   sendEmailErrorAlert: vi.fn().mockResolvedValue(true),
 }));
+// Email alerts are queued in the outbox (batched later), not sent here.
+vi.mock('../notifications/email-outbox.js', () => ({
+  enqueueEmailAlert: vi.fn().mockReturnValue(true),
+  flushEmailOutbox: vi.fn().mockResolvedValue(undefined),
+  recoverEmailOutbox: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock('../notifications/web-push.js', () => ({
   sendWebPushPriceAlert: vi.fn().mockResolvedValue(true),
 }));
@@ -44,7 +50,7 @@ import { extractPrice } from '../scraper/extractor.js';
 import { sendDiscordPriceAlert } from '../notifications/discord.js';
 import { sendNtfyPriceAlert } from '../notifications/ntfy.js';
 import { sendGenericPriceAlert } from '../notifications/webhook.js';
-import { sendEmailPriceAlert } from '../notifications/email.js';
+import { enqueueEmailAlert } from '../notifications/email-outbox.js';
 import { sendWebPushPriceAlert } from '../notifications/web-push.js';
 import { computeSignalsAndVerdictForTracker } from '../ai/generators.js';
 
@@ -125,7 +131,7 @@ describe('cron.ts confidence suppression', () => {
       expect(vi.mocked(sendDiscordPriceAlert)).toHaveBeenCalledTimes(1);
       expect(vi.mocked(sendNtfyPriceAlert)).toHaveBeenCalledTimes(1);
       expect(vi.mocked(sendGenericPriceAlert)).toHaveBeenCalledTimes(1);
-      expect(vi.mocked(sendEmailPriceAlert)).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(enqueueEmailAlert)).toHaveBeenCalledTimes(1);
 
       // Check that notifications were written for each channel
       expect(countChannelNotifications(tracker.id, seller.id, 'discord')).toBe(1);
@@ -211,7 +217,7 @@ describe('cron.ts confidence suppression', () => {
       expect(vi.mocked(sendNtfyPriceAlert)).not.toHaveBeenCalled();
       // webhook and email should be called (they default to LOW)
       expect(vi.mocked(sendGenericPriceAlert)).toHaveBeenCalledTimes(1);
-      expect(vi.mocked(sendEmailPriceAlert)).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(enqueueEmailAlert)).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -246,7 +252,7 @@ describe('cron.ts confidence suppression', () => {
       expect(vi.mocked(sendDiscordPriceAlert)).not.toHaveBeenCalled();
       expect(vi.mocked(sendNtfyPriceAlert)).not.toHaveBeenCalled();
       expect(vi.mocked(sendGenericPriceAlert)).not.toHaveBeenCalled();
-      expect(vi.mocked(sendEmailPriceAlert)).not.toHaveBeenCalled();
+      expect(vi.mocked(enqueueEmailAlert)).not.toHaveBeenCalled();
       expect(vi.mocked(sendWebPushPriceAlert)).not.toHaveBeenCalled();
 
       // No notification rows should exist

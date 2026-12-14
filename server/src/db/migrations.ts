@@ -986,6 +986,39 @@ const migrations: Migration[] = [
       );
     },
   },
+  {
+    version: 25,
+    description: 'email_outbox: batch a user\'s email price alerts into one message',
+    up: () => {
+      // One row per seller alert waiting to be emailed. Rows of one user
+      // that fall in the same window are claimed together (batch_id) and
+      // sent as one email. Times are epoch ms so the window math is exact.
+      // States: pending (batch_id NULL), claimed (batch_id set, sent NULL),
+      // sent (sent_at_ms), failed (failed_at_ms, gave up or no recipient).
+      getDb().exec(`
+        CREATE TABLE IF NOT EXISTS email_outbox (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          tracker_id INTEGER NOT NULL REFERENCES trackers(id) ON DELETE CASCADE,
+          tracker_url_id INTEGER REFERENCES tracker_urls(id) ON DELETE CASCADE,
+          payload TEXT NOT NULL,
+          created_at_ms INTEGER NOT NULL,
+          batch_id TEXT,
+          claimed_at_ms INTEGER,
+          sent_at_ms INTEGER,
+          failed_at_ms INTEGER,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          -- After a failed send, the row waits until this time to retry.
+          not_before_ms INTEGER NOT NULL DEFAULT 0,
+          last_error TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_email_outbox_open
+          ON email_outbox(user_id, created_at_ms)
+          WHERE sent_at_ms IS NULL AND failed_at_ms IS NULL;
+        CREATE INDEX IF NOT EXISTS idx_email_outbox_batch ON email_outbox(batch_id);
+      `);
+    },
+  },
 ];
 
 export function runMigrations(): void {

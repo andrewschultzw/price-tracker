@@ -38,7 +38,8 @@ import {
 import { sendDiscordPriceAlert, sendDiscordErrorAlert } from '../notifications/discord.js';
 import { sendNtfyPriceAlert, sendNtfyErrorAlert } from '../notifications/ntfy.js';
 import { sendGenericPriceAlert, sendGenericErrorAlert } from '../notifications/webhook.js';
-import { sendEmailPriceAlert, sendEmailErrorAlert } from '../notifications/email.js';
+import { sendEmailErrorAlert } from '../notifications/email.js';
+import { enqueueEmailAlert, flushEmailOutbox, recoverEmailOutbox } from '../notifications/email-outbox.js';
 import { sendWebPushPriceAlert } from '../notifications/web-push.js';
 import { config } from '../config.js';
 import { logger } from '../logger.js';
@@ -383,7 +384,23 @@ async function firePriceAlerts(
         promise = sendGenericPriceAlert(alertTracker, currentPrice, channels.webhook!, aiCommentary, confidence, sellerCondition, low);
         break;
       case 'email':
-        promise = sendEmailPriceAlert(alertTracker, currentPrice, channels.email!, aiCommentary, confidence, sellerCondition, low);
+        // Queued, not sent: the outbox batches a user's alerts that land
+        // within a few minutes of each other into one email. Queued counts
+        // as sent, so the notifications row (and the cooldown) is recorded now.
+        promise = Promise.resolve(enqueueEmailAlert({
+          userId,
+          trackerId: alertTracker.id,
+          trackerUrlId: seller.id,
+          name: alertTracker.name,
+          url: alertTracker.url,
+          price: currentPrice,
+          oldPrice: seller.last_price ?? null,
+          thresholdPrice: alertTracker.threshold_price ?? null,
+          aiCommentary,
+          confidence,
+          condition: sellerCondition ?? null,
+          low,
+        }));
         break;
       case 'web_push':
         promise = sendWebPushPriceAlert(alertTracker, currentPrice, userId, aiCommentary, confidence, sellerCondition, low);
@@ -935,6 +952,12 @@ export function _inFlightSellerIds(): number[] {
 }
 
 export function tick(): void {
+  // Send any email alert batches whose window has closed. Runs every tick,
+  // before the due check, since a quiet minute is when batches come due.
+  flushEmailOutbox().catch(err => {
+    logger.error({ err: err instanceof Error ? err.message : String(err) }, 'Email outbox flush failed');
+  });
+
   const due = getDueTrackerUrls();
   if (due.length === 0) return;
 
@@ -1006,6 +1029,10 @@ function recoverPendingConfirmations(): void {
 
 export function startScheduler(): void {
   recoverPendingConfirmations();
+  // Re-send email batches a previous process claimed but never marked sent.
+  recoverEmailOutbox().catch(err => {
+    logger.error({ err: err instanceof Error ? err.message : String(err) }, 'Email outbox recovery failed');
+  });
   task = cron.schedule('* * * * *', tick);
   logger.info('Scheduler started (checking every minute)');
 }

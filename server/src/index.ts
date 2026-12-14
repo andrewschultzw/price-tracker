@@ -26,6 +26,7 @@ import { buyRouter } from './routes/buy.js';
 import { publicSavingsRouter } from './routes/public-savings.js';
 import { faviconRouter } from './routes/favicon.js';
 import { startScheduler, stopScheduler } from './scheduler/cron.js';
+import { waitForEmailOutboxIdle } from './notifications/email-outbox.js';
 import { startBackfillCron, stopBackfillCron } from './ai/backfill-cron.js';
 import { startDigestCron, stopDigestCron } from './digest/cron.js';
 import { closeBrowser } from './scraper/browser.js';
@@ -213,7 +214,9 @@ function shutdown() {
   stopDigestCron();
   clearInterval(cleanupInterval);
   server.close(() => {
-    closeBrowser().then(() => {
+    // Let an email batch mid-send finish marking itself sent before the DB
+    // closes; otherwise startup recovery would send it a second time.
+    closeBrowser().then(() => waitForEmailOutboxIdle()).then(() => {
       closeDb();
       logger.info('Shutdown complete');
       process.exit(0);
