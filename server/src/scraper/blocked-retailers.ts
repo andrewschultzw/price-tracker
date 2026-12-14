@@ -15,6 +15,8 @@
  * a successful scrape moves it back to 'active' automatically.
  */
 
+import { plainFailureMessage } from './failure-kind.js';
+
 const BLOCKED_HOSTS: ReadonlySet<string> = new Set([
   'homedepot.com',
   'bestbuy.com',
@@ -24,10 +26,11 @@ const BLOCKED_HOSTS: ReadonlySet<string> = new Set([
  * User-facing message stored in `tracker_urls.last_error` when a seller
  * is marked blocked. Surfaced in the UI; kept consistent across the
  * scraper detection path and the create-time auto-mark path so the user
- * sees the same wording regardless of how the seller got there.
+ * sees the same wording regardless of how the seller got there. It is the
+ * same plain "blocked" message the add-tracker form and other blocked
+ * failures show (failure-kind.ts), so every route to "blocked" reads alike.
  */
-export const RETAILER_BLOCKED_ERROR_MESSAGE =
-  'Retailer blocks automated requests from this network';
+export const RETAILER_BLOCKED_ERROR_MESSAGE = plainFailureMessage('blocked');
 
 /**
  * True when the given URL's hostname is known to blanket-block our IP.
