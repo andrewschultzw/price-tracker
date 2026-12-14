@@ -10,6 +10,9 @@ import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/set
 import { authMiddleware } from '../auth/middleware.js';
 import { signAccessToken } from '../auth/tokens.js';
 import { getTrackerById } from '../db/queries.js';
+import { extractPrice } from '../scraper/extractor.js';
+import { ScrapeError } from '../scraper/retry.js';
+import { ShopifyThrottledError } from '../scraper/shopify-pool.js';
 
 // Stub the immediate-scrape side effect that POST /:id/urls triggers.
 // We're testing the route, not the scraper.
@@ -438,25 +441,67 @@ describe('GET /api/trackers/search', () => {
   });
 });
 
-describe('POST /api/trackers/test-scrape — Shopify pool backing off', () => {
+describe('POST /api/trackers/test-scrape — failure messages', () => {
   beforeEach(() => {
     resetCrypto();
     initSettingsCrypto(randomBytes(32).toString('base64'));
-    _setDbForTesting(new Database(':memory:'));
+    const db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    _setDbForTesting(db);
     initializeSchema();
   });
 
-  it('shows the plain "Shopify is limiting our checks" message, not "blocked"', async () => {
-    const { extractPrice } = await import('../scraper/extractor.js');
-    const { ShopifyThrottledError } = await import('../scraper/shopify-pool.js');
-    vi.mocked(extractPrice).mockRejectedValueOnce(new ShopifyThrottledError(Date.UTC(2026, 0, 2, 15, 42)));
+  const URL = 'https://shop.example/products/widget';
+  const BLOCKED = "This store blocks automated requests, so Price Tracker can't read this page.";
+
+  async function scrapeFailing(err: unknown) {
+    vi.mocked(extractPrice).mockRejectedValueOnce(err);
     const u = seedUser('a@x.com');
     const app = await makeApp();
-    const res = await request(app)
-      .post('/api/trackers/test-scrape')
-      .set('Cookie', authCookie(u))
-      .send({ url: 'https://shop.example/products/acme' });
+    return request(app).post('/api/trackers/test-scrape').set('Cookie', authCookie(u)).send({ url: URL });
+  }
+
+  it.each([
+    ['403', new ScrapeError(`HTTP 403 from ${URL}`, false, 403, false, 'blocked')],
+    ['429', new ScrapeError(`HTTP 429 from ${URL}`, false, 429, false, 'blocked')],
+    ['WAF', new ScrapeError(`Retailer WAF blocked request to ${URL} (HTTP 403)`, false, 403, true, 'blocked')],
+    ['challenge page', new ScrapeError(`Bot check / captcha page detected for ${URL}`, true, undefined, false, 'captcha')],
+  ])('%s → the plain "store blocks automatic checks" message, no raw status or URL', async (_label, err) => {
+    const res = await scrapeFailing(err);
     expect(res.status).toBe(422);
-    expect(res.body.error).toBe("Shopify is limiting our checks right now; we'll retry after 15:42 UTC.");
+    expect(res.body.error).toBe(BLOCKED);
+    expect(['blocked', 'captcha']).toContain(res.body.kind);
+    expect(res.body.error).not.toContain('HTTP');
+    expect(res.body.error).not.toContain(URL);
+  });
+
+  it('404 reads as not found, distinct from blocked', async () => {
+    const res = await scrapeFailing(new ScrapeError(`HTTP 404 from ${URL}`, false, 404, false, 'listing_gone'));
+    expect(res.status).toBe(422);
+    expect(res.body.kind).toBe('listing_gone');
+    expect(res.body.error).toMatch(/wasn't found/);
+  });
+
+  it('a network error reads as unreachable, distinct from blocked', async () => {
+    const res = await scrapeFailing(
+      new ScrapeError(`Failed to load ${URL}: net::ERR_NAME_NOT_RESOLVED`, true, undefined, false, 'network'),
+    );
+    expect(res.body.kind).toBe('network');
+    expect(res.body.error).toMatch(/Couldn't load this page/);
+  });
+
+  it('an untagged, non-scrape error is still a plain message', async () => {
+    const res = await scrapeFailing(new Error('Target page, context or browser has been closed'));
+    expect(res.status).toBe(422);
+    expect(res.body.kind).toBe('network');
+    expect(res.body.error).not.toMatch(/Target page/);
+  });
+
+  it('a Shopify pool deferral keeps its own message, not the "blocks automated requests" one', async () => {
+    const res = await scrapeFailing(new ShopifyThrottledError(Date.UTC(2026, 0, 2, 15, 42)));
+    expect(res.status).toBe(422);
+    expect(res.body.kind).toBe('shopify_limited');
+    expect(res.body.error).toMatch(/^Shopify is limiting our checks right now; we'll retry after /);
+    expect(res.body.error).not.toBe(BLOCKED);
   });
 });

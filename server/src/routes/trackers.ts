@@ -21,6 +21,8 @@ import {
 } from '../stats/price-stats.js';
 import { cancelOpenIntentsForTracker } from '../db/purchase-intents.js';
 import { extractPrice } from '../scraper/extractor.js';
+import { classifyFailure, plainFailureMessage } from '../scraper/failure-kind.js';
+import { ShopifyThrottledError } from '../scraper/shopify-pool.js';
 import {
   affiliateTracker,
   affiliateTrackers,
@@ -382,8 +384,23 @@ router.post('/test-scrape', async (req: Request, res: Response) => {
     const result = await extractPrice(url, css_selector);
     res.json(result);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    res.status(422).json({ error: msg });
+    // The shared Shopify pool is backing off: not "this store blocks us",
+    // just "try again after <time>". Its message is already plain.
+    if (err instanceof ShopifyThrottledError) {
+      res.status(422).json({ error: err.message, kind: 'shopify_limited' });
+      return;
+    }
+    // The form shows `error` as-is, so send a plain message by kind ("this
+    // store blocks automatic checks", "page not found", ...) and keep the raw
+    // error (status, URL) in the log only.
+    const kind = classifyFailure(err);
+    let host = '';
+    try { host = new URL(String(url)).hostname; } catch { host = ''; }
+    logger.warn(
+      { userId: req.user?.userId, host, kind, err: err instanceof Error ? err.message : String(err) },
+      'Test scrape failed',
+    );
+    res.status(422).json({ error: plainFailureMessage(kind), kind });
   }
 });
 
