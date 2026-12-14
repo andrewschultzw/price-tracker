@@ -29,7 +29,7 @@ import {
 import type { Tracker, TrackerUrl } from '../db/queries.js';
 import { extractPrice } from '../scraper/extractor.js';
 import { ScrapeError } from '../scraper/retry.js';
-import { classifyFailure, type FailureKind } from '../scraper/failure-kind.js';
+import { classifyFailure, storedFailureMessage, type FailureKind } from '../scraper/failure-kind.js';
 import { RETAILER_BLOCKED_ERROR_MESSAGE } from '../scraper/blocked-retailers.js';
 import {
   isPlausibilityGuardSuspicious,
@@ -836,10 +836,14 @@ export async function checkTrackerUrl(
       const failureKind = classifyFailure(err);
       const backoff = nextDormantState(seller, failureKind, failures, bypassCooldown);
       const newStatus = backoff ? 'dormant' : seller.status;
+      // What the user sees: a plain message for blocked / challenge / gone
+      // ("HTTP 403 from <url>" means nothing to them); raw detail otherwise.
+      // The log below keeps the raw message either way.
+      const shownError = storedFailureMessage(failureKind, errorMsg);
 
       updateTrackerUrl(seller.id, {
         last_checked_at: new Date().toISOString().replace('T', ' ').slice(0, 19),
-        last_error: errorMsg,
+        last_error: shownError,
         consecutive_failures: failures,
         failure_kind: failureKind,
         status: newStatus,
@@ -874,8 +878,8 @@ export async function checkTrackerUrl(
             ? 'the listing looks gone'
             : `${failures} failed checks`;
           const days = config.dormantBackoffDays.join('/');
-          const noticeMsg = `${errorMsg} — dormant after ${why}; retrying on a ${days}-day backoff. Check Now retries immediately.`;
-          const alertTracker = buildAlertTracker(tracker, { ...seller, last_error: errorMsg, consecutive_failures: failures }, null);
+          const noticeMsg = `${shownError.replace(/\.$/, '')} — dormant after ${why}; retrying on a ${days}-day backoff. Check Now retries immediately.`;
+          const alertTracker = buildAlertTracker(tracker, { ...seller, last_error: shownError, consecutive_failures: failures }, null);
           await fireErrorAlerts(alertTracker, noticeMsg, channels);
         }
       }

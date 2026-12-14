@@ -137,33 +137,15 @@ async function loadPage(context: BrowserContext, url: string): Promise<FetchResu
     throw new ScrapeError(`Failed to load ${url}: ${msg}`, true, undefined, false, kind);
   }
 
-  if (response) {
+  if (response && response.status() >= 400) {
     const status = response.status();
-    if (status >= 400 && status < 500) {
-      // Client errors (404, 403, 410, etc.) are deterministic — the page
-      // isn't coming back just because we asked again. But a 403 from a
-      // known WAF server header means the retailer is blanket-blocking
-      // our egress IP, which is a distinct state from "this product page
-      // doesn't exist" — surface it specifically so the scheduler can
-      // park the seller in 'blocked' status instead of treating it as
-      // flaky scrape failures.
-      if (isRetailerBlock(status, response.headers())) {
-        throw new ScrapeError(
-          `Retailer WAF blocked request to ${url} (HTTP ${status})`,
-          false,
-          status,
-          true,
-          'blocked',
-        );
-      }
-      throw new ScrapeError(
-        `HTTP ${status} from ${url}`, false, status, false, failureKindForHttpStatus(status),
-      );
-    }
-    if (status >= 500) {
-      // Server errors may clear up — retry.
-      throw new ScrapeError(`HTTP ${status} from ${url}`, true, status, false, 'network');
-    }
+    const headers = response.headers();
+    // Only a Cloudflare error response can be a Cloudflare challenge, so
+    // only read those bodies (bounded by the scrape's hard timeout).
+    const body = (headers['server'] || '').toLowerCase() === 'cloudflare'
+      ? await response.text().catch(() => '')
+      : '';
+    throw httpErrorFor(url, status, headers, body)!;
   }
 
   // Wait for JS to render prices. 5s is enough for any retailer to populate
@@ -230,6 +212,63 @@ export async function fetchPageContent(url: string): Promise<FetchResult> {
 }
 
 /**
+ * The ScrapeError for an HTTP error response, or null below 400.
+ *
+ *  - Akamai / Cloudflare WAF 403/429 (isRetailerBlock) → 'blocked', and
+ *    retailerBlocked so the scheduler parks the seller.
+ *  - A Cloudflare challenge on any error status (the `cf-mitigated` header,
+ *    or a challenge page body) → 'captcha', shown to the user as blocked.
+ *    Cloudflare serves its JS challenge as a 503, which would otherwise read
+ *    as a server outage.
+ *  - Other 4xx → by status (404/410 gone, 403/429 blocked, else network).
+ *    Deterministic, so not retried.
+ *  - Other 5xx → 'network', retried (server errors may clear up).
+ */
+export function httpErrorFor(
+  url: string,
+  status: number,
+  headers: Record<string, string>,
+  body: string = '',
+): ScrapeError | null {
+  if (status < 400) return null;
+  if (isRetailerBlock(status, headers)) {
+    return new ScrapeError(`Retailer WAF blocked request to ${url} (HTTP ${status})`, false, status, true, 'blocked');
+  }
+  if (headers['cf-mitigated'] || isCloudflareChallenge(body)) {
+    // Same retry rule as before by status: 5xx retried, 4xx not.
+    return new ScrapeError(
+      `Bot check / challenge page (HTTP ${status}) for ${url}`, status >= 500, status, false, 'captcha',
+    );
+  }
+  if (status < 500) {
+    return new ScrapeError(`HTTP ${status} from ${url}`, false, status, false, failureKindForHttpStatus(status));
+  }
+  return new ScrapeError(`HTTP ${status} from ${url}`, true, status, false, 'network');
+}
+
+/**
+ * Cloudflare's challenge and block pages, by markers only they carry:
+ * the managed-challenge interstitial title ("Just a moment..."), the block
+ * page title ("Attention Required! | Cloudflare"), the solver config
+ * object, and the challenge orchestrator path. Exact titles only, so a
+ * product named "Just a Moment Coffee Mug" doesn't trip it. NOT the bare
+ * /cdn-cgi/challenge-platform/ prefix: Cloudflare's bot management also
+ * injects /cdn-cgi/challenge-platform/scripts/jsd/main.js into ordinary
+ * pages.
+ */
+export function isCloudflareChallenge(html: string): boolean {
+  if (!html) return false;
+  const titleMatch = html.match(/<title[^>]*>([^<]*)<\/title>/i);
+  const title = titleMatch ? titleMatch[1] : '';
+  if (/^\s*just a moment(\.\.\.|…)?\s*$/i.test(title)) return true;
+  if (/^\s*attention required!?\s*\|\s*cloudflare\s*$/i.test(title)) return true;
+  const head = html.slice(0, 20000);
+  if (/window\._cf_chl_opt\b/.test(head)) return true;
+  if (/\/cdn-cgi\/challenge-platform\/h\/[a-z]\/orchestrate\/chl_page\//i.test(head)) return true;
+  return false;
+}
+
+/**
  * Heuristic bot-check detection. Tuned to minimize false positives: we
  * only flag pages whose title OR final URL strongly suggests an intercept,
  * not anything that merely contains the word "robot" somewhere in product
@@ -251,6 +290,9 @@ export function isBotCheckPage(html: string, finalUrl: string): boolean {
   // exactly "Robot or human?". Confirmed via canary sweep 2026-04-18 —
   // see server/src/scraper/strategies/__fixtures__/walmart-bot-check.html.
   if (/^\s*robot or human\??\s*$/i.test(title)) return true;
+  // Cloudflare challenge served with a 2xx (the error-status case is in
+  // httpErrorFor).
+  if (isCloudflareChallenge(html)) return true;
   if (/sorry,?\s*we just need to make sure/i.test(html.slice(0, 5000))) return true;
   if (/enter the characters you see below/i.test(html.slice(0, 5000))) return true;
   if (/to discuss automated access to amazon data/i.test(html.slice(0, 10000))) return true;
