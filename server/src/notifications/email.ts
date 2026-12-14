@@ -63,7 +63,7 @@ function formatMoney(n: number): string {
 }
 
 function priceAlertText(
-  tracker: Tracker,
+  tracker: AlertTrackerFields,
   price: number,
   condition?: TrackerUrlCondition | null,
   low?: { tier: string; context: string } | null,
@@ -87,7 +87,7 @@ function priceAlertText(
 }
 
 function priceAlertHtml(
-  tracker: Tracker,
+  tracker: AlertTrackerFields,
   price: number,
   condition?: TrackerUrlCondition | null,
   low?: { tier: string; context: string } | null,
@@ -151,17 +151,41 @@ function escapeAttr(s: string): string {
   return escapeHtml(s);
 }
 
-export async function sendEmailPriceAlert(
-  tracker: Tracker,
+/** Subject, plaintext and HTML of one email, ready for sendEmail(). */
+export interface EmailContent {
+  subject: string;
+  text: string;
+  html: string;
+}
+
+/** The fields of a (synthetic, per-seller) tracker a price alert renders. */
+export type AlertTrackerFields = Pick<Tracker, 'name' | 'url' | 'threshold_price'>;
+
+type LowInfo = { tier: string; context: string };
+
+/** "Price drop", or the record-low / restock wording when there is no target. */
+function alertKind(thresholdPrice: number | null, low?: LowInfo | null): string {
+  if (low && !thresholdPrice) {
+    return low.tier === 'back_in_stock' ? 'Back in stock' : 'Record low';
+  }
+  return 'Price drop';
+}
+
+/**
+ * Render one seller's price alert. Returns null when there is nothing to
+ * alert on (no target and no record-low/stock reason), the guard
+ * sendEmailPriceAlert has always had.
+ */
+export function buildPriceAlertEmail(
+  tracker: AlertTrackerFields,
   currentPrice: number,
-  recipient: string,
   aiCommentary?: string | null,
   confidence?: Confidence | null,
   condition?: TrackerUrlCondition | null,
-  low?: { tier: string; context: string } | null,
-): Promise<boolean> {
+  low?: LowInfo | null,
+): EmailContent | null {
   // Record-low alerts (phase 1) fire without a threshold; all others need one.
-  if (!tracker.threshold_price && !low) return false;
+  if (!tracker.threshold_price && !low) return null;
   const baseText = priceAlertText(tracker, currentPrice, condition, low);
   const baseHtml = priceAlertHtml(tracker, currentPrice, condition, low);
 
@@ -193,17 +217,164 @@ export async function sendEmailPriceAlert(
   // before opening — formatPriceWithCondition() returns plain "$X" for 'new'
   // (no parens) so today's subject lines stay identical when winning URL is new.
   const priceTagged = formatPriceWithCondition(currentPrice, condition);
+  const subject = `${subjectPrefix}${alertKind(tracker.threshold_price, low)}: ${tracker.name} is ${priceTagged}`;
+  return { subject, text, html };
+}
 
+/** One seller's alert inside a combined (batched) email. */
+export interface CombinedAlertItem {
+  trackerId: number;
+  /** The product's own name, without the "@ site" suffix. */
+  productName: string;
+  url: string;
+  price: number;
+  /** The seller's price before this alert; shown struck through when higher. */
+  oldPrice: number | null;
+  thresholdPrice: number | null;
+  confidence: Confidence | null;
+  aiCommentary: string | null;
+  condition: TrackerUrlCondition | null;
+  low: LowInfo | null;
+}
+
+const CONFIDENCE_RANK: Record<Confidence['level'], number> = { LOW: 0, MEDIUM: 1, HIGH: 2 };
+const SUBJECT_NAME_MAX = 40;
+
+function truncateName(name: string): string {
+  return name.length > SUBJECT_NAME_MAX ? `${name.slice(0, SUBJECT_NAME_MAX - 1)}…` : name;
+}
+
+function dealLabel(confidence: Confidence | null): string {
+  if (confidence?.level === 'HIGH') return 'Strong Buy';
+  if (confidence?.level === 'MEDIUM') return 'Good Deal';
+  return '';
+}
+
+/** Products in the order they first appear; each product's sites lowest price first. */
+function orderItems(items: CombinedAlertItem[]): CombinedAlertItem[] {
+  const firstSeen = new Map<number, number>();
+  items.forEach((it, i) => { if (!firstSeen.has(it.trackerId)) firstSeen.set(it.trackerId, i); });
+  return [...items].sort((a, b) =>
+    firstSeen.get(a.trackerId)! - firstSeen.get(b.trackerId)! || a.price - b.price);
+}
+
+/**
+ * Render several alerts (one user, one batching window) as one email. The
+ * subject carries the strongest deal label in the batch. One product on
+ * several sites reads "Price drop: X at 2 sites, from $Y"; several
+ * products read "4 price alerts: A $x, B $y, +1 more" (the count is
+ * alerts, i.e. product-site pairs; "+N more" counts further products).
+ */
+export function buildCombinedPriceAlertEmail(items: CombinedAlertItem[]): EmailContent {
+  const ordered = orderItems(items);
+  let strongest: Confidence | null = null;
+  for (const it of ordered) {
+    if (it.confidence && (!strongest || CONFIDENCE_RANK[it.confidence.level] > CONFIDENCE_RANK[strongest.level])) {
+      strongest = it.confidence;
+    }
+  }
+  const prefix = strongest ? emailSubjectPrefix(strongest.level) : '';
+
+  // First item per product is its cheapest site (orderItems sorted it so).
+  const perProduct = ordered.filter((it, i) => ordered.findIndex(o => o.trackerId === it.trackerId) === i);
+
+  let subject: string;
+  if (perProduct.length === 1) {
+    const kinds = new Set(ordered.map(it => alertKind(it.thresholdPrice, it.low)));
+    const kind = kinds.size === 1 ? [...kinds][0] : 'Price alerts';
+    const cheapest = perProduct[0];
+    subject = `${prefix}${kind}: ${cheapest.productName} at ${ordered.length} sites, from ` +
+      formatPriceWithCondition(cheapest.price, cheapest.condition);
+  } else {
+    const named = perProduct.slice(0, 2).map(it => `${truncateName(it.productName)} ${formatMoney(it.price)}`);
+    const more = perProduct.length - named.length;
+    subject = `${prefix}${ordered.length} price alerts: ${named.join(', ')}${more > 0 ? `, +${more} more` : ''}`;
+  }
+
+  const wasPrice = (it: CombinedAlertItem): number | null =>
+    it.oldPrice !== null && it.oldPrice > it.price ? it.oldPrice : null;
+
+  const textBlocks = ordered.map(it => {
+    const label = dealLabel(it.confidence);
+    const was = wasPrice(it);
+    const lines = [
+      `${it.productName} @ ${hostOf(it.url)}: ${formatPriceWithCondition(it.price, it.condition)}` +
+        `${was !== null ? ` (was ${formatMoney(was)})` : ''}${label ? ` [${label}]` : ''}`,
+    ];
+    if (it.thresholdPrice) lines.push(`  Target: ${formatMoney(it.thresholdPrice)}`);
+    if (it.low) lines.push(`  ${it.low.tier === 'back_in_stock' ? 'Stock' : 'Record'}: ${it.low.context}`);
+    if (it.confidence && it.confidence.reasons.length > 0) {
+      lines.push(`  About this deal: ${it.confidence.reasons.join(' · ')}`);
+    }
+    lines.push(`  Buy now: ${it.url}`);
+    return lines.join('\n');
+  });
+  const text = `${ordered.length} price alerts\n\n${textBlocks.join('\n\n')}`;
+
+  const rowsHtml = ordered.map(it => {
+    const label = dealLabel(it.confidence);
+    const condLabel = conditionLabel(it.condition);
+    const was = wasPrice(it);
+    const details: string[] = [];
+    if (it.thresholdPrice) details.push(`Target ${formatMoney(it.thresholdPrice)}`);
+    if (condLabel) details.push(escapeHtml(condLabel));
+    if (it.low) details.push(escapeHtml(it.low.context));
+    if (it.confidence && it.confidence.reasons.length > 0) {
+      details.push(it.confidence.reasons.map(r => escapeHtml(r)).join(' &middot; '));
+    }
+    const badge = label
+      ? ` <span style="background: #dcfce7; color: #166534; border-radius: 4px; padding: 1px 6px; font-size: 12px;">${label}</span>`
+      : '';
+    const wasHtml = was !== null
+      ? ` <span style="color: #6b7280; text-decoration: line-through; font-size: 14px; font-weight: 400;">${formatMoney(was)}</span>`
+      : '';
+    return `<tr><td style="padding: 12px 0; border-top: 1px solid #e5e7eb;">
+      <div style="font-weight: 600;">${escapeHtml(it.productName)} <span style="color: #6b7280; font-weight: 400;">@ ${escapeHtml(hostOf(it.url))}</span>${badge}</div>
+      <div style="font-size: 20px; font-weight: 700; color: #16a34a; margin: 4px 0;">${formatMoney(it.price)}${wasHtml}</div>
+      ${details.length > 0 ? `<div style="color: #6b7280; font-size: 13px;">${details.join(' &middot; ')}</div>` : ''}
+      <a href="${escapeAttr(it.url)}" style="color: #2563eb;">Buy now</a>
+    </td></tr>`;
+  }).join('\n');
+  const html = `<!doctype html>
+<html><body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #1a1a1a; max-width: 520px; margin: 0 auto; padding: 24px;">
+  <h2 style="margin: 0 0 8px 0; font-size: 18px;">${ordered.length} price alerts</h2>
+  <table style="border-collapse: collapse; width: 100%;">
+    ${rowsHtml}
+  </table>
+</body></html>`;
+
+  return { subject, text, html };
+}
+
+/**
+ * Send one rendered email. Throws on failure: callers that retry (the
+ * outbox) decide what a failure means. A stable messageId lets a re-sent
+ * batch carry the same Message-ID header as its first attempt.
+ */
+export async function sendEmail(recipient: string, content: EmailContent, messageId?: string): Promise<void> {
+  await getTransport().sendMail({
+    from: config.smtpFrom,
+    to: recipient,
+    subject: content.subject,
+    text: content.text,
+    html: content.html,
+    ...(messageId ? { messageId } : {}),
+  });
+}
+
+export async function sendEmailPriceAlert(
+  tracker: Tracker,
+  currentPrice: number,
+  recipient: string,
+  aiCommentary?: string | null,
+  confidence?: Confidence | null,
+  condition?: TrackerUrlCondition | null,
+  low?: LowInfo | null,
+): Promise<boolean> {
+  const content = buildPriceAlertEmail(tracker, currentPrice, aiCommentary, confidence, condition, low);
+  if (!content) return false;
   try {
-    await getTransport().sendMail({
-      from: config.smtpFrom,
-      to: recipient,
-      subject: low && !tracker.threshold_price
-        ? `${subjectPrefix}${low.tier === 'back_in_stock' ? 'Back in stock' : 'Record low'}: ${tracker.name} is ${priceTagged}`
-        : `${subjectPrefix}Price drop: ${tracker.name} is ${priceTagged}`,
-      text,
-      html,
-    });
+    await sendEmail(recipient, content);
     logger.info({ trackerId: tracker.id, price: currentPrice }, 'Email price alert sent');
     return true;
   } catch (err) {
