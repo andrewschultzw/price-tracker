@@ -6,6 +6,7 @@
  */
 
 import { getDb } from '../db/connection.js';
+import { utcTimesInText } from '../lib/instant-text.js';
 import { getDailyMinHistoryForTracker } from '../db/queries.js';
 import { computePriceStats, thresholdStaleness } from '../stats/price-stats.js';
 import type {
@@ -104,7 +105,8 @@ function attentionList(trackers: TrackerRow[], nowMs: number): DigestAttention[]
       tracker_id: t.id,
       name: t.name,
       status,
-      detail: (t.last_error ?? 'no error recorded').slice(0, 90),
+      // An email has no viewer time zone: embedded instants read as UTC.
+      detail: utcTimesInText(t.last_error ?? 'no error recorded').slice(0, 90),
       daysSince: Number.isFinite(checked) ? Math.floor((nowMs - checked) / DAY_MS) : null,
     });
   }

@@ -501,7 +501,8 @@ describe('POST /api/trackers/test-scrape — failure messages', () => {
     const res = await scrapeFailing(new ShopifyThrottledError(Date.UTC(2026, 0, 2, 15, 42)));
     expect(res.status).toBe(422);
     expect(res.body.kind).toBe('shopify_limited');
-    expect(res.body.error).toMatch(/^Shopify is limiting our checks right now; we'll retry after /);
+    expect(res.body.retry_at).toBe('2026-01-02T15:42:00Z');
+    expect(res.body.error).toBe("Shopify is limiting our checks right now; we'll retry after 2026-01-02T15:42:00Z.");
     expect(res.body.error).not.toBe(BLOCKED);
   });
 });

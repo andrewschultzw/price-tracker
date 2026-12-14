@@ -385,9 +385,11 @@ router.post('/test-scrape', async (req: Request, res: Response) => {
     res.json(result);
   } catch (err) {
     // The shared Shopify pool is backing off: not "this store blocks us",
-    // just "try again after <time>". Its message is already plain.
+    // just "try again after <time>". Its message is already plain; the
+    // client shows the embedded instant (also sent as retry_at) in the
+    // viewer's local time.
     if (err instanceof ShopifyThrottledError) {
-      res.status(422).json({ error: err.message, kind: 'shopify_limited' });
+      res.status(422).json({ error: err.message, kind: 'shopify_limited', retry_at: err.retryAt });
       return;
     }
     // The form shows `error` as-is, so send a plain message by kind ("this

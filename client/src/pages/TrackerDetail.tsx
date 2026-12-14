@@ -39,6 +39,7 @@ import StatusBadge from '../components/StatusBadge'
 import { AIInsightsCard } from '../components/AIInsightsCard'
 import useTitle from '../useTitle'
 import { FAILURE_KIND_LABELS } from '../lib/failure-kind'
+import { formatSqliteUtcLocal, localizeTimes } from '../lib/local-time'
 
 // PriceChart pulls in recharts (~180 KB). Lazy load it so the initial
 // TrackerDetail render can paint everything else while recharts streams
@@ -578,12 +579,15 @@ export default function TrackerDetail() {
                       {s.status === 'dormant' ? (
                         <span
                           className="text-danger text-xs"
-                          title={`${s.last_error ?? ''}${s.next_retry_at ? ` · next retry ${s.next_retry_at} UTC` : ''}`}
+                          title={`${localizeTimes(s.last_error ?? '')}${s.next_retry_at ? ` · next retry ${formatSqliteUtcLocal(s.next_retry_at)}` : ''}`}
                         >
                           dormant{s.failure_kind ? ` · ${FAILURE_KIND_LABELS[s.failure_kind]}` : ''}
                         </span>
+                      ) : s.last_error && s.consecutive_failures === 0 && s.status !== 'blocked' ? (
+                        // A note, not a failure (e.g. Shopify's limit deferred this check).
+                        <span className="text-text-muted text-xs">{localizeTimes(s.last_error)}</span>
                       ) : s.last_error ? (
-                        <span className="text-danger text-xs" title={s.last_error}>
+                        <span className="text-danger text-xs" title={localizeTimes(s.last_error)}>
                           {s.failure_kind ? FAILURE_KIND_LABELS[s.failure_kind] : 'error'}
                         </span>
                       ) : (

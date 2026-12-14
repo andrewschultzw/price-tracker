@@ -1,6 +1,7 @@
 import { config } from '../config.js';
 import { logger } from '../logger.js';
 import { ScrapeError } from './retry.js';
+import { isoMinuteCeil } from '../lib/instant-text.js';
 
 /**
  * One shared rate pool for every Shopify-hosted store.
@@ -87,27 +88,28 @@ export function shopifyBackoffUntil(now: number = Date.now()): number | null {
   return backoffUntil > now ? backoffUntil : null;
 }
 
-/** HH:MM UTC of `ms`, rounded up to the minute (as the dormant retry time is shown in UTC). */
-function utcClock(ms: number): string {
-  const d = new Date(Math.ceil(ms / 60_000) * 60_000);
-  return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`;
-}
-
 /**
  * A check deferred because the Shopify pool is backing off. Not a failure.
- * The message names a clock time, not "in N minutes": it is stored as the
- * seller's last_error and read later.
+ * The message names an instant, not "in N minutes": it is stored as the
+ * seller's last_error and read later. The instant is ISO-8601 UTC
+ * (`retryAt`), which the web client shows in the viewer's local time and
+ * plain-text channels show as UTC (lib/instant-text.ts).
  */
 export class ShopifyThrottledError extends ScrapeError {
+  /** The retry instant, rounded up to the minute, as ISO-8601 UTC. */
+  public readonly retryAt: string;
+
   constructor(public readonly until: number) {
+    const retryAt = isoMinuteCeil(until);
     super(
-      `Shopify is limiting our checks right now; we'll retry after ${utcClock(until)}.`,
+      `Shopify is limiting our checks right now; we'll retry after ${retryAt}.`,
       false,
       429,
       false,
       'blocked',
     );
     this.name = 'ShopifyThrottledError';
+    this.retryAt = retryAt;
   }
 }
 

@@ -116,15 +116,16 @@ describe('Shopify request pool', () => {
     await expect(acquireShopifySlot({ now: deps.now, sleep: slowSleep })).rejects.toBeInstanceOf(ShopifyThrottledError);
   });
 
-  it('ShopifyThrottledError is a non-retryable ScrapeError with a plain message and an absolute time', () => {
+  it('ShopifyThrottledError is a non-retryable ScrapeError with a plain message and an ISO instant', () => {
     const until = Date.UTC(2026, 0, 2, 15, 41, 20);
     const err = new ShopifyThrottledError(until);
     expect(err).toBeInstanceOf(ScrapeError);
     expect(err.retryable).toBe(false);
     expect(err.until).toBe(until);
-    // A stored message mustn't go stale, so it names a time (rounded up to the minute).
-    expect(err.message).toBe("Shopify is limiting our checks right now; we'll retry after 15:42 UTC.");
-    expect(new ShopifyThrottledError(Date.UTC(2026, 0, 2, 9, 5, 0)).message).toMatch(/after 09:05 UTC\.$/);
+    // A stored message mustn't go stale, so it names an instant (rounded up to
+    // the minute) that each viewer sees in their own time zone.
+    expect(err.retryAt).toBe('2026-01-02T15:42:00Z');
+    expect(err.message).toBe("Shopify is limiting our checks right now; we'll retry after 2026-01-02T15:42:00Z.");
   });
 
   it('learns Shopify hosts, ignoring www.', () => {

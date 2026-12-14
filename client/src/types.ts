@@ -27,6 +27,8 @@ export interface Tracker {
   // include them.
   seller_count?: number;
   errored_seller_count?: number;
+  // Sellers parked as 'blocked'; their message reads as an error on the card.
+  blocked_seller_count?: number;
   // Sellers affirmatively out of stock (server migration v21, phase 4).
   oos_seller_count?: number;
   best_seller_url?: string | null;

@@ -62,7 +62,7 @@ describe('scheduler: Shopify pool deferrals', () => {
     await enqueueSellerCheck(sellerId);
 
     const after = getTrackerUrlById(sellerId)!;
-    expect(after.last_error).toBe("Shopify is limiting our checks right now; we'll retry after 15:42 UTC.");
+    expect(after.last_error).toBe("Shopify is limiting our checks right now; we'll retry after 2026-01-02T15:42:00Z.");
     expect(after.consecutive_failures).toBe(before.consecutive_failures);
     expect(after.status).toBe(before.status);
     expect(after.failure_kind).toBe(before.failure_kind);
