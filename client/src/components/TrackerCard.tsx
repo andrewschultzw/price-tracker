@@ -6,6 +6,8 @@ import Sparkline from './Sparkline'
 import { VerdictPill } from './VerdictPill'
 import { checkTracker } from '../api'
 import { useState } from 'react'
+import { localizeTimes } from '../lib/local-time'
+import { isErrored } from '../lib/dashboard-sort'
 
 /**
  * Mirrors the server-side isDoorbusterActive() helper in queries.ts. The
@@ -237,8 +239,17 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
       </div>
 
       {tracker.last_error && (
-        <div className="mt-3 text-xs text-danger bg-danger/10 rounded-lg px-3 py-2 truncate">
-          {tracker.last_error}
+        <div
+          title={localizeTimes(tracker.last_error)}
+          className={`mt-3 text-xs rounded-lg px-3 py-2 ${
+            isErrored(tracker) || tracker.status === 'blocked' || (tracker.blocked_seller_count ?? 0) > 0
+              ? 'text-danger bg-danger/10 truncate'
+              // A note, not a failure (e.g. Shopify's limit deferred a check).
+              // Two lines, so the retry time at its end isn't cut off.
+              : 'text-text-muted bg-surface-hover line-clamp-2'
+          }`}
+        >
+          {localizeTimes(tracker.last_error)}
         </div>
       )}
     </Link>

@@ -2,12 +2,21 @@ import { chromium } from 'playwright';
 import { createContext } from '../browser.js';
 import { parsePrice } from '../extractor.js';
 import { logger } from '../../logger.js';
+import {
+  acquireShopifySlot,
+  isShopifyUrl,
+  noteShopifyPageResponse,
+  ShopifyThrottledError,
+} from '../shopify-pool.js';
 
 /**
  * Extract price using a user-provided CSS selector.
  * This re-fetches the page with Playwright to use real DOM querying.
  */
 export async function extractWithCssSelector(url: string, selector: string): Promise<number | null> {
+  // A page load like any other: known Shopify stores wait their turn in the
+  // shared pool and aren't loaded while it backs off (throws).
+  if (isShopifyUrl(url)) await acquireShopifySlot();
   const context = await createContext();
   try {
     const page = await context.newPage();
@@ -20,7 +29,8 @@ export async function extractWithCssSelector(url: string, selector: string): Pro
       return route.continue();
     });
 
-    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    if (response) noteShopifyPageResponse(url, response.status(), response.headers());
     await page.waitForTimeout(2000);
 
     const element = await page.$(selector);
@@ -31,6 +41,7 @@ export async function extractWithCssSelector(url: string, selector: string): Pro
 
     return parsePrice(text);
   } catch (err) {
+    if (err instanceof ShopifyThrottledError) throw err; // deferral, not a selector miss
     logger.error({ err, url, selector }, 'CSS selector extraction failed');
     return null;
   } finally {

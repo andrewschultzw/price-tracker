@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Loader2, CheckCircle, ChevronDown, ChevronRight, RotateCw } from 'lucide-react'
 import { createTracker, testScrape, getTrackerUrls, updateTrackerUrlCondition } from '../api'
+import { localizeTimes } from '../lib/local-time'
 import type { ScrapeResult, TrackerUrlCondition } from '../types'
 import useTitle from '../useTitle'
 import {
@@ -258,7 +259,7 @@ export default function AddTracker() {
               role="alert"
               className="mt-2 flex items-center justify-between gap-3 text-sm text-danger bg-danger/10 rounded-lg px-3 py-2"
             >
-              <span>{detectError}</span>
+              <span>{localizeTimes(detectError)}</span>
               <button
                 type="button"
                 onClick={() => void detect(url.trim(), cssSelector.trim())}

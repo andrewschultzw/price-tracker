@@ -12,6 +12,7 @@ import {
   refreshTrackerAggregates,
   getTrackerById,
   getTrackerUrlsForTracker,
+  getAllTrackers,
 } from './queries.js';
 
 /**
@@ -302,6 +303,45 @@ describe('refreshTrackerAggregates', () => {
 
       refreshTrackerAggregates(tracker.id);
       expect(getTrackerById(tracker.id)!.last_error).toBe('scrape failed');
+    });
+
+    it("prefers a failing seller's error over another seller's note, whatever their order", () => {
+      const userId = seedTestUser();
+      const tracker = createTracker({ name: 'Note first', url: 'https://shop.example/products/a', user_id: userId });
+      const primary = getTrackerUrlsForTracker(tracker.id)[0];
+      // The first seller only has a note (a deferral: no failures).
+      updateTrackerUrl(primary.id, { last_error: "Shopify is limiting our checks right now; we'll retry after 2026-01-02T15:42:00Z." });
+      const s2 = addTrackerUrl(tracker.id, 'https://b.example/2');
+      updateTrackerUrl(s2.id, { last_error: 'Could not extract price', consecutive_failures: 3, status: 'dormant' });
+
+      refreshTrackerAggregates(tracker.id);
+      expect(getTrackerById(tracker.id)!.last_error).toBe('Could not extract price');
+    });
+
+    it("prefers a blocked seller's message over another seller's note", () => {
+      const userId = seedTestUser();
+      const tracker = createTracker({ name: 'Block second', url: 'https://shop.example/products/a', user_id: userId });
+      const primary = getTrackerUrlsForTracker(tracker.id)[0];
+      updateTrackerUrl(primary.id, { last_error: "Shopify is limiting our checks right now; we'll retry after 2026-01-02T15:42:00Z." });
+      const s2 = addTrackerUrl(tracker.id, 'https://b.example/2');
+      updateTrackerUrl(s2.id, { last_error: 'This store blocks automated requests.', status: 'blocked' });
+
+      refreshTrackerAggregates(tracker.id);
+      expect(getTrackerById(tracker.id)!.last_error).toBe('This store blocks automated requests.');
+      // And the dashboard query says a seller is blocked, so the card shows it as an error.
+      const row = getAllTrackers(userId).find(t => t.id === tracker.id)!;
+      expect(row.blocked_seller_count).toBe(1);
+    });
+
+    it('a note alone is the tracker message', () => {
+      const userId = seedTestUser();
+      const tracker = createTracker({ name: 'Just a note', url: 'https://shop.example/products/a', user_id: userId });
+      const primary = getTrackerUrlsForTracker(tracker.id)[0];
+      const note = "Shopify is limiting our checks right now; we'll retry after 2026-01-02T15:42:00Z.";
+      updateTrackerUrl(primary.id, { last_error: note });
+
+      refreshTrackerAggregates(tracker.id);
+      expect(getTrackerById(tracker.id)!.last_error).toBe(note);
     });
 
     it('sets last_error to null when no sellers have an error', () => {

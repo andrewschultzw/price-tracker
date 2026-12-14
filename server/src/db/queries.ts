@@ -146,6 +146,9 @@ export interface TrackerUrl {
 export interface TrackerWithSellerSummary extends Tracker {
   seller_count: number;
   errored_seller_count: number;
+  // Sellers parked as 'blocked' (a store WAF). The card shows a block
+  // message as an error even when the tracker itself is still active.
+  blocked_seller_count: number;
   // Sellers affirmatively out of stock (phase 4). Card shows an OOS chip
   // when EVERY seller is out of stock.
   oos_seller_count: number;
@@ -250,6 +253,7 @@ export function getAllTrackers(userId: number): TrackerWithSellerSummary[] {
       t.*,
       COALESCE(agg.seller_count, 0) as seller_count,
       COALESCE(agg.errored_seller_count, 0) as errored_seller_count,
+      COALESCE(agg.blocked_seller_count, 0) as blocked_seller_count,
       COALESCE(agg.oos_seller_count, 0) as oos_seller_count,
       best.url as best_seller_url,
       (SELECT fk.failure_kind FROM tracker_urls fk
@@ -261,6 +265,7 @@ export function getAllTrackers(userId: number): TrackerWithSellerSummary[] {
         tracker_id,
         COUNT(*) as seller_count,
         SUM(CASE WHEN status IN ('error', 'dormant') OR (last_error IS NOT NULL AND consecutive_failures > 0) THEN 1 ELSE 0 END) as errored_seller_count,
+        SUM(CASE WHEN status = 'blocked' THEN 1 ELSE 0 END) as blocked_seller_count,
         SUM(CASE WHEN availability = 'out_of_stock' THEN 1 ELSE 0 END) as oos_seller_count
       FROM tracker_urls
       GROUP BY tracker_id
@@ -765,7 +770,19 @@ export function refreshTrackerAggregates(trackerId: number): void {
     aggStatus = 'error';
   }
 
-  const firstError = sellers.find(s => s.last_error != null)?.last_error ?? null;
+  // The tracker shows one seller's message: a real failure first, then a
+  // block, then a note (e.g. a Shopify deferral on a healthy seller), so a
+  // note never hides another seller's error. Ties go to seller order.
+  const withMessage = sellers
+    .filter(s => s.last_error != null)
+    .sort((a, b) => a.position - b.position);
+  const isFailing = (s: TrackerUrl) =>
+    s.status === 'error' || s.status === 'dormant' || s.consecutive_failures > 0;
+  const firstError = (
+    withMessage.find(isFailing)
+    ?? withMessage.find(s => s.status === 'blocked')
+    ?? withMessage[0]
+  )?.last_error ?? null;
   const maxFailures = Math.max(...sellers.map(s => s.consecutive_failures));
 
   db.prepare(`

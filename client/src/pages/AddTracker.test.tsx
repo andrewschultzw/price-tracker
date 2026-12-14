@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom'
 import AddTracker, { DETECT_DEBOUNCE_MS } from './AddTracker'
 import * as api from '../api'
 import type { ScrapeResult } from '../types'
+import { formatLocalTime } from '../lib/local-time'
 
 const URL_A = 'https://shop.example.com/item/a'
 const URL_B = 'https://shop.example.com/item/b'
@@ -129,6 +130,18 @@ describe('AddTracker: auto-detect', () => {
     expect(spy).toHaveBeenCalledTimes(2)
     expect(screen.getByText(/Found: \$30\.00/)).toBeInTheDocument()
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it("shows a retry time from the server in the viewer's local time, not as a raw timestamp", async () => {
+    vi.spyOn(api, 'testScrape').mockRejectedValueOnce(
+      new Error("Shopify is limiting our checks right now; we'll retry after 2026-01-02T15:42:00Z."),
+    )
+    renderPage()
+    type(urlInput(), URL_A)
+    await settle()
+    const expected = formatLocalTime(new Date('2026-01-02T15:42:00Z'))
+    expect(screen.getByRole('alert')).toHaveTextContent(`we'll retry after ${expected}.`)
+    expect(screen.getByRole('alert')).not.toHaveTextContent('2026-01-02T15:42')
   })
 
   it('starts detection for a prefilled (share-flow) URL and fills the name', async () => {

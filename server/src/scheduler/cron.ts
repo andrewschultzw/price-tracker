@@ -29,6 +29,12 @@ import {
 import type { Tracker, TrackerUrl } from '../db/queries.js';
 import { extractPrice } from '../scraper/extractor.js';
 import { ScrapeError } from '../scraper/retry.js';
+import { usesShopifyPool } from '../scraper/shopify.js';
+import {
+  shopifyBackoffUntil,
+  shopifyPoolSettings,
+  ShopifyThrottledError,
+} from '../scraper/shopify-pool.js';
 import { classifyFailure, storedFailureMessage, type FailureKind } from '../scraper/failure-kind.js';
 import { RETAILER_BLOCKED_ERROR_MESSAGE } from '../scraper/blocked-retailers.js';
 import {
@@ -799,6 +805,23 @@ export async function checkTrackerUrl(
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : String(err);
 
+      // The shared Shopify pool is backing off: the check was deferred, not
+      // failed. Leave last_checked_at, the failure count, status and kind
+      // alone, so it stays due and is retried when the backoff ends (tick()
+      // skips it until then). Say so on a healthy seller; a seller already
+      // failing or blocked keeps its real message showing.
+      if (err instanceof ShopifyThrottledError) {
+        if (seller.consecutive_failures === 0 && seller.status !== 'blocked') {
+          updateTrackerUrl(seller.id, { last_error: errorMsg });
+          refreshTrackerAggregates(tracker.id);
+        }
+        logger.info(
+          { trackerId: tracker.id, trackerUrlId: seller.id, until: new Date(err.until).toISOString() },
+          'Seller check deferred: Shopify pool backing off',
+        );
+        return;
+      }
+
       // Retailer WAF blanket-blocking our IP is a distinct state from
       // "the scrape flaked": no retry is going to clear it, and
       // counting it as a flaky failure would (a) eventually trip the
@@ -940,6 +963,15 @@ export function enqueueSellerCheck(sellerId: number, manual: boolean = false): P
   return run;
 }
 
+/**
+ * Shopify-pool sellers that tick() queued and that haven't finished yet.
+ * (Check Now and confirmations aren't counted; they're user-driven or rare.)
+ */
+const shopifyQueued = new Set<number>();
+function shopifyInFlight(): number {
+  return shopifyQueued.size;
+}
+
 /** Fire-and-forget form for the scheduler's own callers: logs, never throws. */
 function enqueueInBackground(sellerId: number, reason: string): void {
   enqueueSellerCheck(sellerId).catch(err => {
@@ -966,14 +998,35 @@ export function tick(): void {
   if (due.length === 0) return;
 
   let skipped = 0;
+  let shopifyDeferred = 0;
+  // Sellers whose check goes through the Shopify pool (known Shopify stores,
+  // and product URLs not known to be elsewhere): none while it backs off;
+  // otherwise only as many per tick as the pool's gap lets out in a minute, so a backlog
+  // (say, after a backoff) doesn't fill the shared workers with gap waits
+  // and stall every other store's checks. The rest stay due for later ticks.
+  let shopifyRoom = shopifyBackoffUntil() !== null
+    ? 0
+    : Math.max(1, Math.floor(60_000 / shopifyPoolSettings().minGapMs)) - shopifyInFlight();
   for (const seller of due) {
     if (inFlight.has(seller.id)) {
       skipped++;
       continue;
     }
+    if (usesShopifyPool(seller.url)) {
+      if (shopifyRoom <= 0) {
+        shopifyDeferred++;
+        continue;
+      }
+      shopifyRoom--;
+      enqueueInBackground(seller.id, 'tick');
+      shopifyQueued.add(seller.id);
+      const done = () => { shopifyQueued.delete(seller.id); };
+      inFlight.get(seller.id)?.then(done, done); // errors are logged by enqueueInBackground
+      continue;
+    }
     enqueueInBackground(seller.id, 'tick');
   }
-  logger.debug({ due: due.length, skippedInFlight: skipped }, 'Due sellers queued');
+  logger.debug({ due: due.length, skippedInFlight: skipped, shopifyDeferred }, 'Due sellers queued');
 }
 
 /**

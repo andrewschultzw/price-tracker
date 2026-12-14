@@ -38,6 +38,10 @@ export const config = {
   // extraction failures). See server/src/scraper/retry.ts.
   scrapeMaxRetries: parseInt(process.env.SCRAPE_MAX_RETRIES || '2', 10),
   scrapeRetryBaseMs: parseInt(process.env.SCRAPE_RETRY_BASE_MS || '1000', 10),
+  // One shared rate pool for all Shopify-hosted stores (scraper/shopify-pool.ts).
+  shopifyMinGapMs: parseInt(process.env.SHOPIFY_MIN_GAP_MS || '5000', 10),
+  shopifyBackoffBaseMs: parseInt(process.env.SHOPIFY_BACKOFF_BASE_MS || '60000', 10),
+  shopifyBackoffMaxMs: parseInt(process.env.SHOPIFY_BACKOFF_MAX_MS || '3600000', 10),
   // Plausibility guard. A scrape that would otherwise fire an alert is
   // suppressed when its price is below this fraction of the seller's
   // trailing median (warm) or last_price (cold-start). Confirmation

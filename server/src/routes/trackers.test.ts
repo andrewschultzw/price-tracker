@@ -12,6 +12,7 @@ import { signAccessToken } from '../auth/tokens.js';
 import { getTrackerById } from '../db/queries.js';
 import { extractPrice } from '../scraper/extractor.js';
 import { ScrapeError } from '../scraper/retry.js';
+import { ShopifyThrottledError } from '../scraper/shopify-pool.js';
 
 // Stub the immediate-scrape side effect that POST /:id/urls triggers.
 // We're testing the route, not the scraper.
@@ -494,5 +495,14 @@ describe('POST /api/trackers/test-scrape — failure messages', () => {
     expect(res.status).toBe(422);
     expect(res.body.kind).toBe('network');
     expect(res.body.error).not.toMatch(/Target page/);
+  });
+
+  it('a Shopify pool deferral keeps its own message, not the "blocks automated requests" one', async () => {
+    const res = await scrapeFailing(new ShopifyThrottledError(Date.UTC(2026, 0, 2, 15, 42)));
+    expect(res.status).toBe(422);
+    expect(res.body.kind).toBe('shopify_limited');
+    expect(res.body.retry_at).toBe('2026-01-02T15:42:00Z');
+    expect(res.body.error).toBe("Shopify is limiting our checks right now; we'll retry after 2026-01-02T15:42:00Z.");
+    expect(res.body.error).not.toBe(BLOCKED);
   });
 });
