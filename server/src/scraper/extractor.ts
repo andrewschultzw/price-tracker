@@ -1,4 +1,5 @@
 import { fetchPageContent } from './browser.js';
+import { tryShopifyProduct } from './shopify.js';
 import { extractFromJsonLd } from './strategies/jsonld.js';
 import { extractFromMicrodata } from './strategies/microdata.js';
 import { extractFromOpenGraph } from './strategies/opengraph.js';
@@ -137,6 +138,13 @@ export async function extractPrice(
     }
     logger.debug({ url }, 'User CSS selector failed, falling back to pipeline');
   }
+
+  // Shopify stores: one small product-JSON request instead of a Chromium
+  // page load, with the exact variant price. Null (not Shopify, 403, error)
+  // falls through to the page pipeline below; ShopifyThrottledError (the
+  // shared Shopify pool is backing off) defers the whole check.
+  const shopify = await tryShopifyProduct(url);
+  if (shopify) return shopify;
 
   // Fetch page content with retry/backoff on transient failures. The
   // classifier only retries ScrapeErrors marked retryable (network errors,

@@ -2,6 +2,7 @@ import { chromium, Browser, BrowserContext } from 'playwright';
 import { getNextUserAgent } from './user-agents.js';
 import { ScrapeError } from './retry.js';
 import { failureKindForHttpStatus } from './failure-kind.js';
+import { acquireShopifySlot, isShopifyUrl, noteShopifyPageResponse } from './shopify-pool.js';
 import { logger } from '../logger.js';
 
 // --- hard timeouts -----------------------------------------------------------
@@ -139,6 +140,9 @@ async function loadPage(context: BrowserContext, url: string): Promise<FetchResu
 
   if (response) {
     const status = response.status();
+    // Shopify stores share one rate pool: learn them from headers, and turn
+    // a Shopify 429 into a pool-wide backoff (ShopifyThrottledError).
+    noteShopifyPageResponse(url, status, response.headers());
     if (status >= 400 && status < 500) {
       // Client errors (404, 403, 410, etc.) are deterministic — the page
       // isn't coming back just because we asked again. But a 403 from a
@@ -205,6 +209,9 @@ async function loadPage(context: BrowserContext, url: string): Promise<FetchResu
  * the retryable flag.
  */
 export async function fetchPageContent(url: string): Promise<FetchResult> {
+  // A known Shopify store waits its turn in the shared pool, and isn't loaded
+  // at all while the pool backs off (throws ShopifyThrottledError).
+  if (isShopifyUrl(url)) await acquireShopifySlot();
   const context = await createContext();
   let hardTimedOut = false;
   try {

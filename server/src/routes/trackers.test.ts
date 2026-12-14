@@ -437,3 +437,26 @@ describe('GET /api/trackers/search', () => {
     expect(res.body.results[0].name).toBe('Samsung A');
   });
 });
+
+describe('POST /api/trackers/test-scrape — Shopify pool backing off', () => {
+  beforeEach(() => {
+    resetCrypto();
+    initSettingsCrypto(randomBytes(32).toString('base64'));
+    _setDbForTesting(new Database(':memory:'));
+    initializeSchema();
+  });
+
+  it('shows the plain "Shopify is limiting our checks" message, not "blocked"', async () => {
+    const { extractPrice } = await import('../scraper/extractor.js');
+    const { ShopifyThrottledError } = await import('../scraper/shopify-pool.js');
+    vi.mocked(extractPrice).mockRejectedValueOnce(new ShopifyThrottledError(Date.UTC(2026, 0, 2, 15, 42)));
+    const u = seedUser('a@x.com');
+    const app = await makeApp();
+    const res = await request(app)
+      .post('/api/trackers/test-scrape')
+      .set('Cookie', authCookie(u))
+      .send({ url: 'https://shop.example/products/acme' });
+    expect(res.status).toBe(422);
+    expect(res.body.error).toBe("Shopify is limiting our checks right now; we'll retry after 15:42 UTC.");
+  });
+});
