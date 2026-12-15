@@ -1,0 +1,85 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import Database from 'better-sqlite3';
+import express from 'express';
+import cookieParser from 'cookie-parser';
+import request from 'supertest';
+import { _setDbForTesting, getDb } from '../db/connection.js';
+import { initializeSchema } from '../db/schema.js';
+import { storeRefreshToken } from '../db/user-queries.js';
+import { generateRefreshToken } from './tokens.js';
+import { _resetRefreshGraceForTests } from './refresh-grace.js';
+import { mountAuthRateLimits, REFRESH_LIMIT_PER_MINUTE } from './rate-limits.js';
+import authRoutes from '../routes/auth.js';
+
+// Made-up users and documentation IPs only: this repo is public.
+
+/** The same order as index.ts: trust one proxy hop, limits, then the routes. */
+function makeApp(): express.Express {
+  const app = express();
+  app.set('trust proxy', 1);
+  app.use(express.json());
+  app.use(cookieParser());
+  mountAuthRateLimits(app);
+  app.use('/api/auth', authRoutes);
+  return app;
+}
+
+const A = '203.0.113.10';
+const B = '203.0.113.99';
+let app: express.Express;
+
+beforeEach(() => {
+  _setDbForTesting(new Database(':memory:'));
+  initializeSchema();
+  _resetRefreshGraceForTests();
+  app = makeApp();
+});
+
+afterEach(() => vi.useRealTimers());
+
+const renew = (ip: string, cookie?: string) => {
+  const r = request(app).post('/api/auth/refresh').set('X-Forwarded-For', ip);
+  return cookie ? r.set('Cookie', `refresh_token=${cookie}`) : r;
+};
+
+describe('renewal rate limit', () => {
+  it('a page load with parallel requests in two tabs stays well under it', async () => {
+    const userId = Number(getDb().prepare(
+      `INSERT INTO users (email, password_hash, display_name, role, is_active) VALUES ('pat@example.test', 'h', 'Pat', 'user', 1)`,
+    ).run().lastInsertRowid);
+    const token = generateRefreshToken();
+    storeRefreshToken(userId, token, new Date(Date.now() + 86_400_000).toISOString());
+    // Worst case without the client's single-flight: six requests in each of two tabs.
+    const all = await Promise.all(Array.from({ length: 12 }, () => renew(A, token)));
+    expect(all.map(r => r.status)).toEqual(Array(12).fill(200));
+    const remaining = Math.min(...all.map(r => Number(r.headers['ratelimit-remaining'])));
+    expect(remaining).toBeGreaterThanOrEqual(REFRESH_LIMIT_PER_MINUTE - 12);
+  });
+
+  it(`allows ${REFRESH_LIMIT_PER_MINUTE} a minute per IP, then answers 429, without touching other IPs`, async () => {
+    expect(REFRESH_LIMIT_PER_MINUTE).toBe(60);
+    for (let i = 0; i < REFRESH_LIMIT_PER_MINUTE; i++) {
+      expect((await renew(A)).status).toBe(401); // no cookie: refused by the route, not the limiter
+    }
+    const limited = await renew(A);
+    expect(limited.status).toBe(429);
+    expect(limited.body.error).toMatch(/too many/i);
+    expect((await renew(B)).status).toBe(401);
+  });
+
+  it('opens again after a minute', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    for (let i = 0; i <= REFRESH_LIMIT_PER_MINUTE; i++) await renew(A);
+    expect((await renew(A)).status).toBe(429);
+    vi.setSystemTime(Date.now() + 61_000);
+    expect((await renew(A)).status).toBe(401);
+  });
+
+  it('does not count against login or register, and login keeps its own 5 per 15 minutes', async () => {
+    for (let i = 0; i <= REFRESH_LIMIT_PER_MINUTE; i++) await renew(A);
+    const login = () => request(app).post('/api/auth/login').set('X-Forwarded-For', A)
+      .send({ email: 'nobody@example.test', password: 'wrong-password' });
+    for (let i = 0; i < 5; i++) expect((await login()).status).not.toBe(429);
+    expect((await login()).status).toBe(429);
+  });
+});
