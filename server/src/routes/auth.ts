@@ -202,8 +202,8 @@ router.post('/login', async (req: Request, res: Response) => {
 // No authMiddleware: the refresh cookie alone identifies the session to end,
 // so logging out still works after the 15-minute access token has expired.
 // Cookies are cleared only when the request carried one: both are
-// SameSite=Strict, so another site's forged POST carries neither and
-// cannot sign the user out.
+// SameSite=Strict, so a forged cross-site POST carries neither and cannot
+// sign the user out. (Sibling subdomains count as the same site.)
 router.post('/logout', (req: Request, res: Response) => {
   const refreshToken = req.cookies?.refresh_token;
   if (refreshToken) {
