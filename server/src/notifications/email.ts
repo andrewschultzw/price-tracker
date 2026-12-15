@@ -524,6 +524,28 @@ export async function testEmail(recipient: string): Promise<{ ok: boolean; error
     });
     return { ok: true };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    // Provider replies can name the server's mail setup (auth, host), so
+    // they stay out of the response. Only the codes go in the log: the whole
+    // error can carry the recipient's address.
+    const e = (err ?? {}) as { name?: string; message?: string; code?: string; responseCode?: number; command?: string };
+    logger.error({
+      name: e.name,
+      code: e.code,
+      responseCode: e.responseCode,
+      command: e.command,
+      // Not an SMTP error (no code): its message carries no recipient, and
+      // it's the only detail there is.
+      ...(e.code === undefined ? { message: e.message } : {}),
+    }, 'Test email failed');
+    // A permanent "no such mailbox / bad address" reply (550-553) to the
+    // recipient. Relay-denied and greylisting replies are the server's side.
+    const recipientRefused = (e.command === 'RCPT TO' || e.code === 'EENVELOPE')
+      && e.responseCode !== undefined && e.responseCode >= 550 && e.responseCode <= 553;
+    return {
+      ok: false,
+      error: recipientRefused
+        ? 'The test email could not be sent to that address. Check it and try again.'
+        : 'The test email could not be sent. Please try again later.',
+    };
   }
 }
