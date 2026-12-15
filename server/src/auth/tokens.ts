@@ -39,13 +39,18 @@ function baseCookieOptions() {
   };
 }
 
+/** The access cookie alone (a renewal inside the rotation grace window). */
+export function setAccessCookie(res: Response, accessToken: string): void {
+  res.cookie('access_token', accessToken, {
+    ...baseCookieOptions(),
+    maxAge: config.jwtAccessExpirySeconds * 1000,
+  });
+}
+
 export function setAuthCookies(res: Response, accessToken: string, refreshToken: string): void {
   const cookieOptions = baseCookieOptions();
 
-  res.cookie('access_token', accessToken, {
-    ...cookieOptions,
-    maxAge: config.jwtAccessExpirySeconds * 1000,
-  });
+  setAccessCookie(res, accessToken);
 
   res.cookie('refresh_token', refreshToken, {
     ...cookieOptions,

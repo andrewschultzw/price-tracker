@@ -10,7 +10,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   });
 
   if (res.status === 401 && !path.startsWith('/auth/')) {
-    const refreshed = await refreshToken();
+    const refreshed = await refreshSession();
     if (refreshed) {
       const retryRes = await fetch(`${BASE}${path}`, {
         headers: { 'Content-Type': 'application/json' },
@@ -48,12 +48,20 @@ function httpError(message: string, status: number): HttpError {
   return Object.assign(new Error(message), { status });
 }
 
-async function authRequest<T>(path: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
+/**
+ * The /auth/ calls. They never redirect to the login page; with `renew`
+ * (the "who am I?" check on every page load) a 401 first renews the session
+ * and retries once, so a page opened after the 15-minute access token
+ * expired stays signed in while the refresh token is good.
+ */
+async function authRequest<T>(path: string, options?: RequestInit, renew = false): Promise<T> {
+  const send = () => fetch(`${BASE}${path}`, {
     headers: { 'Content-Type': 'application/json' },
     credentials: 'include',
     ...options,
   });
+  let res = await send();
+  if (renew && res.status === 401 && await refreshSession()) res = await send();
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new Error(body.error?.toString() || `Request failed: ${res.status}`);
@@ -62,16 +70,27 @@ async function authRequest<T>(path: string, options?: RequestInit): Promise<T> {
   return res.json();
 }
 
-async function refreshToken(): Promise<boolean> {
-  try {
-    const res = await fetch(`${BASE}/auth/refresh`, {
-      method: 'POST',
-      credentials: 'include',
-    });
-    return res.ok;
-  } catch {
-    return false;
+/**
+ * Renew the session: one renewal at a time per tab. Every request that gets
+ * a 401 while a renewal is under way waits for that same renewal instead of
+ * starting its own with the same refresh token (which the first renewal
+ * rotates). Other tabs are covered by the server's short grace window.
+ */
+let renewal: Promise<boolean> | null = null;
+
+function refreshSession(): Promise<boolean> {
+  if (!renewal) {
+    renewal = (async () => {
+      try {
+        const res = await fetch(`${BASE}/auth/refresh`, { method: 'POST', credentials: 'include' });
+        return res.ok;
+      } catch (err) {
+        console.error('Session renewal failed', err);
+        return false;
+      }
+    })().finally(() => { renewal = null; });
   }
+  return renewal;
 }
 
 // Auth
@@ -86,7 +105,7 @@ export const register = (data: {
 export const logout = () =>
   authRequest<{ success: boolean }>('/auth/logout', { method: 'POST' });
 
-export const getMe = () => authRequest<User>('/auth/me');
+export const getMe = () => authRequest<User>('/auth/me', undefined, true);
 
 export const getSetupStatus = () => authRequest<SetupStatus>('/auth/setup-status');
 

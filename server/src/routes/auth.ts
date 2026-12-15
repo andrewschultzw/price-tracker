@@ -4,8 +4,9 @@ import { z } from 'zod';
 import { hashPassword, verifyPassword } from '../auth/passwords.js';
 import {
   signAccessToken, generateRefreshToken, hashToken,
-  setAuthCookies, clearAuthCookies,
+  setAuthCookies, setAccessCookie, clearAuthCookies,
 } from '../auth/tokens.js';
+import { graceUserFor, recordRotation } from '../auth/refresh-grace.js';
 import { authMiddleware } from '../auth/middleware.js';
 import {
   getUserByEmail, getUserById, createUser, getUserCount,
@@ -61,6 +62,8 @@ router.get('/invite-info/:code', (req: Request, res: Response) => {
     return;
   }
 
+  // TODO(debt): an admin-set expires_at that already ends in "Z" makes this an
+  // Invalid Date, so that invite never expires (here and in /register). See tasks/todo.md.
   if (invite.expires_at && new Date(invite.expires_at + 'Z') < new Date()) {
     res.status(410).json({ valid: false, reason: 'expired' });
     return;
@@ -196,7 +199,12 @@ router.post('/login', async (req: Request, res: Response) => {
 });
 
 // POST /api/auth/logout
-router.post('/logout', authMiddleware, (req: Request, res: Response) => {
+// No authMiddleware: the refresh cookie alone identifies the session to end,
+// so logging out still works after the 15-minute access token has expired.
+// Cookies are cleared only when the request carried one: both are
+// SameSite=Strict, so a forged cross-site POST carries neither and cannot
+// sign the user out. (Sibling subdomains count as the same site.)
+router.post('/logout', (req: Request, res: Response) => {
   const refreshToken = req.cookies?.refresh_token;
   if (refreshToken) {
     const tokenHash = hashToken(refreshToken);
@@ -205,9 +213,20 @@ router.post('/logout', authMiddleware, (req: Request, res: Response) => {
       deleteRefreshToken(stored.id);
     }
   }
-  clearAuthCookies(res);
+  if (refreshToken || req.cookies?.access_token) clearAuthCookies(res);
   res.json({ success: true });
 });
+
+/**
+ * Refresh rows store `toISOString()` ("...Z"). Appending another "Z", as this
+ * check used to, gave an Invalid Date, so the 30-day expiry was never
+ * enforced here. SQLite's "YYYY-MM-DD HH:MM:SS" (UTC) is read too, and a
+ * value that cannot be read counts as expired.
+ */
+function refreshTokenExpired(expiresAt: string, now = Date.now()): boolean {
+  const iso = /(z|[+-]\d\d:?\d\d)$/i.test(expiresAt) ? expiresAt : `${expiresAt.replace(' ', 'T')}Z`;
+  return !(Date.parse(iso) > now);
+}
 
 // POST /api/auth/refresh
 router.post('/refresh', (req: Request, res: Response) => {
@@ -221,12 +240,26 @@ router.post('/refresh', (req: Request, res: Response) => {
   const stored = getRefreshTokenByHash(tokenHash);
 
   if (!stored) {
-    clearAuthCookies(res);
+    // A token rotated moments ago by a parallel renewal (another request in
+    // this tab, or another tab): a new access token for the same user, and
+    // nothing else, since the browser already holds the new refresh token.
+    const graceUserId = graceUserFor(tokenHash, hash => getRefreshTokenByHash(hash) !== undefined);
+    if (graceUserId !== null) {
+      const graceUser = getUserById(graceUserId);
+      if (graceUser && graceUser.is_active) {
+        setAccessCookie(res, signAccessToken({ userId: graceUser.id, email: graceUser.email, role: graceUser.role }));
+        logger.info({ userId: graceUser.id }, 'auth: renewed inside the rotation grace window');
+        res.json({ success: true });
+        return;
+      }
+    }
+    // No cookie wipe: a late, losing renewal must not delete the fresh
+    // cookies another renewal has just set. An unknown token simply fails.
     res.status(401).json({ error: 'Invalid refresh token' });
     return;
   }
 
-  if (new Date(stored.expires_at + 'Z') < new Date()) {
+  if (refreshTokenExpired(stored.expires_at)) {
     deleteRefreshToken(stored.id);
     clearAuthCookies(res);
     res.status(401).json({ error: 'Refresh token expired' });
@@ -246,6 +279,7 @@ router.post('/refresh', (req: Request, res: Response) => {
   const newRefreshToken = generateRefreshToken();
   const expiresAt = new Date(Date.now() + config.jwtRefreshExpiryDays * 24 * 60 * 60 * 1000).toISOString();
   storeRefreshToken(user.id, newRefreshToken, expiresAt);
+  recordRotation(tokenHash, user.id, hashToken(newRefreshToken));
 
   setAuthCookies(res, newAccessToken, newRefreshToken);
   res.json({ success: true });
