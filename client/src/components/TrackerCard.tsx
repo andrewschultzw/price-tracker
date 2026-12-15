@@ -5,7 +5,7 @@ import StatusBadge from './StatusBadge'
 import Sparkline from './Sparkline'
 import { VerdictPill } from './VerdictPill'
 import { checkTracker } from '../api'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { localizeTimes } from '../lib/local-time'
 import { isErrored } from '../lib/dashboard-sort'
 import { SafeLink, LinkedText } from './SafeLink'
@@ -72,17 +72,30 @@ interface Props {
 
 export default function TrackerCard({ tracker, sparklineData, minPrice = null, onUpdate, notificationsConfigured = true, overlapCount, isPurchased = false, glow = false }: Props) {
   const [checking, setChecking] = useState(false)
+  const [checkFailed, setCheckFailed] = useState(false)
   const navigate = useNavigate()
+  // Fresh results from elsewhere (Check All, the scheduler) retire a stale
+  // "couldn't check" message.
+  useEffect(() => setCheckFailed(false), [tracker.last_checked_at])
 
   const handleCheck = async (e: React.MouseEvent) => {
     e.preventDefault()
     e.stopPropagation()
     setChecking(true)
+    setCheckFailed(false)
     try {
       await checkTracker(tracker.id)
       onUpdate()
-    } catch {
-      // Error will be reflected in tracker state
+    } catch (err) {
+      // A check that ran but failed to scrape still returns OK (the result
+      // shows in the tracker's state). Reaching here means the request
+      // itself failed (server error, tracker gone, session expired,
+      // network), so say so.
+      console.error('tracker card: check failed', {
+        trackerId: tracker.id,
+        error: err instanceof Error ? err.message : String(err),
+      })
+      setCheckFailed(true)
     } finally {
       setChecking(false)
     }
@@ -273,6 +286,12 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
           }`}
         >
           <LinkedText text={localizeTimes(tracker.last_error)} />
+        </div>
+      )}
+
+      {checkFailed && (
+        <div role="alert" className="mt-3 text-xs rounded-lg px-3 py-2 text-danger bg-danger/10">
+          Couldn't check this tracker. Try again.
         </div>
       )}
     </div>
