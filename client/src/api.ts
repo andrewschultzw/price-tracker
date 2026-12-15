@@ -23,7 +23,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
           throw new Error('Session expired');
         }
         const body = await retryRes.json().catch(() => ({}));
-        throw new Error(body.error?.toString() || `Request failed: ${retryRes.status}`);
+        throw httpError(body.error?.toString() || `Request failed: ${retryRes.status}`, retryRes.status);
       }
       if (retryRes.status === 204) return undefined as T;
       return retryRes.json();
@@ -35,10 +35,17 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.error?.toString() || `Request failed: ${res.status}`);
+    throw httpError(body.error?.toString() || `Request failed: ${res.status}`, res.status);
   }
   if (res.status === 204) return undefined as T;
   return res.json();
+}
+
+/** An Error from request(), carrying the HTTP status. */
+export type HttpError = Error & { status?: number };
+
+function httpError(message: string, status: number): HttpError {
+  return Object.assign(new Error(message), { status });
 }
 
 async function authRequest<T>(path: string, options?: RequestInit): Promise<T> {
@@ -713,6 +720,35 @@ export function listAdminFeedback(opts: { status?: FeedbackStatus; limit?: numbe
 export async function getAdminFeedback(id: number): Promise<AdminFeedbackDetail> {
   const r = await request<{ feedback: AdminFeedbackDetail }>(`/admin/feedback/${id}`);
   return r.feedback;
+}
+
+// Feedback agent keys (admin only). The plain key comes back once, from create.
+export interface AgentKeySummary {
+  id: number;
+  prefix: string;
+  created_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+}
+
+export interface CreatedAgentKey {
+  id: number;
+  prefix: string;
+  key: string;
+}
+
+export async function listAgentKeys(): Promise<AgentKeySummary[]> {
+  const r = await request<{ keys: AgentKeySummary[] }>('/admin/feedback/agent-keys');
+  return r.keys;
+}
+
+export function createAgentKey(): Promise<CreatedAgentKey> {
+  return request('/admin/feedback/agent-keys', { method: 'POST' });
+}
+
+export async function revokeAgentKey(id: number): Promise<AgentKeySummary> {
+  const r = await request<{ key: AgentKeySummary }>(`/admin/feedback/agent-keys/${id}/revoke`, { method: 'POST' });
+  return r.key;
 }
 
 export async function setAdminFeedbackStatus(id: number, status: FeedbackStatus, note?: string): Promise<AdminFeedbackDetail> {

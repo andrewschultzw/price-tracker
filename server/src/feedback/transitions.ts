@@ -17,3 +17,19 @@ const ADMIN_MOVES: Record<FeedbackStatus, readonly FeedbackStatus[]> = {
 export function allowedAdminMoves(from: FeedbackStatus): readonly FeedbackStatus[] {
   return ADMIN_MOVES[from];
 }
+
+/** What the feedback agent may see: approved work and work under way. */
+export const AGENT_VISIBLE: readonly FeedbackStatus[] = ['approved', 'in_progress'];
+
+/** The agent may only start approved work, or hand it back. */
+const AGENT_MOVES: Record<FeedbackStatus, readonly FeedbackStatus[]> = {
+  submitted: [],
+  approved: ['in_progress'],
+  in_progress: ['approved'],
+  not_planned: [],
+  fixed: [],
+};
+
+export function allowedAgentMoves(from: FeedbackStatus): readonly FeedbackStatus[] {
+  return AGENT_MOVES[from];
+}
