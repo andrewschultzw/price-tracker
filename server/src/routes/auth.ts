@@ -199,7 +199,9 @@ router.post('/login', async (req: Request, res: Response) => {
 });
 
 // POST /api/auth/logout
-router.post('/logout', authMiddleware, (req: Request, res: Response) => {
+// No authMiddleware: the refresh cookie alone identifies the session to end,
+// so logging out still works after the 15-minute access token has expired.
+router.post('/logout', (req: Request, res: Response) => {
   const refreshToken = req.cookies?.refresh_token;
   if (refreshToken) {
     const tokenHash = hashToken(refreshToken);

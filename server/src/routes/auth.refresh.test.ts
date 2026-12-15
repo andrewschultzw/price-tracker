@@ -164,6 +164,15 @@ describe('POST /api/auth/refresh: the grace window is narrow', () => {
     expect((await renew(app, old)).status).toBe(401);
   });
 
+  it('logout after the access token expired still ends the session', async () => {
+    const token = signedIn(userId);
+    const out = await request(app).post('/api/auth/logout').set('Cookie', `refresh_token=${token}`);
+    expect(out.status).toBe(200);
+    expect(wipes(out)).toBe(true);
+    expect(refreshRows(userId)).toBe(0);
+    expect((await renew(app, token)).status).toBe(401);
+  });
+
   it('an admin password reset or deactivation (every session deleted) ends it at once', async () => {
     const old = signedIn(userId);
     await renew(app, old);
