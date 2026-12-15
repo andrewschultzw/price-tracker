@@ -285,7 +285,7 @@ export function stripPersonalIds(url: string): string {
     return url;
   }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return url;
-  const { href, search, hash } = parsed;
+  const { href, search } = parsed;
   if (search === '') return url;
   const pieces = search.slice(1).split('&');
   const kept = pieces.filter(piece => {
@@ -299,6 +299,12 @@ export function stripPersonalIds(url: string): string {
     return !(AD_CLICK_PARAMS.has(key) || SUBSCRIBER_PARAMS.has(key) || SHARED_LINK_CLICK_PARAMS.has(key));
   });
   if (kept.length === pieces.length) return url;
-  const base = href.slice(0, href.length - search.length - hash.length);
-  return base + (kept.length ? `?${kept.join('&')}` : '') + hash;
+  // Split at the parser's '#' itself: `hash` is '' for a bare trailing '#'
+  // that `href` still writes. A '#' can't appear before the fragment in
+  // `href` (the parser percent-encodes it), so the first one starts it.
+  const hashAt = href.indexOf('#');
+  const beforeHash = hashAt === -1 ? href : href.slice(0, hashAt);
+  const fragment = hashAt === -1 ? '' : href.slice(hashAt);
+  const base = beforeHash.slice(0, beforeHash.length - search.length);
+  return base + (kept.length ? `?${kept.join('&')}` : '') + fragment;
 }

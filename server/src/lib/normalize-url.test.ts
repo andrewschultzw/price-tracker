@@ -320,6 +320,13 @@ describe('stripPersonalIds (shared wishlist links)', () => {
     }
   });
 
+  it('keeps a bare trailing #, and the rest of the address (credentials, IPv6 host, port)', () => {
+    expect(stripPersonalIds('https://shop.example/i?x=1&gclid=2#')).toBe('https://shop.example/i?x=1#');
+    expect(stripPersonalIds('https://shop.example/i?gclid=2#')).toBe('https://shop.example/i#');
+    expect(stripPersonalIds('https://u:p@[2001:db8::1]:8443/a/b?gclid=1&x=2#f')).toBe('https://u:p@[2001:db8::1]:8443/a/b?x=2#f');
+    expect(stripPersonalIds('http://shop.example:8080/?mc_eid=1')).toBe('http://shop.example:8080/');
+  });
+
   it("leaves a '?' inside the fragment alone", () => {
     expect(stripPersonalIds('https://shop.example/i?gclid=1#tab?gclid=2')).toBe('https://shop.example/i#tab?gclid=2');
     expect(stripPersonalIds('https://shop.example/i#tab?gclid=2')).toBe('https://shop.example/i#tab?gclid=2');
