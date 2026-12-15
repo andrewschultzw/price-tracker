@@ -173,6 +173,20 @@ describe('POST /api/auth/refresh: the grace window is narrow', () => {
     expect((await renew(app, token)).status).toBe(401);
   });
 
+  it('a logout POST with no cookies (as another site would send) clears nothing', async () => {
+    const token = signedIn(userId);
+    const forged = await request(app).post('/api/auth/logout');
+    expect(forged.status).toBe(200);
+    expect(cookies(forged)).toEqual([]);
+    expect(refreshRows(userId)).toBe(1);
+    expect((await renew(app, token)).status).toBe(200);
+  });
+
+  it('logout with only a stale access cookie still clears it', async () => {
+    const out = await request(app).post('/api/auth/logout').set('Cookie', 'access_token=stale');
+    expect(wipes(out)).toBe(true);
+  });
+
   it('an admin password reset or deactivation (every session deleted) ends it at once', async () => {
     const old = signedIn(userId);
     await renew(app, old);
