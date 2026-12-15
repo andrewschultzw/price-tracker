@@ -8,7 +8,7 @@ The server side (scheduling, pacing, verdicts, pings) is `server/src/scheduler/b
 |---|---|
 | `worker/` | Node 20, no dependencies. Claims one job at a time from price-tracker, holds it while the browser loads it, posts the page back gzipped, heartbeats, and gives a job back if the page never comes, its tab is lost, or the worker stops. Claims only while the extension is polling, so a closed browser doesn't spend the day's budget. Keeps no state of its own: tabs parked on a human check survive a worker restart. Listens on `127.0.0.1` for the extension. |
 | `extension/` | A small MV3 extension, no build step. Every 30 s it asks the worker for a URL, opens it in a normal tab, waits 8–20 s after load, reads the rendered page, and posts it to the worker. A tab on a human check stays open, and is re-read after each navigation and every 5 minutes until the check clears. |
-| `deploy/` | Reference systemd units and Chromium policies. The box itself is built by the homelabmisc role, which keeps its own, more hardened versions. |
+| `deploy/` | Reference systemd units and Chromium policies. The box itself is built by its Ansible role, which keeps its own, more hardened versions. |
 
 ## What it deliberately doesn't do
 
@@ -40,9 +40,9 @@ printf '%s' "<PB_TOKEN>" | sha256sum    # BROWSER_BOX_TOKEN_SHA256 on the server
 openssl rand -hex 24                    # PB_LOCAL_KEY
 ```
 
-## The box (VM 405)
+## The box
 
-Debian 13 with its packaged Node 20 and Chromium, built by the homelabmisc role; the role is the source of truth for the details below.
+Debian 13 with its packaged Node 20 and Chromium, built by an Ansible role; the role is the source of truth for the details below.
 
 - **Users:**
   - the browser runs as `pb`;
