@@ -58,6 +58,7 @@ function mockAuthedHappyPath() {
   vi.mocked(api.getPublicSavings).mockResolvedValue(emptySavings);
   vi.mocked(api.getNotificationHistory).mockResolvedValue([]);
   vi.mocked(api.getUnreadNotificationCount).mockResolvedValue({ count: 0 });
+  vi.mocked(api.getLatestRelease).mockResolvedValue({ version: 'dev', notes: [] });
 }
 
 function renderApp() {

@@ -39,7 +39,13 @@ const ALLOWED_SETTING_KEYS = new Set([
   'digest_day',
   'digest_hour',
   'digest_always',
+  // The release whose "What's new" card the user has dismissed.
+  'last_seen_release',
 ]);
+
+// A release version (vYY.MM.DD, plus .N for later releases that day) or "dev".
+const RELEASE_VERSION_RE = /^v\d{2}\.\d{2}\.\d{2}(\.\d+)?$/;
+const RELEASE_VERSION_MAX = 20;
 
 // Basic email shape check. Not RFC 5322 strict — SMTP will reject
 // genuinely invalid addresses. We just want to catch obvious typos
@@ -124,6 +130,11 @@ router.put('/', asyncRoute(async (req: Request, res: Response) => {
         res.status(400).json({ error: `Invalid confidence level for ${key} — must be 'LOW', 'MEDIUM', or 'HIGH'` });
         return;
       }
+    }
+    if (key === 'last_seen_release'
+      && (value.length > RELEASE_VERSION_MAX || (value !== 'dev' && !RELEASE_VERSION_RE.test(value)))) {
+      res.status(400).json({ error: 'last_seen_release must be a release version' });
+      return;
     }
     setSetting(key, value, req.user!.userId);
   }

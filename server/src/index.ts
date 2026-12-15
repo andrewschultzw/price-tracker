@@ -15,6 +15,7 @@ import priceRoutes from './routes/prices.js';
 import settingsRoutes from './routes/settings.js';
 import apiTokenRoutes from './routes/api-tokens.js';
 import inviteRoutes from './routes/invites.js';
+import releaseRoutes from './routes/releases.js';
 import notificationRoutes from './routes/notifications.js';
 import projectsRoutes from './routes/projects.js';
 import webPushRoutes from './routes/web-push.js';
@@ -165,6 +166,7 @@ app.use('/api/buy', apiKeyMiddleware, authMiddleware, buyRouter);
 app.use('/api/settings/api-tokens', apiKeyMiddleware, authMiddleware, apiTokenRoutes);
 app.use('/api/settings', apiKeyMiddleware, authMiddleware, settingsRoutes);
 app.use('/api/invites', apiKeyMiddleware, authMiddleware, inviteRoutes);
+app.use('/api/releases', apiKeyMiddleware, authMiddleware, releaseRoutes);
 app.use('/api/notifications', apiKeyMiddleware, authMiddleware, notificationRoutes);
 // The feedback inbox is cookie-only: no API-key middleware, and its cookieOnly
 // guard refuses a key, so mounting it elsewhere can't let a key in. It must

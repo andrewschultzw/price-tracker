@@ -4,6 +4,7 @@ import ProtectedRoute from './components/ProtectedRoute'
 import AdminRoute from './components/AdminRoute'
 import SiteHeader from './components/SiteHeader'
 import FeedbackButton from './components/FeedbackButton'
+import WhatsNewCard from './components/WhatsNewCard'
 
 // Dashboard is the landing page — loaded eagerly so first paint is
 // as fast as possible and the hero content doesn't briefly flash a
@@ -85,6 +86,7 @@ function App() {
     <div className="min-h-screen bg-bg">
       <SiteHeader />
       <main className="max-w-6xl mx-auto px-4 py-6 min-h-[calc(100vh-8rem)]">
+        <WhatsNewCard />
         <Suspense fallback={<RouteFallback />}>
           <Routes>
             {/* Public: open to anonymous and signed-in users alike. */}

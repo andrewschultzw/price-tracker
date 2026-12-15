@@ -74,6 +74,7 @@ function mockAuthedHappyPath() {
   // compute its unread badge.
   vi.mocked(api.getNotificationHistory).mockResolvedValue([]);
   vi.mocked(api.getUnreadNotificationCount).mockResolvedValue({ count: 0 });
+  vi.mocked(api.getLatestRelease).mockResolvedValue({ version: 'dev', notes: [] });
 }
 
 function renderAt(initialEntry: string) {

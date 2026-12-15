@@ -50,6 +50,9 @@ function mockApi(signedIn: boolean) {
   });
   vi.mocked(api.getNotificationHistory).mockResolvedValue([]);
   vi.mocked(api.getUnreadNotificationCount).mockResolvedValue({ count: 0 });
+  // The What's new card (signed in only): nothing to announce by default.
+  vi.mocked(api.getLatestRelease).mockResolvedValue({ version: 'dev', notes: [] });
+  vi.mocked(api.getSettings).mockResolvedValue({});
 }
 
 function renderAt(path: string, signedIn: boolean) {
@@ -227,6 +230,47 @@ describe('sign in from the product page body prompt', () => {
     await submitLogin();
 
     await waitFor(() => expect(screen.getByTestId('location-probe')).toHaveTextContent('/p/example-widget-abc123'));
+  });
+});
+
+describe("What's new card in the shell", () => {
+  // Made-up notes only: this repo is public.
+  const latest = { version: 'v26.12.15', notes: ['Links in alerts are now clickable.'] };
+
+  // Call counts outlive restoreAllMocks on an automocked module: start clean.
+  beforeEach(() => vi.mocked(api.getLatestRelease).mockClear());
+
+  const renderWithNotes = (signedIn: boolean) => {
+    mockApi(signedIn);
+    vi.mocked(api.getLatestRelease).mockResolvedValue(latest);
+    return render(<MemoryRouter initialEntries={['/deals']}><AuthProvider><App /></AuthProvider></MemoryRouter>);
+  };
+
+  it('sits inline at the top of the main content for a signed-in user', async () => {
+    renderWithNotes(true);
+    const heading = await screen.findByRole('heading', { name: "What's new in v26.12.15" });
+    const main = document.querySelector('main') as HTMLElement;
+    // Inline, not floating: it can't cover the page or the Feedback button.
+    expect(main.firstElementChild).toBe(heading.closest('section'));
+    expect(heading.closest('section')!.className).not.toMatch(/\b(fixed|absolute|sticky)\b/);
+  });
+
+  it('is never fetched or shown for an anonymous visitor', async () => {
+    renderWithNotes(false);
+    const nav = document.querySelector('nav') as HTMLElement;
+    await within(nav).findByRole('link', { name: /sign in/i });
+    expect(api.getLatestRelease).not.toHaveBeenCalled();
+    expect(screen.queryByText(/What's new/)).not.toBeInTheDocument();
+  });
+
+  it('appears after signing in', async () => {
+    // renderLoginFlow's mocks are set before render; this one is read only after login.
+    renderLoginFlow('/login');
+    vi.mocked(api.getLatestRelease).mockResolvedValue(latest);
+    expect(api.getLatestRelease).not.toHaveBeenCalled();
+    await submitLogin();
+    await screen.findByRole('heading', { name: "What's new in v26.12.15" });
+    expect(screen.getByText('Links in alerts are now clickable.')).toBeInTheDocument();
   });
 });
 

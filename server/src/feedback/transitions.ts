@@ -33,3 +33,16 @@ const AGENT_MOVES: Record<FeedbackStatus, readonly FeedbackStatus[]> = {
 export function allowedAgentMoves(from: FeedbackStatus): readonly FeedbackStatus[] {
   return AGENT_MOVES[from];
 }
+
+/** A deploy marks approved work and work under way as fixed, nothing else. */
+const DEPLOY_MOVES: Record<FeedbackStatus, readonly FeedbackStatus[]> = {
+  submitted: [],
+  approved: ['fixed'],
+  in_progress: ['fixed'],
+  not_planned: [],
+  fixed: [],
+};
+
+export function allowedDeployMoves(from: FeedbackStatus): readonly FeedbackStatus[] {
+  return DEPLOY_MOVES[from];
+}
