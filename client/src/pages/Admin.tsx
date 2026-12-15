@@ -6,6 +6,7 @@ import {
 } from '../api';
 import type { User, InviteCode } from '../types';
 import useTitle from '../useTitle';
+import { PausedStoresCard } from '../components/PausedStoresCard';
 
 export default function Admin() {
   useTitle('Admin');
@@ -72,6 +73,8 @@ export default function Admin() {
   return (
     <div className="max-w-4xl mx-auto">
       <h1 className="text-2xl font-bold mb-6">Admin</h1>
+
+      <PausedStoresCard />
 
       <div className="flex gap-2 mb-6">
         <button onClick={() => setTab('users')} className={tabClass('users')}>

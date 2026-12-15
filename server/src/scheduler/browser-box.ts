@@ -498,8 +498,12 @@ function unsolvedNote(host: string): string {
   return `${host} asked for a human check that wasn't completed; the patient browser tries again on its next daily check.`;
 }
 
+function deniedNotePrefix(host: string): string {
+  return `${host} turned the patient browser away too;`;
+}
+
 function deniedNote(host: string, days: number): string {
-  return `${host} turned the patient browser away too; it tries again in ${days} day${days === 1 ? '' : 's'}.`;
+  return `${deniedNotePrefix(host)} it tries again in ${days} day${days === 1 ? '' : 's'}.`;
 }
 
 /**
@@ -662,6 +666,29 @@ export function abandonBrowserJob(jobId: number, reason: string, now: number): b
 
 export type BoxVerdict = 'ok' | 'challenge' | 'denied';
 
+function pageTitle(html: string): string {
+  const m = html.match(/<title[^>]*>([^<]*)<\/title>/i);
+  return m ? m[1].trim() : '';
+}
+
+/** Akamai's edge "Access Denied" page carries one of these. */
+function hasEdgeReference(html: string): boolean {
+  return /errors\.edgesuite\.net|Reference\s*(?:&#32;)?#/i.test(html);
+}
+
+/** What a denied page was, for the log: its title, never its body, and
+ *  only the final URL's host (no path or query). */
+function denialDetails(html: string, finalUrl: string): Record<string, unknown> {
+  let finalHost = '';
+  try { finalHost = new URL(finalUrl).hostname; } catch { finalHost = ''; }
+  return {
+    pageTitle: pageTitle(html).replace(/\s+/g, ' ').slice(0, 100),
+    edgeReference: hasEdgeReference(html),
+    htmlLength: html.length,
+    finalHost,
+  };
+}
+
 /**
  * What the box saw. 'challenge': a human check Andy can solve (the server's
  * own bot-check detection, plus DataDome, PerimeterX and Akamai challenge
@@ -671,9 +698,8 @@ export type BoxVerdict = 'ok' | 'challenge' | 'denied';
  * as the server classifies them.
  */
 export function classifyBoxPage(html: string, finalUrl: string, httpStatus?: number): BoxVerdict {
-  const titleMatch = html.match(/<title[^>]*>([^<]*)<\/title>/i);
-  const title = titleMatch ? titleMatch[1].trim() : '';
-  if (/^access denied$/i.test(title) && /errors\.edgesuite\.net|Reference\s*(?:&#32;)?#/i.test(html)) {
+  const title = pageTitle(html);
+  if (/^access denied$/i.test(title) && hasEdgeReference(html)) {
     return 'denied';
   }
   if (
@@ -732,7 +758,10 @@ export async function submitBrowserResult(jobId: number, input: BoxResultInput, 
     const days = DENY_BACKOFF_DAYS[step - 1];
     saveHostRow({ ...row, deny_step: step, paused_until_ms: now + days * DAY });
     setSellerNote(job.tracker_url_id, deniedNote(job.host, days));
-    logger.warn({ jobId, trackerUrlId: job.tracker_url_id, host: job.host, httpStatus: input.httpStatus, denyStep: step, pausedDays: days }, 'Patient browser was denied by the store');
+    logger.warn({
+      jobId, trackerUrlId: job.tracker_url_id, host: job.host, httpStatus: input.httpStatus, denyStep: step, pausedDays: days,
+      ...denialDetails(input.html, input.finalUrl),
+    }, 'Patient browser was denied by the store');
     return { verdict, keep_tab: false };
   }
 
@@ -833,6 +862,38 @@ export interface BrowserBoxStatus {
   paused_hosts: { host: string; until: string; deny_step: number }[];
 }
 
+/**
+ * An admin lifts a store's pause early (say, after warming the box's profile
+ * by hand). The deny step stays, so a repeat denial still backs off longer.
+ * Clears the "turned away" note on that store's box sellers, whatever day
+ * count it gave (each seller keeps the one from its own denial). False when
+ * the store isn't paused.
+ */
+export function resumeBrowserBoxHost(host: string, now: number): boolean {
+  const row = hostRow(host);
+  if (row.paused_until_ms <= now) return false;
+  saveHostRow({ ...row, paused_until_ms: 0 });
+  const prefix = deniedNotePrefix(host);
+  const sellers = getDb().prepare(
+    `SELECT id, url, last_error FROM tracker_urls WHERE fetch_via = 'browser_box'`,
+  ).all() as { id: number; url: string; last_error: string | null }[];
+  for (const seller of sellers) {
+    if (hostOf(seller.url) === host && seller.last_error?.startsWith(prefix)) {
+      setSellerNote(seller.id, null, seller.last_error);
+    }
+  }
+  logger.info({ host, denyStep: row.deny_step }, 'Patient browser pause lifted by an admin');
+  return true;
+}
+
+/** Stores the box is backing off from right now. */
+export function pausedBrowserBoxHosts(now: number): BrowserBoxStatus['paused_hosts'] {
+  const paused = getDb().prepare(
+    'SELECT host, paused_until_ms, deny_step FROM browser_box_hosts WHERE paused_until_ms > ?',
+  ).all(now) as { host: string; paused_until_ms: number; deny_step: number }[];
+  return paused.map(p => ({ host: p.host, until: new Date(p.paused_until_ms).toISOString(), deny_step: p.deny_step }));
+}
+
 export function browserBoxStatus(now: number): BrowserBoxStatus {
   const s = browserBoxSettings();
   const db = getDb();
@@ -841,9 +902,6 @@ export function browserBoxStatus(now: number): BrowserBoxStatus {
   const waiting = db.prepare(
     `SELECT host, MIN(challenge_at_ms) AS since FROM browser_jobs WHERE state = 'waiting_human' GROUP BY host`,
   ).all() as { host: string; since: number }[];
-  const paused = db.prepare(
-    'SELECT host, paused_until_ms, deny_step FROM browser_box_hosts WHERE paused_until_ms > ?',
-  ).all(now) as { host: string; paused_until_ms: number; deny_step: number }[];
   return {
     enabled: s.enabled,
     last_seen_at: lastSeen === null ? null : new Date(lastSeen).toISOString(),
@@ -853,7 +911,7 @@ export function browserBoxStatus(now: number): BrowserBoxStatus {
     claimed_today: count('SELECT COUNT(*) AS n FROM browser_box_loads WHERE at_ms >= ?', localMidnight(now, s)),
     daily_budget: s.dailyBudget,
     waiting: waiting.map(w => ({ host: w.host, since: new Date(w.since).toISOString() })),
-    paused_hosts: paused.map(p => ({ host: p.host, until: new Date(p.paused_until_ms).toISOString(), deny_step: p.deny_step })),
+    paused_hosts: pausedBrowserBoxHosts(now),
   };
 }
 
