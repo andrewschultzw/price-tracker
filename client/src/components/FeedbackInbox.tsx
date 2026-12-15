@@ -59,30 +59,40 @@ interface Props {
 export default function FeedbackInbox({ selectedId, onSelect, onCounts }: Props) {
   const [filter, setFilter] = useState<FeedbackStatus | null>(null)
   const [list, setList] = useState<AdminFeedbackList | null>(null)
+  // The filter `list` was loaded for: while it differs from `filter`, the new list is loading.
+  const [loadedFilter, setLoadedFilter] = useState<FeedbackStatus | null>(null)
   const [listFailed, setListFailed] = useState(false)
 
   // Only the newest request may update the screen: a slow answer for an
   // earlier filter must not overwrite the list of the current one.
   const latest = useRef(0)
+  // False once the inbox is gone: a request still in flight must not update
+  // this component's state (it may still report counts to the parent). Separate from `latest`, which a later loadList call would count back up.
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
 
   const loadList = useCallback(async () => {
     const mine = ++latest.current
     try {
       const data = await listAdminFeedback({ status: filter ?? undefined })
       if (mine !== latest.current) return
-      setList(data)
-      setListFailed(false)
+      // The counts go up even after unmount: the Admin page is still there and
+      // its badge wants them (e.g. a move's reload that outlives a tab switch).
       onCounts(data.counts)
+      if (!mounted.current) return
+      setList(data)
+      setLoadedFilter(filter)
+      setListFailed(false)
     } catch (err) {
       console.error('Failed to load feedback inbox', err)
-      if (mine === latest.current) setListFailed(true)
+      if (mounted.current && mine === latest.current) setListFailed(true)
     }
   }, [filter, onCounts])
 
-  // A request still in flight when the inbox goes away must not update it.
-  useEffect(() => () => { latest.current = -1 }, [])
-
-  // On a filter change the old list stays up (with the chips usable) until the new one arrives.
+  // On a filter change the chips stay usable and the list shows as loading until the new one arrives.
   useEffect(() => {
     void loadList()
   }, [loadList])
@@ -108,6 +118,7 @@ export default function FeedbackInbox({ selectedId, onSelect, onCounts }: Props)
       active ? 'bg-primary text-white border-primary' : 'border-border text-text-muted hover:text-text hover:bg-surface-hover'
     }`
   const all = FILTERS.reduce((n, s) => n + list.counts[s], 0)
+  const listLoading = loadedFilter !== filter
 
   return (
     <div>
@@ -120,7 +131,9 @@ export default function FeedbackInbox({ selectedId, onSelect, onCounts }: Props)
         ))}
       </div>
 
-      {list.items.length === 0 ? (
+      {listLoading ? (
+        <div aria-busy="true" className="px-4 py-8 text-center text-text-muted opacity-70">Loading...</div>
+      ) : list.items.length === 0 ? (
         <div className="bg-surface border border-border rounded-xl px-4 py-8 text-center text-text-muted">
           {filter ? `No ${STATUS_LABEL[filter].toLowerCase()} feedback.` : 'No feedback yet.'}
         </div>
@@ -142,7 +155,7 @@ export default function FeedbackInbox({ selectedId, onSelect, onCounts }: Props)
           ))}
         </ul>
       )}
-      {list.total > list.items.length && (
+      {!listLoading && list.total > list.items.length && (
         <p className="mt-2 text-xs text-text-muted">Showing the newest {list.items.length} of {list.total}.</p>
       )}
     </div>
@@ -286,9 +299,10 @@ function FeedbackDetail({ id, onBack, onChanged }: { id: number; onBack: () => v
                 </button>
               ))}
             </div>
-            {moveError && <p role="alert" className="mt-2 text-sm text-danger">{moveError}</p>}
           </div>
         )}
+        {/* Outside the moves block: a refused move can reload an item with no moves left. */}
+        {moveError && <p role="alert" className="mt-3 text-sm text-danger">{moveError}</p>}
 
         {item.events.length > 0 && (
           <div className="mt-4 pt-4 border-t border-border">

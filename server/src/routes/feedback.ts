@@ -145,7 +145,8 @@ export function createFeedbackRouter(limits: FeedbackRateLimits = DEFAULT_RATE_L
         );
         res.status(201).json({ id, status: 'submitted' });
         // After the response, not awaited: it never fails or slows the submit.
-        void notifyAdminsOfFeedback(id, userId);
+        void notifyAdminsOfFeedback(id, userId).catch(err =>
+          logger.error({ err, feedbackId: id }, 'feedback: admin push failed'));
       } catch (err) {
         next(err);
       }

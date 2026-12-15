@@ -15,11 +15,11 @@ import { getDb } from '../db/connection.js';
 import { getSetting } from '../db/queries.js';
 import { sendNtfyDigest } from '../notifications/ntfy.js';
 import { logger } from '../logger.js';
+import { config } from '../config.js';
 import { policyForUser, withEgressPolicy } from '../net/egress.js';
 
 export const MAX_PUSHES_PER_HOUR = 6;
 const WINDOW_MS = 60 * 60 * 1000;
-const PUBLIC_URL = 'https://prices.schultzsolutions.tech';
 
 const sentAt = new Map<number, number[]>();
 
@@ -50,7 +50,7 @@ async function sendAdminPush(adminId: number, ntfyUrl: string, ntfyToken: string
     `New feedback #${feedbackId} — review in Admin`,
     ntfyUrl,
     ntfyToken,
-    `${PUBLIC_URL}/admin?tab=feedback&id=${feedbackId}`,
+    `${config.publicUrl}/admin?tab=feedback&id=${feedbackId}`,
   ));
 }
 
@@ -79,7 +79,9 @@ export async function notifyAdminsOfFeedback(feedbackId: number, submitterId?: n
         const token = getSetting('ntfy_token', adminId) || undefined;
         sends.push((async () => {
           const ok = await sendAdminPush(adminId, url, token, feedbackId);
-          if (!ok) logger.warn({ adminId, feedbackId }, 'feedback: admin push was not delivered');
+          // One line per outcome. sendNtfyDigest's own failure log has no ids, so this is the one that names the item.
+          if (ok) logger.info({ adminId, feedbackId }, 'feedback: admin push sent');
+          else logger.warn({ adminId, feedbackId }, 'feedback: admin push was not delivered');
         })().catch(err => {
           logger.error({ err, adminId, feedbackId }, 'feedback: admin push failed');
         }));

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import Admin from './Admin';
+import FeedbackInbox from '../components/FeedbackInbox';
 import * as api from '../api';
 
 vi.mock('../api');
@@ -223,6 +224,94 @@ describe('Admin feedback tab', () => {
     expect(screen.getByText('Submitted item preview')).toBeInTheDocument();
     expect(screen.queryByText('Approved item preview')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Submitted (2)' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('keeps the chips usable and marks the list busy while a new filter loads, without the old items', async () => {
+    const slow = deferred<api.AdminFeedbackList>();
+    vi.mocked(api.listAdminFeedback).mockImplementation(async p =>
+      p?.status === 'approved'
+        ? slow.promise
+        : { counts: COUNTS, total: 2, items: [listItem({ id: 8, preview: 'All filter preview' }), listItem()] });
+    renderAdmin();
+    await screen.findAllByTestId('inbox-item');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Approved (0)' }));
+    await waitFor(() => expect(document.querySelector('[aria-busy="true"]')).not.toBeNull());
+    expect(document.querySelector('[aria-busy="true"]')).toHaveTextContent('Loading...');
+    expect(screen.queryByTestId('inbox-item')).not.toBeInTheDocument();
+    expect(screen.queryByText('All filter preview')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Approved (0)' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Approved (0)' })).toHaveAttribute('aria-pressed', 'true');
+
+    slow.resolve({ counts: COUNTS, total: 1, items: [listItem({ id: 21, status: 'approved', preview: 'Approved item preview' })] });
+    await screen.findByText('Approved item preview');
+    expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+  });
+
+  it('shows a refused move error even when the reloaded item has no moves left', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(api.getAdminFeedback)
+      .mockResolvedValueOnce(detail())
+      .mockResolvedValueOnce(detail({ status: 'fixed', fixed_in: 'v1.2', allowed: [] }));
+    vi.mocked(api.setAdminFeedbackStatus).mockRejectedValue(new Error('Feedback cannot move from fixed to approved'));
+    renderAdmin('/admin?tab=feedback&id=7');
+    await screen.findByTestId('inbox-detail');
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument());
+    expect(screen.getByRole('alert')).toHaveTextContent(/could not be made/);
+    expect(screen.getByText('Fixed')).toBeInTheDocument();
+  });
+
+  it('the newest count wins: a slow badge request does not overwrite the inbox counts', async () => {
+    const badge = deferred<api.AdminFeedbackList>();
+    vi.mocked(api.listAdminFeedback).mockImplementation(async p =>
+      p?.limit === 1
+        ? badge.promise
+        : { counts: { ...COUNTS, submitted: 5 }, total: 5, items: [listItem()] });
+    renderAdmin();
+    await waitFor(() => expect(screen.getByLabelText('5 awaiting review')).toBeInTheDocument());
+
+    badge.resolve({ counts: { ...COUNTS, submitted: 2 }, total: 2, items: [] }); // older than what the inbox reported
+    await new Promise(r => setTimeout(r, 20));
+    expect(screen.getByLabelText('5 awaiting review')).toBeInTheDocument();
+    expect(screen.queryByLabelText('2 awaiting review')).not.toBeInTheDocument();
+  });
+
+  it('a move whose reload outlives a tab switch still updates the badge, quietly', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const reload = deferred<api.AdminFeedbackList>();
+    vi.mocked(api.getAdminFeedback).mockResolvedValue(detail());
+    vi.mocked(api.setAdminFeedbackStatus).mockResolvedValue(detail({ status: 'approved', allowed: ['in_progress'] }));
+    vi.mocked(api.listAdminFeedback)
+      .mockResolvedValueOnce({ counts: COUNTS, total: 2, items: [listItem()] }) // the inbox
+      .mockResolvedValueOnce({ counts: COUNTS, total: 2, items: [] }) // the badge
+      .mockReturnValueOnce(reload.promise); // the reload after the move, held
+
+    renderAdmin('/admin?tab=feedback&id=7');
+    await screen.findByTestId('inbox-detail');
+    await waitFor(() => expect(screen.getByLabelText('2 awaiting review')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(api.listAdminFeedback).toHaveBeenCalledTimes(3));
+    fireEvent.click(screen.getByRole('button', { name: /Users/ })); // the inbox unmounts
+    expect(screen.queryByTestId('inbox-detail')).not.toBeInTheDocument();
+
+    reload.resolve({ counts: { ...COUNTS, submitted: 1, approved: 1 }, total: 2, items: [] });
+    await waitFor(() => expect(screen.getByLabelText('1 awaiting review')).toBeInTheDocument());
+    await new Promise(r => setTimeout(r, 20));
+    expect(err).not.toHaveBeenCalled();
+  });
+
+  it('a list that loads after the inbox is gone reports its counts but touches no state', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const slow = deferred<api.AdminFeedbackList>();
+    vi.mocked(api.listAdminFeedback).mockReturnValue(slow.promise);
+    const onCounts = vi.fn();
+    const { unmount } = render(<FeedbackInbox selectedId={null} onSelect={() => {}} onCounts={onCounts} />);
+    unmount();
+    slow.resolve({ counts: COUNTS, total: 0, items: [] });
+    await waitFor(() => expect(onCounts).toHaveBeenCalledWith(COUNTS));
+    expect(err).not.toHaveBeenCalled();
   });
 
   it('other tabs still work and the badge shows on them', async () => {

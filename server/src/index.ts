@@ -161,8 +161,11 @@ app.use('/api/settings/api-tokens', apiKeyMiddleware, authMiddleware, apiTokenRo
 app.use('/api/settings', apiKeyMiddleware, authMiddleware, settingsRoutes);
 app.use('/api/invites', apiKeyMiddleware, authMiddleware, inviteRoutes);
 app.use('/api/notifications', apiKeyMiddleware, authMiddleware, notificationRoutes);
-// The feedback inbox is cookie-only: no API-key middleware, and it must sit
-// before the general admin mount so a key never reaches it.
+// The feedback inbox is cookie-only: no API-key middleware, and its cookieOnly
+// guard refuses a key, so mounting it elsewhere can't let a key in. It must
+// still stay before the general /api/admin mount: that mount's authMiddleware
+// sets req.user from the cookie, and cookieOnly would then refuse every
+// legitimate inbox request.
 mountAdminFeedback(app);
 app.use('/api/admin', apiKeyMiddleware, authMiddleware, adminMiddleware, adminRoutes);
 app.use('/api/projects', apiKeyMiddleware, authMiddleware, projectsRoutes);
