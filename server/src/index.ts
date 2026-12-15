@@ -27,6 +27,7 @@ import { publicSavingsRouter } from './routes/public-savings.js';
 import { faviconRouter } from './routes/favicon.js';
 import browserBoxRoutes from './routes/browser-box.js';
 import { startScheduler, stopScheduler } from './scheduler/cron.js';
+import { logBrowserBoxSettings } from './scheduler/browser-box.js';
 import { waitForEmailOutboxIdle } from './notifications/email-outbox.js';
 import { startBackfillCron, stopBackfillCron } from './ai/backfill-cron.js';
 import { startDigestCron, stopDigestCron } from './digest/cron.js';
@@ -200,6 +201,7 @@ const server = app.listen(config.port, () => {
   if (!isWebPushConfigured()) {
     logger.warn({}, 'web_push_vapid_missing — set WEB_PUSH_VAPID_PUBLIC_KEY / WEB_PUSH_VAPID_PRIVATE_KEY / WEB_PUSH_SUBJECT to enable the web push channel');
   }
+  logBrowserBoxSettings();
   startScheduler();
   startBackfillCron();
   startDigestCron();

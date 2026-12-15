@@ -94,7 +94,14 @@ function validTimeZone(tz: string): boolean {
 
 export function browserBoxSettings(env: NodeJS.ProcessEnv = process.env): BrowserBoxSettings {
   const tokenSha256 = (env.BROWSER_BOX_TOKEN_SHA256 || '').trim().toLowerCase();
-  let enabled = env.BROWSER_BOX_ENABLED === 'true';
+  const rawEnabled = env.BROWSER_BOX_ENABLED;
+  let enabled = rawEnabled === 'true';
+  if (rawEnabled !== undefined && rawEnabled !== '' && rawEnabled !== 'true' && rawEnabled !== 'false') {
+    // Anything else would leave it silently off.
+    warnOnce('BROWSER_BOX_ENABLED', 'Ignoring invalid patient-browser setting; staying off', {
+      name: 'BROWSER_BOX_ENABLED', value: rawEnabled, expected: 'true or false',
+    });
+  }
   if (enabled && !/^[0-9a-f]{64}$/.test(tokenSha256)) {
     warnOnce('BROWSER_BOX_TOKEN_SHA256', 'Patient browser is enabled but BROWSER_BOX_TOKEN_SHA256 is not a sha256 hex digest; staying off', {});
     enabled = false;
@@ -116,12 +123,17 @@ export function browserBoxSettings(env: NodeJS.ProcessEnv = process.env): Browse
     warnOnce('BROWSER_BOX_TZ', 'Ignoring invalid patient-browser setting; using the default', { name: 'BROWSER_BOX_TZ', value: timeZone, fallback: 'America/Chicago' });
     timeZone = 'America/Chicago';
   }
-  const hosts = new Set(
-    (env.BROWSER_BOX_HOSTS || '')
-      .split(',')
-      .map(h => normalizeHost(h.trim()))
-      .filter(h => h !== ''),
-  );
+  const entries = (env.BROWSER_BOX_HOSTS || '').split(',').map(h => h.trim()).filter(h => h !== '');
+  // Host names only: a URL, path, port or user@ would never match a seller's host.
+  const ignored = entries.filter(h => /[:/@]/.test(h));
+  if (ignored.length) {
+    warnOnce('BROWSER_BOX_HOSTS', 'Ignoring patient-browser host entries that are not bare host names (e.g. store.example)', {
+      // Log only what follows the last '@', so a pasted user:password@ never reaches the log.
+      name: 'BROWSER_BOX_HOSTS', ignored: ignored.map(h => h.slice(h.lastIndexOf('@') + 1)),
+    });
+  }
+  // normalizeHost can leave '' (from "www."), which would match every unparseable seller URL.
+  const hosts = new Set(entries.filter(h => !ignored.includes(h)).map(normalizeHost).filter(h => h !== ''));
   return {
     enabled,
     tokenSha256,
@@ -138,6 +150,20 @@ export function browserBoxSettings(env: NodeJS.ProcessEnv = process.env): Browse
     timeZone,
     challengeWaitMs: positiveInt(env, 'BROWSER_BOX_CHALLENGE_WAIT_HOURS', 6) * HOUR,
   };
+}
+
+/** Once at startup: whether the patient browser is on, and for which hosts.
+ *  No secrets (the token hash and addresses are only reported as set). */
+export function logBrowserBoxSettings(env: NodeJS.ProcessEnv = process.env): void {
+  const s = browserBoxSettings(env);
+  logger.info({
+    enabled: s.enabled,
+    hosts: [...s.hosts].sort(),
+    window: `${s.windowStartHour}-${s.windowEndHour}`,
+    timeZone: s.timeZone,
+    allowedIp: s.allowedIp ? 'set' : 'not set',
+    viewUrl: s.viewUrl ? 'set' : 'not set',
+  }, 'Patient browser settings');
 }
 
 function normalizeHost(host: string): string {
