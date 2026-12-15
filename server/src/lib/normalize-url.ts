@@ -13,27 +13,33 @@ const TRACKING_PARAMS = new Set([
   '_gl',
 ]);
 
-/**
- * Click ids, affiliate-network ids and email-subscriber ids, stripped on
- * every host (exact, case-sensitive). They name a person, a campaign or an
- * affiliate, never a product, and a key is published on its product's
- * public page: an eBay Partner Network `campid` or a Mailchimp `mc_eid`
- * there would credit the owner's affiliate account or identify them.
- * Generic names a store might use for a product (`id`, `sid`, `clickid`,
- * `campaign`) are deliberately not here, and eBay's own are on eBay only.
+/*
+ * Click ids, affiliate-network ids and email-subscriber ids, stripped from
+ * keys on every host (exact, case-sensitive). They name a person, a
+ * campaign or an affiliate, never a product, and a key is published on its
+ * product's public page: an eBay Partner Network `campid` or a Mailchimp
+ * `mc_eid` there would credit the owner's affiliate account or identify
+ * them. Generic names a store might use for a product (`id`, `sid`,
+ * `clickid`, `campaign`) are deliberately not here, and eBay's own are on
+ * eBay only. Three lists, because a shared wishlist link drops the click
+ * and subscriber ids but keeps the owner's affiliate ids.
  */
-const IDENTITY_PARAMS = new Set([
-  // Ad-click ids: Google, Meta, Microsoft, TikTok, X, LinkedIn, Yandex, Instagram, Pinterest, Reddit,
-  // Snap, Adobe, Taboola, Outbrain, Branch.
+
+/** Ad-click ids: Google, Meta, Microsoft, TikTok, X, LinkedIn, Yandex, Instagram, Pinterest, Reddit, Snap, Adobe, Taboola, Outbrain, Branch. */
+const AD_CLICK_PARAMS = new Set([
   'gclid', 'gclsrc', 'gbraid', 'wbraid', 'dclid', 'gad_source', 'fbclid', 'mibextid', 'msclkid', 'ttclid',
   'twclid', 'li_fat_id', 'yclid', 'igshid', 'epik', 'rdt_cid', 'ScCid', 'ef_id', 's_kwcid', 'tblci',
   'dicbo', '_branch_match_id',
-  // Affiliate networks: Impact, CJ, Awin, Rakuten, ShareASale, Partnerize, AvantLink, Skimlinks,
-  // Walmart's affiliate program, Refersion.
+]);
+
+/** Affiliate-network ids: Impact, CJ, Awin, Rakuten, ShareASale, Partnerize, AvantLink, Skimlinks, Walmart's affiliate program, Refersion. */
+const AFFILIATE_PARAMS = new Set([
   'irclickid', 'irgwc', 'cjevent', 'cjdata', 'awc', 'ranMID', 'ranEAID', 'ranSiteID', 'sscid',
   'clickref', 'avad', 'xcust', 'wmlspartner', 'rfsn',
-  // Email and marketing-automation subscriber ids: Mailchimp, Klaviyo, HubSpot, Marketo, Omeda, Vero,
-  // MailerLite, Kit, Bronto, Omnisend.
+]);
+
+/** Email and marketing-automation subscriber ids: Mailchimp, Klaviyo, HubSpot, Marketo, Omeda, Vero, MailerLite, Kit, Bronto, Omnisend. */
+const SUBSCRIBER_PARAMS = new Set([
   'mc_eid', 'mc_cid', '_kx', '_hsenc', '_hsmi', 'mkt_tok', 'oly_enc_id', 'oly_anon_id', 'vero_id',
   'ml_subscriber', 'ml_subscriber_hash', 'ck_subscriber_id', '_bta_tid', '_bta_c', 'omnisendContactID',
 ]);
@@ -70,7 +76,7 @@ const AMAZON_PARAMS = new Set([
 ]);
 
 function isTrackingParam(key: string, amazon: boolean, ebay: boolean): boolean {
-  if (TRACKING_PARAMS.has(key) || IDENTITY_PARAMS.has(key)) return true;
+  if (TRACKING_PARAMS.has(key) || AD_CLICK_PARAMS.has(key) || AFFILIATE_PARAMS.has(key) || SUBSCRIBER_PARAMS.has(key)) return true;
   if (ebay && EBAY_PARAMS.has(key)) return true;
   if (key.startsWith('utm_')) return true;
   // Known Google Analytics cookie names only. A broader `_ga*` prefix
@@ -247,4 +253,41 @@ function cleanPublicUrl(url: string): string | null {
   parsed.username = '';
   parsed.password = '';
   return parsed.href;
+}
+
+/**
+ * A link the owner shares with others (their wishlist's gift links): the
+ * ad-click and email-subscriber ids are dropped, since they identify the
+ * owner's own clicks and inbox. Everything else stays as typed, including
+ * affiliate-network ids: the owner put those there so that a gift bought
+ * through their share link credits them. The raw query string is edited
+ * piece by piece, so the rest of the link (its encoding, order and
+ * fragment) is unchanged. Not a URL, or not http(s): returned as is.
+ */
+export function stripPersonalIds(url: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return url;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return url;
+  const q = url.indexOf('?');
+  if (q === -1) return url;
+  const hashAt = url.indexOf('#', q);
+  const query = url.slice(q + 1, hashAt === -1 ? undefined : hashAt);
+  const fragment = hashAt === -1 ? '' : url.slice(hashAt);
+  const pieces = query.split('&');
+  const kept = pieces.filter(piece => {
+    const rawKey = piece.split('=')[0];
+    let key: string;
+    try {
+      key = decodeURIComponent(rawKey.replace(/\+/g, ' '));
+    } catch {
+      return true; // a malformed escape: not one of ours
+    }
+    return !(AD_CLICK_PARAMS.has(key) || SUBSCRIBER_PARAMS.has(key));
+  });
+  if (kept.length === pieces.length) return url;
+  return url.slice(0, q) + (kept.length ? `?${kept.join('&')}` : '') + fragment;
 }

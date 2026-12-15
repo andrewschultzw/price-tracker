@@ -8,6 +8,7 @@ import {
 } from '../db/queries.js';
 import { logger } from '../logger.js';
 import { affiliateUrlOnObjects } from '../lib/serialize-affiliate.js';
+import { stripPersonalIds } from '../lib/normalize-url.js';
 
 /**
  * Anonymous, token-gated wishlist routes for gift-givers. NO auth — these
@@ -18,6 +19,9 @@ import { affiliateUrlOnObjects } from '../lib/serialize-affiliate.js';
  *   - threshold_price is NEVER returned (private to the owner).
  *   - 404 on token mismatch / wrong claim token — no existence leaks.
  *   - claim status IS returned so multiple gift-givers don't double-buy.
+ *   - item links drop the owner's ad-click and email-subscriber ids
+ *     (stripPersonalIds) but keep their affiliate ids, on purpose: a gift
+ *     bought through the share link should still credit the owner.
  */
 
 const router = Router();
@@ -36,7 +40,7 @@ router.get('/:token', (req: Request, res: Response) => {
   res.set('Cache-Control', 'public, max-age=60');
   res.json({
     display_name: data.share_display_name_on ? data.display_name : null,
-    items: affiliateUrlOnObjects(data.items),
+    items: affiliateUrlOnObjects(data.items.map(item => ({ ...item, url: stripPersonalIds(item.url) }))),
   });
 });
 

@@ -65,6 +65,32 @@ describe('GET /api/public/wishlist/:token', () => {
     }
   });
 
+  it("drops the owner's ad-click and subscriber ids from item links, keeps their affiliate ids (made-up ids)", async () => {
+    const u = seedUser('a@x.com', 'Alice');
+    const t = createTracker({
+      name: 'A',
+      url: 'https://shop.example/p/9?color=red&irclickid=FAKEAFF&gclid=FAKECLICK&mc_eid=FAKESUB&awc=1_2',
+      user_id: u,
+    });
+    const e = createTracker({
+      name: 'B',
+      url: 'https://www.ebay.com/itm/123456789012?campid=5330000000&customid=alice&fbclid=FAKEFB&_kx=FAKEKX',
+      user_id: u,
+    });
+    setTrackerWishlistFlag(t.id, u, true);
+    setTrackerWishlistFlag(e.id, u, true);
+    const token = generateOrGetWishlistShareToken(u);
+
+    const res = await request(makeApp()).get(`/api/public/wishlist/${token}`);
+    expect(res.status).toBe(200);
+    const urls = res.body.items.map((i: { url: string }) => i.url).sort();
+    expect(urls).toEqual([
+      'https://shop.example/p/9?color=red&irclickid=FAKEAFF&awc=1_2',
+      'https://www.ebay.com/itm/123456789012?campid=5330000000&customid=alice',
+    ]);
+    expect(res.text).not.toMatch(/FAKECLICK|FAKESUB|FAKEFB|FAKEKX|gclid|mc_eid|fbclid|_kx/);
+  });
+
   it('hides display_name when share_display_name is false', async () => {
     const u = seedUser('a@x.com', 'Alice');
     // share_display_name not set → defaults to off
