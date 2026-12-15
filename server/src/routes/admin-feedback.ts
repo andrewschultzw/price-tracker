@@ -21,6 +21,7 @@ import { logger } from '../logger.js';
 import type { FeedbackStatus } from '../feedback/queries.js';
 import { FEEDBACK_STATUSES } from '../feedback/transitions.js';
 import { changeFeedbackStatus, feedbackCounts, getFeedbackForAdmin, listFeedbackForAdmin } from '../feedback/admin-queries.js';
+import { currentRelease } from '../release/releases.js';
 import { MAX_ACTIVE_AGENT_KEYS, createAgentKey, listAgentKeys, revokeAgentKey } from '../feedback/agent-keys.js';
 
 const NOTE_MAX = 1000;
@@ -124,7 +125,12 @@ export function createAdminFeedbackRouter(): Router {
     }
     const note = body.data.note?.trim() || undefined;
     const adminId = req.user!.userId;
-    const result = changeFeedbackStatus(id, body.data.status, note, adminId);
+    // Marked fixed by hand: fixed in the version being served. When this
+    // build's release step failed ("unknown") the served build has no name,
+    // and an older release may lack the fix, so fixed_in stays empty.
+    const served = currentRelease().version;
+    const fixedIn = served === 'unknown' ? undefined : served;
+    const result = changeFeedbackStatus(id, body.data.status, note, adminId, fixedIn);
     if (!result.ok) {
       if (result.reason === 'not_found') {
         res.status(404).json({ error: 'Not found' });
@@ -134,7 +140,10 @@ export function createAdminFeedbackRouter(): Router {
       res.status(409).json({ error: `Feedback cannot move from ${result.from} to ${body.data.status}`, allowed: result.allowed });
       return;
     }
-    logger.info({ adminId, feedbackId: id, from: result.from, to: result.to, withNote: note !== undefined }, 'feedback: admin changed status');
+    logger.info(
+      { adminId, feedbackId: id, from: result.from, to: result.to, withNote: note !== undefined, ...(result.to === 'fixed' && { fixedIn: fixedIn ?? null }) },
+      'feedback: admin changed status',
+    );
     res.json({ feedback: getFeedbackForAdmin(id) });
   });
 

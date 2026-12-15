@@ -32,6 +32,7 @@ const NOTE_MAX = 1000
 function moveLabel(from: FeedbackStatus, to: FeedbackStatus): string {
   if (to === 'approved') return from === 'in_progress' ? 'Back to Approved' : 'Approve'
   if (to === 'in_progress') return 'In progress'
+  if (to === 'fixed') return 'Mark fixed'
   return STATUS_LABEL[to]
 }
 
@@ -186,6 +187,8 @@ function FeedbackDetail({ id, onBack, onChanged }: { id: number; onBack: () => v
 
   const move = async (to: FeedbackStatus) => {
     if (!item || busy) return
+    // The one move with no way back, and the sender sees it.
+    if (to === 'fixed' && !confirm(`Mark #${item.id} fixed? This can't be undone, and the sender will see it.`)) return
     setBusy(true)
     setMoveError(null)
     try {

@@ -24,6 +24,7 @@ import { signAccessToken } from '../auth/tokens.js';
 import { _setUploadsDirForTests } from '../feedback/storage.js';
 import { MAX_PUSHES_PER_HOUR, _resetAdminPushCountsForTests, notifyAdminsOfFeedback } from '../feedback/notify-admins.js';
 import { createFeedback } from '../feedback/queries.js';
+import { recordRelease, _setCurrentReleaseForTests } from '../release/releases.js';
 import { mountFeedback } from './feedback.js';
 import { mountAdminFeedback } from './admin-feedback.js';
 import { appErrorHandler } from '../lib/http-errors.js';
@@ -87,6 +88,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  _setCurrentReleaseForTests({ version: 'dev', sha: null });
   vi.useRealTimers();
   rmSync(uploads, { recursive: true, force: true });
 });
@@ -234,6 +236,8 @@ describe('POST /api/admin/feedback/:id/status', () => {
     ['approved', 'in_progress'],
     ['in_progress', 'approved'],
     ['in_progress', 'not_planned'],
+    ['approved', 'fixed'],
+    ['in_progress', 'fixed'],
   ])('%s -> %s is allowed and writes an admin event', async (from, to) => {
     const id = seedFeedback();
     getDb().prepare('UPDATE feedback SET status = ? WHERE id = ?').run(from, id);
@@ -246,8 +250,6 @@ describe('POST /api/admin/feedback/:id/status', () => {
 
   it.each([
     ['submitted', 'fixed'],
-    ['approved', 'fixed'],
-    ['in_progress', 'fixed'],
     ['not_planned', 'fixed'],
     ['approved', 'submitted'],
     ['not_planned', 'submitted'],
@@ -257,6 +259,7 @@ describe('POST /api/admin/feedback/:id/status', () => {
     ['approved', 'approved'],
     ['fixed', 'approved'],
     ['fixed', 'not_planned'],
+    ['fixed', 'fixed'],
   ])('%s -> %s is a 409 with the allowed moves, no change and no event', async (from, to) => {
     const id = seedFeedback();
     getDb().prepare('UPDATE feedback SET status = ?, admin_note = ? WHERE id = ?').run(from, 'old note', id);
@@ -265,11 +268,72 @@ describe('POST /api/admin/feedback/:id/status', () => {
     expect(res.status).toBe(409);
     expect(typeof res.body.error).toBe('string');
     expect(Array.isArray(res.body.allowed)).toBe(true);
-    expect(res.body.allowed).not.toContain('fixed');
+    expect(res.body.allowed).not.toContain(to);
     expect(res.body.allowed).not.toContain('submitted');
-    const row = getDb().prepare('SELECT status, admin_note FROM feedback WHERE id = ?').get(id);
-    expect(row).toEqual({ status: from, admin_note: 'old note' });
+    const row = getDb().prepare('SELECT status, admin_note, fixed_in FROM feedback WHERE id = ?').get(id);
+    expect(row).toEqual({ status: from, admin_note: 'old note', fixed_in: null });
     expect(events(id)).toEqual(before);
+  });
+
+  describe('marking fixed by hand', () => {
+    const row = (id: number) => getDb().prepare('SELECT status, fixed_in, admin_note FROM feedback WHERE id = ?').get(id);
+    const approved = () => {
+      const id = seedFeedback();
+      getDb().prepare("UPDATE feedback SET status = 'approved' WHERE id = ?").run(id);
+      return id;
+    };
+
+    it('stores the version being served as fixed_in, with the note, and the sender sees it', async () => {
+      _setCurrentReleaseForTests({ version: 'v26.12.15.2', sha: 'a'.repeat(40) });
+      const id = approved();
+      const res = await setStatus(id, { status: 'fixed', note: 'Shipped with the chart fix.' });
+      expect(res.status).toBe(200);
+      expect(res.body.feedback).toMatchObject({ status: 'fixed', fixed_in: 'v26.12.15.2', allowed: [] });
+      expect(row(id)).toEqual({ status: 'fixed', fixed_in: 'v26.12.15.2', admin_note: 'Shipped with the chart fix.' });
+      expect(events(id).at(-1)).toEqual({ actor: 'admin', actor_ref: String(admin), from_status: 'approved', to_status: 'fixed' });
+      const mine = await request(app).get('/api/feedback').set('Cookie', cookie(alice));
+      expect(mine.body.feedback[0]).toMatchObject({ id, status: 'fixed', fixed_in: 'v26.12.15.2' });
+    });
+
+    it('leaves fixed_in empty when this build reads "unknown", rather than naming an older release', async () => {
+      // An older recorded release may not contain the fix, so it is not used.
+      recordRelease({ sha: 'b'.repeat(40), prev_sha: null, feedback_ids: [], notes: [] }, Date.UTC(2026, 11, 10, 18));
+      _setCurrentReleaseForTests({ version: 'unknown', sha: null });
+      const id = approved();
+      expect((await setStatus(id, { status: 'fixed' })).status).toBe(200);
+      expect(row(id)).toMatchObject({ status: 'fixed', fixed_in: null });
+    });
+
+    it('stores "dev" on a dev build', async () => {
+      const id = approved();
+      expect((await setStatus(id, { status: 'fixed' })).status).toBe(200);
+      expect(row(id)).toMatchObject({ status: 'fixed', fixed_in: 'dev' });
+    });
+
+    it('sets fixed_in only on a move to fixed', async () => {
+      _setCurrentReleaseForTests({ version: 'v26.12.15', sha: 'a'.repeat(40) });
+      const id = approved();
+      expect((await setStatus(id, { status: 'in_progress' })).status).toBe(200);
+      expect(row(id)).toMatchObject({ status: 'in_progress', fixed_in: null });
+    });
+
+    it('logs the move and the version, never the feedback text', async () => {
+      _setCurrentReleaseForTests({ version: 'v26.12.15', sha: 'a'.repeat(40) });
+      const info = vi.spyOn(logger, 'info');
+      try {
+        const id = approved();
+        await setStatus(id, { status: 'fixed', note: 'A private-looking note.' });
+        expect(info).toHaveBeenCalledWith(
+          expect.objectContaining({ feedbackId: id, from: 'approved', to: 'fixed', fixedIn: 'v26.12.15' }),
+          'feedback: admin changed status',
+        );
+        const logged = JSON.stringify(info.mock.calls);
+        expect(logged).not.toContain('cut off');
+        expect(logged).not.toContain('private-looking');
+      } finally {
+        info.mockRestore();
+      }
+    });
   });
 
   it('409 lists what is allowed from the current status', async () => {
