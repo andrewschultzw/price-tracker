@@ -274,6 +274,16 @@ describe("What's new card in the shell", () => {
   });
 });
 
+describe('Feedback button and footer', () => {
+  it('comes after the footer for a signed-in user, so its reserved room is below the footer', async () => {
+    renderAt('/deals', true);
+    const button = await screen.findByRole('button', { name: 'Feedback' });
+    const footer = document.querySelector('footer') as HTMLElement;
+    expect(footer.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(footer.compareDocumentPosition(screen.getByTestId('feedback-button-spacer')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
 describe('login return path validation', () => {
   it('keeps the query string of an allowed path', async () => {
     renderLoginFlow({ pathname: '/login', state: { from: '/deals?x=1' } });

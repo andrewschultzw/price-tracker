@@ -24,7 +24,8 @@ export default function FeedbackButton() {
         <MessageSquarePlus className="w-4 h-4" />
         Feedback
       </button>
-      {/* bottom-4 plus the button's height, with a little air. */}
+      {/* The button's top is 52px up (bottom-4 plus 36px); this 48px plus the
+          footer's 24px bottom padding leaves about 20px of air above it. */}
       <div aria-hidden="true" data-testid="feedback-button-spacer" className="h-12" />
       {open && (
         <Suspense fallback={null}>
