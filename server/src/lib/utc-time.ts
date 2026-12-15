@@ -6,8 +6,18 @@ import { z } from 'zod';
  * without the "Z"). One stored shape keeps the JS expiry check and the
  * SQL quota count (`datetime(expires_at)`) in agreement; free-form strings
  * could count as live invites in one and not the other.
+ *
+ * zod's format check alone is not enough: "+99:99" passes it but is not a
+ * date (the transform would throw), and "9999-12-31T23:59:59-14:00" is in
+ * the year 10000 in UTC, which SQLite's datetime() reads as NULL.
  */
+const LAST_STORABLE = Date.parse('9999-12-31T23:59:59.999Z');
+
 export const inviteExpiryInput = z.string().datetime({ offset: true })
+  .refine(value => {
+    const at = Date.parse(value);
+    return Number.isFinite(at) && at <= LAST_STORABLE;
+  }, 'Not a valid date before the year 10000 (UTC)')
   .transform(value => new Date(value).toISOString().replace('Z', ''));
 
 /**
