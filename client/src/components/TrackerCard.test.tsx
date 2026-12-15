@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { checkTracker } from '../api'
 import TrackerCard from './TrackerCard'
@@ -146,5 +146,57 @@ describe('TrackerCard: clicking the card', () => {
     renderRouted(t())
     fireEvent.click(screen.getByText('$1299.99'))
     expect(screen.queryByText('DETAIL PAGE')).toBeNull()
+  })
+})
+
+describe('TrackerCard: Check now', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  function renderCheck(onUpdate = vi.fn()) {
+    render(
+      <MemoryRouter>
+        <TrackerCard tracker={tracker()} sparklineData={[]} onUpdate={onUpdate} />
+      </MemoryRouter>,
+    )
+    return onUpdate
+  }
+
+  it('a successful check refreshes the dashboard and shows no error', async () => {
+    vi.mocked(checkTracker).mockResolvedValue(tracker() as never)
+    const onUpdate = renderCheck()
+    fireEvent.click(screen.getByRole('button', { name: /check now/i }))
+    await waitFor(() => expect(onUpdate).toHaveBeenCalled())
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('a failed check says so on the card and logs it, instead of failing silently', async () => {
+    vi.mocked(checkTracker).mockRejectedValue(new Error('HTTP 500: boom'))
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const onUpdate = renderCheck()
+    fireEvent.click(screen.getByRole('button', { name: /check now/i }))
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't check this tracker. Try again.")
+    expect(onUpdate).not.toHaveBeenCalled()
+    expect(logged).toHaveBeenCalledWith('tracker card: check failed', expect.objectContaining({ trackerId: 1, error: 'HTTP 500: boom' }))
+    // The button is usable again, and a retry that works clears the message.
+    vi.mocked(checkTracker).mockResolvedValue(tracker() as never)
+    fireEvent.click(screen.getByRole('button', { name: /check now/i }))
+    await waitFor(() => expect(onUpdate).toHaveBeenCalled())
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('fresh results from elsewhere (a newer last check) clear a stale failure message', async () => {
+    vi.mocked(checkTracker).mockRejectedValue(new Error('network down'))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const card = (t: Tracker) => (
+      <MemoryRouter><TrackerCard tracker={t} sparklineData={[]} onUpdate={() => {}} /></MemoryRouter>
+    )
+    const { rerender } = render(card(tracker()))
+    fireEvent.click(screen.getByRole('button', { name: /check now/i }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    // Same last check (an unrelated re-render): the message stays.
+    rerender(card(tracker({ name: 'Acme Log Splitter' })))
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    rerender(card(tracker({ last_checked_at: '2026-01-02 15:00:00' })))
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })
