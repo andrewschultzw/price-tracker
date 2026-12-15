@@ -18,6 +18,48 @@ const TRACKING_PARAMS = new Set([
 ]);
 
 /**
+ * Click ids, affiliate-network ids and email-subscriber ids, stripped on
+ * every host (exact, case-sensitive). They name a person, a campaign or an
+ * affiliate, never a product, and a key is published on its product's
+ * public page: an eBay Partner Network `campid` or a Mailchimp `mc_eid`
+ * there would credit the owner's affiliate account or identify them.
+ * Generic names a store might use for a product (`id`, `sid`, `clickid`,
+ * `campaign`) are deliberately not here, and eBay's own are on eBay only.
+ */
+const IDENTITY_PARAMS = new Set([
+  // Ad-click ids: Google, Meta, Microsoft, TikTok, X, LinkedIn, Yandex, Instagram, Pinterest, Reddit,
+  // Snap, Adobe, Taboola, Outbrain, Branch.
+  'gclid', 'gclsrc', 'gbraid', 'wbraid', 'dclid', 'gad_source', 'fbclid', 'mibextid', 'msclkid', 'ttclid',
+  'twclid', 'li_fat_id', 'yclid', 'igshid', 'epik', 'rdt_cid', 'ScCid', 'ef_id', 's_kwcid', 'tblci',
+  'dicbo', '_branch_match_id',
+  // Affiliate networks: Impact, CJ, Awin, Rakuten, ShareASale, Partnerize, AvantLink, Skimlinks,
+  // Walmart's affiliate program, Refersion.
+  'irclickid', 'irgwc', 'cjevent', 'cjdata', 'awc', 'ranMID', 'ranEAID', 'ranSiteID', 'sscid',
+  'clickref', 'avad', 'xcust', 'wmlspartner', 'rfsn',
+  // Email and marketing-automation subscriber ids: Mailchimp, Klaviyo, HubSpot, Marketo, Omeda, Vero,
+  // MailerLite, Kit, Bronto, Omnisend.
+  'mc_eid', 'mc_cid', '_kx', '_hsenc', '_hsmi', 'mkt_tok', 'oly_enc_id', 'oly_anon_id', 'vero_id',
+  'ml_subscriber', 'ml_subscriber_hash', 'ck_subscriber_id', '_bta_tid', '_bta_c', 'omnisendContactID',
+]);
+
+/**
+ * eBay Partner Network ids, stripped on eBay hosts only (exact): the
+ * owner's campaign and custom ids. On another store `toolid` or
+ * `customid` could name a product.
+ */
+const EBAY_PARAMS = new Set(['campid', 'mkcid', 'mkrid', 'mkevt', 'toolid', 'customid']);
+
+/**
+ * eBay's stores (ebay.com, ebay.co.uk, ...), short-link hosts and their
+ * subdomains. Trailing dots (`www.ebay.com.`, which the URL parser
+ * keeps) are ignored, so they can't slip the owner's ids past this check.
+ */
+function isEbayHost(hostname: string): boolean {
+  return /(?:^|\.)ebay\.(?:com|co\.uk|ca|de|fr|it|es|com\.au|com\.mx|at|ch|ie|nl|be|pl|ph|com\.sg|com\.my|com\.hk|com\.tw|com\.br|co\.jp|in|to|us)$/i
+    .test(hostname.replace(/\.+$/, ''));
+}
+
+/**
  * Params stripped on Amazon storefront hosts only, compared lower-cased
  * (share-sheet list and affiliate ids, then search context). Never
  * stripped elsewhere: on another store `colid` could be a colour id.
@@ -40,8 +82,9 @@ function isAmazonStorefrontHost(hostname: string): boolean {
   return AMAZON_HOST_SUFFIXES.some(s => host === s || host.endsWith('.' + s));
 }
 
-function isTrackingParam(key: string, amazon: boolean): boolean {
-  if (TRACKING_PARAMS.has(key)) return true;
+function isTrackingParam(key: string, amazon: boolean, ebay: boolean): boolean {
+  if (TRACKING_PARAMS.has(key) || IDENTITY_PARAMS.has(key)) return true;
+  if (ebay && EBAY_PARAMS.has(key)) return true;
   if (key.startsWith('utm_')) return true;
   // Known Google Analytics cookie names only. A broader `_ga*` prefix
   // would match benign product params like `_gaffe`.
@@ -85,6 +128,7 @@ export function normalizeTrackerUrl(url: string): string | null {
   if (!domain) return null;
 
   const amazon = domain === 'amazon.com' || isAmazonStorefrontHost(parsed.hostname);
+  const ebay = isEbayHost(parsed.hostname);
   if (domain === 'amazon.com') {
     const m = parsed.pathname.match(AMAZON_ASIN_PATH_RE) ?? parsed.pathname.match(AMAZON_TITLE_DP_RE);
     if (m) return `amazon.com/dp/${m[1].toLowerCase()}`;
@@ -95,7 +139,7 @@ export function normalizeTrackerUrl(url: string): string | null {
 
   const kept: [string, string][] = [];
   parsed.searchParams.forEach((value, key) => {
-    if (!isTrackingParam(key, amazon)) kept.push([key, value]);
+    if (!isTrackingParam(key, amazon, ebay)) kept.push([key, value]);
   });
   kept.sort(([a], [b]) => a.localeCompare(b));
 

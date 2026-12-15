@@ -95,6 +95,27 @@ describe('GET /api/public/products/:slug', () => {
     }
   });
 
+  it("never shows the owner's affiliate, click or subscriber ids, even from an old stored key", async () => {
+    // Made-up ids: this repo is public.
+    const userId = seedUser('a@x.com');
+    const t = createTracker({
+      name: 'Listed Widget',
+      url: 'https://www.ebay.com/itm/123456789012?mkcid=1&siteid=0&campid=5330000000&customid=fakeowner&mkevt=1&mc_eid=FAKESUB&gclid=FAKECLICK',
+      user_id: userId,
+    });
+    expect(t.normalized_url).toBe('ebay.com/itm/123456789012?siteid=0');
+    const created = createSlugForUrl(t.normalized_url, t.name, t.id)!;
+    // A tracker keyed before these ids were stripped (its next scrape re-keys it).
+    getDb().prepare('UPDATE trackers SET normalized_url = ? WHERE id = ?').run(
+      'ebay.com/itm/123456789012?campid=5330000000&customid=fakeowner&gclid=FAKECLICK&mc_eid=FAKESUB&mkcid=1&mkevt=1&siteid=0', t.id,
+    );
+    const res = await request(makeApp()).get(`/api/public/products/${created.slug}`);
+    expect(res.status).toBe(200);
+    expect(res.body.normalized_url).toBe('ebay.com/itm/123456789012?siteid=0');
+    expect(res.body.product_url).toBe('https://www.ebay.com/itm/123456789012?siteid=0');
+    expect(res.text).not.toMatch(/5330000000|fakeowner|FAKESUB|FAKECLICK|campid|customid|mc_eid|gclid|mkcid|mkevt/i);
+  });
+
   it("gives a clickable product_url: the store's own link, cleaned, path case kept", async () => {
     const userId = seedUser('a@x.com');
     const t = createTracker({
