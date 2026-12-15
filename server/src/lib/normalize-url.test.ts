@@ -27,6 +27,31 @@ describe('normalizeTrackerUrl', () => {
       .toBe('amazon.com/dp/b0xyz');
   });
 
+  // Made-up ids: this repo is public.
+  it.each([
+    'gclid', 'gclsrc', 'gbraid', 'wbraid', 'dclid', 'gad_source', 'fbclid', 'msclkid', 'ttclid',
+    'twclid', 'li_fat_id', 'yclid', 'igshid', 'epik', 'rdt_cid', 'ScCid',
+    'campid', 'mkcid', 'mkrid', 'mkevt', 'toolid', 'customid', 'irclickid', 'irgwc', 'cjevent',
+    'cjdata', 'awc', 'ranMID', 'ranEAID', 'ranSiteID', 'sscid', 'clickref', 'avad',
+    'mc_eid', 'mc_cid', '_kx', '_hsenc', '_hsmi', 'mkt_tok', 'oly_enc_id', 'oly_anon_id', 'vero_id',
+    'ml_subscriber', 'ml_subscriber_hash',
+  ])('strips the click, affiliate or subscriber id %s and keeps the product params', param => {
+    expect(normalizeTrackerUrl(`https://shop.example/item/77?color=red&${param}=FAKE-ID-123&size=m`))
+      .toBe('shop.example/item/77?color=red&size=m');
+  });
+
+  it('strips an eBay Partner Network link down to the listing (made-up ids)', () => {
+    expect(normalizeTrackerUrl(
+      'https://www.ebay.com/itm/123456789012?mkcid=1&mkrid=711-53200-19255-0&siteid=0&campid=5330000000&customid=me&toolid=10001&mkevt=1',
+    )).toBe('ebay.com/itm/123456789012?siteid=0');
+  });
+
+  it('keeps generic names a store may use for the product (id, sid, clickid, campaign) and is case-sensitive', () => {
+    expect(normalizeTrackerUrl('https://shop.example/p?id=5&sid=9&clickid=3&campaign=spring'))
+      .toBe('shop.example/p?campaign=spring&clickid=3&id=5&sid=9');
+    expect(normalizeTrackerUrl('https://shop.example/p?id=5&CAMPID=7')).toBe('shop.example/p?CAMPID=7&id=5');
+  });
+
   it('keeps product-identifying params and sorts them deterministically', () => {
     const a = normalizeTrackerUrl('https://newegg.com/p/N82E123?Item=N82E123&utm_source=x&foo=1');
     const b = normalizeTrackerUrl('https://newegg.com/p/N82E123?foo=1&Item=N82E123');
@@ -162,6 +187,11 @@ describe('publicProductKey', () => {
     }
   });
 
+  it('cleans an older key that still carries a click, affiliate or subscriber id', () => {
+    expect(publicProductKey('ebay.com/itm/123456789012?campid=5330000000&mkcid=1&siteid=0')).toBe('ebay.com/itm/123456789012?siteid=0');
+    expect(publicProductKey('shop.example/item/77?color=red&mc_eid=FAKE123&fbclid=FAKE456')).toBe('shop.example/item/77?color=red');
+  });
+
   it('is idempotent on a clean key', () => {
     expect(publicProductKey(KEY)).toBe(KEY);
     expect(publicProductKey('newegg.com/p/n82e1?Item=N82E1')).toBe('newegg.com/p/n82e1?Item=N82E1');
@@ -191,6 +221,15 @@ describe('publicProductUrl', () => {
     expect(publicProductUrl('https://shop.example/old', 'shop.example/new')).toBeNull();
     // Case and www. may differ from the key; that is the point of the link.
     expect(publicProductUrl('https://www.shop.example/Item/77', 'shop.example/item/77')).toBe('https://www.shop.example/Item/77');
+  });
+
+  it('publishes a store link without the owner\'s affiliate or subscriber ids, even under an older key', () => {
+    const typed = 'https://www.ebay.com/itm/123456789012?mkcid=1&siteid=0&campid=5330000000&customid=me&mkevt=1';
+    // A key stored before these ids were stripped, and the key as it is now.
+    for (const key of ['ebay.com/itm/123456789012?campid=5330000000&customid=me&mkcid=1&mkevt=1&siteid=0', 'ebay.com/itm/123456789012?siteid=0']) {
+      expect(publicProductUrl(typed, key)).toBe('https://www.ebay.com/itm/123456789012?siteid=0');
+    }
+    expect(publicProductUrl('https://shop.example/Item/77?mc_eid=FAKE123&_kx=FAKE456', 'shop.example/item/77')).toBe('https://shop.example/Item/77');
   });
 
   it('without a tracker URL: Amazon from its key, anything else no link', () => {

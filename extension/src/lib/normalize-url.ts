@@ -18,6 +18,27 @@ const TRACKING_PARAMS = new Set([
 ]);
 
 /**
+ * Click ids, affiliate-network ids and email-subscriber ids, stripped on
+ * every host (exact, case-sensitive). They name a person, a campaign or an
+ * affiliate, never a product, and a key is published on its product's
+ * public page: an eBay Partner Network `campid` or a Mailchimp `mc_eid`
+ * there would credit the owner's affiliate account or identify them.
+ * Generic names a store might use for a product (`id`, `sid`, `clickid`,
+ * `campaign`) are deliberately not here.
+ */
+const IDENTITY_PARAMS = new Set([
+  // Ad-click ids: Google, Meta, Microsoft, TikTok, X, LinkedIn, Yandex, Instagram, Pinterest, Reddit, Snap.
+  'gclid', 'gclsrc', 'gbraid', 'wbraid', 'dclid', 'gad_source', 'fbclid', 'msclkid', 'ttclid',
+  'twclid', 'li_fat_id', 'yclid', 'igshid', 'epik', 'rdt_cid', 'ScCid',
+  // Affiliate networks: eBay Partner Network, Impact, CJ, Awin, Rakuten, ShareASale, Partnerize, AvantLink.
+  'campid', 'mkcid', 'mkrid', 'mkevt', 'toolid', 'customid', 'irclickid', 'irgwc', 'cjevent',
+  'cjdata', 'awc', 'ranMID', 'ranEAID', 'ranSiteID', 'sscid', 'clickref', 'avad',
+  // Email and marketing-automation subscriber ids: Mailchimp, Klaviyo, HubSpot, Marketo, Omeda, Vero, MailerLite.
+  'mc_eid', 'mc_cid', '_kx', '_hsenc', '_hsmi', 'mkt_tok', 'oly_enc_id', 'oly_anon_id', 'vero_id',
+  'ml_subscriber', 'ml_subscriber_hash',
+]);
+
+/**
  * Params stripped on Amazon storefront hosts only, compared lower-cased
  * (share-sheet list and affiliate ids, then search context). Never
  * stripped elsewhere: on another store `colid` could be a colour id.
@@ -41,7 +62,7 @@ function isAmazonStorefrontHost(hostname: string): boolean {
 }
 
 function isTrackingParam(key: string, amazon: boolean): boolean {
-  if (TRACKING_PARAMS.has(key)) return true;
+  if (TRACKING_PARAMS.has(key) || IDENTITY_PARAMS.has(key)) return true;
   if (key.startsWith('utm_')) return true;
   // Known Google Analytics cookie names only. A broader `_ga*` prefix
   // would match benign product params like `_gaffe`.

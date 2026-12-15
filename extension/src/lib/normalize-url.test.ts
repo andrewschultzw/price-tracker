@@ -19,6 +19,16 @@ describe('normalizeTrackerUrl — parity with server', () => {
     )).toBe('amazon.com/dp/b01?size=large');
   });
 
+  it('strips click, affiliate and subscriber ids (made-up ids), like the server', () => {
+    expect(normalizeTrackerUrl(
+      'https://www.ebay.com/itm/123456789012?mkcid=1&mkrid=711-53200-19255-0&siteid=0&campid=5330000000&customid=me&toolid=10001&mkevt=1',
+    )).toBe('ebay.com/itm/123456789012?siteid=0');
+    expect(normalizeTrackerUrl('https://shop.example/item/77?color=red&mc_eid=FAKE123&fbclid=FAKE456&gclid=FAKE789'))
+      .toBe('shop.example/item/77?color=red');
+    expect(normalizeTrackerUrl('https://shop.example/p?id=5&sid=9&clickid=3&campaign=spring'))
+      .toBe('shop.example/p?campaign=spring&clickid=3&id=5&sid=9');
+  });
+
   it('returns null on malformed input', () => {
     expect(normalizeTrackerUrl('not a url')).toBeNull();
     expect(normalizeTrackerUrl('')).toBeNull();
