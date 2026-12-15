@@ -7,6 +7,8 @@ import {
   deleteAllRefreshTokensForUser,
 } from '../db/user-queries.js';
 import { hashPassword } from '../auth/passwords.js';
+import { pausedBrowserBoxHosts, resumeBrowserBoxHost } from '../scheduler/browser-box.js';
+import { logger } from '../logger.js';
 
 const router = Router();
 
@@ -134,6 +136,26 @@ router.delete('/invites/:id', (req: Request, res: Response) => {
     return;
   }
   res.status(204).send();
+});
+
+// GET /api/admin/browser-box/paused: stores the patient browser is backing off from.
+router.get('/browser-box/paused', (_req: Request, res: Response) => {
+  res.json({ paused_hosts: pausedBrowserBoxHosts(Date.now()) });
+});
+
+// POST /api/admin/browser-box/hosts/:host/resume: lift a store's pause now.
+router.post('/browser-box/hosts/:host/resume', (req: Request, res: Response) => {
+  const host = String(req.params.host).toLowerCase();
+  if (!/^[a-z0-9.-]{1,253}$/.test(host)) {
+    res.status(400).json({ error: 'Invalid store' });
+    return;
+  }
+  if (!resumeBrowserBoxHost(host, Date.now())) {
+    res.status(404).json({ error: 'That store is not paused' });
+    return;
+  }
+  logger.info({ userId: req.user?.userId, host }, 'Admin resumed a paused patient-browser store');
+  res.json({ ok: true });
 });
 
 export default router;

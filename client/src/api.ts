@@ -218,6 +218,13 @@ export const getInvites = () => request<InviteCode[]>('/admin/invites');
 export const deleteInvite = (id: number) =>
   request<void>(`/admin/invites/${id}`, { method: 'DELETE' });
 
+// Patient browser: stores it is backing off from after a denial (admin).
+export interface PausedStore { host: string; until: string; deny_step: number }
+export const getPausedStores = () =>
+  request<{ paused_hosts: PausedStore[] }>('/admin/browser-box/paused');
+export const resumePausedStore = (host: string) =>
+  request<{ ok: true }>(`/admin/browser-box/hosts/${encodeURIComponent(host)}/resume`, { method: 'POST' });
+
 // Projects
 export function listProjects(status?: 'active' | 'archived'): Promise<Project[]> {
   const path = status ? `/projects?status=${status}` : '/projects';

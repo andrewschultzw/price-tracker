@@ -26,9 +26,12 @@ import {
   expireBrowserJobs,
   browserBoxStatus,
   BrowserJobStateError,
+  requestBoxCheck,
+  resumeBrowserBoxHost,
   _resetBrowserBoxWarningsForTests,
 } from './browser-box.js';
 import { enqueueSellerCheck } from './cron.js';
+import { logger } from '../logger.js';
 
 // Every value here is made up. The Home Depot page is a fixture with the
 // real page's structure and invented content (price 42.97).
@@ -537,5 +540,108 @@ describe('classifyBoxPage', () => {
     expect(classifyBoxPage('<html><title>Forbidden</title></html>', HD_URL, 403)).toBe('denied');
     expect(classifyBoxPage(HD_HTML, HD_URL, 200)).toBe('ok');
     expect(classifyBoxPage(HD_HTML, HD_URL)).toBe('ok');
+  });
+});
+
+describe('a denial says what the page was', () => {
+  function denialLog(warn: ReturnType<typeof vi.spyOn>) {
+    const call = warn.mock.calls.find(c => c[1] === 'Patient browser was denied by the store');
+    if (!call) throw new Error('no denial logged');
+    return call[0] as Record<string, unknown>;
+  }
+
+  it("Akamai's edge page: its title and reference marker, the size and final host, never the page", async () => {
+    enable();
+    seedSeller(seedUser('admin', 'a@example.com'));
+    const claimed = claimNow();
+    const warn = vi.spyOn(logger, 'warn');
+    await submitBrowserResult(claimed.job_id, { html: AKAMAI_DENIED_HTML, finalUrl: HD_URL, httpStatus: 403 }, T10 + MIN);
+    const ctx = denialLog(warn);
+    expect(ctx).toMatchObject({
+      httpStatus: 403,
+      pageTitle: 'Access Denied',
+      edgeReference: true,
+      htmlLength: AKAMAI_DENIED_HTML.length,
+      finalHost: 'www.homedepot.com',
+    });
+    expect(JSON.stringify(ctx)).not.toContain('edgesuite');
+    expect(JSON.stringify(ctx)).not.toContain('18.0000');
+    warn.mockRestore();
+  });
+
+  it('a bare 403 from somewhere else reads differently', async () => {
+    enable();
+    seedSeller(seedUser('admin', 'a@example.com'));
+    const claimed = claimNow();
+    const warn = vi.spyOn(logger, 'warn');
+    const html = `<html><head><title>\n    ${'Forbidden\n  '.repeat(30)}</title></head><body>no</body></html>`;
+    await submitBrowserResult(claimed.job_id, { html, finalUrl: 'https://login.example/blocked?next=secret-path', httpStatus: 403 }, T10 + MIN);
+    const ctx = denialLog(warn);
+    expect(ctx).toMatchObject({ edgeReference: false, htmlLength: html.length, finalHost: 'login.example' });
+    expect((ctx.pageTitle as string).length).toBeLessThanOrEqual(100);
+    expect(ctx.pageTitle as string).toMatch(/^Forbidden Forbidden /); // whitespace collapsed
+    expect(JSON.stringify(ctx)).not.toContain('secret-path');
+    expect(JSON.stringify(ctx)).not.toContain('<body>');
+    warn.mockRestore();
+  });
+});
+
+describe('resuming a paused store', () => {
+  it('lifts the pause and its note now, but a repeat denial still steps up the backoff', async () => {
+    enable();
+    const sellerId = seedSeller(seedUser('admin', 'a@example.com'));
+    const first = claimNow();
+    await submitBrowserResult(first.job_id, { html: AKAMAI_DENIED_HTML, finalUrl: HD_URL, httpStatus: 403 }, T10 + MIN);
+
+    expect(resumeBrowserBoxHost('homedepot.com', T10 + 30 * MIN)).toBe(true);
+    expect(browserBoxStatus(T10 + 30 * MIN).paused_hosts).toEqual([]);
+    expect(getTrackerUrlById(sellerId)!.last_error).toBeNull();
+
+    // Check Now after resuming: the box may take it straight away...
+    requestBoxCheck(sellerId, T10 + 30 * MIN, true);
+    const second = claimBrowserJob(T10 + 30 * MIN, zero);
+    expect(second).not.toBeNull();
+    // ...and a second denial is step 2 (3 days), not step 1 again.
+    await submitBrowserResult(second!.job_id, { html: AKAMAI_DENIED_HTML, finalUrl: HD_URL, httpStatus: 403 }, T10 + 31 * MIN);
+    expect(browserBoxStatus(T10 + 31 * MIN).paused_hosts).toEqual([
+      { host: 'homedepot.com', until: new Date(T10 + 31 * MIN + 3 * 24 * HOUR).toISOString(), deny_step: 2 },
+    ]);
+  });
+
+  it('says so when the store is not paused', () => {
+    enable();
+    expect(resumeBrowserBoxHost('homedepot.com', T10)).toBe(false);
+  });
+
+  it("clears every seller's turned-away note, whichever pause it was from, but not a blocked seller's error", () => {
+    enable();
+    const admin = seedUser('admin', 'a@example.com');
+    const a = seedSeller(admin);
+    const b = seedSeller(admin, 'https://www.homedepot.com/p/Other-Thing/100000002');
+    const c = seedSeller(admin, 'https://www.homedepot.com/p/Third-Thing/100000003');
+    browserBoxTick(T10, half); // all three onto the box
+    const note = (sellerId: number, text: string, extra = '') =>
+      getDb().prepare(`UPDATE tracker_urls SET last_error = ?${extra} WHERE id = ?`).run(text, sellerId);
+    note(a, 'homedepot.com turned the patient browser away too; it tries again in 1 day.');
+    note(b, 'homedepot.com turned the patient browser away too; it tries again in 3 days.');
+    note(c, 'homedepot.com turned the patient browser away too; it tries again in 3 days.', ", status = 'blocked'");
+    getDb().prepare(
+      'INSERT INTO browser_box_hosts (host, paused_until_ms, deny_step, last_ping_day) VALUES (?, ?, 2, NULL)',
+    ).run('homedepot.com', T10 + 3 * 24 * HOUR);
+
+    expect(resumeBrowserBoxHost('homedepot.com', T10 + HOUR)).toBe(true);
+    expect(getTrackerUrlById(a)!.last_error).toBeNull();
+    expect(getTrackerUrlById(b)!.last_error).toBeNull();
+    expect(getTrackerUrlById(c)!.last_error).not.toBeNull(); // a blocked seller's message is a real error
+  });
+
+  it("leaves a seller's other notes alone", async () => {
+    enable();
+    const sellerId = seedSeller(seedUser('admin', 'a@example.com'));
+    const first = claimNow();
+    await submitBrowserResult(first.job_id, { html: AKAMAI_DENIED_HTML, finalUrl: HD_URL, httpStatus: 403 }, T10 + MIN);
+    getDb().prepare('UPDATE tracker_urls SET last_error = ? WHERE id = ?').run('Some other note', sellerId);
+    resumeBrowserBoxHost('homedepot.com', T10 + 30 * MIN);
+    expect(getTrackerUrlById(sellerId)!.last_error).toBe('Some other note');
   });
 });
