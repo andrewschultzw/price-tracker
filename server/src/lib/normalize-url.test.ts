@@ -43,7 +43,7 @@ describe('normalizeTrackerUrl', () => {
 
   it.each(['campid', 'mkcid', 'mkrid', 'mkevt', 'toolid', 'customid'])(
     'strips the eBay Partner Network id %s on eBay hosts only', param => {
-      for (const host of ['www.ebay.com', 'ebay.co.uk', 'rover.ebay.com', 'www.ebay.de', 'www.ebay.com.', 'ebay.us', 'WWW.EBAY.COM']) {
+      for (const host of ['www.ebay.com', 'ebay.co.uk', 'rover.ebay.com', 'www.ebay.de', 'www.ebay.com.', 'www.ebay.com..', 'ebay.us', 'ebay.co.jp', 'WWW.EBAY.COM']) {
         expect(normalizeTrackerUrl(`https://${host}/itm/123456789012?${param}=FAKE-ID-123&var=55`)).not.toContain(param);
       }
       // Elsewhere the name could be the store's own (a tool or a custom design).
@@ -237,8 +237,8 @@ describe('publicProductUrl', () => {
     expect(publicProductUrl('https://www.shop.example/Item/77', 'shop.example/item/77')).toBe('https://www.shop.example/Item/77');
   });
 
-  it('never publishes eBay ids through a trailing-dot host', () => {
-    const typed = 'https://www.ebay.com./itm/123456789012?campid=5330000000&customid=me&siteid=0';
+  it.each(['www.ebay.com.', 'www.ebay.com..', 'www.ebay.com...'])('never publishes eBay ids through the trailing-dot host %s', host => {
+    const typed = `https://${host}/itm/123456789012?campid=5330000000&customid=me&siteid=0`;
     const key = normalizeTrackerUrl(typed)!;
     expect(key).not.toMatch(/campid|customid/);
     expect(publicProductUrl(typed, key) ?? '').not.toMatch(/campid|customid|5330000000/);
