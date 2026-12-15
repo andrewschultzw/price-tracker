@@ -223,6 +223,43 @@ describe('AddTracker: auto-detect', () => {
   })
 })
 
+describe('AddTracker: a store the patient browser reads', () => {
+  it('shows loading, then a neutral note instead of an error or a price, and still saves', async () => {
+    const d = deferred<ScrapeResult>()
+    vi.spyOn(api, 'testScrape').mockReturnValue(d.promise)
+    const create = vi.spyOn(api, 'createTracker').mockResolvedValue({ id: 7 } as never)
+    renderPage()
+    type(urlInput(), URL_A)
+    await settle()
+    screen.getByText('Checking the price…')
+    await act(async () => d.resolve({ browserBox: true }))
+    expect(screen.queryByText('Checking the price…')).toBeNull()
+    // Announced: the note sits in the live region that said "Checking the price…".
+    expect(screen.getByRole('status')).toHaveTextContent(/read by the patient browser/)
+    expect(screen.getByRole('status')).toHaveTextContent(/Check Now/)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByText(/Found/)).toBeNull()
+    expect(screen.getByRole('button', { name: '10% off' })).toBeDisabled()
+
+    type(screen.getByLabelText('Name'), 'Thing')
+    fireEvent.click(screen.getByRole('button', { name: 'Create Tracker' }))
+    await settle(0)
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ url: URL_A, name: 'Thing' }))
+  })
+
+  it('drops the note when the URL changes', async () => {
+    vi.spyOn(api, 'testScrape').mockResolvedValueOnce({ browserBox: true }).mockResolvedValueOnce(found(10))
+    renderPage()
+    type(urlInput(), URL_A)
+    await settle()
+    screen.getByText(/read by the patient browser/)
+    type(urlInput(), URL_B)
+    expect(screen.queryByText(/read by the patient browser/)).toBeNull()
+    await settle()
+    screen.getByText(/Found: \$10\.00/)
+  })
+})
+
 describe('AddTracker: quick discounts', () => {
   const chip = (percent: number) => screen.getByRole('button', { name: `${percent}% off` })
 

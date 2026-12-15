@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { randomBytes } from 'crypto';
 import express from 'express';
@@ -504,5 +504,60 @@ describe('POST /api/trackers/test-scrape — failure messages', () => {
     expect(res.body.retry_at).toBe('2026-01-02T15:42:00Z');
     expect(res.body.error).toBe("Shopify is limiting our checks right now; we'll retry after 2026-01-02T15:42:00Z.");
     expect(res.body.error).not.toBe(BLOCKED);
+  });
+});
+
+describe('POST /api/trackers/test-scrape — hosts the patient browser reads', () => {
+  // All values are made up.
+  const BOX_URL = 'https://www.boxstore.example/p/widget/123';
+
+  beforeEach(() => {
+    resetCrypto();
+    initSettingsCrypto(randomBytes(32).toString('base64'));
+    const db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    _setDbForTesting(db);
+    initializeSchema();
+    vi.mocked(extractPrice).mockClear();
+    vi.stubEnv('BROWSER_BOX_ENABLED', 'true');
+    vi.stubEnv('BROWSER_BOX_TOKEN_SHA256', 'a'.repeat(64));
+    vi.stubEnv('BROWSER_BOX_HOSTS', 'boxstore.example');
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  async function preview(role: 'user' | 'admin', url = BOX_URL) {
+    const u = seedUser('a@x.com');
+    const app = await makeApp();
+    return request(app).post('/api/trackers/test-scrape').set('Cookie', authCookie(u, role)).send({ url });
+  }
+
+  it('says the patient browser reads it, without loading the page from the server', async () => {
+    const res = await preview('admin');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ browserBox: true });
+    expect(extractPrice).not.toHaveBeenCalled();
+  });
+
+  it("loads the page as usual for another user's preview (the box only reads admin trackers)", async () => {
+    const res = await preview('user');
+    expect(res.status).toBe(200);
+    expect(res.body.browserBox).toBeUndefined();
+    expect(extractPrice).toHaveBeenCalledTimes(1);
+  });
+
+  it('loads the page as usual for a host that is not opted in', async () => {
+    const res = await preview('admin', 'https://other.example/p/1');
+    expect(res.body.browserBox).toBeUndefined();
+    expect(extractPrice).toHaveBeenCalledTimes(1);
+  });
+
+  it('loads the page as usual while the patient browser is off', async () => {
+    vi.stubEnv('BROWSER_BOX_ENABLED', 'false');
+    const res = await preview('admin');
+    expect(res.body.browserBox).toBeUndefined();
+    expect(extractPrice).toHaveBeenCalledTimes(1);
   });
 });
