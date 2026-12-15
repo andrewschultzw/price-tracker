@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { ShoppingBag, Settings as SettingsIcon, Shield, LogOut, ChevronDown, CircleUserRound } from 'lucide-react'
+import { ShoppingBag, Settings as SettingsIcon, Shield, LogOut, ChevronDown, CircleUserRound, MessageSquarePlus } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 
 export default function UserMenu() {
@@ -54,6 +54,7 @@ export default function UserMenu() {
           <div className="px-4 py-2 text-xs text-text-muted border-b border-border">{user.display_name}</div>
           <Link role="menuitem" to="/purchased" className={itemClass}><ShoppingBag className="w-4 h-4" />Purchased</Link>
           <Link role="menuitem" to="/settings" className={itemClass}><SettingsIcon className="w-4 h-4" />Settings</Link>
+          <Link role="menuitem" to="/feedback" className={itemClass}><MessageSquarePlus className="w-4 h-4" />My feedback</Link>
           {user.role === 'admin' && (
             <Link role="menuitem" to="/admin" className={itemClass}><Shield className="w-4 h-4" />Admin</Link>
           )}

@@ -26,6 +26,7 @@ import { buyRouter } from './routes/buy.js';
 import { publicSavingsRouter } from './routes/public-savings.js';
 import { faviconRouter } from './routes/favicon.js';
 import browserBoxRoutes from './routes/browser-box.js';
+import { mountFeedback } from './routes/feedback.js';
 import { startScheduler, stopScheduler } from './scheduler/cron.js';
 import { logBrowserBoxSettings } from './scheduler/browser-box.js';
 import { waitForEmailOutboxIdle } from './notifications/email-outbox.js';
@@ -38,6 +39,8 @@ import { logger } from './logger.js';
 import { verifyAccessToken } from './auth/tokens.js';
 import { getDb } from './db/connection.js';
 import { startRelease, currentRelease } from './release/releases.js';
+import { probeImageSupport } from './feedback/images.js';
+import { sweepFeedbackFiles } from './feedback/maintenance.js';
 
 // Initialize crypto BEFORE the database so migration v3 (which encrypts
 // existing webhook settings rows) can use it during initializeSchema().
@@ -84,6 +87,10 @@ app.use(cors({
 // The patient browser's API parses its own (large) bodies after checking
 // its service token, so it sits before the app-wide 100kb JSON parser.
 app.use('/api/browser-box', browserBoxRoutes);
+// Feedback submissions carry screenshots (up to 12mb), so the feedback
+// routes also come before the app-wide parser and raise the limit on their
+// submit route only (routes/feedback.ts).
+mountFeedback(app);
 app.use(express.json());
 app.use(cookieParser());
 
@@ -212,12 +219,25 @@ const server = app.listen(config.port, () => {
   startScheduler();
   startBackfillCron();
   startDigestCron();
+  void probeImageSupport();
 });
 
 // Periodic cleanup of expired refresh tokens (every hour)
 const cleanupInterval = setInterval(() => {
   deleteExpiredRefreshTokens();
 }, 60 * 60 * 1000);
+
+// Daily: screenshots of feedback closed 90+ days ago, and stray files.
+// Also a minute after startup, so frequent restarts don't starve it.
+function runFeedbackSweep(): void {
+  try {
+    sweepFeedbackFiles();
+  } catch (err) {
+    logger.error({ err }, 'feedback: screenshot sweep failed');
+  }
+}
+const feedbackSweepStart = setTimeout(runFeedbackSweep, 60 * 1000);
+const feedbackSweepInterval = setInterval(runFeedbackSweep, 24 * 60 * 60 * 1000);
 
 // Graceful shutdown
 function shutdown() {
@@ -226,6 +246,8 @@ function shutdown() {
   stopBackfillCron();
   stopDigestCron();
   clearInterval(cleanupInterval);
+  clearTimeout(feedbackSweepStart);
+  clearInterval(feedbackSweepInterval);
   server.close(() => {
     // Let an email batch mid-send finish marking itself sent before the DB
     // closes; otherwise startup recovery would send it a second time.

@@ -631,3 +631,37 @@ export async function getPublicSavings(): Promise<SavingsSummary> {
   if (!r.ok) throw new Error(`getPublicSavings failed: ${r.status}`);
   return r.json();
 }
+
+// Feedback (signed-in users; each sees only their own)
+export type FeedbackStatus = 'submitted' | 'approved' | 'in_progress' | 'not_planned' | 'fixed';
+
+export interface FeedbackItem {
+  id: number;
+  message: string;
+  links: string[];
+  page_path: string | null;
+  status: FeedbackStatus;
+  admin_note: string | null;
+  fixed_in: string | null;
+  created_at: string;
+  updated_at: string;
+  attachments: { file_id: string; width: number; height: number }[];
+}
+
+export function submitFeedback(body: {
+  message: string;
+  links: string[];
+  page_path: string | null;
+  /** Base64 image data, no data: prefix. */
+  screenshots: string[];
+}): Promise<{ id: number; status: FeedbackStatus }> {
+  return request('/feedback', { method: 'POST', body: JSON.stringify(body) });
+}
+
+export async function listMyFeedback(): Promise<FeedbackItem[]> {
+  const r = await request<{ feedback: FeedbackItem[] }>('/feedback');
+  return r.feedback;
+}
+
+/** Same-origin and cookie-checked: only the owner (or the admin) gets the image. */
+export const feedbackAttachmentUrl = (fileId: string) => `${BASE}/feedback/attachments/${encodeURIComponent(fileId)}`;
