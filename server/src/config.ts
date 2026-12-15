@@ -16,6 +16,32 @@ export function resolveCookieSecure(env: NodeJS.ProcessEnv = process.env): boole
   return env.NODE_ENV === 'production';
 }
 
+const DEFAULT_PUBLIC_URL = 'https://prices.schultzsolutions.tech';
+
+/**
+ * The address users reach the app at, for links that leave it (push click
+ * URLs). PUBLIC_URL if it is a plain http(s) URL (no credentials, query,
+ * hash, whitespace or backslash), normalised to origin + path with trailing
+ * slashes stripped; else the default. A bad value is warned about, never
+ * fatal (on the console, not the logger: logger.ts imports this file).
+ */
+export function resolvePublicUrl(env: NodeJS.ProcessEnv = process.env): string {
+  const raw = env.PUBLIC_URL?.trim();
+  if (!raw) return DEFAULT_PUBLIC_URL;
+  try {
+    const u = new URL(raw);
+    const plain = (u.protocol === 'http:' || u.protocol === 'https:')
+      && !u.username && !u.password && !u.search && !u.hash
+      && !/[\s\\?#]/.test(raw) // also catches an empty "?" or "#", which URL hides
+      && /^https?:\/\//i.test(raw); // not the lenient "http:host" form
+    if (plain) return (u.origin + u.pathname).replace(/\/+$/, '');
+  } catch {
+    // not a URL: warn below
+  }
+  console.warn(`WARN: PUBLIC_URL is not a valid http(s) URL; using ${DEFAULT_PUBLIC_URL}`);
+  return DEFAULT_PUBLIC_URL;
+}
+
 export const config = {
   port: parseInt(process.env.PORT || '3100', 10),
   databasePath: resolve(process.env.DATABASE_PATH || './data/price-tracker.db'),
@@ -73,6 +99,8 @@ export const config = {
   smtpFrom: process.env.SMTP_FROM || '',
   isProduction: process.env.NODE_ENV === 'production',
   cookieSecure: resolveCookieSecure(),
+  // Where users reach the app, for links in pushes (see resolvePublicUrl).
+  publicUrl: resolvePublicUrl(),
   // AI Buyer's Assistant (Claude API)
   // NB: AI_ENABLED is read directly from process.env in client.ts, generators.ts,
   // and cron.ts so test env mutations (process.env.AI_ENABLED = 'true' in

@@ -6,15 +6,14 @@
  *   POST /api/admin/feedback/:id/status   { status, note? } -> the item | 400 | 404 | 409 { error, allowed }
  *
  * Admin only, by session cookie only. Like the user routes (routes/feedback.ts)
- * this is mounted without the API-key middleware, and before the general
- * /api/admin mount so an API key never reaches it: agent access is its own
- * design. Screenshots are served by the owner-or-admin route in feedback.ts.
+ * this is mounted without the API-key middleware, and cookieOnly refuses an
+ * API key wherever it sits relative to the general /api/admin mount: agent
+ * access is its own design. Screenshots are served by the owner-or-admin route in feedback.ts.
  *
  * Feedback text comes from strangers: it is returned as data, never logged.
  */
 import type express from 'express';
 import { Router, type Request, type Response, type NextFunction } from 'express';
-import cookieParser from 'cookie-parser';
 import { z } from 'zod';
 import { authMiddleware, adminMiddleware } from '../auth/middleware.js';
 import { logger } from '../logger.js';
@@ -93,17 +92,6 @@ export function createAdminFeedbackRouter(): Router {
     res.json({ feedback: getFeedbackForAdmin(id) });
   });
 
-  // A malformed body (bad JSON, too large) is the caller's problem, not a 500.
-  router.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
-    const e = err as { type?: string; status?: number };
-    if (typeof e.type === 'string' && typeof e.status === 'number' && e.status >= 400 && e.status < 500) {
-      res.status(e.status).json({ error: 'Invalid request' });
-      return;
-    }
-    logger.error({ err, adminId: req.user?.userId, method: req.method, path: req.path }, 'feedback: admin request failed');
-    res.status(500).json({ error: 'Something went wrong' });
-  });
-
   return router;
 }
 
@@ -121,10 +109,14 @@ export function cookieOnly(req: Request, res: Response, next: NextFunction): voi
 }
 
 /**
- * Mount the admin inbox. Call before the general /api/admin mount. Bodies are
- * parsed by the app-wide JSON parser (100kb), which runs first in index.ts;
- * the note's 1000-character cap is zod's.
+ * Mount the admin inbox. Bodies and cookies are parsed by the app-wide
+ * express.json() (100kb) and cookieParser(), which run first in index.ts, and
+ * errors go to the app's appErrorHandler; the note's 1000-character cap is
+ * zod's. Mounting it elsewhere can't let a key in (cookieOnly refuses), but
+ * it must stay before the general /api/admin mount: that mount's
+ * authMiddleware sets req.user from the cookie, and cookieOnly would then
+ * refuse every legitimate inbox request.
  */
 export function mountAdminFeedback(app: express.Express, router: Router = createAdminFeedbackRouter()): void {
-  app.use('/api/admin/feedback', cookieOnly, cookieParser(), authMiddleware, adminMiddleware, router);
+  app.use('/api/admin/feedback', cookieOnly, authMiddleware, adminMiddleware, router);
 }

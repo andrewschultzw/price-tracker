@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Users, Mail, Copy, Trash2, CheckCircle, Shield, ShieldOff, UserX, UserCheck, MessageSquare } from 'lucide-react';
 import {
@@ -22,7 +22,12 @@ export default function Admin() {
   const setTab = (t: 'users' | 'invites' | 'feedback') => setParams(t === 'users' ? {} : { tab: t });
   const selectFeedback = (id: number | null) => setParams(id === null ? { tab: 'feedback' } : { tab: 'feedback', id: String(id) });
   const [submittedCount, setSubmittedCount] = useState(0);
-  const onFeedbackCounts = useCallback((c: FeedbackCounts) => setSubmittedCount(c.submitted), []);
+  // Set once the inbox has reported counts: the up-front badge request is older than any of them.
+  const inboxReported = useRef(false);
+  const onFeedbackCounts = useCallback((c: FeedbackCounts) => {
+    inboxReported.current = true;
+    setSubmittedCount(c.submitted);
+  }, []);
   const [users, setUsers] = useState<User[]>([]);
   const [invites, setInvites] = useState<InviteCode[]>([]);
   const [copied, setCopied] = useState<number | null>(null);
@@ -43,7 +48,7 @@ export default function Admin() {
   // The badge shows on every tab, so ask for the counts up front.
   useEffect(() => {
     listAdminFeedback({ limit: 1 })
-      .then(r => setSubmittedCount(r.counts.submitted))
+      .then(r => { if (!inboxReported.current) setSubmittedCount(r.counts.submitted) })
       .catch(err => console.error('Failed to load feedback counts', err));
   }, []);
 

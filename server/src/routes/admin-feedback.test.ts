@@ -26,6 +26,9 @@ import { MAX_PUSHES_PER_HOUR, _resetAdminPushCountsForTests, notifyAdminsOfFeedb
 import { createFeedback } from '../feedback/queries.js';
 import { mountFeedback } from './feedback.js';
 import { mountAdminFeedback } from './admin-feedback.js';
+import { appErrorHandler } from '../lib/http-errors.js';
+import { logger } from '../logger.js';
+import { config, resolvePublicUrl } from '../config.js';
 
 // Made-up users and text only: this repo is public.
 
@@ -41,7 +44,7 @@ function cookie(userId: number, role: 'user' | 'admin' = 'user'): string {
   return `access_token=${signAccessToken({ userId, email: 'someone@example.test', role })}`;
 }
 
-/** The same order as index.ts: user feedback, the app-wide parsers, the cookie-only inbox, then the general admin mount (API keys allowed). */
+/** The same order as index.ts: user feedback, the app-wide parsers, the cookie-only inbox, then the general admin mount (API keys allowed), then the app's error handler last. */
 function makeApp(): express.Express {
   const app = express();
   mountFeedback(app);
@@ -49,6 +52,7 @@ function makeApp(): express.Express {
   app.use(cookieParser());
   mountAdminFeedback(app);
   app.use('/api/admin', apiKeyMiddleware, authMiddleware, adminMiddleware, (_req, res) => { res.json({ general: true }); });
+  app.use(appErrorHandler);
   return app;
 }
 
@@ -106,12 +110,16 @@ describe('admin feedback access', () => {
       // The key works on the general admin mount...
       const general = await request(app).get('/api/admin/other').set('X-API-Key', 'made-up-shared-key-for-tests');
       expect(general.status).toBe(200);
-      // ...but not on the feedback inbox.
-      const list = await request(app).get('/api/admin/feedback').set('X-API-Key', 'made-up-shared-key-for-tests');
+      // ...but not on the feedback inbox, even with a valid admin cookie (which is what
+      // reaches cookieOnly: without one, authMiddleware's own 401 would pass this test).
+      const list = await request(app).get('/api/admin/feedback')
+        .set('Cookie', asAdmin()).set('X-API-Key', 'made-up-shared-key-for-tests');
       expect(list.status).toBe(401);
       const move = await request(app).post(`/api/admin/feedback/${id}/status`)
-        .set('X-API-Key', 'made-up-shared-key-for-tests').send({ status: 'approved' });
+        .set('Cookie', asAdmin()).set('X-API-Key', 'made-up-shared-key-for-tests').send({ status: 'approved' });
       expect(move.status).toBe(401);
+      // The same cookie alone is fine.
+      expect((await request(app).get('/api/admin/feedback').set('Cookie', asAdmin())).status).toBe(200);
       expect(events(id)).toHaveLength(1);
     } finally {
       delete process.env.PRICE_TRACKER_API_KEY;
@@ -312,6 +320,7 @@ describe('POST /api/admin/feedback/:id/status', () => {
     getDb().exec('CREATE TRIGGER no_events BEFORE INSERT ON feedback_events WHEN NEW.actor = \'admin\' BEGIN SELECT RAISE(ABORT, \'nope\'); END');
     const res = await setStatus(id, { status: 'approved' });
     expect(res.status).toBe(500);
+    expect(res.body).toEqual({ error: 'Something went wrong. Please try again.' }); // appErrorHandler's generic message
     expect(getDb().prepare('SELECT status FROM feedback WHERE id = ?').get(id)).toEqual({ status: 'submitted' });
   });
 });
@@ -399,16 +408,86 @@ describe('push to admins on new feedback', () => {
 
   it('a sender that rejects, returns false or throws never breaks the submit', async () => {
     configureNtfy(admin);
-    for (const fail of [
-      () => Promise.reject(new Error('ntfy is down')),
-      () => Promise.resolve(false),
-      () => { throw new Error('sync boom'); },
-    ]) {
-      push.mockImplementationOnce(fail as never);
-      const res = await submitAs(alice);
-      expect(res.status).toBe(201);
+    const logError = vi.spyOn(logger, 'error').mockImplementation(() => undefined as never);
+    const logWarn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined as never);
+    try {
+      for (const [fail, level] of [
+        [() => Promise.reject(new Error('ntfy is down')), logError],
+        [() => Promise.resolve(false), logWarn],
+        [() => { throw new Error('sync boom'); }, logError],
+      ] as const) {
+        logError.mockClear();
+        logWarn.mockClear();
+        push.mockImplementationOnce(fail as never);
+        const res = await submitAs(alice);
+        expect(res.status).toBe(201);
+        await settle(); // the push is fire-and-forget: let it finish before checking the log
+        expect(level).toHaveBeenCalledWith(expect.objectContaining({ adminId: admin, feedbackId: res.body.id }), expect.any(String));
+      }
+      expect(getDb().prepare('SELECT COUNT(*) AS n FROM feedback').get()).toEqual({ n: 3 });
+
+      // Awaiting the push itself: it resolves (never rejects) however the sender fails.
+      push.mockImplementationOnce(() => Promise.reject(new Error('ntfy is down')));
+      await expect(notifyAdminsOfFeedback(seedFeedback())).resolves.toBeUndefined();
+    } finally {
+      logError.mockRestore();
+      logWarn.mockRestore();
     }
-    expect(getDb().prepare('SELECT COUNT(*) AS n FROM feedback').get()).toEqual({ n: 3 });
+  });
+
+  it('logs one info line per delivered push, with ids only', async () => {
+    configureNtfy(admin);
+    const info = vi.spyOn(logger, 'info').mockImplementation(() => undefined as never);
+    try {
+      const id = seedFeedback();
+      await notifyAdminsOfFeedback(id);
+      const calls = info.mock.calls.filter(c => c[1] === 'feedback: admin push sent');
+      expect(calls).toHaveLength(1);
+      expect(calls[0][0]).toEqual({ adminId: admin, feedbackId: id });
+    } finally {
+      info.mockRestore();
+    }
+  });
+
+  it('puts config.publicUrl in the click URL', async () => {
+    configureNtfy(admin);
+    const original = config.publicUrl;
+    config.publicUrl = 'https://tracker.example.test';
+    try {
+      const id = seedFeedback();
+      await notifyAdminsOfFeedback(id);
+      expect(push.mock.calls[0][4]).toBe(`https://tracker.example.test/admin?tab=feedback&id=${id}`);
+    } finally {
+      config.publicUrl = original;
+    }
+  });
+
+  describe('resolvePublicUrl', () => {
+    it('defaults, strips trailing slashes, and falls back with a warning on a bad value', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const def = 'https://prices.schultzsolutions.tech';
+        expect(resolvePublicUrl({})).toBe(def);
+        expect(resolvePublicUrl({ PUBLIC_URL: '' })).toBe(def);
+        expect(resolvePublicUrl({ PUBLIC_URL: 'https://tracker.example.test/' })).toBe('https://tracker.example.test');
+        expect(resolvePublicUrl({ PUBLIC_URL: 'http://192.168.1.5:3100//' })).toBe('http://192.168.1.5:3100');
+        expect(resolvePublicUrl({ PUBLIC_URL: 'https://h.example.test/sub/' })).toBe('https://h.example.test/sub');
+        expect(warn).not.toHaveBeenCalled();
+        for (const bad of [
+          'not a url', 'ftp://example.test', 'javascript:alert(1)',
+          'https://user:pw@h.example.test', 'https://user@h.example.test',
+          'https://h.example.test/?x=1', 'https://h.example.test/#frag',
+          'https://h.example.test/a b', 'https://h.example.test\\evil.test',
+          'http:evil.test',
+        ]) {
+          warn.mockClear();
+          expect(resolvePublicUrl({ PUBLIC_URL: bad })).toBe(def);
+          expect(warn).toHaveBeenCalledTimes(1);
+        }
+      } finally {
+        warn.mockRestore();
+      }
+    });
   });
 
   it('answers the submit without waiting for a slow ntfy server', async () => {
