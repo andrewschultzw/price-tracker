@@ -27,6 +27,7 @@ import { publicSavingsRouter } from './routes/public-savings.js';
 import { faviconRouter } from './routes/favicon.js';
 import browserBoxRoutes from './routes/browser-box.js';
 import { mountFeedback } from './routes/feedback.js';
+import { mountAdminFeedback } from './routes/admin-feedback.js';
 import { startScheduler, stopScheduler } from './scheduler/cron.js';
 import { logBrowserBoxSettings } from './scheduler/browser-box.js';
 import { waitForEmailOutboxIdle } from './notifications/email-outbox.js';
@@ -160,6 +161,9 @@ app.use('/api/settings/api-tokens', apiKeyMiddleware, authMiddleware, apiTokenRo
 app.use('/api/settings', apiKeyMiddleware, authMiddleware, settingsRoutes);
 app.use('/api/invites', apiKeyMiddleware, authMiddleware, inviteRoutes);
 app.use('/api/notifications', apiKeyMiddleware, authMiddleware, notificationRoutes);
+// The feedback inbox is cookie-only: no API-key middleware, and it must sit
+// before the general admin mount so a key never reaches it.
+mountAdminFeedback(app);
 app.use('/api/admin', apiKeyMiddleware, authMiddleware, adminMiddleware, adminRoutes);
 app.use('/api/projects', apiKeyMiddleware, authMiddleware, projectsRoutes);
 app.use('/api/web-push', apiKeyMiddleware, authMiddleware, webPushRoutes);

@@ -1,0 +1,1 @@
+Admins now have a Feedback tab in Admin to review what people send, mark it planned, in progress or not planned, and add a note the sender sees. A push notification tells admins when new feedback arrives.
