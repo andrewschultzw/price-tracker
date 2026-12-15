@@ -86,6 +86,14 @@ describe('session renewal', () => {
     expect(consoleError).toHaveBeenCalledWith('Session renewal failed', expect.any(TypeError));
   });
 
+  it('a rate-limited renewal (429) does not send the user to the login page', async () => {
+    route = async path => path === '/auth/refresh'
+      ? json(429, { error: 'Too many requests, please try again shortly' })
+      : json(401, { error: 'Unauthorized' });
+    await expect(getTrackers()).rejects.toMatchObject({ status: 429 });
+    expect(navigated()).toBe(false);
+  });
+
   it('a later expiry starts a fresh renewal', async () => {
     expiredSession();
     await getTrackers();

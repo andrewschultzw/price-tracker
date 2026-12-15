@@ -1,7 +1,6 @@
 import express from 'express';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
-import rateLimit from 'express-rate-limit';
 import { dirname, resolve } from 'path';
 import { config, isWebPushConfigured, isAmazonAffiliateConfigured } from './config.js';
 import { initializeSchema } from './db/schema.js';
@@ -9,6 +8,7 @@ import { closeDb } from './db/connection.js';
 import { authMiddleware, adminMiddleware } from './auth/middleware.js';
 import { apiKeyMiddleware } from './auth/apiKey.js';
 import authRoutes, { generateSetupToken } from './routes/auth.js';
+import { mountAuthRateLimits } from './auth/rate-limits.js';
 import adminRoutes from './routes/admin.js';
 import trackerRoutes from './routes/trackers.js';
 import priceRoutes from './routes/prices.js';
@@ -102,16 +102,8 @@ app.use(express.json());
 mountAgentFeedback(app);
 app.use(cookieParser());
 
-// Rate limiting on auth endpoints
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 5,
-  message: { error: 'Too many attempts, please try again later' },
-  standardHeaders: true,
-  legacyHeaders: false,
-});
-app.use('/api/auth/login', authLimiter);
-app.use('/api/auth/register', authLimiter);
+// Rate limiting on auth endpoints (login, register, renewal)
+mountAuthRateLimits(app);
 
 // Auth routes (public - middleware applied per-route inside)
 app.use('/api/auth', authRoutes);
