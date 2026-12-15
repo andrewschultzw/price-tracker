@@ -48,7 +48,7 @@ jobs:
 
       - name: Client typecheck
         working-directory: client
-        run: npx tsc --noEmit
+        run: npx tsc -b
 
       - name: Client build (catches the silent-stale-bundle class of bug)
         working-directory: client
