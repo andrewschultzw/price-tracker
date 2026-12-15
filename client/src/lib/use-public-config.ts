@@ -24,6 +24,8 @@ export interface PublicConfig {
    * Associates ID is wired without SSHing into the host.
    */
   amazon_affiliate_tag: string | null
+  /** The release being served: vYY.MM.DD[.N], or "dev". Absent from older servers. */
+  version?: string
 }
 
 let cached: PublicConfig | null = null

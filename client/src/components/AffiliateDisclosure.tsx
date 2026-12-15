@@ -70,6 +70,8 @@ export default function AffiliateDisclosure() {
       {showAffiliate && (
         <div>As an Amazon Associate, this site earns from qualifying purchases.</div>
       )}
+      {/* Real releases only: "dev" (self-hosted, no deploy manifest) and "unknown" stay out of the footer. */}
+      {cfg?.version?.startsWith('v') && <div className="mt-2 opacity-70">Price Tracker {cfg.version}</div>}
     </footer>
   )
 }
