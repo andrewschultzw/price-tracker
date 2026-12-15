@@ -295,16 +295,9 @@ describe('POST /api/admin/feedback/:id/status', () => {
       expect(mine.body.feedback[0]).toMatchObject({ id, status: 'fixed', fixed_in: 'v26.12.15.2' });
     });
 
-    it('uses the newest recorded release when this build reads "unknown"', async () => {
+    it('leaves fixed_in empty when this build reads "unknown", rather than naming an older release', async () => {
+      // An older recorded release may not contain the fix, so it is not used.
       recordRelease({ sha: 'b'.repeat(40), prev_sha: null, feedback_ids: [], notes: [] }, Date.UTC(2026, 11, 10, 18));
-      recordRelease({ sha: 'c'.repeat(40), prev_sha: 'b'.repeat(40), feedback_ids: [], notes: [] }, Date.UTC(2026, 11, 12, 18));
-      _setCurrentReleaseForTests({ version: 'unknown', sha: null });
-      const id = approved();
-      expect((await setStatus(id, { status: 'fixed' })).status).toBe(200);
-      expect(row(id)).toMatchObject({ status: 'fixed', fixed_in: 'v26.12.12' });
-    });
-
-    it('leaves fixed_in empty when no version can be named', async () => {
       _setCurrentReleaseForTests({ version: 'unknown', sha: null });
       const id = approved();
       expect((await setStatus(id, { status: 'fixed' })).status).toBe(200);

@@ -146,13 +146,12 @@ export function currentRelease(): { version: string; sha: string | null } {
 }
 
 /**
- * The newest version we can name: normally the one being served; when this
- * build's release step failed ("unknown"), the newest recorded release
- * instead. With no releases recorded at all, "unknown". "dev" stays "dev".
- * Used for a new user's "seen" release (so they skip notes from before they
- * joined) and for fixed_in when the admin marks an item fixed by hand.
+ * The version a new user starts on as "seen". Normally the one being served;
+ * when this build's release step failed ("unknown"), the newest recorded
+ * release instead, so they still skip notes from before they joined. With no
+ * releases recorded at all, "unknown". "dev" stays "dev".
  */
-export function latestKnownVersion(): string {
+export function versionForNewUser(): string {
   const { version } = current;
   if (version !== 'unknown') return version;
   const row = getDb().prepare('SELECT version FROM releases ORDER BY deployed_at DESC, rowid DESC LIMIT 1').get() as

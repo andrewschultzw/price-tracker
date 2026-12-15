@@ -125,15 +125,39 @@ describe('Admin feedback tab', () => {
   it('marks approved work fixed by hand, and shows the version it was fixed in', async () => {
     vi.mocked(api.getAdminFeedback).mockResolvedValue(detail({ status: 'approved', allowed: ['in_progress', 'fixed', 'not_planned'] }));
     vi.mocked(api.setAdminFeedbackStatus).mockResolvedValue(detail({ status: 'fixed', fixed_in: 'v26.12.15.2', allowed: [] }));
+    const ask = vi.spyOn(window, 'confirm').mockReturnValue(true);
     renderAdmin('/admin?tab=feedback&id=7');
     await screen.findByTestId('inbox-detail');
     fireEvent.click(screen.getByRole('button', { name: 'Mark fixed' }));
+    expect(ask).toHaveBeenCalledWith(expect.stringContaining("Mark #7 fixed? This can't be undone"));
     await waitFor(() => expect(api.setAdminFeedbackStatus).toHaveBeenCalledWith(7, 'fixed', undefined));
     const box = await screen.findByTestId('inbox-detail');
     await waitFor(() => expect(box).toHaveTextContent('in v26.12.15.2'));
     expect(within(box).getByText('Fixed')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Mark fixed' })).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Note for the sender/)).not.toBeInTheDocument();
+  });
+
+  it('does nothing when "Mark fixed" is not confirmed', async () => {
+    vi.mocked(api.getAdminFeedback).mockResolvedValue(detail({ status: 'approved', allowed: ['in_progress', 'fixed', 'not_planned'] }));
+    const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    renderAdmin('/admin?tab=feedback&id=7');
+    await screen.findByTestId('inbox-detail');
+    fireEvent.click(screen.getByRole('button', { name: 'Mark fixed' }));
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(api.setAdminFeedbackStatus).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Mark fixed' })).toBeEnabled();
+  });
+
+  it('other moves are not asked about', async () => {
+    vi.mocked(api.getAdminFeedback).mockResolvedValue(detail());
+    vi.mocked(api.setAdminFeedbackStatus).mockResolvedValue(detail({ status: 'approved', allowed: ['in_progress', 'fixed', 'not_planned'] }));
+    const ask = vi.spyOn(window, 'confirm');
+    renderAdmin('/admin?tab=feedback&id=7');
+    await screen.findByTestId('inbox-detail');
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(api.setAdminFeedbackStatus).toHaveBeenCalledWith(7, 'approved', undefined));
+    expect(ask).not.toHaveBeenCalled();
   });
 
   it('approving sends the note, updates the item, the list and the badge', async () => {

@@ -187,6 +187,8 @@ function FeedbackDetail({ id, onBack, onChanged }: { id: number; onBack: () => v
 
   const move = async (to: FeedbackStatus) => {
     if (!item || busy) return
+    // The one move with no way back, and the sender sees it.
+    if (to === 'fixed' && !confirm(`Mark #${item.id} fixed? This can't be undone, and the sender will see it.`)) return
     setBusy(true)
     setMoveError(null)
     try {

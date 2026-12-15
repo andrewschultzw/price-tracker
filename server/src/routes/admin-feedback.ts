@@ -21,7 +21,7 @@ import { logger } from '../logger.js';
 import type { FeedbackStatus } from '../feedback/queries.js';
 import { FEEDBACK_STATUSES } from '../feedback/transitions.js';
 import { changeFeedbackStatus, feedbackCounts, getFeedbackForAdmin, listFeedbackForAdmin } from '../feedback/admin-queries.js';
-import { latestKnownVersion } from '../release/releases.js';
+import { currentRelease } from '../release/releases.js';
 import { MAX_ACTIVE_AGENT_KEYS, createAgentKey, listAgentKeys, revokeAgentKey } from '../feedback/agent-keys.js';
 
 const NOTE_MAX = 1000;
@@ -125,10 +125,11 @@ export function createAdminFeedbackRouter(): Router {
     }
     const note = body.data.note?.trim() || undefined;
     const adminId = req.user!.userId;
-    // Marked fixed by hand: fixed in the version being served (or the newest
-    // recorded one). With no version to name at all, fixed_in stays empty.
-    const known = latestKnownVersion();
-    const fixedIn = known === 'unknown' ? undefined : known;
+    // Marked fixed by hand: fixed in the version being served. When this
+    // build's release step failed ("unknown") the served build has no name,
+    // and an older release may lack the fix, so fixed_in stays empty.
+    const served = currentRelease().version;
+    const fixedIn = served === 'unknown' ? undefined : served;
     const result = changeFeedbackStatus(id, body.data.status, note, adminId, fixedIn);
     if (!result.ok) {
       if (result.reason === 'not_found') {
