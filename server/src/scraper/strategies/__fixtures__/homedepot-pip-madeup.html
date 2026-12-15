@@ -1,0 +1,39 @@
+<!doctype html>
+<!--
+  MADE-UP FIXTURE. Structure modelled on a saved Home Depot product page (pip),
+  every value invented: item id, title, price, store, ZIPs, ids. No real user,
+  store, product, tracking id or bot-manager script path. Safe for the public repo.
+
+  What it reproduces from the real page:
+  - server-rendered schema.org Product JSON-LD (id thd-helmet__script--productStructureData),
+    offers.price as a number, no offers.availability;
+  - window.__APOLLO_STATE__ with pricing keyed by a storeId that is NOT the
+    localized store (8119 on the real page; the localized store is a different id);
+  - a data-layer block naming the localized store (storeId, storeName, storeZip)
+    and a separate deliveryZip;
+  - a store-credit-card promo "Pay $X after $Y OFF" that the regex strategy
+    mis-reads (it returned the discount amount on the real page);
+  - the visible price area is an empty loading skeleton in the server HTML.
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Example 10 pc Hex Bit Set 00-00-0000 - The Home Depot</title>
+<script data-th="server" id="thd-helmet__script--productStructureData" type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"Example 10 pc Hex Bit Set","sku":"100000001","productID":"100000001","gtin13":"0000000000000","model":"00-00-0000","brand":{"@type":"Brand","name":"ExampleBrand"},"image":["https://images.example.invalid/100000001.jpg"],"description":"Made-up product for tests.","offers":{"@type":"Offer","url":"https://www.homedepot.com/p/Example-10-pc-Hex-Bit-Set-00-00-0000/100000001","priceCurrency":"USD","price":42.97,"priceValidUntil":"01/01/2099","hasMerchantReturnPolicy":{"@type":"MerchantReturnPolicy","applicableCountry":"US","returnPolicyCategory":"https://schema.org/MerchantReturnFiniteReturnWindow","merchantReturnDays":90}}}</script>
+<script data-th="server" id="thd-helmet__script--breadcrumbStructureData" type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","name":"Example 10 pc Hex Bit Set","url":"https://www.homedepot.com/p/Example-10-pc-Hex-Bit-Set-00-00-0000/100000001","breadcrumb":{"@type":"BreadcrumbList","itemListElement":[]}}</script>
+</head>
+<body>
+<div class="price-skeleton"><span class="sui-animate-pulse sui-text-3xl sui-w-full"></span></div>
+<div class="plcc-promo"><div>Pay<strong> $17.97</strong> after <strong>$25 OFF</strong> your total qualifying purchase upon opening a new card.</div></div>
+<script>
+  window.THD_DATA_LAYER = {
+    "customer": {"type": "b2c"},
+    "deliveryZip": "99998",
+    "store": {"storeId": "0000", "storeName": "Testville", "storeZip": "99999"}
+  };
+</script>
+<script>
+  window.__APOLLO_STATE__={"base-catalog-100000001":{"__typename":"BaseProduct","dataSources":"catalog","availabilityType":{"__typename":"AvailabilityType","type":"Shared","discontinued":false,"status":false,"buyable":true},"pricing({\"isBrandPricingPolicyCompliant\":false,\"storeId\":\"8119\"})":{"__typename":"Pricing","value":42.97,"unitOfMeasure":"each","alternatePriceDisplay":false,"message":null,"original":null,"promotion":null,"specialBuy":null,"clearance":null,"conditionalPromotions":[]}},"ROOT_QUERY":{"__typename":"Query"}};
+</script>
+</body>
+</html>

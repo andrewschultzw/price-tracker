@@ -86,6 +86,9 @@ export function initializeSchema(): void {
       availability_changed_at TEXT,
       condition TEXT NOT NULL DEFAULT 'new'
         CHECK(condition IN ('new', 'warehouse', 'refurb', 'open_box')),
+      -- Which path checks this seller (migration v26): the server's own
+      -- Chromium, or the patient browser box (scheduler/browser-box.ts).
+      fetch_via TEXT NOT NULL DEFAULT 'server' CHECK(fetch_via IN ('server','browser_box')),
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );

@@ -136,6 +136,9 @@ export interface TrackerUrl {
   // never fires transitions.
   availability: 'unknown' | 'in_stock' | 'out_of_stock';
   availability_changed_at: string | null;
+  // Which path checks this seller (migration v26): the server's own
+  // Chromium, or the patient browser box (scheduler/browser-box.ts).
+  fetch_via: 'server' | 'browser_box';
   created_at: string;
   updated_at: string;
 }
@@ -474,6 +477,8 @@ export function getDueTrackerUrls(): DueTrackerUrl[] {
     FROM tracker_urls tu
     INNER JOIN trackers t ON t.id = tu.tracker_id
     WHERE t.status NOT IN ('paused', 'purchased')
+    -- Patient-browser sellers are planned by scheduler/browser-box.ts.
+    AND tu.fetch_via = 'server'
     AND (
       (tu.status = 'dormant'
         AND (tu.next_retry_at IS NULL OR datetime(tu.next_retry_at) <= datetime('now')))
@@ -687,6 +692,7 @@ export function updateTrackerUrl(id: number, data: Partial<{
   dormant_step: number;
   next_retry_at: string | null;
   failure_kind: FailureKind | null;
+  fetch_via: 'server' | 'browser_box';
 }>): TrackerUrl | undefined {
   const fields: string[] = [];
   const values: Record<string, unknown> = { id };

@@ -28,7 +28,9 @@ import {
 } from '../stats/price-stats.js';
 import type { Tracker, TrackerUrl } from '../db/queries.js';
 import { extractPrice } from '../scraper/extractor.js';
+import type { ScrapeOutcome } from '../scraper/extractor.js';
 import { ScrapeError } from '../scraper/retry.js';
+import { browserBoxTick, routesToBrowserBox, requestBoxCheck } from './browser-box.js';
 import { usesShopifyPool } from '../scraper/shopify.js';
 import {
   shopifyBackoffUntil,
@@ -447,6 +449,10 @@ async function fireErrorAlerts(
 export async function checkTrackerUrl(
   trackerUrlId: number,
   bypassCooldown: boolean = false,
+  // Where the outcome comes from. Default: the server loads the page
+  // (extractPrice). The patient browser passes the page it loaded instead
+  // (scheduler/browser-box.ts), and everything after the fetch is shared.
+  getOutcome?: (seller: TrackerUrl, tracker: Tracker) => Promise<ScrapeOutcome>,
 ): Promise<void> {
   try {
     const seller = getTrackerUrlById(trackerUrlId);
@@ -462,7 +468,9 @@ export async function checkTrackerUrl(
     );
 
     try {
-      const outcome = await extractPrice(seller.url, tracker.css_selector, { sellerId: seller.id });
+      const outcome = getOutcome
+        ? await getOutcome(seller, tracker)
+        : await extractPrice(seller.url, tracker.css_selector, { sellerId: seller.id });
 
       // Affirmative out-of-stock (phase 4): a HEALTHY state, not a failure.
       // No price row (a cached list price on a dead page is not a price),
@@ -953,6 +961,19 @@ const inFlight = new Map<number, Promise<void>>();
 export function enqueueSellerCheck(sellerId: number, manual: boolean = false): Promise<void> {
   const existing = inFlight.get(sellerId);
   if (existing) return existing;
+  // A patient-browser seller is never loaded by the server (the store turns
+  // the server away). Check Now, confirmations and recovery ask the box for
+  // a check as soon as its pacing allows instead; the result arrives later.
+  // Routing writes to the DB; a failure there is a rejected promise like any
+  // other check failure, never a throw out of a tick's loop.
+  try {
+    if (routesToBrowserBox(sellerId)) {
+      requestBoxCheck(sellerId, Date.now(), manual);
+      return Promise.resolve();
+    }
+  } catch (err) {
+    return Promise.reject(err);
+  }
   const run = queue
     .add(() => checkTrackerUrl(sellerId, manual), { priority: manual ? 1 : 0 })
     .then(() => undefined)
@@ -993,6 +1014,14 @@ export function tick(): void {
   flushEmailOutbox().catch(err => {
     logger.error({ err: err instanceof Error ? err.message : String(err) }, 'Email outbox flush failed');
   });
+
+  // The patient browser's routing, planning, expiry and verify pings. Runs
+  // when the feature is off too, so turning it off routes sellers back.
+  try {
+    browserBoxTick(Date.now());
+  } catch (err) {
+    logger.error({ err: err instanceof Error ? err.message : String(err) }, 'Patient browser tick failed');
+  }
 
   const due = getDueTrackerUrls();
   if (due.length === 0) return;
