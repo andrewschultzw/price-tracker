@@ -8,7 +8,8 @@ import { initializeSchema } from '../db/schema.js';
 import { storeRefreshToken } from '../db/user-queries.js';
 import { generateRefreshToken } from './tokens.js';
 import { _resetRefreshGraceForTests } from './refresh-grace.js';
-import { mountAuthRateLimits, REFRESH_LIMIT_PER_MINUTE } from './rate-limits.js';
+import { mountAuthRateLimits, REFRESH_LIMIT_PER_MINUTE, _resetRateLimitLogForTests } from './rate-limits.js';
+import { logger } from '../logger.js';
 import authRoutes from '../routes/auth.js';
 
 // Made-up users and documentation IPs only: this repo is public.
@@ -35,7 +36,10 @@ beforeEach(() => {
   app = makeApp();
 });
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 const renew = (ip: string, cookie?: string) => {
   const r = request(app).post('/api/auth/refresh').set('X-Forwarded-For', ip);
@@ -75,11 +79,43 @@ describe('renewal rate limit', () => {
     expect((await renew(A)).status).toBe(401);
   });
 
+  it.each(['//refresh', '/refresh/', '/REFRESH', '///Refresh//', '/refresh?x=1'])(
+    'another spelling of the path, %s, is limited too',
+    async spelling => {
+      for (let i = 0; i < REFRESH_LIMIT_PER_MINUTE; i++) await renew(A);
+      const res = await request(app).post(`/api/auth${spelling}`).set('X-Forwarded-For', A);
+      expect(res.status).toBe(429);
+    },
+  );
+
+  it('spellings share one bucket: they cannot be used to get more', async () => {
+    for (let i = 0; i < REFRESH_LIMIT_PER_MINUTE; i++) {
+      await request(app).post(i % 2 ? '/api/auth//refresh' : '/api/auth/refresh/').set('X-Forwarded-For', A);
+    }
+    expect((await renew(A)).status).toBe(429);
+  });
+
+  it('logs at most once a minute, with a count and no IP', async () => {
+    _resetRateLimitLogForTests();
+    const warn = vi.spyOn(logger, 'warn');
+    for (let i = 0; i < REFRESH_LIMIT_PER_MINUTE + 5; i++) await renew(A);
+    const lines = warn.mock.calls.filter(c => c[1] === 'auth: renewal rate limited');
+    expect(lines).toHaveLength(1);
+    expect(JSON.stringify(lines)).not.toContain(A);
+  });
+
   it('does not count against login or register, and login keeps its own 5 per 15 minutes', async () => {
     for (let i = 0; i <= REFRESH_LIMIT_PER_MINUTE; i++) await renew(A);
     const login = () => request(app).post('/api/auth/login').set('X-Forwarded-For', A)
       .send({ email: 'nobody@example.test', password: 'wrong-password' });
     for (let i = 0; i < 5; i++) expect((await login()).status).not.toBe(429);
     expect((await login()).status).toBe(429);
+  });
+
+  it.each(['//login', '/LOGIN/', '//register'])('login and register share one bucket, %s included', async spelling => {
+    const post = (path: string) => request(app).post(`/api/auth${path}`).set('X-Forwarded-For', B)
+      .send({ email: 'nobody@example.test', password: 'wrong-password' });
+    for (let i = 0; i < 5; i++) await post('/login');
+    expect((await post(spelling)).status).toBe(429);
   });
 });
