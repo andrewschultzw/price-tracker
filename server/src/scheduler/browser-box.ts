@@ -439,11 +439,13 @@ export function requestBoxCheck(sellerId: number, now: number, manual: boolean =
   if (!seller) return;
   const open = openJobFor(sellerId);
   if (open) {
-    if (open.state === 'queued') {
-      getDb().prepare(
-        `UPDATE browser_jobs SET not_before_ms = MIN(not_before_ms, ?), manual = MAX(manual, ?), updated_at_ms = ? WHERE id = ?`,
-      ).run(now, manual ? 1 : 0, now, open.id);
-    }
+    // Due sooner only while still queued; a Check Now is remembered either
+    // way, so a job the box already holds reports back as manual too.
+    getDb().prepare(
+      `UPDATE browser_jobs SET
+         not_before_ms = CASE WHEN state = 'queued' THEN MIN(not_before_ms, ?) ELSE not_before_ms END,
+         manual = MAX(manual, ?), updated_at_ms = ? WHERE id = ?`,
+    ).run(now, manual ? 1 : 0, now, open.id);
   } else {
     getDb().prepare(
       `INSERT INTO browser_jobs (tracker_url_id, host, state, not_before_ms, manual, created_at_ms, updated_at_ms)

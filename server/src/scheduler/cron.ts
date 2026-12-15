@@ -964,9 +964,15 @@ export function enqueueSellerCheck(sellerId: number, manual: boolean = false): P
   // A patient-browser seller is never loaded by the server (the store turns
   // the server away). Check Now, confirmations and recovery ask the box for
   // a check as soon as its pacing allows instead; the result arrives later.
-  if (routesToBrowserBox(sellerId)) {
-    requestBoxCheck(sellerId, Date.now(), manual);
-    return Promise.resolve();
+  // Routing writes to the DB; a failure there is a rejected promise like any
+  // other check failure, never a throw out of a tick's loop.
+  try {
+    if (routesToBrowserBox(sellerId)) {
+      requestBoxCheck(sellerId, Date.now(), manual);
+      return Promise.resolve();
+    }
+  } catch (err) {
+    return Promise.reject(err);
   }
   const run = queue
     .add(() => checkTrackerUrl(sellerId, manual), { priority: manual ? 1 : 0 })

@@ -436,6 +436,32 @@ describe('Check Now on a box seller', () => {
   });
 });
 
+describe('Check Now while the box holds the job', () => {
+  it('is remembered as manual without changing the claimed job', async () => {
+    enable();
+    const sellerId = seedSeller(seedUser('admin', 'a@example.com'));
+    const claimed = claimNow();
+    await enqueueSellerCheck(sellerId, true);
+    const job = getDb().prepare('SELECT state, manual, not_before_ms FROM browser_jobs WHERE id = ?').get(claimed.job_id);
+    expect(job).toMatchObject({ state: 'claimed', manual: 1 });
+  });
+
+  it('a routing failure is a rejected check, not a throw', async () => {
+    enable();
+    const sellerId = seedSeller(seedUser('admin', 'a@example.com'));
+    getDb().exec(`CREATE TRIGGER no_route BEFORE UPDATE OF fetch_via ON tracker_urls BEGIN SELECT RAISE(ABORT, 'made-up failure'); END`);
+    let thrown = false;
+    let p: Promise<void> | undefined;
+    try {
+      p = enqueueSellerCheck(sellerId, false);
+    } catch {
+      thrown = true;
+    }
+    expect(thrown).toBe(false);
+    await expect(p).rejects.toThrow('made-up failure');
+  });
+});
+
 describe('routing repairs and fresh starts', () => {
   it('a box seller a server check left blocked is made active again', () => {
     enable();
