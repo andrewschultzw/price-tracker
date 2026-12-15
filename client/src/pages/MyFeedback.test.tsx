@@ -36,7 +36,7 @@ describe('My feedback page', () => {
     await waitFor(() => expect(screen.getAllByTestId('feedback-item')).toHaveLength(2));
     expect(screen.getByText('#9')).toBeInTheDocument();
     expect(screen.getByText('Done')).toBeInTheDocument();
-    expect(screen.getByText('in v26.12.15')).toBeInTheDocument();
+    expect(screen.getByText('Fixed in v26.12.15')).toBeInTheDocument();
     expect(screen.getByText('Thanks, sorted.')).toBeInTheDocument();
     expect(screen.getByText('Received')).toBeInTheDocument();
     expect(screen.queryByText('Loading...')).not.toBeInTheDocument();

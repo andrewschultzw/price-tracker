@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { randomBytes } from 'crypto';
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from 'fs';
@@ -8,9 +8,11 @@ import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
 import {
-  versionBase, nextVersion, recordRelease, startRelease, currentRelease, LAST_DEPLOYED_FILE, _setCurrentReleaseForTests,
+  versionBase, nextVersion, recordRelease, startRelease, currentRelease, latestReleaseNotes, LAST_DEPLOYED_FILE,
+  FIXED_PER_RELEASE_CAP, _setCurrentReleaseForTests,
 } from './releases.js';
 import type { ReleaseManifest } from './manifest.js';
+import { logger } from '../logger.js';
 
 const sha = (c: string) => c.repeat(40);
 const manifest = (s: string, notes: string[] = [], feedback_ids: number[] = []): ReleaseManifest =>
@@ -71,6 +73,145 @@ describe('recordRelease', () => {
     recordRelease(manifest('a'), DAY);
     recordRelease(manifest('b'), DAY + 1000);
     expect(recordRelease(manifest('a'), DAY + 2000).version).toBe('v26.12.15');
+  });
+});
+
+describe('recordRelease: marking feedback fixed', () => {
+  // Made-up users and feedback only: this repo is public.
+  let user: number;
+  beforeEach(() => {
+    user = Number(getDb().prepare(
+      `INSERT INTO users (email, password_hash, display_name, role, is_active) VALUES ('fixer@example.test', 'h', 'F', 'user', 1)`,
+    ).run().lastInsertRowid);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  const seed = (status: string): number => Number(getDb().prepare(
+    `INSERT INTO feedback (user_id, message, status, created_at, updated_at)
+     VALUES (?, 'A made-up report.', ?, '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`,
+  ).run(user, status).lastInsertRowid);
+  const item = (id: number) => getDb().prepare('SELECT status, fixed_in, updated_at FROM feedback WHERE id = ?').get(id) as
+    { status: string; fixed_in: string | null; updated_at: string };
+  const events = (id?: number) => (id === undefined
+    ? getDb().prepare('SELECT feedback_id, actor, actor_ref, from_status, to_status FROM feedback_events ORDER BY id').all()
+    : getDb().prepare('SELECT feedback_id, actor, actor_ref, from_status, to_status FROM feedback_events WHERE feedback_id = ? ORDER BY id').all(id));
+  const spyLogs = () => ({
+    info: vi.spyOn(logger, 'info').mockImplementation(() => undefined as never),
+    warn: vi.spyOn(logger, 'warn').mockImplementation(() => undefined as never),
+  });
+  const logged = (spy: ReturnType<typeof spyLogs>['info'], msg: string) =>
+    spy.mock.calls.filter(c => c[1] === msg).map(c => c[0]);
+
+  it('flips only approved and in-progress items, records a deploy event, and logs the rest', () => {
+    const { info, warn } = spyLogs();
+    const approved = seed('approved');
+    const inProgress = seed('in_progress');
+    const submitted = seed('submitted');
+    const notPlanned = seed('not_planned');
+    const fixed = seed('fixed');
+    getDb().prepare("UPDATE feedback SET fixed_in = 'v26.12.01' WHERE id = ?").run(fixed);
+    const missing = 9999;
+
+    recordRelease(manifest('a', [], [approved, inProgress, submitted, notPlanned, fixed, missing]), DAY);
+
+    for (const [id, from] of [[approved, 'approved'], [inProgress, 'in_progress']] as const) {
+      expect(item(id)).toMatchObject({ status: 'fixed', fixed_in: 'v26.12.15' });
+      expect(item(id).updated_at).not.toBe('2026-12-01T00:00:00.000Z');
+      expect(events(id)).toEqual([{ feedback_id: id, actor: 'deploy', actor_ref: 'v26.12.15', from_status: from, to_status: 'fixed' }]);
+    }
+    expect(item(submitted)).toEqual({ status: 'submitted', fixed_in: null, updated_at: '2026-12-01T00:00:00.000Z' });
+    expect(item(notPlanned)).toEqual({ status: 'not_planned', fixed_in: null, updated_at: '2026-12-01T00:00:00.000Z' });
+    expect(item(fixed)).toEqual({ status: 'fixed', fixed_in: 'v26.12.01', updated_at: '2026-12-01T00:00:00.000Z' });
+    expect(events()).toHaveLength(2);
+
+    expect(logged(info, 'release: feedback id not flipped')).toEqual([
+      { version: 'v26.12.15', id: submitted, status: 'submitted' },
+      { version: 'v26.12.15', id: notPlanned, status: 'not_planned' },
+      { version: 'v26.12.15', id: fixed, status: 'fixed' },
+      { version: 'v26.12.15', id: missing, status: 'missing' },
+    ]);
+    expect(logged(info, 'release: feedback marked fixed')).toEqual([
+      { version: 'v26.12.15', flipped: [approved, inProgress], ignored: 4, skipped: 0 },
+    ]);
+    expect(warn).not.toHaveBeenCalled();
+    // Ids and statuses only: the feedback text never reaches the log.
+    expect(JSON.stringify([...info.mock.calls, ...warn.mock.calls])).not.toContain('made-up report');
+  });
+
+  it('a second startup of the same build flips nothing more', () => {
+    const first = seed('approved');
+    recordRelease(manifest('a', [], [first]), DAY);
+    const later = seed('approved');
+    const { info } = spyLogs();
+    recordRelease(manifest('a', [], [first, later]), DAY + 3_600_000);
+    expect(item(later)).toMatchObject({ status: 'approved', fixed_in: null });
+    expect(events()).toHaveLength(1);
+    expect(logged(info, 'release: feedback marked fixed')).toEqual([]);
+  });
+
+  it('flips at most 20, the lowest ids, and logs the rest as skipped', () => {
+    const { info, warn } = spyLogs();
+    const ids = Array.from({ length: 25 }, () => seed('approved'));
+    // The manifest is ascending already; the cap must not depend on it.
+    recordRelease(manifest('a', [], [...ids].reverse()), DAY);
+    const flipped = ids.slice(0, FIXED_PER_RELEASE_CAP);
+    const skipped = ids.slice(FIXED_PER_RELEASE_CAP);
+    expect(FIXED_PER_RELEASE_CAP).toBe(20);
+    for (const id of flipped) expect(item(id).status).toBe('fixed');
+    for (const id of skipped) expect(item(id)).toMatchObject({ status: 'approved', fixed_in: null });
+    expect(warn.mock.calls).toEqual([[{ version: 'v26.12.15', skipped }, 'release: feedback ids over cap, not flipped']]);
+    expect(logged(info, 'release: feedback marked fixed')).toEqual([
+      { version: 'v26.12.15', flipped, ignored: 0, skipped: 5 },
+    ]);
+  });
+
+  it('a later release the same day marks items fixed in its own .N version', () => {
+    const a = seed('approved');
+    const b = seed('in_progress');
+    recordRelease(manifest('a', [], [a]), DAY);
+    recordRelease(manifest('b', [], [b]), DAY + 3_600_000);
+    expect(item(a).fixed_in).toBe('v26.12.15');
+    expect(item(b).fixed_in).toBe('v26.12.15.2');
+    expect(events(b)).toEqual([{ feedback_id: b, actor: 'deploy', actor_ref: 'v26.12.15.2', from_status: 'in_progress', to_status: 'fixed' }]);
+  });
+
+  it('a failure while flipping rolls back the release row and every flip; startRelease serves "unknown"', () => {
+    const logError = vi.spyOn(logger, 'error').mockImplementation(() => undefined as never);
+    const { info } = spyLogs();
+    const ok = seed('approved');
+    const boom = seed('approved');
+    // A real database failure on the second item, after the first has flipped.
+    getDb().exec(`CREATE TRIGGER fail_flip BEFORE UPDATE ON feedback WHEN NEW.id = ${boom}
+                  BEGIN SELECT RAISE(ABORT, 'forced failure'); END;`);
+
+    expect(() => recordRelease(manifest('a', [], [ok, boom]), DAY)).toThrow('forced failure');
+    writeFileSync(join(dir, 'release.json'), JSON.stringify(manifest('a', ['A note.'], [ok, boom])));
+    startRelease(join(dir, 'release.json'), dir, DAY);
+
+    expect(currentRelease()).toEqual({ version: 'unknown', sha: null });
+    expect(logError).toHaveBeenCalledWith(expect.objectContaining({ err: expect.any(Error) }),
+      'release: could not record this build; serving with version "unknown"');
+    expect(getDb().prepare('SELECT COUNT(*) AS n FROM releases').get()).toEqual({ n: 0 });
+    expect(item(ok)).toEqual({ status: 'approved', fixed_in: null, updated_at: '2026-12-01T00:00:00.000Z' });
+    expect(events()).toEqual([]);
+    expect(existsSync(join(dir, LAST_DEPLOYED_FILE))).toBe(false);
+    // A rolled-back flip is never reported as done.
+    expect(logged(info, 'release: feedback marked fixed')).toEqual([]);
+  });
+});
+
+describe('latestReleaseNotes', () => {
+  it('the served release and its notes', () => {
+    recordRelease(manifest('a', ['Links are clickable.', 'Charts load faster.']), DAY);
+    _setCurrentReleaseForTests({ version: 'v26.12.15', sha: sha('a') });
+    expect(latestReleaseNotes()).toEqual({ version: 'v26.12.15', notes: ['Links are clickable.', 'Charts load faster.'] });
+  });
+  it('"dev" and "unknown" have no notes', () => {
+    recordRelease(manifest('a', ['Links are clickable.']), DAY);
+    for (const version of ['dev', 'unknown']) {
+      _setCurrentReleaseForTests({ version, sha: null });
+      expect(latestReleaseNotes()).toEqual({ version, notes: [] });
+    }
   });
 });
 

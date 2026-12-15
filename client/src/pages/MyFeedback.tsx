@@ -25,7 +25,7 @@ function FeedbackCard({ item }: { item: FeedbackItem }) {
         <span className="font-medium text-text">#{item.id}</span>
         <span>{formatDate(item.created_at)}</span>
         <span className={`rounded-full px-2.5 py-0.5 font-medium ${status.className}`}>{status.label}</span>
-        {item.fixed_in && <span>in {item.fixed_in}</span>}
+        {item.fixed_in && <span>Fixed in {item.fixed_in}</span>}
         {item.page_path && <span className="truncate max-w-[16rem]">on {item.page_path}</span>}
       </div>
       <p className="text-sm text-text whitespace-pre-wrap break-words">

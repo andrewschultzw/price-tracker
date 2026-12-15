@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import Database from 'better-sqlite3';
 import express from 'express';
 import cookieParser from 'cookie-parser';
@@ -6,8 +6,9 @@ import request from 'supertest';
 import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import { createInviteCode, getUserById } from '../db/user-queries.js';
-import { setSetting } from '../db/queries.js';
-import authRoutes from './auth.js';
+import { setSetting, getSetting } from '../db/queries.js';
+import { _setCurrentReleaseForTests } from '../release/releases.js';
+import authRoutes, { generateSetupToken } from './auth.js';
 
 function makeApp(): express.Express {
   const app = express();
@@ -100,5 +101,75 @@ describe('GET /api/auth/invite-info/:code', () => {
     expect(res.status).toBe(200);
     expect(res.body.valid).toBe(true);
     expect(res.body.inviter_name).toBeNull();
+  });
+});
+
+describe('POST /api/auth/register: last_seen_release', () => {
+  // New users start on the release they joined, so the What's new card never
+  // shows them notes from before. Both ways in: first-user setup, and invite.
+  afterEach(() => _setCurrentReleaseForTests({ version: 'dev', sha: null }));
+
+  it('the first user (setup) gets the current version', async () => {
+    _setCurrentReleaseForTests({ version: 'v26.12.15.2', sha: 'a'.repeat(40) });
+    const res = await request(makeApp()).post('/api/auth/register').send({
+      email: 'first@example.test', password: 'correct-horse-1', display_name: 'First', setup_token: generateSetupToken(),
+    });
+    expect(res.status).toBe(201);
+    expect(getSetting('last_seen_release', res.body.id)).toBe('v26.12.15.2');
+  });
+
+  it('an invited user gets the current version', async () => {
+    const inviter = seedUser('inviter@example.com', 'Alice');
+    const invite = createInviteCode(inviter);
+    _setCurrentReleaseForTests({ version: 'v26.12.15', sha: 'b'.repeat(40) });
+    const res = await request(makeApp()).post('/api/auth/register').send({
+      email: 'invited@example.test', password: 'correct-horse-2', display_name: 'Invited', invite_code: invite.code,
+    });
+    expect(res.status).toBe(201);
+    expect(getSetting('last_seen_release', res.body.id)).toBe('v26.12.15');
+    // Only the new user: the inviter's settings are untouched.
+    expect(getSetting('last_seen_release', inviter)).toBeUndefined();
+  });
+
+  it('on a dev build the value is "dev"', async () => {
+    const res = await request(makeApp()).post('/api/auth/register').send({
+      email: 'dev@example.test', password: 'correct-horse-3', display_name: 'Dev', setup_token: generateSetupToken(),
+    });
+    expect(res.status).toBe(201);
+    expect(getSetting('last_seen_release', res.body.id)).toBe('dev');
+  });
+
+  const insertRelease = (version: string, sha: string, deployedAt: string) => getDb().prepare(
+    `INSERT INTO releases (version, sha, prev_sha, notes, feedback_ids, deployed_at) VALUES (?, ?, NULL, '[]', '[]', ?)`,
+  ).run(version, sha.repeat(40), deployedAt);
+
+  it('when this build is "unknown", the newest recorded release instead', async () => {
+    // Inserted out of order: the newest by deployed_at wins, not the last row.
+    insertRelease('v26.12.15.2', 'c', '2026-12-15T20:00:00.000Z');
+    insertRelease('v26.12.14', 'd', '2026-12-14T18:00:00.000Z');
+    _setCurrentReleaseForTests({ version: 'unknown', sha: null });
+    const res = await request(makeApp()).post('/api/auth/register').send({
+      email: 'late@example.test', password: 'correct-horse-4', display_name: 'Late', setup_token: generateSetupToken(),
+    });
+    expect(res.status).toBe(201);
+    expect(getSetting('last_seen_release', res.body.id)).toBe('v26.12.15.2');
+  });
+
+  it('when this build is "unknown" and no release was ever recorded, "unknown"', async () => {
+    _setCurrentReleaseForTests({ version: 'unknown', sha: null });
+    const res = await request(makeApp()).post('/api/auth/register').send({
+      email: 'early@example.test', password: 'correct-horse-5', display_name: 'Early', setup_token: generateSetupToken(),
+    });
+    expect(res.status).toBe(201);
+    expect(getSetting('last_seen_release', res.body.id)).toBe('unknown');
+  });
+
+  it('a dev build stores "dev" even when releases are recorded', async () => {
+    insertRelease('v26.12.15', 'e', '2026-12-15T18:00:00.000Z');
+    const res = await request(makeApp()).post('/api/auth/register').send({
+      email: 'local@example.test', password: 'correct-horse-6', display_name: 'Local', setup_token: generateSetupToken(),
+    });
+    expect(res.status).toBe(201);
+    expect(getSetting('last_seen_release', res.body.id)).toBe('dev');
   });
 });

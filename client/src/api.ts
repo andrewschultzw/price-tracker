@@ -189,6 +189,11 @@ export const updateTrackerUrlCondition = (
 export const getSettings = () => request<Record<string, string>>('/settings');
 export const updateSettings = (data: Record<string, string>) =>
   request<Record<string, string>>('/settings', { method: 'PUT', body: JSON.stringify(data) });
+
+// Release notes for the What's new card (signed in). Notes are plain text.
+export interface LatestRelease { version: string; notes: string[] }
+export const getLatestRelease = () => request<LatestRelease>('/releases/latest');
+
 export interface ChannelTestResult { success: boolean; error?: string }
 export const testWebhook = (url: string) =>
   request<ChannelTestResult>('/settings/test-webhook', {

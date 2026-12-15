@@ -103,31 +103,44 @@ export type StatusChange =
 
 /** Who is moving an item, and what they may do. */
 export interface StatusMover {
-  actor: 'admin' | 'agent';
-  /** Stored in the event's actor_ref: the admin's user id, or the agent key's prefix. */
+  actor: 'admin' | 'agent' | 'deploy';
+  /** Stored in the event's actor_ref: the admin's user id, the agent key's prefix, or the release version. */
   ref: string;
   allowed: (from: FeedbackStatus) => readonly FeedbackStatus[];
   /** When set, an item in any other status counts as not found. */
   visible?: readonly FeedbackStatus[];
 }
 
+/**
+ * A status move (the check, the update and the event) inside a transaction
+ * the caller already holds. Throws when there is none, so a caller can't
+ * forget it. `fixedIn` sets the item's fixed_in (the deploy's move).
+ */
+export function applyFeedbackStatusMove(
+  id: number, to: FeedbackStatus, by: StatusMover, opts: { note?: string; fixedIn?: string } = {},
+): StatusChange {
+  const db = getDb();
+  if (!db.inTransaction) throw new Error('applyFeedbackStatusMove must run inside a transaction');
+  const row = db.prepare('SELECT status FROM feedback WHERE id = ?').get(id) as { status: FeedbackStatus } | undefined;
+  if (!row || (by.visible && !by.visible.includes(row.status))) return { ok: false, reason: 'not_found' };
+  const allowed = by.allowed(row.status);
+  if (!allowed.includes(to)) return { ok: false, reason: 'invalid_move', from: row.status, allowed: [...allowed] };
+  const now = new Date().toISOString();
+  db.prepare(
+    `UPDATE feedback SET status = ?, admin_note = COALESCE(?, admin_note), fixed_in = COALESCE(?, fixed_in), updated_at = ?
+      WHERE id = ?`,
+  ).run(to, opts.note ?? null, opts.fixedIn ?? null, now, id);
+  db.prepare(
+    `INSERT INTO feedback_events (feedback_id, actor, actor_ref, from_status, to_status, at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  ).run(id, by.actor, by.ref, row.status, to, now);
+  return { ok: true, from: row.status, to };
+}
+
 /** A status move: the check, the update and the event in one transaction. */
 export function moveFeedbackStatus(id: number, to: FeedbackStatus, by: StatusMover, note?: string): StatusChange {
   const db = getDb();
-  return db.transaction((): StatusChange => {
-    const row = db.prepare('SELECT status FROM feedback WHERE id = ?').get(id) as { status: FeedbackStatus } | undefined;
-    if (!row || (by.visible && !by.visible.includes(row.status))) return { ok: false, reason: 'not_found' };
-    const allowed = by.allowed(row.status);
-    if (!allowed.includes(to)) return { ok: false, reason: 'invalid_move', from: row.status, allowed: [...allowed] };
-    const now = new Date().toISOString();
-    db.prepare('UPDATE feedback SET status = ?, admin_note = COALESCE(?, admin_note), updated_at = ? WHERE id = ?')
-      .run(to, note ?? null, now, id);
-    db.prepare(
-      `INSERT INTO feedback_events (feedback_id, actor, actor_ref, from_status, to_status, at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-    ).run(id, by.actor, by.ref, row.status, to, now);
-    return { ok: true, from: row.status, to };
-  })();
+  return db.transaction(() => applyFeedbackStatusMove(id, to, by, { note }))();
 }
 
 /** An admin's status move. */

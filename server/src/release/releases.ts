@@ -3,6 +3,8 @@ import { join } from 'path';
 import { getDb } from '../db/connection.js';
 import { logger } from '../logger.js';
 import { readManifest, type ReleaseManifest } from './manifest.js';
+import { applyFeedbackStatusMove } from '../feedback/admin-queries.js';
+import { allowedDeployMoves } from '../feedback/transitions.js';
 
 /** Release dates are Andy's local calendar day. */
 export const RELEASE_TZ = 'America/Chicago';
@@ -59,15 +61,60 @@ export function nextVersion(nowMs: number, existing: string[]): string {
   return highest === 0 ? base : `${base}.${highest + 1}`;
 }
 
+/** At most this many feedback items are marked fixed by one release. */
+export const FIXED_PER_RELEASE_CAP = 20;
+
+interface FixedInResult {
+  flipped: number[];
+  /** Ids left alone: in another status, or missing. */
+  ignored: { id: number; status: string }[];
+  /** Ids past the cap, never looked at. */
+  skipped: number[];
+}
+
 /**
- * Record the release in a manifest, once per commit. A restart of the same
- * build finds its row and changes nothing. Returns the release.
+ * Mark the release's feedback items fixed in `version`: the lowest
+ * FIXED_PER_RELEASE_CAP ids, and of those only the approved or in-progress
+ * ones. Runs inside recordRelease's transaction, so a failure here undoes
+ * the release row and every flip. Logs nothing itself: the caller logs once
+ * the transaction has committed, so a rolled-back flip is never reported.
+ */
+function markFixedIn(version: string, feedbackIds: number[]): FixedInResult {
+  const ids = [...new Set(feedbackIds)].sort((a, b) => a - b);
+  const result: FixedInResult = { flipped: [], ignored: [], skipped: ids.slice(FIXED_PER_RELEASE_CAP) };
+  const by = { actor: 'deploy' as const, ref: version, allowed: allowedDeployMoves };
+  for (const id of ids.slice(0, FIXED_PER_RELEASE_CAP)) {
+    const change = applyFeedbackStatusMove(id, 'fixed', by, { fixedIn: version });
+    if (change.ok) result.flipped.push(id);
+    else result.ignored.push({ id, status: change.reason === 'not_found' ? 'missing' : change.from });
+  }
+  return result;
+}
+
+/** Ids and statuses only: never feedback text. */
+function logFixedIn(version: string, r: FixedInResult): void {
+  if (r.skipped.length > 0) {
+    logger.warn({ version, skipped: r.skipped }, 'release: feedback ids over cap, not flipped');
+  }
+  for (const { id, status } of r.ignored) {
+    logger.info({ version, id, status }, 'release: feedback id not flipped');
+  }
+  logger.info(
+    { version, flipped: r.flipped, ignored: r.ignored.length, skipped: r.skipped.length },
+    'release: feedback marked fixed',
+  );
+}
+
+/**
+ * Record the release in a manifest, once per commit, and mark the feedback
+ * items it fixes, in the same transaction. A restart of the same build finds
+ * its row and changes nothing. Returns the release.
  */
 export function recordRelease(manifest: ReleaseManifest, nowMs: number = Date.now()): Release {
   const db = getDb();
-  return db.transaction(() => {
+  const { release, fixedIn } = db.transaction((): { release: Release; fixedIn?: FixedInResult } => {
     const existing = db.prepare('SELECT * FROM releases WHERE sha = ?').get(manifest.sha) as ReleaseRow | undefined;
-    if (existing) return toRelease(existing);
+    if (existing) return { release: toRelease(existing) };
     const versions = (db.prepare('SELECT version FROM releases').all() as { version: string }[]).map(r => r.version);
     const row: ReleaseRow = {
       version: nextVersion(nowMs, versions),
@@ -85,8 +132,10 @@ export function recordRelease(manifest: ReleaseManifest, nowMs: number = Date.no
       { version: row.version, sha: row.sha.slice(0, 12), prev_sha: row.prev_sha?.slice(0, 12) ?? null, notes: manifest.notes.length, feedback_ids: manifest.feedback_ids.length },
       'release recorded',
     );
-    return toRelease(row);
+    return { release: toRelease(row), fixedIn: markFixedIn(row.version, manifest.feedback_ids) };
   })();
+  if (fixedIn) logFixedIn(release.version, fixedIn);
+  return release;
 }
 
 /** What this process is serving: a version, "dev" (no manifest) or "unknown" (the release step failed). */
@@ -94,6 +143,28 @@ let current: { version: string; sha: string | null } = { version: 'dev', sha: nu
 
 export function currentRelease(): { version: string; sha: string | null } {
   return current;
+}
+
+/**
+ * The version a new user starts on as "seen". Normally the one being served;
+ * when this build's release step failed ("unknown"), the newest recorded
+ * release instead, so they still skip notes from before they joined. With no
+ * releases recorded at all, "unknown". "dev" stays "dev".
+ */
+export function versionForNewUser(): string {
+  const { version } = current;
+  if (version !== 'unknown') return version;
+  const row = getDb().prepare('SELECT version FROM releases ORDER BY deployed_at DESC, rowid DESC LIMIT 1').get() as
+    { version: string } | undefined;
+  return row?.version ?? 'unknown';
+}
+
+/** The release this process serves, with its notes. "dev" and "unknown" have none. */
+export function latestReleaseNotes(): { version: string; notes: string[] } {
+  const { version, sha } = current;
+  if (!sha) return { version, notes: [] };
+  const row = getDb().prepare('SELECT notes FROM releases WHERE sha = ?').get(sha) as { notes: string } | undefined;
+  return { version, notes: row ? JSON.parse(row.notes) as string[] : [] };
 }
 
 /**
