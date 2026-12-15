@@ -4,8 +4,9 @@ import { z } from 'zod';
 import { hashPassword, verifyPassword } from '../auth/passwords.js';
 import {
   signAccessToken, generateRefreshToken, hashToken,
-  setAuthCookies, clearAuthCookies,
+  setAuthCookies, setAccessCookie, clearAuthCookies,
 } from '../auth/tokens.js';
+import { graceUserFor, recordRotation } from '../auth/refresh-grace.js';
 import { authMiddleware } from '../auth/middleware.js';
 import {
   getUserByEmail, getUserById, createUser, getUserCount,
@@ -221,7 +222,21 @@ router.post('/refresh', (req: Request, res: Response) => {
   const stored = getRefreshTokenByHash(tokenHash);
 
   if (!stored) {
-    clearAuthCookies(res);
+    // A token rotated moments ago by a parallel renewal (another request in
+    // this tab, or another tab): a new access token for the same user, and
+    // nothing else, since the browser already holds the new refresh token.
+    const graceUserId = graceUserFor(tokenHash, hash => getRefreshTokenByHash(hash) !== undefined);
+    if (graceUserId !== null) {
+      const graceUser = getUserById(graceUserId);
+      if (graceUser && graceUser.is_active) {
+        setAccessCookie(res, signAccessToken({ userId: graceUser.id, email: graceUser.email, role: graceUser.role }));
+        logger.info({ userId: graceUser.id }, 'auth: renewed inside the rotation grace window');
+        res.json({ success: true });
+        return;
+      }
+    }
+    // No cookie wipe: a late, losing renewal must not delete the fresh
+    // cookies another renewal has just set. An unknown token simply fails.
     res.status(401).json({ error: 'Invalid refresh token' });
     return;
   }
@@ -246,6 +261,7 @@ router.post('/refresh', (req: Request, res: Response) => {
   const newRefreshToken = generateRefreshToken();
   const expiresAt = new Date(Date.now() + config.jwtRefreshExpiryDays * 24 * 60 * 60 * 1000).toISOString();
   storeRefreshToken(user.id, newRefreshToken, expiresAt);
+  recordRotation(tokenHash, user.id, hashToken(newRefreshToken));
 
   setAuthCookies(res, newAccessToken, newRefreshToken);
   res.json({ success: true });
