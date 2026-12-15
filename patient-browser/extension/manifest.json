@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Patient browser helper",
+  "version": "0.1.0",
+  "description": "Opens price-tracker's store checks one at a time in this browser and hands each loaded page to the local worker.",
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": ["alarms", "tabs", "scripting", "storage", "webRequest"],
+  "host_permissions": ["<all_urls>"]
+}

@@ -1,0 +1,4 @@
+{
+  "workerUrl": "http://127.0.0.1:8790",
+  "localKey": "same value as the worker's PB_LOCAL_KEY"
+}

@@ -35,6 +35,16 @@ extracts. Off unless `BROWSER_BOX_ENABLED=true`.
 - **Review:** the reviewer's main catch was a race in which a just-added seller could be loaded by the server and left "blocked" on the box, never planned again. The fix routes at enqueue time, and the tick repairs any it missed. Manual smoke: a local server with the flag on, the box played with curl (claim → challenge → solved page, gzipped), and 42.97 recorded from JSON-LD.
 - [ ] Debt: a tracker's own CSS selector isn't applied to box pages (the server path tries it first; `extractWithCssSelector` loads the page itself). Apply it to the posted HTML when a box tracker needs one.
 - [ ] Later: admin UI for box status / opted-in hosts (env + `/api/browser-box/status` for now); an offline alert when the box hasn't been seen in daytime.
+- [ ] Later (Andy, 2026-12-14: "possible later option"): Home Depot **store** price instead of the online price. The server HTML's price (JSON-LD and Apollo `pricing({storeId:"8119"})`) is the online one. Check whether the rendered DOM/hydrated Apollo cache carries a price keyed to the selected store; if so, a small Home Depot helper prefers it and records the store on the seller.
+
+### In flight — patient browser, Phase 3 (the box: worker + companion extension)
+
+- [x] `patient-browser/worker`: Node 20, no dependencies; claims one job at a time, heartbeats, gives a job back when no page comes, posts pages gzipped, keeps human-check jobs waiting; local API on 127.0.0.1 behind `X-PB-Key` (no CORS, so pages can't call it)
+- [x] `patient-browser/extension`: MV3, no build; opens the worker's URL in a normal tab, dwells 8-20 s, reads the rendered page, posts it; keeps a human-check tab and re-reads it on navigation and every 5 min; closes a tab stuck loading
+- [x] `patient-browser/deploy`: reference systemd units (worker, Chromium with the extension, sandbox on, no automation flags) and Chromium policies (no sync, passwords or autofill)
+- [x] CI job on Node 20 for the box code
+- [x] End-to-end on localhost with a real Chromium (`--load-extension`): challenge kept, refresh re-read, price recorded
+- [ ] Opus review; PR
 
 ### In flight — 2026-05-11
 

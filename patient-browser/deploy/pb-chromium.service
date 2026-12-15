@@ -1,0 +1,29 @@
+# The patient browser itself: an ordinary Chromium on the Xvfb display, with
+# a persistent profile and the companion extension. No automation flags, no
+# remote-debugging port, sandbox ON (never --no-sandbox). Reference unit for
+# the box's Ansible role; Xvfb (:1), the window manager and x11vnc/noVNC run
+# as their own units.
+[Unit]
+Description=Patient browser (Chromium on the virtual display)
+After=pb-xvfb.service pb-worker.service
+Requires=pb-xvfb.service
+
+[Service]
+User=pb
+Group=pb
+Environment=DISPLAY=:1
+# --load-extension needs DisableLoadExtensionCommandLineSwitch turned off on
+# recent Chromium releases. If a release drops the switch entirely, install
+# the extension by policy instead (ExtensionInstallForcelist with a local
+# update manifest) - for Archy to confirm on the box's Chromium version.
+ExecStart=/usr/bin/chromium \
+  --user-data-dir=/var/lib/patient-browser/profile \
+  --load-extension=/opt/patient-browser/extension \
+  --disable-features=DisableLoadExtensionCommandLineSwitch \
+  --no-first-run \
+  --window-size=1366,900
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target

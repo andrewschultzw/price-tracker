@@ -65,3 +65,18 @@ jobs:
       - name: Extension build
         working-directory: extension
         run: npm run build
+
+  patient-browser:
+    # The box runs Debian 13's packaged Node 20, so its code is tested there.
+    name: Patient browser (Node 20)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Worker and extension tests (no dependencies)
+        working-directory: patient-browser
+        run: npm test
