@@ -138,12 +138,21 @@ export function applyFeedbackStatusMove(
 }
 
 /** A status move: the check, the update and the event in one transaction. */
-export function moveFeedbackStatus(id: number, to: FeedbackStatus, by: StatusMover, note?: string): StatusChange {
+export function moveFeedbackStatus(
+  id: number, to: FeedbackStatus, by: StatusMover, opts: { note?: string; fixedIn?: string } = {},
+): StatusChange {
   const db = getDb();
-  return db.transaction(() => applyFeedbackStatusMove(id, to, by, { note }))();
+  return db.transaction(() => applyFeedbackStatusMove(id, to, by, opts))();
 }
 
-/** An admin's status move. */
-export function changeFeedbackStatus(id: number, to: FeedbackStatus, note: string | undefined, adminId: number): StatusChange {
-  return moveFeedbackStatus(id, to, { actor: 'admin', ref: String(adminId), allowed: allowedAdminMoves }, note);
+/**
+ * An admin's status move. `fixedIn` is stored as the item's fixed_in, and
+ * only on a move to 'fixed'.
+ */
+export function changeFeedbackStatus(
+  id: number, to: FeedbackStatus, note: string | undefined, adminId: number, fixedIn?: string,
+): StatusChange {
+  return moveFeedbackStatus(id, to, { actor: 'admin', ref: String(adminId), allowed: allowedAdminMoves }, {
+    note, fixedIn: to === 'fixed' ? fixedIn : undefined,
+  });
 }

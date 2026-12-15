@@ -122,6 +122,20 @@ describe('Admin feedback tab', () => {
     expect(screen.queryByRole('button', { name: /fixed/i })).not.toBeInTheDocument();
   });
 
+  it('marks approved work fixed by hand, and shows the version it was fixed in', async () => {
+    vi.mocked(api.getAdminFeedback).mockResolvedValue(detail({ status: 'approved', allowed: ['in_progress', 'fixed', 'not_planned'] }));
+    vi.mocked(api.setAdminFeedbackStatus).mockResolvedValue(detail({ status: 'fixed', fixed_in: 'v26.12.15.2', allowed: [] }));
+    renderAdmin('/admin?tab=feedback&id=7');
+    await screen.findByTestId('inbox-detail');
+    fireEvent.click(screen.getByRole('button', { name: 'Mark fixed' }));
+    await waitFor(() => expect(api.setAdminFeedbackStatus).toHaveBeenCalledWith(7, 'fixed', undefined));
+    const box = await screen.findByTestId('inbox-detail');
+    await waitFor(() => expect(box).toHaveTextContent('in v26.12.15.2'));
+    expect(within(box).getByText('Fixed')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Mark fixed' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Note for the sender/)).not.toBeInTheDocument();
+  });
+
   it('approving sends the note, updates the item, the list and the badge', async () => {
     vi.mocked(api.getAdminFeedback).mockResolvedValue(detail());
     vi.mocked(api.setAdminFeedbackStatus).mockResolvedValue(detail({

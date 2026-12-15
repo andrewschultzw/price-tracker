@@ -3,7 +3,7 @@ import { getDb } from './connection.js';
 import { hashToken } from '../auth/tokens.js';
 import { config } from '../config.js';
 import { setSetting } from './queries.js';
-import { versionForNewUser } from '../release/releases.js';
+import { latestKnownVersion } from '../release/releases.js';
 
 export interface User {
   id: number;
@@ -75,8 +75,8 @@ export function createUser(data: {
     const userId = Number(result.lastInsertRowid);
     // A new user starts having "seen" the release they joined on, so the
     // What's new card never shows them notes from before they arrived
-    // (see versionForNewUser for a build whose release step failed).
-    setSetting('last_seen_release', versionForNewUser(), userId);
+    // (see latestKnownVersion for a build whose release step failed).
+    setSetting('last_seen_release', latestKnownVersion(), userId);
     return userId;
   })();
   return getUserById(id)!;

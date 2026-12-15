@@ -32,6 +32,7 @@ const NOTE_MAX = 1000
 function moveLabel(from: FeedbackStatus, to: FeedbackStatus): string {
   if (to === 'approved') return from === 'in_progress' ? 'Back to Approved' : 'Approve'
   if (to === 'in_progress') return 'In progress'
+  if (to === 'fixed') return 'Mark fixed'
   return STATUS_LABEL[to]
 }
 
