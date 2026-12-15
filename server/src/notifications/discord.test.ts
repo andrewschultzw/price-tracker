@@ -1,6 +1,14 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+
+// The senders fetch through net/egress.ts (notifyFetch); these tests stub
+// the global fetch, so route notifyFetch to it. egress has its own tests.
+vi.mock('../net/egress.js', async importOriginal => ({
+  ...(await importOriginal<typeof import('../net/egress.js')>()),
+  notifyFetch: (url: string, init: RequestInit) => globalThis.fetch(url, init),
+}));
 import { sendDiscordPriceAlert, sendDiscordErrorAlert, testDiscordWebhook } from './discord.js';
 import type { Tracker } from '../db/queries.js';
+import { EgressBlockedError } from '../net/egress.js';
 
 function makeTracker(overrides: Partial<Tracker> = {}): Tracker {
   return {
@@ -243,10 +251,18 @@ describe('testDiscordWebhook', () => {
     expect(result.error).toContain('Unknown Webhook');
   });
 
-  it('returns ok:false with the thrown error message when fetch throws', async () => {
-    globalThis.fetch = vi.fn().mockRejectedValue(new Error('ECONNREFUSED')) as typeof globalThis.fetch;
+  it('returns ok:false with a generic message when the request fails (the detail is logged)', async () => {
+    globalThis.fetch = vi.fn().mockRejectedValue(new Error('connect ECONNREFUSED 203.0.113.9:443')) as typeof globalThis.fetch;
     const result = await testDiscordWebhook('https://discord.com/api/webhooks/abc');
     expect(result.ok).toBe(false);
-    expect(result.error).toBe('ECONNREFUSED');
+    expect(result.error).toBe("Couldn't reach that address.");
+  });
+
+  it("says the address isn't allowed when the egress check refuses it", async () => {
+    globalThis.fetch = vi.fn().mockRejectedValue(
+      new EgressBlockedError('10.0.0.5', '10.0.0.5', 'private'),
+    ) as typeof globalThis.fetch;
+    const result = await testDiscordWebhook('https://hooks.example/abc');
+    expect(result).toEqual({ ok: false, error: "That address isn't allowed." });
   });
 });

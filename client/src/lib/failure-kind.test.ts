@@ -24,6 +24,14 @@ describe('countByFailureKind', () => {
     ])
   })
 
+  it('labels the refused-address and server-problem kinds (migration v29)', () => {
+    expect(countByFailureKind([t(1, 'internal'), t(2, 'not_allowed'), t(3, 'network')])).toEqual([
+      { kind: 'network', label: 'Network', count: 1 },
+      { kind: 'not_allowed', label: 'Address not allowed', count: 1 },
+      { kind: 'internal', label: 'Server problem', count: 1 },
+    ])
+  })
+
   it('is empty for no trackers', () => {
     expect(countByFailureKind([])).toEqual([])
   })

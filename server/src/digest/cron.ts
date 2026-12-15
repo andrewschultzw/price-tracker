@@ -17,6 +17,7 @@ import { sendGenericDigest } from '../notifications/webhook.js';
 import { gatherDigestData } from './data.js';
 import { isDigestDue, isDigestEmpty, renderDigestHtml, renderDigestText } from './build.js';
 import { logger } from '../logger.js';
+import { policyForUser, withEgressPolicy } from '../net/egress.js';
 
 const PUBLIC_URL = 'https://prices.schultzsolutions.tech';
 
@@ -76,21 +77,20 @@ export async function runDigestForUser(
   }
 
   const { title, body } = renderDigestText(data, PUBLIC_URL);
-  let ok = false;
-  switch (channel) {
-    case 'ntfy':
-      ok = await sendNtfyDigest(title, body, channels.ntfy!, channels.ntfyToken, PUBLIC_URL);
-      break;
-    case 'discord':
-      ok = await sendDiscordDigest(title, body, channels.discord!);
-      break;
-    case 'email':
-      ok = await sendEmailDigest(channels.email!, title, body, renderDigestHtml(data, PUBLIC_URL));
-      break;
-    case 'webhook':
-      ok = await sendGenericDigest(channels.webhook!, { title, body, data });
-      break;
-  }
+  // Only to where the user may send (net/egress.ts).
+  const ok = await withEgressPolicy(policyForUser(userId), async (): Promise<boolean> => {
+    switch (channel) {
+      case 'ntfy':
+        return sendNtfyDigest(title, body, channels.ntfy!, channels.ntfyToken, PUBLIC_URL);
+      case 'discord':
+        return sendDiscordDigest(title, body, channels.discord!);
+      case 'email':
+        return sendEmailDigest(channels.email!, title, body, renderDigestHtml(data, PUBLIC_URL));
+      case 'webhook':
+        return sendGenericDigest(channels.webhook!, { title, body, data });
+    }
+    return false;
+  });
 
   if (!ok) {
     // No stamp — the next hourly tick inside the send window retries once

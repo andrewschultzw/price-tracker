@@ -1,6 +1,7 @@
 import type { Tracker, TrackerUrlCondition } from '../db/queries.js';
 import type { Confidence } from '../ai/confidence.js';
 import { logger } from '../logger.js';
+import { notifyFetch, sendFailureMessage } from '../net/egress.js';
 import { conditionLabel, formatPriceWithCondition } from './condition-label.js';
 
 function discordTitlePrefix(level: Confidence['level']): string {
@@ -70,7 +71,7 @@ export async function sendDiscordPriceAlert(
   }
 
   try {
-    const response = await fetch(webhookUrl, {
+    const response = await notifyFetch(webhookUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ embeds: [embed] }),
@@ -106,7 +107,7 @@ export async function sendDiscordDigest(
     footer: { text: 'Price Tracker' },
   };
   try {
-    const response = await fetch(webhookUrl, {
+    const response = await notifyFetch(webhookUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ embeds: [embed] }),
@@ -141,7 +142,7 @@ export async function sendDiscordErrorAlert(
   };
 
   try {
-    const response = await fetch(webhookUrl, {
+    const response = await notifyFetch(webhookUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ embeds: [embed] }),
@@ -185,7 +186,7 @@ export async function sendDiscordBasketAlert(
   };
 
   try {
-    const resp = await fetch(webhookUrl, {
+    const resp = await notifyFetch(webhookUrl, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ embeds: [embed] }),
@@ -211,7 +212,7 @@ export async function sendDiscordPurchaseArm(
     fields: [{ name: 'Approve', value: `[Review & buy →](${buyUrl})` }],
   };
   try {
-    const resp = await fetch(webhookUrl, {
+    const resp = await notifyFetch(webhookUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ embeds: [embed] }),
@@ -225,7 +226,7 @@ export async function sendDiscordPurchaseArm(
 
 export async function testDiscordWebhook(webhookUrl: string): Promise<{ ok: boolean; error?: string }> {
   try {
-    const response = await fetch(webhookUrl, {
+    const response = await notifyFetch(webhookUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -243,6 +244,6 @@ export async function testDiscordWebhook(webhookUrl: string): Promise<{ ok: bool
     }
     return { ok: true };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    return { ok: false, error: sendFailureMessage(err, 'discord') };
   }
 }

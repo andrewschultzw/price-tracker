@@ -1,4 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+// The senders fetch through net/egress.ts (notifyFetch); these tests stub
+// the global fetch, so route notifyFetch to it. egress has its own tests.
+vi.mock('../net/egress.js', async importOriginal => ({
+  ...(await importOriginal<typeof import('../net/egress.js')>()),
+  notifyFetch: (url: string, init: RequestInit) => globalThis.fetch(url, init),
+}));
 import { purchaseArmContent } from './purchase-arm.js';
 import { sendGenericPurchaseArm } from './webhook.js';
 

@@ -65,7 +65,7 @@ export function initializeSchema(): void {
       dormant_step INTEGER NOT NULL DEFAULT 0,
       next_retry_at TEXT,
       -- Why the last check failed (migration v23). NULL after a success.
-      failure_kind TEXT CHECK(failure_kind IN ('listing_gone','captcha','blocked','no_price','timeout','network')),
+      failure_kind TEXT CHECK(failure_kind IN ('listing_gone','captcha','blocked','no_price','timeout','network','not_allowed','internal')),
       -- AI price-extraction fallback: calls made on ai_fallback_day (UTC
       -- YYYY-MM-DD), for the per-seller daily cap (migration v23).
       ai_fallback_day TEXT,

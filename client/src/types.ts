@@ -5,7 +5,8 @@ export type TrackerStatus = 'active' | 'paused' | 'error' | 'blocked' | 'purchas
 
 // Why a seller's last check failed (server migration v23). Mirrors
 // server/src/scraper/failure-kind.ts.
-export type FailureKind = 'listing_gone' | 'captcha' | 'blocked' | 'no_price' | 'timeout' | 'network';
+export type FailureKind =
+  | 'listing_gone' | 'captcha' | 'blocked' | 'no_price' | 'timeout' | 'network' | 'not_allowed' | 'internal';
 
 export interface Tracker {
   id: number;

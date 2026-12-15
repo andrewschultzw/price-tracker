@@ -324,6 +324,12 @@ describe('nextDormantState', () => {
     expect(nextDormantState({ status: 'active', dormant_step: 0 }, 'network', 1, false, now)).toBeNull();
   });
 
+  it('enters at once for an address the owner may not reach (retrying soon cannot help)', () => {
+    expect(nextDormantState({ status: 'active', dormant_step: 0 }, 'not_allowed', 1, false, now))
+      .toEqual({ step: 1, nextRetryAt: at(1), entered: true });
+    expect(nextDormantState({ status: 'active', dormant_step: 0 }, 'internal', 1, false, now)).toBeNull();
+  });
+
   it('steps 1 → 2 → 3 → 3 on scheduled retries and ignores manual ones', () => {
     expect(nextDormantState({ status: 'dormant', dormant_step: 1 }, 'network', 4, false, now))
       .toEqual({ step: 2, nextRetryAt: at(3), entered: false });

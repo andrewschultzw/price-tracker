@@ -5,7 +5,10 @@ vi.mock('../../logger.js', () => ({
 }));
 
 const createContext = vi.fn();
-vi.mock('../browser.js', () => ({ createContext: () => createContext() }));
+vi.mock('../browser.js', () => ({
+  createContext: () => createContext(),
+  closeContextSafely: (c: { close(): Promise<void> }) => c.close(),
+}));
 
 import { extractWithCssSelector } from './css-selector.js';
 import {

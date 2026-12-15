@@ -11,6 +11,7 @@ import {
 } from '../db/queries.js';
 import { checkTracker, enqueueSellerCheck } from '../scheduler/cron.js';
 import { logger } from '../logger.js';
+import { asyncRoute } from '../lib/http-errors.js';
 import { getDailyMinHistoryForTracker, getRecentLowTiers, getTrackerIdByNormalizedUrl } from '../db/queries.js';
 import { normalizeTrackerUrl } from '../lib/normalize-url.js';
 import {
@@ -29,6 +30,7 @@ import {
   affiliateUrlOnObjects,
 } from '../lib/serialize-affiliate.js';
 import { boxReadsUrl, hostOf } from '../scheduler/browser-box.js';
+import { assertAllowedUrl, EgressBlockedError, NOT_ALLOWED, policyForRole } from '../net/egress.js';
 
 const router = Router();
 
@@ -83,6 +85,25 @@ const updateSchema = z
         'doorbuster_start_at, doorbuster_end_at, and doorbuster_interval_minutes must all be set together',
     },
   );
+
+/**
+ * Refuse a store URL this user may not have checked: not http(s), or (for
+ * non-admins) a host on a private or local address (net/egress.ts). Sends
+ * the 400 and returns true when refused. The scrape checks again, after
+ * resolving, on every request.
+ */
+async function urlRefused(req: Request, res: Response, url: string | undefined): Promise<boolean> {
+  if (url === undefined) return false;
+  try {
+    await assertAllowedUrl(url, policyForRole(req.user?.role));
+    return false;
+  } catch (err) {
+    if (!(err instanceof EgressBlockedError)) throw err;
+    logger.warn({ userId: req.user?.userId, host: err.host, reason: err.reason }, 'Refused a store URL');
+    res.status(400).json({ error: NOT_ALLOWED });
+    return true;
+  }
+}
 
 router.get('/', (req: Request, res: Response) => {
   const trackers = getAllTrackers(req.user!.userId);
@@ -146,15 +167,16 @@ router.get('/match', (req: Request, res: Response) => {
   });
 });
 
-router.post('/', (req: Request, res: Response) => {
+router.post('/', asyncRoute(async (req: Request, res: Response) => {
   const parsed = createSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.flatten() });
     return;
   }
+  if (await urlRefused(req, res, parsed.data.url)) return;
   const tracker = createTracker({ ...parsed.data, user_id: req.user!.userId });
   res.status(201).json(affiliateTracker(tracker));
-});
+}));
 
 router.get('/:id', (req: Request, res: Response) => {
   const tracker = getTrackerById(Number(req.params.id), req.user!.userId);
@@ -212,12 +234,13 @@ router.get('/:id/public-slug', (req: Request, res: Response) => {
   res.json({ slug });
 });
 
-router.put('/:id', (req: Request, res: Response) => {
+router.put('/:id', asyncRoute(async (req: Request, res: Response) => {
   const parsed = updateSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.flatten() });
     return;
   }
+  if (await urlRefused(req, res, parsed.data.url)) return;
   // is_wishlisted and buy_armed come in as booleans from the client but are
   // stored as 0/1 in SQLite; coerce at the boundary so the rest of the data
   // shape passes through to updateTracker unchanged.
@@ -237,7 +260,7 @@ router.put('/:id', (req: Request, res: Response) => {
     cancelOpenIntentsForTracker(Number(req.params.id));
   }
   res.json(affiliateTracker(tracker));
-});
+}));
 
 router.delete('/:id', (req: Request, res: Response) => {
   const deleted = deleteTracker(Number(req.params.id), req.user!.userId);
@@ -298,7 +321,7 @@ router.get('/:id/urls', (req: Request, res: Response) => {
 });
 
 // Add a seller URL to a tracker
-router.post('/:id/urls', async (req: Request, res: Response) => {
+router.post('/:id/urls', asyncRoute(async (req: Request, res: Response) => {
   const tracker = getTrackerById(Number(req.params.id), req.user!.userId);
   if (!tracker) {
     res.status(404).json({ error: 'Tracker not found' });
@@ -309,6 +332,7 @@ router.post('/:id/urls', async (req: Request, res: Response) => {
     res.status(400).json({ error: parsed.error.flatten() });
     return;
   }
+  if (await urlRefused(req, res, parsed.data.url)) return;
   const newSeller = addTrackerUrl(tracker.id, parsed.data.url, parsed.data.condition);
 
   // Scrape immediately so the user sees a price right away instead of
@@ -330,7 +354,7 @@ router.post('/:id/urls', async (req: Request, res: Response) => {
 
   const updated = getTrackerUrlsForTracker(tracker.id);
   res.status(201).json(affiliateUrlOnObjects(updated));
-});
+}));
 
 // Update a seller URL's condition (new/warehouse/refurb/open_box)
 router.patch('/:id/urls/:urlId', (req: Request, res: Response) => {
@@ -375,10 +399,14 @@ router.delete('/:id/urls/:urlId', (req: Request, res: Response) => {
 });
 
 // Test scrape without saving
-router.post('/test-scrape', async (req: Request, res: Response) => {
+router.post('/test-scrape', asyncRoute(async (req: Request, res: Response) => {
   const { url, css_selector } = req.body;
-  if (!url) {
+  if (typeof url !== 'string' || !url) {
     res.status(400).json({ error: 'URL is required' });
+    return;
+  }
+  if (css_selector != null && typeof css_selector !== 'string') {
+    res.status(400).json({ error: 'css_selector must be a string' });
     return;
   }
   // The patient browser reads this store once the tracker is saved. Loading
@@ -389,7 +417,7 @@ router.post('/test-scrape', async (req: Request, res: Response) => {
     return;
   }
   try {
-    const result = await extractPrice(url, css_selector);
+    const result = await extractPrice(url, css_selector, { policy: policyForRole(req.user?.role) });
     res.json(result);
   } catch (err) {
     // The shared Shopify pool is backing off: not "this store blocks us",
@@ -407,11 +435,18 @@ router.post('/test-scrape', async (req: Request, res: Response) => {
     let host = '';
     try { host = new URL(String(url)).hostname; } catch { host = ''; }
     logger.warn(
-      { userId: req.user?.userId, host, kind, err: err instanceof Error ? err.message : String(err) },
+      {
+        userId: req.user?.userId,
+        host,
+        kind,
+        err: err instanceof Error ? err.message : String(err),
+        ...(kind === 'internal' && err instanceof Error ? { stack: err.stack } : {}),
+        ...(err instanceof EgressBlockedError ? { reason: err.reason } : {}),
+      },
       'Test scrape failed',
     );
     res.status(422).json({ error: plainFailureMessage(kind), kind });
   }
-});
+}));
 
 export default router;

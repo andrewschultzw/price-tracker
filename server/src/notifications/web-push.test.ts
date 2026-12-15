@@ -17,12 +17,16 @@ vi.mock('web-push', () => ({
   setVapidDetails: setVapidDetailsMock,
   sendNotification: sendNotificationMock,
 }));
+// The send itself (request building + checked fetch) is web-push-send.ts,
+// covered in its own test; here it is the same stub.
+vi.mock('./web-push-send.js', () => ({ sendPush: sendNotificationMock }));
 
 import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
 import { upsertWebPushSubscription, getActiveWebPushSubscriptionsForUser } from '../db/queries.js';
 import { sendWebPushPriceAlert, sendWebPushBasketAlert } from './web-push.js';
+import { ADMIN_POLICY, PUBLIC_ONLY, withEgressPolicy } from '../net/egress.js';
 import type { Tracker } from '../db/queries.js';
 import type { Project, BasketState, BasketMember } from '../projects/types.js';
 
@@ -84,6 +88,25 @@ beforeEach(() => {
 });
 
 describe('sendWebPushPriceAlert', () => {
+  it("sends under the caller's egress policy", async () => {
+    const u = seedUser();
+    upsertWebPushSubscription({ user_id: u, endpoint: 'https://push.example.test/E1', p256dh_key: 'P', auth_key: 'A', device_label: 'Mac', user_agent: null });
+    sendNotificationMock.mockResolvedValue(undefined);
+    await withEgressPolicy(PUBLIC_ONLY, () => sendWebPushPriceAlert(makeTracker(u), 279, u, null));
+    expect(sendNotificationMock.mock.calls[0][2]).toBe(PUBLIC_ONLY);
+    sendNotificationMock.mockClear();
+    await withEgressPolicy(ADMIN_POLICY, () => sendWebPushPriceAlert(makeTracker(u), 279, u, null));
+    expect(sendNotificationMock.mock.calls[0][2]).toBe(ADMIN_POLICY);
+  });
+
+  it('never sends to a plain-http endpoint (an older row)', async () => {
+    const u = seedUser();
+    upsertWebPushSubscription({ user_id: u, endpoint: 'http://push.example.test/E1', p256dh_key: 'P', auth_key: 'A', device_label: 'Mac', user_agent: null });
+    sendNotificationMock.mockResolvedValue(undefined);
+    expect(await sendWebPushPriceAlert(makeTracker(u), 279, u, null)).toBe(false);
+    expect(sendNotificationMock).not.toHaveBeenCalled();
+  });
+
   it('returns true and POSTs to every active subscription on success', async () => {
     const u = seedUser();
     upsertWebPushSubscription({ user_id: u, endpoint: 'https://fcm.googleapis.com/fcm/send/E1', p256dh_key: 'P', auth_key: 'A', device_label: 'Mac', user_agent: null });

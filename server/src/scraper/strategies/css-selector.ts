@@ -1,5 +1,6 @@
 import { chromium } from 'playwright';
-import { createContext } from '../browser.js';
+import { closeContextSafely, createContext } from '../browser.js';
+import { PUBLIC_ONLY, type EgressPolicy } from '../../net/egress.js';
 import { parsePrice } from '../extractor.js';
 import { logger } from '../../logger.js';
 import {
@@ -13,11 +14,15 @@ import {
  * Extract price using a user-provided CSS selector.
  * This re-fetches the page with Playwright to use real DOM querying.
  */
-export async function extractWithCssSelector(url: string, selector: string): Promise<number | null> {
+export async function extractWithCssSelector(
+  url: string,
+  selector: string,
+  policy: EgressPolicy = PUBLIC_ONLY,
+): Promise<number | null> {
   // A page load like any other: known Shopify stores wait their turn in the
   // shared pool and aren't loaded while it backs off (throws).
   if (isShopifyUrl(url)) await acquireShopifySlot();
-  const context = await createContext();
+  const context = await createContext(policy);
   try {
     const page = await context.newPage();
 
@@ -42,9 +47,12 @@ export async function extractWithCssSelector(url: string, selector: string): Pro
     return parsePrice(text);
   } catch (err) {
     if (err instanceof ShopifyThrottledError) throw err; // deferral, not a selector miss
+    // A refused address shows up here as a failed load. Not judged here: by
+    // domcontentloaded a refused script could be the refusal on record. The
+    // page load that follows (browser.ts) tells the page's own refusal apart.
     logger.error({ err, url, selector }, 'CSS selector extraction failed');
     return null;
   } finally {
-    await context.close();
+    await closeContextSafely(context);
   }
 }

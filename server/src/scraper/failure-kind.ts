@@ -1,4 +1,5 @@
 import { ScrapeError } from './retry.js';
+import { EgressBlockedError, NOT_ALLOWED } from '../net/egress.js';
 
 /**
  * Why a seller's last check failed. Stored on tracker_urls.failure_kind
@@ -12,6 +13,10 @@ import { ScrapeError } from './retry.js';
  *   timeout       navigation or the hard scrape ceiling timed out
  *   network       anything else on the way to the page (DNS, reset, 5xx,
  *                 other 4xx, browser crashes)
+ *   not_allowed   the page (or a redirect from it) is at an address this
+ *                 user may not reach (net/egress.ts). Since v29.
+ *   internal      our own fault (a bug, the database), nothing to do with
+ *                 the page. Since v29.
  */
 export const FAILURE_KINDS = [
   'listing_gone',
@@ -20,6 +25,8 @@ export const FAILURE_KINDS = [
   'no_price',
   'timeout',
   'network',
+  'not_allowed',
+  'internal',
 ] as const;
 
 export type FailureKind = (typeof FAILURE_KINDS)[number];
@@ -39,6 +46,8 @@ const PLAIN_MESSAGES: Record<FailureKind, string> = {
   // Also covers server-side faults (a browser crash), so it doesn't blame the link.
   network: "Couldn't load this page right now. Try again later.",
   no_price: "Couldn't find a price on this page.",
+  not_allowed: NOT_ALLOWED,
+  internal: 'Something went wrong checking this page. Try again later.',
 };
 
 /**
@@ -52,17 +61,22 @@ export function plainFailureMessage(kind: FailureKind): string {
 /**
  * Kinds whose raw error message is nothing but a status or intercept echo
  * ("HTTP 403 from <url>", "Bot check / challenge page (HTTP 503) for <url>"),
- * so the plain message loses nothing.
+ * or says nothing the user can act on, so the plain message loses nothing.
  */
-const PLAIN_STORED_KINDS: ReadonlySet<FailureKind> = new Set(['blocked', 'captcha', 'listing_gone']);
+const PLAIN_STORED_KINDS: ReadonlySet<FailureKind> = new Set([
+  'blocked', 'captcha', 'listing_gone', 'not_allowed', 'internal',
+]);
 
 /**
- * The last_error to store for a failed scheduled check: the plain message
- * for status-echo kinds, the raw message otherwise (timeouts, network and
- * no-price errors carry detail worth keeping on the tracker page).
+ * The last_error to store for a failed scheduled check. Our own scrape
+ * errors (ScrapeError) keep their message for timeouts, network and no-price
+ * failures, which carry detail worth keeping on the tracker page. Anything
+ * else (a library's or the runtime's message, which can name internals)
+ * gets the plain message; the caller logs the raw error.
  */
-export function storedFailureMessage(kind: FailureKind, rawMessage: string): string {
-  return PLAIN_STORED_KINDS.has(kind) ? plainFailureMessage(kind) : rawMessage;
+export function storedFailureMessage(kind: FailureKind, err: unknown): string {
+  if (PLAIN_STORED_KINDS.has(kind) || !(err instanceof ScrapeError)) return plainFailureMessage(kind);
+  return err.message;
 }
 
 export function failureKindForHttpStatus(status: number): FailureKind {
@@ -71,13 +85,30 @@ export function failureKindForHttpStatus(status: number): FailureKind {
   return 'network';
 }
 
+// Socket and DNS failures from Node, and Chromium's net:: errors and
+// crashes as Playwright reports them.
+const NETWORK_CODES = new Set([
+  'ECONNRESET', 'ECONNREFUSED', 'ECONNABORTED', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN',
+  'EHOSTUNREACH', 'ENETUNREACH', 'EPIPE', 'ERR_STREAM_PREMATURE_CLOSE',
+]);
+// Also the far end misbehaving through egressFetch (redirect loops,
+// oversized or cut-off bodies) and a page crashing the browser.
+const NETWORK_MESSAGE = new RegExp([
+  'net::ERR_', 'socket hang up', 'Target page, context or browser has been closed', 'browser has disconnected',
+  'too many redirects', 'response from \\S+ over \\d+ bytes', 'closed before a response', 'Premature close',
+  'page crashed', 'Protocol error', 'took over \\d+ms', 'no response from \\S+ in \\d+ms',
+].join('|'), 'i');
+
 /**
  * Classify a scrape error. Throw sites in browser.ts / extractor.ts tag
  * their ScrapeErrors with a kind; this falls back to the HTTP status and
- * then the message for errors that weren't tagged (third-party throws,
- * older code paths), and to 'network' for anything unrecognised.
+ * then the message for errors that weren't tagged. Our own untagged
+ * ScrapeErrors are page-loading failures ('network'); any other error is
+ * 'network' only when it is one (a socket code, a browser net:: error or
+ * crash), and 'internal' otherwise.
  */
 export function classifyFailure(err: unknown): FailureKind {
+  if (err instanceof EgressBlockedError) return 'not_allowed';
   if (err instanceof ScrapeError) {
     if (err.kind) return err.kind;
     if (err.retailerBlocked) return 'blocked';
@@ -87,5 +118,8 @@ export function classifyFailure(err: unknown): FailureKind {
   if (/captcha|bot check/i.test(msg)) return 'captcha';
   if (/timed? ?out|timeout/i.test(msg)) return 'timeout';
   if (/could not extract price|without a recognizable price/i.test(msg)) return 'no_price';
-  return 'network';
+  if (err instanceof ScrapeError) return 'network';
+  const code = (err as { code?: unknown } | null)?.code;
+  if ((typeof code === 'string' && NETWORK_CODES.has(code)) || NETWORK_MESSAGE.test(msg)) return 'network';
+  return 'internal';
 }
