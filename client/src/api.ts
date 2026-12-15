@@ -10,8 +10,12 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   });
 
   if (res.status === 401 && !path.startsWith('/auth/')) {
-    const refreshed = await refreshSession();
-    if (refreshed) {
+    const renewed = await refreshSession();
+    if (renewed === 'busy') {
+      // Rate limited: the session is fine, so don't send the user to log in.
+      throw httpError('Too many requests, please try again shortly', 429);
+    }
+    if (renewed === 'renewed') {
       const retryRes = await fetch(`${BASE}${path}`, {
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
@@ -61,7 +65,7 @@ async function authRequest<T>(path: string, options?: RequestInit, renew = false
     ...options,
   });
   let res = await send();
-  if (renew && res.status === 401 && await refreshSession()) res = await send();
+  if (renew && res.status === 401 && await refreshSession() === 'renewed') res = await send();
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new Error(body.error?.toString() || `Request failed: ${res.status}`);
@@ -75,18 +79,23 @@ async function authRequest<T>(path: string, options?: RequestInit, renew = false
  * a 401 while a renewal is under way waits for that same renewal instead of
  * starting its own with the same refresh token (which the first renewal
  * rotates). Other tabs are covered by the server's short grace window.
+ *
+ * 'busy' is the server's rate limit (429): the session may be fine, so
+ * callers must not treat it as signed out.
  */
-let renewal: Promise<boolean> | null = null;
+type Renewal = 'renewed' | 'refused' | 'busy';
+let renewal: Promise<Renewal> | null = null;
 
-function refreshSession(): Promise<boolean> {
+function refreshSession(): Promise<Renewal> {
   if (!renewal) {
-    renewal = (async () => {
+    renewal = (async (): Promise<Renewal> => {
       try {
         const res = await fetch(`${BASE}/auth/refresh`, { method: 'POST', credentials: 'include' });
-        return res.ok;
+        if (res.ok) return 'renewed';
+        return res.status === 429 ? 'busy' : 'refused';
       } catch (err) {
         console.error('Session renewal failed', err);
-        return false;
+        return 'refused';
       }
     })().finally(() => { renewal = null; });
   }
