@@ -25,7 +25,7 @@ function extractSet(source: string, name: string): Set<string> {
   return new Set([...body.matchAll(/(['"`])([^'"`]+)\1/g)].map(m => m[2]));
 }
 
-describe.each(['TRACKING_PARAMS', 'IDENTITY_PARAMS', 'EBAY_PARAMS', 'AMAZON_PARAMS'])('%s: extension/server parity', name => {
+describe.each(['TRACKING_PARAMS', 'AD_CLICK_PARAMS', 'AFFILIATE_PARAMS', 'SUBSCRIBER_PARAMS', 'EBAY_PARAMS', 'AMAZON_PARAMS'])('%s: extension/server parity', name => {
   const server = extractSet(SERVER, name);
   const extension = extractSet(EXTENSION, name);
 

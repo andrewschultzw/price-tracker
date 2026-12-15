@@ -17,27 +17,33 @@ const TRACKING_PARAMS = new Set([
   '_gl',
 ]);
 
-/**
- * Click ids, affiliate-network ids and email-subscriber ids, stripped on
- * every host (exact, case-sensitive). They name a person, a campaign or an
- * affiliate, never a product, and a key is published on its product's
- * public page: an eBay Partner Network `campid` or a Mailchimp `mc_eid`
- * there would credit the owner's affiliate account or identify them.
- * Generic names a store might use for a product (`id`, `sid`, `clickid`,
- * `campaign`) are deliberately not here, and eBay's own are on eBay only.
+/*
+ * Click ids, affiliate-network ids and email-subscriber ids, stripped from
+ * keys on every host (exact, case-sensitive). They name a person, a
+ * campaign or an affiliate, never a product, and a key is published on its
+ * product's public page: an eBay Partner Network `campid` or a Mailchimp
+ * `mc_eid` there would credit the owner's affiliate account or identify
+ * them. Generic names a store might use for a product (`id`, `sid`,
+ * `clickid`, `campaign`) are deliberately not here, and eBay's own are on
+ * eBay only. Three lists, because a shared wishlist link drops the click
+ * and subscriber ids but keeps the owner's affiliate ids.
  */
-const IDENTITY_PARAMS = new Set([
-  // Ad-click ids: Google, Meta, Microsoft, TikTok, X, LinkedIn, Yandex, Instagram, Pinterest, Reddit,
-  // Snap, Adobe, Taboola, Outbrain, Branch.
+
+/** Ad-click ids: Google, Meta, Microsoft, TikTok, X, LinkedIn, Yandex, Instagram, Pinterest, Reddit, Snap, Adobe, Taboola, Outbrain, Branch. */
+const AD_CLICK_PARAMS = new Set([
   'gclid', 'gclsrc', 'gbraid', 'wbraid', 'dclid', 'gad_source', 'fbclid', 'mibextid', 'msclkid', 'ttclid',
   'twclid', 'li_fat_id', 'yclid', 'igshid', 'epik', 'rdt_cid', 'ScCid', 'ef_id', 's_kwcid', 'tblci',
   'dicbo', '_branch_match_id',
-  // Affiliate networks: Impact, CJ, Awin, Rakuten, ShareASale, Partnerize, AvantLink, Skimlinks,
-  // Walmart's affiliate program, Refersion.
+]);
+
+/** Affiliate-network ids: Impact, CJ, Awin, Rakuten, ShareASale, Partnerize, AvantLink, Skimlinks, Walmart's affiliate program, Refersion. */
+const AFFILIATE_PARAMS = new Set([
   'irclickid', 'irgwc', 'cjevent', 'cjdata', 'awc', 'ranMID', 'ranEAID', 'ranSiteID', 'sscid',
   'clickref', 'avad', 'xcust', 'wmlspartner', 'rfsn',
-  // Email and marketing-automation subscriber ids: Mailchimp, Klaviyo, HubSpot, Marketo, Omeda, Vero,
-  // MailerLite, Kit, Bronto, Omnisend.
+]);
+
+/** Email and marketing-automation subscriber ids: Mailchimp, Klaviyo, HubSpot, Marketo, Omeda, Vero, MailerLite, Kit, Bronto, Omnisend. */
+const SUBSCRIBER_PARAMS = new Set([
   'mc_eid', 'mc_cid', '_kx', '_hsenc', '_hsmi', 'mkt_tok', 'oly_enc_id', 'oly_anon_id', 'vero_id',
   'ml_subscriber', 'ml_subscriber_hash', 'ck_subscriber_id', '_bta_tid', '_bta_c', 'omnisendContactID',
 ]);
@@ -83,7 +89,7 @@ function isAmazonStorefrontHost(hostname: string): boolean {
 }
 
 function isTrackingParam(key: string, amazon: boolean, ebay: boolean): boolean {
-  if (TRACKING_PARAMS.has(key) || IDENTITY_PARAMS.has(key)) return true;
+  if (TRACKING_PARAMS.has(key) || AD_CLICK_PARAMS.has(key) || AFFILIATE_PARAMS.has(key) || SUBSCRIBER_PARAMS.has(key)) return true;
   if (ebay && EBAY_PARAMS.has(key)) return true;
   if (key.startsWith('utm_')) return true;
   // Known Google Analytics cookie names only. A broader `_ga*` prefix

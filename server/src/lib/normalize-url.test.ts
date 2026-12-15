@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { normalizeTrackerUrl, normalizeAmazonUrl, canonicalSellerUrl, publicProductKey, publicProductUrl } from './normalize-url.js';
+import { normalizeTrackerUrl, normalizeAmazonUrl, canonicalSellerUrl, publicProductKey, publicProductUrl, stripPersonalIds } from './normalize-url.js';
 
 describe('normalizeTrackerUrl', () => {
   it('returns null on malformed input', () => {
@@ -270,5 +270,65 @@ describe('publicProductUrl', () => {
   it('never returns a non-http(s) URL', () => {
     expect(publicProductUrl('javascript:alert(1)', 'shop.example/x')).toBeNull();
     expect(publicProductUrl('not a url', 'shop.example/x')).toBeNull();
+  });
+});
+
+// All URLs and ids are made up.
+describe('stripPersonalIds (shared wishlist links)', () => {
+  it.each(['gclid', 'fbclid', 'msclkid', 'ttclid', 'mc_eid', 'mc_cid', '_kx', '_hsenc', '_hsmi', 'mkt_tok', 'ck_subscriber_id',
+    '_gl', 'srsltid', '_ga', '_gid', '_gat'])(
+    'drops the ad-click or subscriber id %s', param => {
+      expect(stripPersonalIds(`https://shop.example/item/77?color=red&${param}=FAKE123&size=m`))
+        .toBe('https://shop.example/item/77?color=red&size=m');
+    },
+  );
+
+  it("keeps the owner's affiliate ids, and campaign tags, on purpose", () => {
+    const link = 'https://www.ebay.com/itm/123456789012?mkcid=1&campid=5330000000&customid=me&toolid=10001&mkevt=1';
+    expect(stripPersonalIds(link)).toBe(link);
+    const mixed = 'https://shop.example/p/9?irclickid=FAKEAFF&gclid=FAKECLICK&awc=1_2&mc_eid=FAKESUB&utm_source=mail&tag=me-20';
+    expect(stripPersonalIds(mixed)).toBe('https://shop.example/p/9?irclickid=FAKEAFF&awc=1_2&utm_source=mail&tag=me-20');
+  });
+
+  it('leaves the rest of the link byte for byte: encoding, order, repeats and the fragment', () => {
+    expect(stripPersonalIds('https://shop.example/s?q=red%20shoes&a=1+2&fbclid=X&b=%E2%9C%93&a=3#reviews'))
+      .toBe('https://shop.example/s?q=red%20shoes&a=1+2&b=%E2%9C%93&a=3#reviews');
+    expect(stripPersonalIds('https://shop.example/item?gclid=X#top')).toBe('https://shop.example/item#top');
+    expect(stripPersonalIds('https://shop.example/item?gclid=X&_kx=Y')).toBe('https://shop.example/item');
+  });
+
+  it('matches an encoded key, and ignores a key that only looks similar', () => {
+    expect(stripPersonalIds('https://shop.example/i?%67clid=X&id=1')).toBe('https://shop.example/i?id=1');
+    expect(stripPersonalIds('https://shop.example/i?GCLID=X&gclid_x=1&xgclid=2')).toBe('https://shop.example/i?GCLID=X&gclid_x=1&xgclid=2');
+  });
+
+  it('returns anything else unchanged', () => {
+    for (const u of ['https://shop.example/item/77', 'https://shop.example/i?id=%E0%A4%A&x=1', 'not a url', 'javascript:alert(1)?gclid=1', 'ftp://shop.example/f?gclid=1']) {
+      expect(stripPersonalIds(u)).toBe(u);
+    }
+  });
+
+  it('keeps a piece whose key is a malformed escape, and still drops the ids next to it', () => {
+    expect(stripPersonalIds('https://shop.example/i?%E0=1&gclid=2')).toBe('https://shop.example/i?%E0=1');
+  });
+
+  it('drops ids hidden by tabs or newlines, which the browser deletes when it opens the link', () => {
+    for (const u of ['https://shop.example/i?g\tclid=X&id=1', 'https://shop.example/i?gcl\nid=X&id=1', 'https://shop.example/i?mc_\r\neid=X&id=1']) {
+      const out = stripPersonalIds(u);
+      expect(out).toBe('https://shop.example/i?id=1');
+      expect(new URL(out).searchParams.has('gclid') || new URL(out).searchParams.has('mc_eid')).toBe(false);
+    }
+  });
+
+  it('keeps a bare trailing #, and the rest of the address (credentials, IPv6 host, port)', () => {
+    expect(stripPersonalIds('https://shop.example/i?x=1&gclid=2#')).toBe('https://shop.example/i?x=1#');
+    expect(stripPersonalIds('https://shop.example/i?gclid=2#')).toBe('https://shop.example/i#');
+    expect(stripPersonalIds('https://u:p@[2001:db8::1]:8443/a/b?gclid=1&x=2#f')).toBe('https://u:p@[2001:db8::1]:8443/a/b?x=2#f');
+    expect(stripPersonalIds('http://shop.example:8080/?mc_eid=1')).toBe('http://shop.example:8080/');
+  });
+
+  it("leaves a '?' inside the fragment alone", () => {
+    expect(stripPersonalIds('https://shop.example/i?gclid=1#tab?gclid=2')).toBe('https://shop.example/i#tab?gclid=2');
+    expect(stripPersonalIds('https://shop.example/i#tab?gclid=2')).toBe('https://shop.example/i#tab?gclid=2');
   });
 });
