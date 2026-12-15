@@ -92,12 +92,26 @@ describe('patient browser API auth', () => {
     expect(res.status).toBe(404);
   });
 
-  it('checks the token before reading a large body', async () => {
+  it('checks the token before reading the body', async () => {
+    // A body the parser would reject (400) gets 401 without a token: the
+    // token is checked first, so a stranger's large body is never parsed.
+    // (A real multi-megabyte upload here races the early 401: ECONNRESET.)
     enable();
-    const res = await request(makeApp())
+    const app = makeApp();
+    const stranger = await request(app)
       .post('/api/browser-box/jobs/1/result')
-      .send({ html: 'x'.repeat(7_000_000), final_url: HD_URL });
-    expect(res.status).toBe(401);
+      .set('Content-Type', 'application/json')
+      .send('{not json');
+    expect(stranger.status).toBe(401);
+    const box = await request(app)
+      .post('/api/browser-box/jobs/1/result')
+      .set('Authorization', `Bearer ${TOKEN}`)
+      .set('Content-Type', 'application/json')
+      .send('{not json');
+    expect(box.status).toBe(400);
+    // The parser's rejection (Express's default handler, not JSON), not the
+    // route's own JSON 400 for a missing html field.
+    expect(box.headers['content-type'] ?? '').not.toMatch(/json/);
   });
 
   it('rejects other addresses when one is pinned', async () => {
