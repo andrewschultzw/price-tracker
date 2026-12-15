@@ -118,6 +118,29 @@ describe('POST /api/invites', () => {
     // Allow a generous 60s skew for test execution time.
     expect(Math.abs(expiresMs - expected)).toBeLessThan(60_000);
   });
+
+  // Free-form strings used to be stored as given: some counted as live
+  // invites in the JS expiry check but NULL (not counted) in the SQL quota.
+  it.each(['Dec 31 2099', '2099/01/01', '2099-1-1', '2099-12-31', 'next week'])(
+    'refuses an expires_at that is not an ISO date-time: %j',
+    async value => {
+      const u = seedUser('a@x.com');
+      const res = await request(makeApp()).post('/api/invites').set('Cookie', authCookie(u)).send({ expires_at: value });
+      expect(res.status).toBe(400);
+      expect((getDb().prepare('SELECT COUNT(*) AS n FROM invite_codes').get() as { n: number }).n).toBe(0);
+    },
+  );
+
+  it('stores an ISO expiry with "Z" or an offset as UTC without the "Z", and counts it in the quota', async () => {
+    const u = seedUser('a@x.com');
+    const send = (expires_at: string) =>
+      request(makeApp()).post('/api/invites').set('Cookie', authCookie(u)).send({ expires_at });
+    expect((await send('2099-06-01T12:00:00Z')).body.expires_at).toBe('2099-06-01T12:00:00.000');
+    expect((await send('2099-06-01T12:00:00+02:00')).body.expires_at).toBe('2099-06-01T10:00:00.000');
+    expect((await send('2099-06-01T12:00:00.5-05:00')).body.expires_at).toBe('2099-06-01T17:00:00.500');
+    // Three live invites: the quota is reached.
+    expect((await send('2099-06-01T12:00:00Z')).status).toBe(429);
+  });
 });
 
 describe('GET /api/invites', () => {

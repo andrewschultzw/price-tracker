@@ -150,8 +150,9 @@ export function resetUserPassword(id: number, passwordHash: string): boolean {
  * Create a new invite code. When `expiresAt` is omitted, defaults to
  * `config.defaultInviteExpiryDays` (30) days from now. The stored format
  * is the existing project convention — ISO8601 with the trailing `Z`
- * stripped, so the SQL comparison `expires_at + 'Z'` in auth.ts and the
- * SQLite `expires_at > datetime('now')` predicate both work.
+ * stripped — read by `utcTimePassed` in auth.ts and by the SQLite
+ * `datetime(expires_at) > datetime('now')` quota predicate. API input is
+ * converted to the same shape first (`inviteExpiryInput`).
  */
 export function createInviteCode(createdBy: number, expiresAt?: string): InviteCode {
   const code = randomBytes(12).toString('hex');

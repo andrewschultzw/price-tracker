@@ -1,3 +1,15 @@
+import { z } from 'zod';
+
+/**
+ * An invite expiry from an API caller: an ISO date-time with "Z" or an
+ * offset, stored the way createInviteCode stores its default (UTC, ISO
+ * without the "Z"). One stored shape keeps the JS expiry check and the
+ * SQL quota count (`datetime(expires_at)`) in agreement; free-form strings
+ * could count as live invites in one and not the other.
+ */
+export const inviteExpiryInput = z.string().datetime({ offset: true })
+  .transform(value => new Date(value).toISOString().replace('Z', ''));
+
 /**
  * Whether a stored expiry time has passed. Expiry columns hold UTC in a few
  * shapes: `toISOString()` ("2026-01-02T03:04:05.000Z"), SQLite's

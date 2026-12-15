@@ -9,6 +9,7 @@ import {
 } from '../db/user-queries.js';
 import { config } from '../config.js';
 import { logger } from '../logger.js';
+import { inviteExpiryInput } from '../lib/utc-time.js';
 
 const router = Router();
 
@@ -33,7 +34,7 @@ function getQuotaState(userId: number, isAdmin: boolean): QuotaState {
 }
 
 const createSchema = z.object({
-  expires_at: z.string().optional(),
+  expires_at: inviteExpiryInput.optional(),
 });
 
 // GET /api/invites/quota

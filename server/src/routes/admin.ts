@@ -9,6 +9,7 @@ import {
 import { hashPassword } from '../auth/passwords.js';
 import { pausedBrowserBoxHosts, resumeBrowserBoxHost } from '../scheduler/browser-box.js';
 import { logger } from '../logger.js';
+import { inviteExpiryInput } from '../lib/utc-time.js';
 
 const router = Router();
 
@@ -109,7 +110,7 @@ router.post('/users/:id/reset-password', async (req: Request, res: Response) => 
 
 // POST /api/admin/invites
 const createInviteSchema = z.object({
-  expires_at: z.string().optional(),
+  expires_at: inviteExpiryInput.optional(),
 });
 
 router.post('/invites', (req: Request, res: Response) => {
