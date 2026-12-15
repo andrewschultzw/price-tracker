@@ -62,6 +62,8 @@ router.get('/invite-info/:code', (req: Request, res: Response) => {
     return;
   }
 
+  // TODO(debt): an admin-set expires_at that already ends in "Z" makes this an
+  // Invalid Date, so that invite never expires (here and in /register). See tasks/todo.md.
   if (invite.expires_at && new Date(invite.expires_at + 'Z') < new Date()) {
     res.status(410).json({ valid: false, reason: 'expired' });
     return;
@@ -210,6 +212,17 @@ router.post('/logout', authMiddleware, (req: Request, res: Response) => {
   res.json({ success: true });
 });
 
+/**
+ * Refresh rows store `toISOString()` ("...Z"). Appending another "Z", as this
+ * check used to, gave an Invalid Date, so the 30-day expiry was never
+ * enforced here. SQLite's "YYYY-MM-DD HH:MM:SS" (UTC) is read too, and a
+ * value that cannot be read counts as expired.
+ */
+function refreshTokenExpired(expiresAt: string, now = Date.now()): boolean {
+  const iso = /(z|[+-]\d\d:?\d\d)$/i.test(expiresAt) ? expiresAt : `${expiresAt.replace(' ', 'T')}Z`;
+  return !(Date.parse(iso) > now);
+}
+
 // POST /api/auth/refresh
 router.post('/refresh', (req: Request, res: Response) => {
   const refreshToken = req.cookies?.refresh_token;
@@ -241,7 +254,7 @@ router.post('/refresh', (req: Request, res: Response) => {
     return;
   }
 
-  if (new Date(stored.expires_at + 'Z') < new Date()) {
+  if (refreshTokenExpired(stored.expires_at)) {
     deleteRefreshToken(stored.id);
     clearAuthCookies(res);
     res.status(401).json({ error: 'Refresh token expired' });

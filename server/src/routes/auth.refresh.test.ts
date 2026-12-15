@@ -64,6 +64,32 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('POST /api/auth/refresh: the 30-day expiry', () => {
+  const stored = (expiresAt: string) => {
+    const token = generateRefreshToken();
+    storeRefreshToken(userId, token, expiresAt);
+    return token;
+  };
+
+  it.each([
+    ['as stored (toISOString)', new Date(Date.now() - 60_000).toISOString()],
+    ['in SQLite format', new Date(Date.now() - 60_000).toISOString().replace('T', ' ').slice(0, 19)],
+    ['unreadable', 'not a date'],
+  ])('an expired refresh token, %s, is refused and deleted', async (_label, expiresAt) => {
+    const res = await renew(app, stored(expiresAt));
+    expect(res.status).toBe(401);
+    expect(res.body.error).toBe('Refresh token expired');
+    expect(refreshRows(userId)).toBe(0);
+  });
+
+  it.each([
+    ['as stored (toISOString)', new Date(Date.now() + 3_600_000).toISOString()],
+    ['in SQLite format', new Date(Date.now() + 3_600_000).toISOString().replace('T', ' ').slice(0, 19)],
+  ])('a live refresh token, %s, renews', async (_label, expiresAt) => {
+    expect((await renew(app, stored(expiresAt))).status).toBe(200);
+  });
+});
+
 describe('POST /api/auth/refresh: parallel renewals', () => {
   it('two tabs renew after the access token expired, with the same cookie: both stay signed in', async () => {
     const old = signedIn(userId);
