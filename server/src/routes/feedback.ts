@@ -25,6 +25,7 @@ import { logger } from '../logger.js';
 import { FEEDBACK_LIMITS as L } from '../feedback/limits.js';
 import { FeedbackInputError, parseSubmission } from '../feedback/validate.js';
 import { processScreenshot, type ProcessedImage } from '../feedback/images.js';
+import { notifyAdminsOfFeedback } from '../feedback/notify-admins.js';
 import { FILE_ID, newFileId, removeFiles, saveFile, uploadsDir } from '../feedback/storage.js';
 import {
   countFeedbackSince,
@@ -143,6 +144,8 @@ export function createFeedbackRouter(limits: FeedbackRateLimits = DEFAULT_RATE_L
           'feedback: submitted',
         );
         res.status(201).json({ id, status: 'submitted' });
+        // After the response, not awaited: it never fails or slows the submit.
+        void notifyAdminsOfFeedback(id, userId);
       } catch (err) {
         next(err);
       }

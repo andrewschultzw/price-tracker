@@ -1,0 +1,234 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor, within, fireEvent } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import Admin from './Admin';
+import * as api from '../api';
+
+vi.mock('../api');
+
+// Made-up feedback only: this repo is public.
+const COUNTS: api.FeedbackCounts = { submitted: 2, approved: 0, in_progress: 0, not_planned: 0, fixed: 0 };
+
+function listItem(over: Partial<api.AdminFeedbackListItem> = {}): api.AdminFeedbackListItem {
+  return {
+    id: 7, status: 'submitted', preview: 'The chart is cut off on small screens.',
+    created_at: '2026-12-01T10:00:00.000Z', page_path: '/trackers/1', submitter: 'Alice Example', ...over,
+  };
+}
+
+function detail(over: Partial<api.AdminFeedbackDetail> = {}): api.AdminFeedbackDetail {
+  return {
+    id: 7, message: 'The chart is cut off on small screens.', links: [], page_path: '/trackers/1',
+    status: 'submitted', admin_note: null, fixed_in: null,
+    created_at: '2026-12-01T10:00:00.000Z', updated_at: '2026-12-01T10:00:00.000Z',
+    submitter: 'Alice Example', attachments: [],
+    events: [{ id: 1, actor: 'user', from_status: null, to_status: 'submitted', at: '2026-12-01T10:00:00.000Z' }],
+    allowed: ['approved', 'not_planned'], ...over,
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>(res => { resolve = res; });
+  return { promise, resolve };
+}
+
+function renderAdmin(url = '/admin?tab=feedback') {
+  return render(<MemoryRouter initialEntries={[url]}><Admin /></MemoryRouter>);
+}
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+  vi.mocked(api.getUsers).mockResolvedValue([]);
+  vi.mocked(api.getInvites).mockResolvedValue([]);
+  vi.mocked(api.getPausedStores).mockResolvedValue({ paused_hosts: [] });
+  vi.mocked(api.feedbackAttachmentUrl).mockImplementation(id => `/api/feedback/attachments/${id}`);
+  vi.mocked(api.listAdminFeedback).mockResolvedValue({ counts: COUNTS, total: 2, items: [listItem({ id: 8 }), listItem()] });
+});
+
+describe('Admin feedback tab', () => {
+  it('shows Loading, then the list with counts and a badge for the submitted ones', async () => {
+    let resolve!: (v: api.AdminFeedbackList) => void;
+    vi.mocked(api.listAdminFeedback).mockReturnValue(new Promise(r => { resolve = r; }));
+    renderAdmin();
+    await waitFor(() => expect(screen.getAllByText('Loading...').length).toBeGreaterThan(0));
+
+    resolve({ counts: COUNTS, total: 2, items: [listItem({ id: 8 }), listItem()] });
+    await waitFor(() => expect(screen.getAllByTestId('inbox-item')).toHaveLength(2));
+    expect(screen.getByRole('button', { name: 'Submitted (2)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'All (2)' })).toBeInTheDocument();
+    expect(screen.getByLabelText('2 awaiting review')).toHaveTextContent('2');
+    expect(screen.getAllByText('Alice Example')).toHaveLength(2);
+  });
+
+  it('shows an empty state', async () => {
+    vi.mocked(api.listAdminFeedback).mockResolvedValue({ counts: { ...COUNTS, submitted: 0 }, total: 0, items: [] });
+    renderAdmin();
+    await screen.findByText('No feedback yet.');
+    expect(screen.queryByLabelText(/awaiting review/)).not.toBeInTheDocument();
+  });
+
+  it('says so when loading fails, without showing the raw error', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(api.listAdminFeedback).mockRejectedValue(new Error('db exploded'));
+    renderAdmin();
+    await screen.findByText(/Something went wrong loading feedback/);
+    expect(screen.queryByText(/db exploded/)).not.toBeInTheDocument();
+  });
+
+  it('filters by status through the API', async () => {
+    renderAdmin();
+    await screen.findAllByTestId('inbox-item');
+    fireEvent.click(screen.getByRole('button', { name: 'Approved (0)' }));
+    await waitFor(() => expect(api.listAdminFeedback).toHaveBeenCalledWith({ status: 'approved' }));
+  });
+
+  it('opens the item named in the URL and shows hostile text as text, links only for http(s)', async () => {
+    const hostile = '<script>alert(1)</script> <img src=x onerror=alert(1)> javascript:alert(1) see https://shop.example/a.';
+    vi.mocked(api.getAdminFeedback).mockResolvedValue(detail({
+      message: hostile,
+      links: ['https://good.example/page', 'javascript:alert(1)', 'data:text/html,<b>x</b>'],
+      admin_note: '<b>note</b>',
+      attachments: [{ file_id: 'abc123', width: 64, height: 48 }],
+    }));
+    const { container } = renderAdmin('/admin?tab=feedback&id=7');
+    const box = await screen.findByTestId('inbox-detail');
+
+    expect(api.getAdminFeedback).toHaveBeenCalledWith(7);
+    expect(box.textContent).toContain('<script>alert(1)</script> <img src=x onerror=alert(1)> javascript:alert(1)');
+    expect(box.textContent).toContain('<b>note</b>');
+    expect(container.querySelector('script')).toBeNull();
+    expect(box.querySelector('b')).toBeNull();
+    expect(box.querySelectorAll('img')).toHaveLength(1); // only the screenshot, not the one in the text
+    expect(box.querySelector('img')).toHaveAttribute('src', '/api/feedback/attachments/abc123');
+
+    const hrefs = within(box).getAllByRole('link').map(a => a.getAttribute('href'));
+    expect(hrefs).toEqual(expect.arrayContaining(['https://shop.example/a', 'https://good.example/page']));
+    expect(hrefs.every(h => h === '/api/feedback/attachments/abc123' || /^https:\/\//.test(h ?? ''))).toBe(true);
+    expect(box.textContent).toContain('javascript:alert(1)');
+    expect(box.textContent).toContain('data:text/html,<b>x</b>');
+  });
+
+  it('shows only the allowed moves, with the right labels', async () => {
+    vi.mocked(api.getAdminFeedback).mockResolvedValue(detail({ status: 'in_progress', allowed: ['approved', 'not_planned'] }));
+    renderAdmin('/admin?tab=feedback&id=7');
+    await screen.findByTestId('inbox-detail');
+    expect(screen.getByRole('button', { name: 'Back to Approved' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Not planned' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /fixed/i })).not.toBeInTheDocument();
+  });
+
+  it('approving sends the note, updates the item, the list and the badge', async () => {
+    vi.mocked(api.getAdminFeedback).mockResolvedValue(detail());
+    vi.mocked(api.setAdminFeedbackStatus).mockResolvedValue(detail({
+      status: 'approved', admin_note: 'Planned.', allowed: ['in_progress', 'not_planned'],
+    }));
+    vi.mocked(api.listAdminFeedback)
+      .mockResolvedValueOnce({ counts: COUNTS, total: 2, items: [listItem({ id: 8 }), listItem()] }) // the badge
+      .mockResolvedValueOnce({ counts: COUNTS, total: 2, items: [listItem({ id: 8 }), listItem()] }) // the tab
+      .mockResolvedValue({
+        counts: { ...COUNTS, submitted: 1, approved: 1 }, total: 2,
+        items: [listItem({ id: 8 }), listItem({ status: 'approved' })],
+      });
+
+    renderAdmin('/admin?tab=feedback&id=7');
+    await screen.findByTestId('inbox-detail');
+    expect(screen.getByLabelText('2 awaiting review')).toBeInTheDocument();
+    expect(api.listAdminFeedback).toHaveBeenCalledTimes(2); // the badge and the tab, no reload yet
+
+    fireEvent.change(screen.getByLabelText(/Note for the sender/), { target: { value: 'Planned.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+
+    await waitFor(() => expect(api.setAdminFeedbackStatus).toHaveBeenCalledWith(7, 'approved', 'Planned.'));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'In progress' })).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    // These only change when the list is fetched again after the move.
+    await waitFor(() => expect(screen.getByLabelText('1 awaiting review')).toBeInTheDocument());
+    expect(api.listAdminFeedback).toHaveBeenCalledTimes(3);
+
+    fireEvent.click(screen.getByRole('button', { name: /All feedback/ }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Approved (1)' })).toBeInTheDocument());
+    const rows = screen.getAllByTestId('inbox-item');
+    expect(within(rows[1]).getByText('Approved')).toBeInTheDocument();
+  });
+
+  it('reloads the item and says so when a move is refused', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(api.getAdminFeedback)
+      .mockResolvedValueOnce(detail())
+      .mockResolvedValueOnce(detail({ status: 'not_planned', allowed: ['approved'] }));
+    vi.mocked(api.setAdminFeedbackStatus).mockRejectedValue(new Error('Feedback cannot move from not_planned to in_progress'));
+    renderAdmin('/admin?tab=feedback&id=7');
+    await screen.findByTestId('inbox-detail');
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await screen.findByRole('alert');
+    expect(screen.getByRole('alert')).toHaveTextContent(/could not be made/);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: 'Not planned' })).not.toBeInTheDocument();
+  });
+
+  it('says when the item is gone', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(api.getAdminFeedback).mockRejectedValue(new Error('Not found'));
+    renderAdmin('/admin?tab=feedback&id=7');
+    await screen.findByText('That feedback no longer exists.');
+  });
+
+  it('says so when the item fails to load, without showing the raw error', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(api.getAdminFeedback).mockRejectedValue(new Error('db exploded'));
+    renderAdmin('/admin?tab=feedback&id=7');
+    await screen.findByText('Something went wrong loading this feedback.');
+    expect(screen.queryByText(/db exploded/)).not.toBeInTheDocument();
+    expect(log).toHaveBeenCalled();
+  });
+
+  it('says so, and logs, when a refused move cannot even be reloaded', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(api.getAdminFeedback)
+      .mockResolvedValueOnce(detail())
+      .mockRejectedValueOnce(new Error('network down'));
+    vi.mocked(api.setAdminFeedbackStatus).mockRejectedValue(new Error('refused'));
+    renderAdmin('/admin?tab=feedback&id=7');
+    await screen.findByTestId('inbox-detail');
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/could not be reloaded/));
+    expect(log).toHaveBeenCalledWith('Failed to reload feedback item after a refused change', expect.any(Error));
+  });
+
+  it('ignores a slow answer for an earlier filter', async () => {
+    const slow = deferred<api.AdminFeedbackList>();
+    const approvedList: api.AdminFeedbackList = {
+      counts: COUNTS, total: 1, items: [listItem({ id: 21, status: 'approved', preview: 'Approved item preview' })],
+    };
+    const submittedList: api.AdminFeedbackList = {
+      counts: COUNTS, total: 1, items: [listItem({ id: 22, preview: 'Submitted item preview' })],
+    };
+    vi.mocked(api.listAdminFeedback)
+      .mockResolvedValueOnce({ counts: COUNTS, total: 2, items: [listItem({ id: 8 }), listItem()] }) // the badge
+      .mockResolvedValueOnce({ counts: COUNTS, total: 2, items: [listItem({ id: 8 }), listItem()] }) // all
+      .mockReturnValueOnce(slow.promise) // Approved: slow
+      .mockResolvedValueOnce(submittedList); // Submitted: fast
+
+    renderAdmin();
+    await screen.findAllByTestId('inbox-item');
+    fireEvent.click(screen.getByRole('button', { name: 'Approved (0)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Submitted (2)' }));
+    await screen.findByText('Submitted item preview');
+
+    slow.resolve(approvedList);
+    await new Promise(r => setTimeout(r, 20));
+    expect(screen.getByText('Submitted item preview')).toBeInTheDocument();
+    expect(screen.queryByText('Approved item preview')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Submitted (2)' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('other tabs still work and the badge shows on them', async () => {
+    renderAdmin('/admin');
+    await waitFor(() => expect(screen.getByLabelText('2 awaiting review')).toBeInTheDocument());
+    expect(screen.queryByTestId('inbox-item')).not.toBeInTheDocument();
+    expect(screen.getByText('Name')).toBeInTheDocument();
+  });
+});

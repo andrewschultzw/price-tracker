@@ -665,3 +665,60 @@ export async function listMyFeedback(): Promise<FeedbackItem[]> {
 
 /** Same-origin and cookie-checked: only the owner (or the admin) gets the image. */
 export const feedbackAttachmentUrl = (fileId: string) => `${BASE}/feedback/attachments/${encodeURIComponent(fileId)}`;
+
+// Feedback inbox (admin only, session cookie only)
+export interface AdminFeedbackListItem {
+  id: number;
+  status: FeedbackStatus;
+  preview: string;
+  created_at: string;
+  page_path: string | null;
+  submitter: string;
+}
+
+export type FeedbackCounts = Record<FeedbackStatus, number>;
+
+export interface AdminFeedbackList {
+  counts: FeedbackCounts;
+  total: number;
+  items: AdminFeedbackListItem[];
+}
+
+export interface AdminFeedbackDetail {
+  id: number;
+  message: string;
+  links: string[];
+  page_path: string | null;
+  status: FeedbackStatus;
+  admin_note: string | null;
+  fixed_in: string | null;
+  created_at: string;
+  updated_at: string;
+  submitter: string;
+  attachments: { file_id: string; width: number; height: number }[];
+  events: { id: number; actor: string; from_status: FeedbackStatus | null; to_status: FeedbackStatus; at: string }[];
+  /** The moves an admin may make from here. */
+  allowed: FeedbackStatus[];
+}
+
+export function listAdminFeedback(opts: { status?: FeedbackStatus; limit?: number; offset?: number } = {}): Promise<AdminFeedbackList> {
+  const q = new URLSearchParams();
+  if (opts.status) q.set('status', opts.status);
+  if (opts.limit !== undefined) q.set('limit', String(opts.limit));
+  if (opts.offset !== undefined) q.set('offset', String(opts.offset));
+  const qs = q.toString();
+  return request(`/admin/feedback${qs ? `?${qs}` : ''}`);
+}
+
+export async function getAdminFeedback(id: number): Promise<AdminFeedbackDetail> {
+  const r = await request<{ feedback: AdminFeedbackDetail }>(`/admin/feedback/${id}`);
+  return r.feedback;
+}
+
+export async function setAdminFeedbackStatus(id: number, status: FeedbackStatus, note?: string): Promise<AdminFeedbackDetail> {
+  const r = await request<{ feedback: AdminFeedbackDetail }>(`/admin/feedback/${id}/status`, {
+    method: 'POST',
+    body: JSON.stringify(note ? { status, note } : { status }),
+  });
+  return r.feedback;
+}

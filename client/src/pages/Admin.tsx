@@ -1,16 +1,28 @@
-import { useEffect, useState } from 'react';
-import { Users, Mail, Copy, Trash2, CheckCircle, Shield, ShieldOff, UserX, UserCheck } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { Users, Mail, Copy, Trash2, CheckCircle, Shield, ShieldOff, UserX, UserCheck, MessageSquare } from 'lucide-react';
 import {
   getUsers, adminUpdateUser, adminDeleteUser,
-  createInvite, getInvites, deleteInvite,
+  createInvite, getInvites, deleteInvite, listAdminFeedback,
+  type FeedbackCounts,
 } from '../api';
 import type { User, InviteCode } from '../types';
 import useTitle from '../useTitle';
 import { PausedStoresCard } from '../components/PausedStoresCard';
+import FeedbackInbox from '../components/FeedbackInbox';
 
 export default function Admin() {
   useTitle('Admin');
-  const [tab, setTab] = useState<'users' | 'invites'>('users');
+  // The tab and open feedback item live in the URL (?tab=feedback&id=N), so a push can deep-link to one.
+  const [params, setParams] = useSearchParams();
+  const tabParam = params.get('tab');
+  const tab: 'users' | 'invites' | 'feedback' = tabParam === 'invites' || tabParam === 'feedback' ? tabParam : 'users';
+  const idParam = params.get('id');
+  const feedbackId = tab === 'feedback' && idParam && /^\d{1,9}$/.test(idParam) && Number(idParam) > 0 ? Number(idParam) : null;
+  const setTab = (t: 'users' | 'invites' | 'feedback') => setParams(t === 'users' ? {} : { tab: t });
+  const selectFeedback = (id: number | null) => setParams(id === null ? { tab: 'feedback' } : { tab: 'feedback', id: String(id) });
+  const [submittedCount, setSubmittedCount] = useState(0);
+  const onFeedbackCounts = useCallback((c: FeedbackCounts) => setSubmittedCount(c.submitted), []);
   const [users, setUsers] = useState<User[]>([]);
   const [invites, setInvites] = useState<InviteCode[]>([]);
   const [copied, setCopied] = useState<number | null>(null);
@@ -27,6 +39,13 @@ export default function Admin() {
   };
 
   useEffect(() => { loadData(); }, []);
+
+  // The badge shows on every tab, so ask for the counts up front.
+  useEffect(() => {
+    listAdminFeedback({ limit: 1 })
+      .then(r => setSubmittedCount(r.counts.submitted))
+      .catch(err => console.error('Failed to load feedback counts', err));
+  }, []);
 
   const handleCreateInvite = async () => {
     await createInvite();
@@ -83,7 +102,24 @@ export default function Admin() {
         <button onClick={() => setTab('invites')} className={tabClass('invites')}>
           <span className="flex items-center gap-2"><Mail className="w-4 h-4" /> Invites</span>
         </button>
+        <button onClick={() => setTab('feedback')} className={tabClass('feedback')}>
+          <span className="flex items-center gap-2">
+            <MessageSquare className="w-4 h-4" /> Feedback
+            {submittedCount > 0 && (
+              <span
+                aria-label={`${submittedCount} awaiting review`}
+                className="min-w-5 h-5 px-1.5 rounded-full bg-danger text-white text-xs font-medium inline-flex items-center justify-center tabular-nums"
+              >
+                {submittedCount}
+              </span>
+            )}
+          </span>
+        </button>
       </div>
+
+      {tab === 'feedback' && (
+        <FeedbackInbox selectedId={feedbackId} onSelect={selectFeedback} onCounts={onFeedbackCounts} />
+      )}
 
       {tab === 'users' && (
         <div className="bg-surface border border-border rounded-xl overflow-hidden">
