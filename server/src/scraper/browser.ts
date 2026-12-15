@@ -4,6 +4,8 @@ import { ScrapeError } from './retry.js';
 import { failureKindForHttpStatus } from './failure-kind.js';
 import { acquireShopifySlot, isShopifyUrl, noteShopifyPageResponse } from './shopify-pool.js';
 import { logger } from '../logger.js';
+import { EgressBlockedError, PUBLIC_ONLY, type EgressPolicy } from '../net/egress.js';
+import { getEgressProxy, REFUSED_HEADER, type EgressProxySession } from '../net/egress-proxy.js';
 
 // --- hard timeouts -----------------------------------------------------------
 // One wedged page or an unresponsive Chromium must never hang a scrape — or the
@@ -59,27 +61,60 @@ async function getBrowser(): Promise<Browser> {
         // it cleanly. We abort images/fonts/CSS anyway, so the parallelism
         // benefit of HTTP/2 is negligible for scrape workloads.
         '--disable-http2',
+        // A store page's scripts get no UDP of their own (WebRTC), so a
+        // public-only context's only way out is the egress proxy.
+        '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
       ],
     });
   }
   return browser;
 }
 
-export async function createContext(): Promise<BrowserContext> {
+// The egress-proxy session of each public-only context.
+const proxySessions = new WeakMap<BrowserContext, EgressProxySession>();
+
+/**
+ * A fresh context. A public-only one (every non-admin scrape) sends all its
+ * connections through the egress proxy, which refuses non-public addresses
+ * after resolving them: the page, each redirect hop, and every subresource.
+ */
+export async function createContext(policy: EgressPolicy = PUBLIC_ONLY): Promise<BrowserContext> {
   const b = await getBrowser();
-  return b.newContext({
-    userAgent: getNextUserAgent(),
-    viewport: { width: 1920, height: 1080 },
-    locale: 'en-US',
-  });
+  const session = policy.allowPrivate ? null : (await getEgressProxy()).session();
+  try {
+    const context = await b.newContext({
+      userAgent: getNextUserAgent(),
+      viewport: { width: 1920, height: 1080 },
+      locale: 'en-US',
+      // A service worker's fetches would still go through the proxy, but
+      // nothing a scrape needs comes from one.
+      serviceWorkers: 'block',
+      ...(session && {
+        proxy: { server: session.server, username: session.username, password: session.password },
+      }),
+    });
+    // closeContextSafely ends the session.
+    if (session) proxySessions.set(context, session);
+    return context;
+  } catch (err) {
+    session?.end();
+    throw err;
+  }
+}
+
+/** The address the egress proxy refused for this context's page, if any. */
+export function egressRefusal(context: BrowserContext): EgressBlockedError | null {
+  return proxySessions.get(context)?.refused() ?? null;
 }
 
 /** Close a context, bounded — a hung close() must not become the new hang. */
-async function closeContextSafely(context: BrowserContext): Promise<void> {
+export async function closeContextSafely(context: BrowserContext): Promise<void> {
   try {
     await withTimeout(context.close(), CONTEXT_CLOSE_TIMEOUT_MS, 'context.close');
   } catch (err) {
     logger.warn({ err: String(err) }, 'context.close failed/timed out; leaving it for browser recycle');
+  } finally {
+    proxySessions.get(context)?.end();
   }
 }
 
@@ -131,6 +166,13 @@ async function loadPage(context: BrowserContext, url: string): Promise<FetchResu
     // dynamic content a chance to render for sites that need it.
     response = await page.goto(url, { waitUntil: 'commit', timeout: 30000 });
   } catch (err) {
+    // The page (or a redirect from it) went to an address this user may not
+    // reach. Not a network problem, and not worth retrying. Before commit
+    // only the navigation chain connects, with one exception: Chromium acts
+    // on 103 Early Hints (preload/preconnect) from the site itself. A site
+    // can then fail its own tracker this way, but no one else's.
+    const refused = egressRefusal(context);
+    if (refused) throw refused;
     // Playwright throws on network errors, DNS failures, and timeouts.
     // These are transient — classify as retryable.
     const msg = err instanceof Error ? err.message : String(err);
@@ -145,6 +187,10 @@ async function loadPage(context: BrowserContext, url: string): Promise<FetchResu
   if (response && response.status() >= 400) {
     const status = response.status();
     const headers = response.headers();
+    // The proxy's own refusal of a plain-http hop arrives as a response.
+    if (status === 403 && headers[REFUSED_HEADER]) {
+      throw egressRefusal(context) ?? new EgressBlockedError(new URL(url).hostname, '', 'refused by the egress proxy');
+    }
     // Only a Cloudflare error response can be a Cloudflare challenge, so
     // only read those bodies (bounded by the scrape's hard timeout).
     const body = (headers['server'] || '').toLowerCase() === 'cloudflare'
@@ -191,11 +237,11 @@ async function loadPage(context: BrowserContext, url: string): Promise<FetchResu
  * Callers should wrap this in `withRetry()` to actually take advantage of
  * the retryable flag.
  */
-export async function fetchPageContent(url: string): Promise<FetchResult> {
+export async function fetchPageContent(url: string, policy: EgressPolicy = PUBLIC_ONLY): Promise<FetchResult> {
   // A known Shopify store waits its turn in the shared pool, and isn't loaded
   // at all while the pool backs off (throws ShopifyThrottledError).
   if (isShopifyUrl(url)) await acquireShopifySlot();
-  const context = await createContext();
+  const context = await createContext(policy);
   let hardTimedOut = false;
   try {
     return await withTimeout(loadPage(context, url), SCRAPE_HARD_TIMEOUT_MS, `scrape ${url}`);

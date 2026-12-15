@@ -14,6 +14,7 @@ import { sendEmailBasketAlert } from '../notifications/email.js';
 import { sendGenericBasketAlert } from '../notifications/webhook.js';
 import { sendWebPushBasketAlert } from '../notifications/web-push.js';
 import { logger } from '../logger.js';
+import { policyForUser, withEgressPolicy } from '../net/egress.js';
 import { config } from '../config.js';
 import { buildBasketAlertCopyPrompt } from '../ai/prompts.js';
 import { callClaude } from '../ai/client.js';
@@ -100,7 +101,9 @@ export async function evaluateAndFireForProject(projectId: number): Promise<void
     const aiCommentary = await maybeGenerateAICommentary({ project, basket, members });
 
     // Dispatch in parallel; record notifications only for successful sends.
-    const dispatch = await Promise.allSettled(eligibleChannels.map(async (name) => {
+    // Only to where the owner may send (net/egress.ts).
+    const egress = policyForUser(project.user_id);
+    const dispatch = await Promise.allSettled(eligibleChannels.map(name => withEgressPolicy(egress, async () => {
       let ok = false;
       switch (name) {
         case 'discord':
@@ -120,7 +123,7 @@ export async function evaluateAndFireForProject(projectId: number): Promise<void
           break;
       }
       return { name, ok };
-    }));
+    })));
 
     for (let i = 0; i < dispatch.length; i++) {
       const result = dispatch[i];

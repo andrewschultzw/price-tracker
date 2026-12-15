@@ -8,6 +8,8 @@ export const FAILURE_KIND_LABELS: Record<FailureKind, string> = {
   blocked: 'Blocked',
   timeout: 'Timed out',
   network: 'Network',
+  not_allowed: 'Address not allowed',
+  internal: 'Server problem',
 }
 
 const ORDER = Object.keys(FAILURE_KIND_LABELS) as FailureKind[]

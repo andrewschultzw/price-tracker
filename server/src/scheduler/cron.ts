@@ -58,6 +58,7 @@ import { generateVerdictForTracker, generateAlertCopy, computeSignalsAndVerdictF
 import { computeConfidence } from '../ai/confidence.js';
 import type { Confidence } from '../ai/confidence.js';
 import { evaluateAndFireForProject } from '../projects/firer.js';
+import { EgressBlockedError, policyForUser, withEgressPolicy } from '../net/egress.js';
 
 const PUBLIC_ORIGIN = 'https://prices.schultzsolutions.tech';
 
@@ -110,7 +111,9 @@ export function nextDormantState(
     const step = Math.min(Math.max(seller.dormant_step, 1) + 1, days.length);
     return { step, nextRetryAt: at(step), entered: false };
   }
-  if (failureKind === 'listing_gone' || failures >= config.maxConsecutiveFailures) {
+  // Deterministic: retrying soon won't help a gone listing or an address
+  // this user may not reach.
+  if (failureKind === 'listing_gone' || failureKind === 'not_allowed' || failures >= config.maxConsecutiveFailures) {
     return { step: 1, nextRetryAt: at(1), entered: true };
   }
   return null;
@@ -266,13 +269,26 @@ export interface LowAlert {
   context: string;
 }
 
-async function firePriceAlerts(
+/** The owner's alerts go only where the owner may send (net/egress.ts). */
+function firePriceAlerts(
   alertTracker: Tracker,
   currentPrice: number,
   channels: EnabledChannels,
   seller: TrackerUrl,
   bypassCooldown: boolean,
   low: LowAlert | null = null,
+): Promise<string[]> {
+  return withEgressPolicy(policyForUser(alertTracker.user_id), () =>
+    firePriceAlertsForOwner(alertTracker, currentPrice, channels, seller, bypassCooldown, low));
+}
+
+async function firePriceAlertsForOwner(
+  alertTracker: Tracker,
+  currentPrice: number,
+  channels: EnabledChannels,
+  seller: TrackerUrl,
+  bypassCooldown: boolean,
+  low: LowAlert | null,
 ): Promise<string[]> {
   // Buy-on-trigger: an eligible armed tracker arms a purchase instead of a
   // price alert. Returning [] means the caller's addNotification loop records
@@ -426,12 +442,14 @@ async function fireErrorAlerts(
   error: string,
   channels: EnabledChannels,
 ): Promise<void> {
-  const senders: Promise<boolean>[] = [];
-  if (channels.discord) senders.push(sendDiscordErrorAlert(alertTracker, error, channels.discord));
-  if (channels.ntfy) senders.push(sendNtfyErrorAlert(alertTracker, error, channels.ntfy, channels.ntfyToken));
-  if (channels.webhook) senders.push(sendGenericErrorAlert(alertTracker, error, channels.webhook));
-  if (channels.email) senders.push(sendEmailErrorAlert(alertTracker, error, channels.email));
-  await Promise.all(senders);
+  await withEgressPolicy(policyForUser(alertTracker.user_id), () => {
+    const senders: Promise<boolean>[] = [];
+    if (channels.discord) senders.push(sendDiscordErrorAlert(alertTracker, error, channels.discord));
+    if (channels.ntfy) senders.push(sendNtfyErrorAlert(alertTracker, error, channels.ntfy, channels.ntfyToken));
+    if (channels.webhook) senders.push(sendGenericErrorAlert(alertTracker, error, channels.webhook));
+    if (channels.email) senders.push(sendEmailErrorAlert(alertTracker, error, channels.email));
+    return Promise.all(senders);
+  });
 }
 
 /**
@@ -470,7 +488,10 @@ export async function checkTrackerUrl(
     try {
       const outcome = getOutcome
         ? await getOutcome(seller, tracker)
-        : await extractPrice(seller.url, tracker.css_selector, { sellerId: seller.id });
+        : await extractPrice(seller.url, tracker.css_selector, {
+          sellerId: seller.id,
+          policy: policyForUser(tracker.user_id),
+        });
 
       // Affirmative out-of-stock (phase 4): a HEALTHY state, not a failure.
       // No price row (a cached list price on a dead page is not a price),
@@ -867,10 +888,10 @@ export async function checkTrackerUrl(
       const failureKind = classifyFailure(err);
       const backoff = nextDormantState(seller, failureKind, failures, bypassCooldown);
       const newStatus = backoff ? 'dormant' : seller.status;
-      // What the user sees: a plain message for blocked / challenge / gone
-      // ("HTTP 403 from <url>" means nothing to them); raw detail otherwise.
+      // What the user sees: a plain message for blocked / challenge / gone /
+      // not allowed / our own faults; our scrape errors' detail otherwise.
       // The log below keeps the raw message either way.
-      const shownError = storedFailureMessage(failureKind, errorMsg);
+      const shownError = storedFailureMessage(failureKind, err);
 
       updateTrackerUrl(seller.id, {
         last_checked_at: new Date().toISOString().replace('T', ' ').slice(0, 19),
@@ -892,6 +913,8 @@ export async function checkTrackerUrl(
           dormantStep: backoff?.step,
           nextRetryAt: backoff?.nextRetryAt,
           err: errorMsg,
+          ...(failureKind === 'internal' && err instanceof Error ? { stack: err.stack } : {}),
+          ...(err instanceof EgressBlockedError ? { reason: err.reason } : {}),
         },
         'Seller price check failed',
       );
@@ -907,7 +930,9 @@ export async function checkTrackerUrl(
         } else {
           const why = failureKind === 'listing_gone'
             ? 'the listing looks gone'
-            : `${failures} failed checks`;
+            : failureKind === 'not_allowed'
+              ? 'its address is not allowed'
+              : `${failures} failed checks`;
           const days = config.dormantBackoffDays.join('/');
           const noticeMsg = `${shownError.replace(/\.$/, '')} — dormant after ${why}; retrying on a ${days}-day backoff. Check Now retries immediately.`;
           const alertTracker = buildAlertTracker(tracker, { ...seller, last_error: shownError, consecutive_failures: failures }, null);

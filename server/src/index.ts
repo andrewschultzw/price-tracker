@@ -36,6 +36,7 @@ import { closeBrowser } from './scraper/browser.js';
 import { getUserCount, deleteExpiredRefreshTokens } from './db/user-queries.js';
 import { initSettingsCrypto } from './crypto/settings-crypto.js';
 import { logger } from './logger.js';
+import { appErrorHandler } from './lib/http-errors.js';
 import { verifyAccessToken } from './auth/tokens.js';
 import { getDb } from './db/connection.js';
 import { startRelease, currentRelease } from './release/releases.js';
@@ -209,6 +210,9 @@ app.use(express.static(clientDist));
 app.get('*', (_req, res) => {
   res.sendFile(resolve(clientDist, 'index.html'));
 });
+
+// Last: anything a route threw. Generic message out, full detail to the log.
+app.use(appErrorHandler);
 
 const server = app.listen(config.port, () => {
   logger.info(`Price Tracker running on port ${config.port}`);

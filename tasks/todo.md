@@ -148,6 +148,8 @@ extracts. Off unless `BROWSER_BOX_ENABLED=true`.
 
 ### Priority: only when it bites
 
+- [ ] **Async routes outside `asyncRoute` (debt, found in the SSRF review 2026-12-15).** Express 4 doesn't catch a rejected async handler, so a throw after an `await` skips `appErrorHandler` and becomes an unhandled rejection (Node 22 exits on those by default). Still unwrapped: `routes/trackers.ts` `/:id/check` (left alone because #107 rewrites its catch), `routes/auth.ts` (two), `routes/admin.ts`, `routes/browser-box.ts`, `routes/favicon.ts`. Wrap them in `asyncRoute` (`lib/http-errors.ts`) and decide whether the process needs an `unhandledRejection` log-and-continue handler.
+
 - [ ] **Persistent browser context per host (non-Shopify stores).** Every check makes a fresh, cookie-less Chromium context, so each one looks like a brand-new visitor to bot checks. A persistent context per host (kept cookies, consistent UA) may get fewer challenges. Noted with the Shopify JSON + rate-pool PR; not built.
 
 - [ ] **TrackerCard nests an `<a>` inside its `<Link>`.** The card is a router `Link` and contains the store's external `<a>`, which React warns about in the console ("<a> cannot contain a nested <a>"; invalid HTML). Seen in a render smoke 2026-12-14; pre-existing, not fixed.

@@ -36,6 +36,7 @@ import { isBlockedRetailerHost, RETAILER_BLOCKED_ERROR_MESSAGE } from '../scrape
 import { sendNtfyDigest } from '../notifications/ntfy.js';
 import { checkTrackerUrl } from './cron.js';
 import { logger } from '../logger.js';
+import { policyForUser, withEgressPolicy } from '../net/egress.js';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -817,13 +818,13 @@ export async function sendDueVerifyPings(now: number, s: BrowserBoxSettings = br
         logger.warn({ host, userId }, 'Patient browser needs a human check but the owner has no ntfy channel');
         continue;
       }
-      const ok = await sendNtfyDigest(
+      const ok = await withEgressPolicy(policyForUser(userId), () => sendNtfyDigest(
         `Verify ${host} for Price Tracker`,
         'A store check is waiting for you. Open the patient browser and complete it; checks resume by themselves.',
         ntfyUrl,
         getSetting('ntfy_token', userId) || undefined,
         s.viewUrl || undefined,
-      );
+      ));
       if (ok) {
         sent++;
         logger.info({ host, userId }, 'Patient browser verify ping sent');

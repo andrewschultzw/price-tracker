@@ -8,6 +8,8 @@ import {
 } from '../db/queries.js';
 import { deriveDeviceLabel } from '../lib/device-label.js';
 import { logger } from '../logger.js';
+import { asyncRoute } from '../lib/http-errors.js';
+import { assertAllowedUrl, EgressBlockedError, NOT_ALLOWED, policyForRole } from '../net/egress.js';
 
 const router = Router();
 
@@ -25,11 +27,29 @@ const SubscribeSchema = z.object({
 });
 
 // POST /api/web-push/subscribe
-router.post('/subscribe', (req: Request, res: Response) => {
+router.post('/subscribe', asyncRoute(async (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const parsed = SubscribeSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: 'invalid_body', details: parsed.error.flatten() });
+  }
+  // Push services are public https endpoints. Sends are checked again
+  // (notifications/web-push.ts); this tells the user now.
+  try {
+    if (!parsed.data.endpoint.startsWith('https://')) {
+      throw new EgressBlockedError(endpointHost(parsed.data.endpoint), '', 'push endpoint not https');
+    }
+    // Push services have plain host names. Anything else (";", quotes,
+    // braces...) can read as a different host to web-push's URL parser.
+    const host = endpointHost(parsed.data.endpoint);
+    if (!/^[a-z0-9.-]+$/i.test(host) && !/^\[[0-9a-f:.]+\]$/i.test(host)) {
+      throw new EgressBlockedError(host, '', 'push endpoint host is not a plain name');
+    }
+    await assertAllowedUrl(parsed.data.endpoint, policyForRole(req.user?.role));
+  } catch (err) {
+    if (!(err instanceof EgressBlockedError)) throw err;
+    logger.warn({ user_id: userId, endpoint_host: err.host, reason: err.reason }, 'web_push_subscribe_refused');
+    return res.status(400).json({ error: NOT_ALLOWED });
   }
   const ua = (req.get('user-agent') || '').slice(0, 500);
   const label = parsed.data.device_label?.slice(0, 120) || deriveDeviceLabel(ua);
@@ -54,7 +74,7 @@ router.post('/subscribe', (req: Request, res: Response) => {
     created_at: sub!.created_at,
     last_used_at: sub!.last_used_at,
   });
-});
+}));
 
 // GET /api/web-push/devices — keys redacted
 router.get('/devices', (req: Request, res: Response) => {

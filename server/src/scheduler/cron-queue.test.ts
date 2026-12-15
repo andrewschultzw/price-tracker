@@ -145,7 +145,10 @@ describe('scheduler queue: a seller is never queued twice', () => {
       .all(sellerId) as { source: string }[];
     expect(rows.map(r => r.source)).toEqual(['json-ld', 'ai_fallback']);
     // The scheduler passes the seller id so the extractor can cap AI calls per seller.
-    expect(vi.mocked(extractPrice)).toHaveBeenCalledWith('https://example.com/item', null, { sellerId });
+    // ...and the owner's egress policy (a non-admin here: public addresses only).
+    expect(vi.mocked(extractPrice)).toHaveBeenCalledWith(
+      'https://example.com/item', null, { sellerId, policy: { allowPrivate: false } },
+    );
   });
 
   it('a check that throws past the scrape error path is removed from the in-flight set', async () => {

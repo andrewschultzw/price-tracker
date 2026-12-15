@@ -1,6 +1,7 @@
 import type { Tracker, TrackerUrlCondition } from '../db/queries.js';
 import type { Confidence } from '../ai/confidence.js';
 import { logger } from '../logger.js';
+import { notifyFetch, sendFailureMessage } from '../net/egress.js';
 import { formatPriceWithCondition } from './condition-label.js';
 
 function ntfyTitlePrefix(level: Confidence['level']): string {
@@ -74,7 +75,7 @@ async function publish(
     // Public ntfy.sh with an unguessable topic works without a token, so
     // we only send the header when a token is actually provided.
     if (token) headers['Authorization'] = `Bearer ${token}`;
-    const response = await fetch(base, {
+    const response = await notifyFetch(base, {
       method: 'POST',
       headers,
       body: JSON.stringify(payload),
@@ -85,8 +86,7 @@ async function publish(
     }
     return { ok: true };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return { ok: false, error: msg };
+    return { ok: false, error: sendFailureMessage(err, 'ntfy') };
   }
 }
 

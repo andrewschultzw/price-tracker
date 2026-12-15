@@ -1,0 +1,1 @@
+Store links and notification addresses must now be on the public internet; a private or local address is refused with "That address isn't allowed." Failed checks now show a plain message instead of technical error text.

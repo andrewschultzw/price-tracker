@@ -1,6 +1,7 @@
 import type { Tracker, TrackerUrlCondition } from '../db/queries.js';
 import type { Confidence } from '../ai/confidence.js';
 import { logger } from '../logger.js';
+import { notifyFetch, sendFailureMessage } from '../net/egress.js';
 
 /**
  * Generic JSON webhook. POSTs a fixed-schema JSON body to any user-supplied
@@ -69,7 +70,7 @@ export async function sendGenericPriceAlert(
       timestamp: new Date().toISOString(),
     };
 
-    const response = await fetch(webhookUrl, {
+    const response = await notifyFetch(webhookUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -112,7 +113,7 @@ export async function sendGenericErrorAlert(
       consecutive_failures: tracker.consecutive_failures,
       timestamp: new Date().toISOString(),
     };
-    const response = await fetch(webhookUrl, {
+    const response = await notifyFetch(webhookUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -157,7 +158,7 @@ export async function sendGenericBasketAlert(
       })),
       ai_commentary: aiCommentary ?? null,
     };
-    const resp = await fetch(webhookUrl, {
+    const resp = await notifyFetch(webhookUrl, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(payload),
@@ -192,7 +193,7 @@ export async function sendGenericPurchaseArm(
       body,
       timestamp: new Date().toISOString(),
     };
-    const response = await fetch(webhookUrl, {
+    const response = await notifyFetch(webhookUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -219,7 +220,7 @@ export async function sendGenericDigest(
 ): Promise<boolean> {
   try {
     assertWebhookUrl(webhookUrl);
-    const response = await fetch(webhookUrl, {
+    const response = await notifyFetch(webhookUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ event: 'weekly_digest', ...payload, timestamp: new Date().toISOString() }),
@@ -239,7 +240,11 @@ export async function sendGenericDigest(
 export async function testGenericWebhook(webhookUrl: string): Promise<{ ok: boolean; error?: string }> {
   try {
     assertWebhookUrl(webhookUrl);
-    const response = await fetch(webhookUrl, {
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+  try {
+    const response = await notifyFetch(webhookUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -254,6 +259,6 @@ export async function testGenericWebhook(webhookUrl: string): Promise<{ ok: bool
     }
     return { ok: true };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    return { ok: false, error: sendFailureMessage(err, 'webhook') };
   }
 }

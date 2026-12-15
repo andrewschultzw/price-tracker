@@ -12,6 +12,14 @@ import { withRetry, ScrapeError } from './retry.js';
 import { aiFallbackExtract, failureKindForPageKind, AI_FALLBACK_SOURCE } from './ai-fallback.js';
 import { config } from '../config.js';
 import { logger } from '../logger.js';
+import {
+  assertAllowedUrl,
+  EgressBlockedError,
+  egressFetch,
+  PUBLIC_ONLY,
+  type EgressFetchInit,
+  type EgressPolicy,
+} from '../net/egress.js';
 
 export interface ExtractionResult {
   price: number;
@@ -129,6 +137,9 @@ export interface ExtractOptions {
   /** The seller being checked. Enables the AI fallback (capped per seller);
    *  omitted by the share-flow test-scrape, which never calls the model. */
   sellerId?: number;
+  /** Where the requests may go: the tracker owner's (net/egress.ts).
+   *  Defaults to public addresses only. */
+  policy?: EgressPolicy;
 }
 
 export async function extractPrice(
@@ -136,10 +147,16 @@ export async function extractPrice(
   cssSelector?: string | null,
   opts: ExtractOptions = {},
 ): Promise<ScrapeOutcome> {
+  const policy = opts.policy ?? PUBLIC_ONLY;
+  // http(s) only, for everyone (no file:, data:, ...), and for non-admins a
+  // host that resolves to public addresses. Redirects, DNS changes and
+  // subresources are checked again as they happen (egress.ts, egress-proxy.ts).
+  await assertAllowedUrl(url, policy);
+
   // If user provided a CSS selector, try that first with a separate page load
   if (cssSelector) {
     logger.debug({ url, strategy: 'css-selector' }, 'Trying user CSS selector');
-    const price = await extractWithCssSelector(url, cssSelector);
+    const price = await extractWithCssSelector(url, cssSelector, policy);
     if (price !== null) {
       return { price, currency: 'USD', strategy: 'css-selector', finalUrl: url, title: null };
     }
@@ -150,7 +167,10 @@ export async function extractPrice(
   // page load, with the exact variant price. Null (not Shopify, 403, error)
   // falls through to the page pipeline below; ShopifyThrottledError (the
   // shared Shopify pool is backing off) defers the whole check.
-  const shopify = await tryShopifyProduct(url);
+  const shopify = await tryShopifyProduct(url, {
+    // Shopify's call passes only plain-object headers, a signal and redirect.
+    fetchFn: (u, init) => egressFetch(String(u), (init ?? {}) as EgressFetchInit, policy),
+  });
   if (shopify) return shopify;
 
   // Fetch page content with retry/backoff on transient failures. The
@@ -158,11 +178,11 @@ export async function extractPrice(
   // timeouts, 5xx) plus unknown error types (browser context crashes and
   // similar). Deterministic failures like 4xx fail fast.
   const fetched = await withRetry(
-    () => fetchPageContent(url),
+    () => fetchPageContent(url, policy),
     {
       maxRetries: config.scrapeMaxRetries,
       baseDelayMs: config.scrapeRetryBaseMs,
-      isRetryable: (err) => (err instanceof ScrapeError ? err.retryable : true),
+      isRetryable: (err) => (err instanceof ScrapeError ? err.retryable : !(err instanceof EgressBlockedError)),
       onRetry: (err, attempt, delayMs) => {
         logger.warn(
           { url, attempt, delayMs, err: err instanceof Error ? err.message : String(err) },

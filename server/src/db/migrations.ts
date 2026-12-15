@@ -1158,6 +1158,39 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 29,
+    description: "tracker_urls.failure_kind admits 'not_allowed' and 'internal'",
+    up: () => {
+      // Same writable_schema CHECK widening as v17 / v23 (a table rebuild
+      // would cascade through the FKs on price_history / notifications).
+      // Fresh installs already have the wider CHECK: the UPDATE matches nothing.
+      const db = getDb();
+      const run = (sql: string): void => { db.prepare(sql).run(); };
+      const oldCheck = `CHECK(failure_kind IN ('listing_gone','captcha','blocked','no_price','timeout','network'))`;
+      const newCheck =
+        `CHECK(failure_kind IN ('listing_gone','captcha','blocked','no_price','timeout','network','not_allowed','internal'))`;
+      const currentVersion = (db.pragma('schema_version') as { schema_version: number }[])[0].schema_version;
+      db.unsafeMode(true);
+      try {
+        run('PRAGMA writable_schema = ON');
+        try {
+          db.prepare(
+            `UPDATE sqlite_schema
+               SET sql = replace(sql, @oldCheck, @newCheck)
+               WHERE type = 'table'
+                 AND name = 'tracker_urls'
+                 AND sql LIKE '%' || @oldCheck || '%'`,
+          ).run({ oldCheck, newCheck });
+        } finally {
+          run('PRAGMA writable_schema = OFF');
+        }
+        run(`PRAGMA schema_version = ${currentVersion + 1}`);
+      } finally {
+        db.unsafeMode(false);
+      }
+    },
+  },
 ];
 
 export function runMigrations(): void {

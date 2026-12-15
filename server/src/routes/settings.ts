@@ -4,6 +4,15 @@ import { testDiscordWebhook } from '../notifications/discord.js';
 import { testNtfyWebhook } from '../notifications/ntfy.js';
 import { testGenericWebhook } from '../notifications/webhook.js';
 import { testEmail } from '../notifications/email.js';
+import { logger } from '../logger.js';
+import { asyncRoute } from '../lib/http-errors.js';
+import {
+  assertAllowedUrl,
+  EgressBlockedError,
+  NOT_ALLOWED,
+  policyForRole,
+  withEgressPolicy,
+} from '../net/egress.js';
 
 const router = Router();
 
@@ -42,8 +51,33 @@ router.get('/', (req: Request, res: Response) => {
   res.json(settings);
 });
 
-router.put('/', (req: Request, res: Response) => {
+// Settings that are URLs we send to.
+const DESTINATION_URL_KEYS = ['discord_webhook_url', 'ntfy_url', 'generic_webhook_url'] as const;
+
+/**
+ * Refuse a destination this user may not send to (net/egress.ts): not
+ * http(s), or for non-admins a private or local address. Sends the 400
+ * and returns true when refused. Each send checks again after resolving.
+ */
+async function destinationRefused(req: Request, res: Response, url: string): Promise<boolean> {
+  try {
+    await assertAllowedUrl(url, policyForRole(req.user?.role));
+    return false;
+  } catch (err) {
+    if (!(err instanceof EgressBlockedError)) throw err;
+    logger.warn({ userId: req.user?.userId, host: err.host, reason: err.reason }, 'Refused a notification URL');
+    res.status(400).json({ error: NOT_ALLOWED });
+    return true;
+  }
+}
+
+router.put('/', asyncRoute(async (req: Request, res: Response) => {
   const body = req.body as Record<string, string>;
+  // Before anything is saved, so a refused URL leaves every setting as it was.
+  for (const key of DESTINATION_URL_KEYS) {
+    const value = body[key];
+    if (typeof value === 'string' && value !== '' && await destinationRefused(req, res, value)) return;
+  }
   for (const [key, value] of Object.entries(body)) {
     if (!ALLOWED_SETTING_KEYS.has(key)) continue;
     if (typeof value !== 'string') continue;
@@ -95,40 +129,40 @@ router.put('/', (req: Request, res: Response) => {
   }
   const settings = getAllSettings(req.user!.userId);
   res.json(settings);
-});
+}));
 
-router.post('/test-webhook', async (req: Request, res: Response) => {
+router.post('/test-webhook', asyncRoute(async (req: Request, res: Response) => {
   const { url } = req.body;
   if (!url || typeof url !== 'string') {
     res.status(400).json({ error: 'Webhook URL is required' });
     return;
   }
-  const result = await testDiscordWebhook(url);
+  const result = await withEgressPolicy(policyForRole(req.user?.role), () => testDiscordWebhook(url));
   res.json({ success: result.ok, error: result.error });
-});
+}));
 
-router.post('/test-ntfy', async (req: Request, res: Response) => {
+router.post('/test-ntfy', asyncRoute(async (req: Request, res: Response) => {
   const { url, token } = req.body;
   if (!url || typeof url !== 'string') {
     res.status(400).json({ error: 'ntfy URL is required' });
     return;
   }
   const tokenArg = typeof token === 'string' && token.length > 0 ? token : undefined;
-  const result = await testNtfyWebhook(url, tokenArg);
+  const result = await withEgressPolicy(policyForRole(req.user?.role), () => testNtfyWebhook(url, tokenArg));
   res.json({ success: result.ok, error: result.error });
-});
+}));
 
-router.post('/test-generic-webhook', async (req: Request, res: Response) => {
+router.post('/test-generic-webhook', asyncRoute(async (req: Request, res: Response) => {
   const { url } = req.body;
   if (!url || typeof url !== 'string') {
     res.status(400).json({ error: 'Webhook URL is required' });
     return;
   }
-  const result = await testGenericWebhook(url);
+  const result = await withEgressPolicy(policyForRole(req.user?.role), () => testGenericWebhook(url));
   res.json({ success: result.ok, error: result.error });
-});
+}));
 
-router.post('/test-email', async (req: Request, res: Response) => {
+router.post('/test-email', asyncRoute(async (req: Request, res: Response) => {
   const { recipient } = req.body;
   if (!recipient || typeof recipient !== 'string') {
     res.status(400).json({ error: 'Recipient email is required' });
@@ -140,6 +174,6 @@ router.post('/test-email', async (req: Request, res: Response) => {
   }
   const result = await testEmail(recipient);
   res.json({ success: result.ok, error: result.error });
-});
+}));
 
 export default router;

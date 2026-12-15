@@ -10,6 +10,8 @@ import type { Tracker, TrackerUrlCondition } from '../db/queries.js';
 import type { Confidence } from '../ai/confidence.js';
 import type { Project, BasketState, BasketMember } from '../projects/types.js';
 import { formatPriceWithCondition } from './condition-label.js';
+import { currentEgressPolicy } from '../net/egress.js';
+import { sendPush } from './web-push-send.js';
 
 function webPushBodyPrefix(level: Confidence['level']): string {
   if (level === 'HIGH') return '🟢 ';
@@ -52,6 +54,8 @@ async function dispatchToAllSubs(userId: number, payload: PushPayload): Promise<
   if (subs.length === 0) return false;
 
   const body = JSON.stringify(payload);
+  // Push endpoints are user-supplied: only where the user may send (net/egress.ts).
+  const egress = currentEgressPolicy();
   const results = await Promise.allSettled(subs.map(async (sub) => {
     const subscription = {
       endpoint: sub.endpoint,
@@ -59,7 +63,10 @@ async function dispatchToAllSubs(userId: number, payload: PushPayload): Promise<
     };
     const startMs = Date.now();
     try {
-      await webpush.sendNotification(subscription, body);
+      // The VAPID token must not travel in clear (web-push's own sender was
+      // https-only; new subscriptions must be https, older rows may not be).
+      if (!sub.endpoint.startsWith('https://')) throw new Error('push endpoint is not https');
+      await sendPush(subscription, body, egress);
       updateWebPushLastUsedAt(sub.id);
       logger.info({
         user_id: userId, subscription_id: sub.id, status: 'ok',
