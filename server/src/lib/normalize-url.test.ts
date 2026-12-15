@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { normalizeTrackerUrl, normalizeAmazonUrl, canonicalSellerUrl, publicProductKey } from './normalize-url.js';
+import { normalizeTrackerUrl, normalizeAmazonUrl, canonicalSellerUrl, publicProductKey, publicProductUrl } from './normalize-url.js';
 
 describe('normalizeTrackerUrl', () => {
   it('returns null on malformed input', () => {
@@ -165,5 +165,50 @@ describe('publicProductKey', () => {
   it('is idempotent on a clean key', () => {
     expect(publicProductKey(KEY)).toBe(KEY);
     expect(publicProductKey('newegg.com/p/n82e1?Item=N82E1')).toBe('newegg.com/p/n82e1?Item=N82E1');
+  });
+});
+
+// All URLs are made up.
+describe('publicProductUrl', () => {
+  it('gives Amazon its canonical product link, with no share or affiliate parameters', () => {
+    expect(publicProductUrl(
+      'https://www.amazon.com/Some-Thing/dp/B0SAMPLE01/ref=sr_1_1?colid=LIST1&linkId=abc&tag=someone-20',
+      'amazon.com/dp/b0sample01',
+    )).toBe('https://www.amazon.com/dp/B0SAMPLE01');
+  });
+
+  it('keeps the path as written elsewhere (paths can be case-sensitive), minus tracking and the fragment', () => {
+    expect(publicProductUrl(
+      'https://www.shop.example/Products/Widget-ABC?utm_source=x&color=Red&ref=home#reviews',
+      normalizeTrackerUrl('https://www.shop.example/Products/Widget-ABC?color=Red')!,
+    )).toBe('https://www.shop.example/Products/Widget-ABC?color=Red');
+  });
+
+  it("never publishes a tracker URL that doesn't normalize to the page's key (wrappers, redirects)", () => {
+    // An email click link the scheduler re-keyed to the store page after a redirect.
+    expect(publicProductUrl('https://click.mail.example/?qs=TOKEN123', 'shop.example/item/77')).toBeNull();
+    // A different path on the same store, too.
+    expect(publicProductUrl('https://shop.example/old', 'shop.example/new')).toBeNull();
+    // Case and www. may differ from the key; that is the point of the link.
+    expect(publicProductUrl('https://www.shop.example/Item/77', 'shop.example/item/77')).toBe('https://www.shop.example/Item/77');
+  });
+
+  it('without a tracker URL: Amazon from its key, anything else no link', () => {
+    expect(publicProductUrl(null, 'amazon.com/dp/b0sample01')).toBe('https://www.amazon.com/dp/B0SAMPLE01');
+    expect(publicProductUrl(null, 'shop.example/products/widget-abc')).toBeNull();
+  });
+
+  it("never publishes an Amazon short link or list: only a /dp/ product link, else from the key, else nothing", () => {
+    // A short link (often an owner's affiliate link) falls back to the key's product link.
+    expect(publicProductUrl('https://amzn.to/3AbCdEf', 'amazon.com/dp/b0sample01')).toBe('https://www.amazon.com/dp/B0SAMPLE01');
+    expect(publicProductUrl('https://a.co/d/AbCdEf1', 'amazon.com/dp/b0sample01')).toBe('https://www.amazon.com/dp/B0SAMPLE01');
+    // A private list: its id must not become a working link.
+    expect(publicProductUrl('https://www.amazon.com/hz/wishlist/ls/3ABCDEF1GHIJ?ref_=wl_share', 'amazon.com/hz/wishlist/ls/3abcdef1ghij')).toBeNull();
+    expect(publicProductUrl('https://amzn.to/3AbCdEf', 'amazon.com/3abcdef')).toBeNull();
+  });
+
+  it('never returns a non-http(s) URL', () => {
+    expect(publicProductUrl('javascript:alert(1)', 'shop.example/x')).toBeNull();
+    expect(publicProductUrl('not a url', 'shop.example/x')).toBeNull();
   });
 });

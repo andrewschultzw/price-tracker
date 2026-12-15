@@ -1,4 +1,5 @@
 import type { ProjectNotificationRecord } from '../types';
+import { LinkedText } from './SafeLink';
 
 interface Props {
   notifications: ProjectNotificationRecord[];
@@ -32,7 +33,7 @@ export function RecentAlertsSection({ notifications }: Props) {
           <span>{formatRelative(n.sent_at)}</span>
           <span className="text-text">{CHANNEL_LABELS[n.channel] ?? n.channel}</span>
           <span>${n.basket_total.toFixed(2)} → fired</span>
-          {n.ai_commentary && <span className="italic">"{n.ai_commentary}"</span>}
+          {n.ai_commentary && <span className="italic break-words min-w-0">"<LinkedText text={n.ai_commentary} />"</span>}
         </li>
       ))}
     </ul>

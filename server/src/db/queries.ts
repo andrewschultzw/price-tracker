@@ -1674,12 +1674,17 @@ export function createSlugForUrl(
  */
 export interface ResolvedPublicProduct extends PublicProductSlug {
   key: string;
+  /** The bound tracker's URL, else the oldest tracker's with the same key.
+   *  Raw user input: clean it (publicProductUrl) before showing it. */
+  tracker_url: string | null;
 }
 
 export function getProductBySlug(slug: string): ResolvedPublicProduct | null {
   const row = getDb().prepare(
     `SELECT pps.slug, pps.normalized_url, pps.display_name, pps.created_at, pps.tracker_id,
-            COALESCE(t.normalized_url, pps.normalized_url) AS key
+            COALESCE(t.normalized_url, pps.normalized_url) AS key,
+            COALESCE(t.url, (SELECT o.url FROM trackers o WHERE o.normalized_url = pps.normalized_url
+                              ORDER BY o.id LIMIT 1)) AS tracker_url
        FROM public_product_slugs pps
        LEFT JOIN trackers t ON t.id = pps.tracker_id
       WHERE pps.slug = ?`,

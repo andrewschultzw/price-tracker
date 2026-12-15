@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { getPublicProduct, type PublicProduct } from '../api';
+import { SafeLink } from '../components/SafeLink';
 
 // Lazy-load PriceChart so the recharts bundle doesn't pull into the
 // public-page initial paint until the data arrives.
@@ -122,7 +123,11 @@ function ProductView({ product }: { product: PublicProduct }) {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-text mb-1">{product.display_name}</h1>
-        <p className="text-xs text-text-muted">{product.normalized_url}</p>
+        <p className="text-xs text-text-muted break-words">
+          <SafeLink href={product.product_url} className="hover:text-primary underline break-words">
+            {product.normalized_url}
+          </SafeLink>
+        </p>
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">

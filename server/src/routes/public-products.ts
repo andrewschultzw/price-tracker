@@ -6,7 +6,7 @@ import {
   listAllSlugs,
   getCommunityDealFeed,
 } from '../db/queries.js';
-import { publicProductKey } from '../lib/normalize-url.js';
+import { publicProductKey, publicProductUrl } from '../lib/normalize-url.js';
 
 /**
  * Public, anonymous endpoints for product price history at /p/<slug>. NO
@@ -42,6 +42,9 @@ router.get('/products/:slug', (req: Request, res: Response) => {
     // Cleaned: an old stored key could still carry share parameters
     // (an Amazon list id, an affiliate linkId).
     normalized_url: publicProductKey(product.key),
+    // A real link to the product (the key above is lowercased, and store
+    // paths can be case-sensitive), cleaned the same way; null if none.
+    product_url: publicProductUrl(product.tracker_url, product.key),
     lowest_current_price: stats.lowest_current_price,
     lowest_ever_price: stats.lowest_ever_price,
     sample_count: stats.sample_count,

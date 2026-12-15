@@ -9,6 +9,7 @@ import { InvitesCard } from '../components/InvitesCard'
 import { WishlistCard } from '../components/WishlistCard'
 import { AffiliateStatusCard } from '../components/AffiliateStatusCard'
 import { DigestCard } from '../components/DigestCard'
+import { SafeLink } from '../components/SafeLink'
 
 type ChannelKey = 'discord' | 'ntfy' | 'webhook' | 'email' | 'web_push'
 
@@ -52,7 +53,7 @@ const CHANNELS: ChannelConfig[] = [
     description: (
       <>
         Paste a ntfy topic URL — works with{' '}
-        <a href="https://ntfy.sh" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">ntfy.sh</a>{' '}
+        <SafeLink href="https://ntfy.sh" className="text-primary hover:underline">ntfy.sh</SafeLink>{' '}
         or any self-hosted instance. Install the ntfy app on your phone, subscribe to the same topic, and
         you'll get price drops as push notifications. Use a long, unguessable topic name since anyone
         who knows it can publish to it.

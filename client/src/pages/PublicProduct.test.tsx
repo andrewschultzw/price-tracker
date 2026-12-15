@@ -35,6 +35,7 @@ describe('PublicProduct', () => {
       slug: 'samsung-990-pro-4tb-a3b9c2',
       display_name: 'Samsung 990 Pro 4TB',
       normalized_url: 'amazon.com/dp/B0CKGVDJL2',
+      product_url: null,
       lowest_current_price: 279,
       lowest_ever_price: 259,
       sample_count: 612,
@@ -51,6 +52,42 @@ describe('PublicProduct', () => {
     expect(screen.getByText('612')).toBeInTheDocument();
   });
 
+  it("links the product to the store (a community deal's URL is clickable)", async () => {
+    vi.spyOn(api, 'getPublicProduct').mockResolvedValue({
+      slug: 'widget-bbbbbb',
+      display_name: 'Widget',
+      normalized_url: 'shop.example/products/widget-abc',
+      product_url: 'https://www.shop.example/Products/Widget-ABC',
+      lowest_current_price: 10,
+      lowest_ever_price: 9,
+      sample_count: 3,
+      first_observed: '2026-01-01',
+      price_history: [],
+    });
+    renderAt('/p/widget-bbbbbb');
+    const link = await screen.findByRole('link', { name: /shop\.example\/products\/widget-abc/ });
+    expect(link).toHaveAttribute('href', 'https://www.shop.example/Products/Widget-ABC');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
+  it('keeps a non-http product_url as plain text', async () => {
+    vi.spyOn(api, 'getPublicProduct').mockResolvedValue({
+      slug: 'widget-cccccc',
+      display_name: 'Widget',
+      normalized_url: 'shop.example/products/widget-abc',
+      product_url: 'javascript:alert(1)',
+      lowest_current_price: 10,
+      lowest_ever_price: 9,
+      sample_count: 3,
+      first_observed: '2026-01-01',
+      price_history: [],
+    });
+    renderAt('/p/widget-cccccc');
+    expect(await screen.findByText('shop.example/products/widget-abc')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /shop\.example/ })).toBeNull();
+  });
+
   it('renders the "Product not found" state on 404', async () => {
     vi.spyOn(api, 'getPublicProduct').mockRejectedValue(new Error('NOT_FOUND'));
     renderAt('/p/missing-slug-xxxxxx');
@@ -62,6 +99,7 @@ describe('PublicProduct', () => {
       slug: 'gadget-aaaaaa',
       display_name: 'Gadget',
       normalized_url: 'amazon.com/dp/G',
+      product_url: null,
       lowest_current_price: 10,
       lowest_ever_price: 5,
       sample_count: 1,

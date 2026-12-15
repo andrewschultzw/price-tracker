@@ -41,6 +41,7 @@ function mockApi(signedIn: boolean) {
     slug: 'example-widget-abc123',
     display_name: 'Example Widget',
     normalized_url: 'shop.example/widget',
+    product_url: null,
     lowest_current_price: 10,
     lowest_ever_price: 8,
     sample_count: 5,
