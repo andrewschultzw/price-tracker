@@ -45,9 +45,14 @@ const IDENTITY_PARAMS = new Set([
  */
 const EBAY_PARAMS = new Set(['campid', 'mkcid', 'mkrid', 'mkevt', 'toolid', 'customid']);
 
-/** eBay's stores (ebay.com, ebay.co.uk, ...) and their subdomains. */
+/**
+ * eBay's stores (ebay.com, ebay.co.uk, ...), short-link hosts and their
+ * subdomains. A trailing dot (`www.ebay.com.`, still a valid host) is
+ * ignored, so it can't slip the owner's ids past this check.
+ */
 function isEbayHost(hostname: string): boolean {
-  return /(?:^|\.)ebay\.(?:com|co\.uk|ca|de|fr|it|es|com\.au|at|ch|ie|nl|be|pl|ph|com\.sg|com\.my|com\.hk|in|to)$/i.test(hostname);
+  return /(?:^|\.)ebay\.(?:com|co\.uk|ca|de|fr|it|es|com\.au|com\.mx|at|ch|ie|nl|be|pl|ph|com\.sg|com\.my|com\.hk|in|to|us)$/i
+    .test(hostname.replace(/\.$/, ''));
 }
 
 /**

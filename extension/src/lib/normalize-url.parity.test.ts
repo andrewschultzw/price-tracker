@@ -40,8 +40,8 @@ describe.each(['TRACKING_PARAMS', 'IDENTITY_PARAMS', 'EBAY_PARAMS', 'AMAZON_PARA
 });
 
 describe('isEbayHost: extension/server parity', () => {
-  const re = (src: string) => src.match(/function isEbayHost[\s\S]*?return (\/.*\/i)\.test/)?.[1];
-  it('the host pattern is the same on both sides', () => {
+  const re = (src: string) => src.match(/function isEbayHost[^{]*\{([\s\S]*?)\n\}/)?.[1];
+  it('the host check is the same on both sides', () => {
     expect(re(SERVER)).toBeTruthy();
     expect(re(EXTENSION)).toBe(re(SERVER));
   });
