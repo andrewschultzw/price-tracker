@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { BarChart3, Plus, Settings as SettingsIcon, Shield, LogOut, Menu, X, Inbox, Package, TrendingUp, ShoppingBag } from 'lucide-react'
+import { BarChart3, Plus, Settings as SettingsIcon, Shield, LogOut, Menu, X, Inbox, Package, TrendingUp, ShoppingBag, MessageSquarePlus } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import NotificationBell from './NotificationBell'
 import UserMenu from './UserMenu'
@@ -173,6 +173,7 @@ export default function SiteHeader() {
             <DrawerNotificationsLink />
             <NavItem to="/purchased" label="Purchased" icon={<ShoppingBag className="w-4 h-4" />} layout="drawer" />
             <NavItem to="/settings" label="Settings" icon={<SettingsIcon className="w-4 h-4" />} layout="drawer" />
+            <NavItem to="/feedback" label="My feedback" icon={<MessageSquarePlus className="w-4 h-4" />} layout="drawer" />
             {user.role === 'admin' && (
               <NavItem to="/admin" label="Admin" icon={<Shield className="w-4 h-4" />} layout="drawer" />
             )}

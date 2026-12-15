@@ -3,6 +3,7 @@ import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import ProtectedRoute from './components/ProtectedRoute'
 import AdminRoute from './components/AdminRoute'
 import SiteHeader from './components/SiteHeader'
+import FeedbackButton from './components/FeedbackButton'
 
 // Dashboard is the landing page — loaded eagerly so first paint is
 // as fast as possible and the hero content doesn't briefly flash a
@@ -47,6 +48,7 @@ const ProjectDetail = lazy(() => import('./pages/ProjectDetail'))
 const Purchased = lazy(() => import('./pages/Purchased'))
 const Savings = lazy(() => import('./pages/Savings'))
 const Buy = lazy(() => import('./pages/Buy'))
+const MyFeedback = lazy(() => import('./pages/MyFeedback'))
 
 // Shared loading fallback for lazy routes. Matches the inline "Loading..."
 // style the pages themselves use so the transition is visually smooth.
@@ -104,10 +106,12 @@ function App() {
             <Route path="/purchased" element={<ProtectedRoute><Purchased /></ProtectedRoute>} />
             <Route path="/buy/:token" element={<ProtectedRoute><Buy /></ProtectedRoute>} />
             <Route path="/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
+            <Route path="/feedback" element={<ProtectedRoute><MyFeedback /></ProtectedRoute>} />
             <Route path="/admin" element={<ProtectedRoute><AdminRoute><Admin /></AdminRoute></ProtectedRoute>} />
           </Routes>
         </Suspense>
       </main>
+      <FeedbackButton />
       <AffiliateDisclosure />
     </div>
   )

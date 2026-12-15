@@ -1108,6 +1108,56 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 28,
+    description: 'feedback: user feedback, its screenshots, and its status history',
+    up: () => {
+      // Feedback is text from strangers: stored verbatim, only ever shown
+      // as text. Screenshots live on disk (DATA_DIR/feedback-uploads/<file_id>.webp),
+      // re-encoded, and are served only through an auth-checked route.
+      getDb().exec(`
+        CREATE TABLE IF NOT EXISTS feedback (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          message TEXT NOT NULL,
+          links TEXT NOT NULL DEFAULT '[]',
+          page_path TEXT,
+          status TEXT NOT NULL DEFAULT 'submitted'
+            CHECK(status IN ('submitted','approved','in_progress','not_planned','fixed')),
+          admin_note TEXT,
+          fixed_in TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_feedback_user ON feedback(user_id, created_at);
+        CREATE INDEX IF NOT EXISTS idx_feedback_status ON feedback(status);
+
+        CREATE TABLE IF NOT EXISTS feedback_attachments (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          feedback_id INTEGER NOT NULL REFERENCES feedback(id) ON DELETE CASCADE,
+          file_id TEXT NOT NULL UNIQUE,
+          mime TEXT NOT NULL CHECK(mime = 'image/webp'),
+          bytes INTEGER NOT NULL,
+          width INTEGER NOT NULL,
+          height INTEGER NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_feedback_attachments_feedback ON feedback_attachments(feedback_id);
+
+        -- Every status change: who (admin / agent / deploy), from, to, when.
+        CREATE TABLE IF NOT EXISTS feedback_events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          feedback_id INTEGER NOT NULL REFERENCES feedback(id) ON DELETE CASCADE,
+          actor TEXT NOT NULL CHECK(actor IN ('user','admin','agent','deploy')),
+          actor_ref TEXT,
+          from_status TEXT,
+          to_status TEXT NOT NULL,
+          at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_feedback_events_feedback ON feedback_events(feedback_id);
+      `);
+    },
+  },
 ];
 
 export function runMigrations(): void {
