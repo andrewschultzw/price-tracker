@@ -25,6 +25,7 @@ import { trackerPurchasesRouter, purchasesRouter } from './routes/purchases.js';
 import { buyRouter } from './routes/buy.js';
 import { publicSavingsRouter } from './routes/public-savings.js';
 import { faviconRouter } from './routes/favicon.js';
+import browserBoxRoutes from './routes/browser-box.js';
 import { startScheduler, stopScheduler } from './scheduler/cron.js';
 import { waitForEmailOutboxIdle } from './notifications/email-outbox.js';
 import { startBackfillCron, stopBackfillCron } from './ai/backfill-cron.js';
@@ -74,6 +75,9 @@ app.use(cors({
   origin: config.isProduction ? 'https://prices.schultzsolutions.tech' : true,
   credentials: true,
 }));
+// The patient browser's API parses its own (large) bodies after checking
+// its service token, so it sits before the app-wide 100kb JSON parser.
+app.use('/api/browser-box', browserBoxRoutes);
 app.use(express.json());
 app.use(cookieParser());
 

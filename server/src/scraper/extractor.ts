@@ -68,8 +68,15 @@ export function isOutOfStock(r: ScrapeOutcome): r is OutOfStockResult {
  *   - amazon.com / amazon.co.uk / amazon.de / smile.amazon.com / etc.
  *   - a.co (short-link host before redirect resolves)
  *   - amzn.to (short-link host before redirect resolves)
+ *   - homedepot.com: its store-card promo ("Pay $X after $25 OFF ...")
+ *     sits on every product page and the regex reads it as the price.
+ *     Home Depot ships JSON-LD, so the structured strategies cover it.
  */
 export function isPageWideRegexUnsafeHost(host: string): boolean {
+  return isAmazonHost(host) || /(?:^|\.)homedepot\.com$/i.test(host);
+}
+
+function isAmazonHost(host: string): boolean {
   return /(?:^|\.)amazon\.[a-z.]+$|^a\.co$|^amzn\.to$/i.test(host);
 }
 
@@ -164,7 +171,27 @@ export async function extractPrice(
       },
     },
   );
-  const { html, finalUrl } = fetched;
+  return extractFromHtml(fetched.html, fetched.finalUrl, { ...opts, requestedUrl: url });
+}
+
+export interface ExtractFromHtmlOptions extends ExtractOptions {
+  /** The URL that was asked for, when it differs from finalUrl (redirects).
+   *  Host rules (the regex guard) check both. */
+  requestedUrl?: string;
+}
+
+/**
+ * The extraction pipeline after the page is loaded: out-of-stock signals,
+ * the structured strategies, the page-wide regex where safe, then the AI
+ * fallback. Used by extractPrice for pages the server loads itself, and for
+ * pages the patient browser loads and posts back (scheduler/browser-box.ts).
+ */
+export async function extractFromHtml(
+  html: string,
+  finalUrl: string,
+  opts: ExtractFromHtmlOptions = {},
+): Promise<ScrapeOutcome> {
+  const url = opts.requestedUrl ?? finalUrl;
 
   // Affirmative out-of-stock (phase 4) — a HEALTHY outcome, not an error.
   // Amazon "Currently unavailable" short-circuits before the price pipeline
@@ -179,9 +206,10 @@ export async function extractPrice(
     return { outOfStock: true, finalUrl, title: extractProductTitle(html) };
   }
 
-  const onAmazonHost =
+  const regexUnsafe =
     isPageWideRegexUnsafeHost(safeHostname(finalUrl)) ||
     isPageWideRegexUnsafeHost(safeHostname(url));
+  const onAmazonHost = isAmazonHost(safeHostname(finalUrl)) || isAmazonHost(safeHostname(url));
 
   const strategies: { name: string; fn: () => number | null }[] = [
     { name: 'json-ld', fn: () => extractFromJsonLd(html) },
@@ -189,9 +217,9 @@ export async function extractPrice(
     { name: 'opengraph', fn: () => extractFromOpenGraph(html) },
     { name: 'css-patterns', fn: () => extractFromCssPatterns(html) },
   ];
-  // Page-wide regex fallback runs only on non-Amazon hosts. See
+  // Page-wide regex fallback runs only where it is safe. See
   // isPageWideRegexUnsafeHost above for the rationale.
-  if (!onAmazonHost) {
+  if (!regexUnsafe) {
     strategies.push({ name: 'regex', fn: () => extractFromRegex(html) });
   }
 

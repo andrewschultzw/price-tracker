@@ -1019,6 +1019,61 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 26,
+    description: 'patient browser: seller routing, browser_jobs, per-host state',
+    up: () => {
+      const db = getDb();
+      // Which path checks the seller: the server's own headless Chromium, or
+      // the patient browser box (scheduler/browser-box.ts). Fresh installs
+      // get the column from schema.ts.
+      const tuCols = (db.pragma('table_info(tracker_urls)') as { name: string }[]).map(c => c.name);
+      if (!tuCols.includes('fetch_via')) {
+        db.exec(`ALTER TABLE tracker_urls ADD COLUMN fetch_via TEXT NOT NULL DEFAULT 'server'
+          CHECK(fetch_via IN ('server','browser_box'))`);
+      }
+      // One row per page load the box is asked for. Open states: queued
+      // (waiting for its time), claimed (the box has it, under a lease),
+      // waiting_human (the page showed a human check; the box keeps the tab
+      // open for Andy). Times are epoch ms.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS browser_jobs (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          tracker_url_id INTEGER NOT NULL REFERENCES tracker_urls(id) ON DELETE CASCADE,
+          host TEXT NOT NULL,
+          state TEXT NOT NULL CHECK(state IN ('queued','claimed','waiting_human','done','failed')),
+          not_before_ms INTEGER NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          claimed_at_ms INTEGER,
+          lease_expires_at_ms INTEGER,
+          challenge_at_ms INTEGER,
+          last_verdict TEXT,
+          created_at_ms INTEGER NOT NULL,
+          updated_at_ms INTEGER NOT NULL,
+          finished_at_ms INTEGER
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_browser_jobs_one_open
+          ON browser_jobs(tracker_url_id) WHERE state IN ('queued','claimed','waiting_human');
+        CREATE INDEX IF NOT EXISTS idx_browser_jobs_state ON browser_jobs(state, not_before_ms);
+        CREATE INDEX IF NOT EXISTS idx_browser_jobs_claimed ON browser_jobs(claimed_at_ms);
+
+        -- Per host: paused until (after a denial), the denial backoff step,
+        -- and the local day of the last "verify" ping (at most one a day).
+        CREATE TABLE IF NOT EXISTS browser_box_hosts (
+          host TEXT PRIMARY KEY,
+          paused_until_ms INTEGER NOT NULL DEFAULT 0,
+          deny_step INTEGER NOT NULL DEFAULT 0,
+          last_ping_day TEXT
+        );
+
+        -- Small key/value: next_claim_at_ms (global pacing), last_seen_ms.
+        CREATE TABLE IF NOT EXISTS browser_box_state (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 export function runMigrations(): void {
