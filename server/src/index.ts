@@ -2,7 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
-import { resolve } from 'path';
+import { dirname, resolve } from 'path';
 import { config, isWebPushConfigured, isAmazonAffiliateConfigured } from './config.js';
 import { initializeSchema } from './db/schema.js';
 import { closeDb } from './db/connection.js';
@@ -37,6 +37,7 @@ import { initSettingsCrypto } from './crypto/settings-crypto.js';
 import { logger } from './logger.js';
 import { verifyAccessToken } from './auth/tokens.js';
 import { getDb } from './db/connection.js';
+import { startRelease, currentRelease } from './release/releases.js';
 
 // Initialize crypto BEFORE the database so migration v3 (which encrypts
 // existing webhook settings rows) can use it during initializeSchema().
@@ -46,6 +47,10 @@ logger.info('Settings crypto initialized');
 // Initialize database
 initializeSchema();
 logger.info('Database initialized');
+
+// The release this build is: the deploy writes dist/release.json next to
+// this file (none in dev: "dev"). Never throws; see startRelease.
+startRelease(resolve(import.meta.dirname, 'release.json'), dirname(config.databasePath));
 
 // First-run setup check
 const userCount = getUserCount();
@@ -132,6 +137,8 @@ app.get('/api/public/config', (_req, res) => {
   res.json({
     amazon_affiliate_enabled: isAmazonAffiliateConfigured(),
     amazon_affiliate_tag: isAmazonAffiliateConfigured() ? config.amazonAffiliateTag : null,
+    // The release users see in the footer (vYY.MM.DD[.N], or "dev").
+    version: currentRelease().version,
   });
 });
 
@@ -170,7 +177,7 @@ function tryDecodeAuth(req: express.Request) {
 }
 
 app.get('/api/health', (req, res) => {
-  const baseFields = { status: 'ok', timestamp: new Date().toISOString() };
+  const baseFields = { status: 'ok', timestamp: new Date().toISOString(), version: currentRelease().version };
 
   const user = tryDecodeAuth(req);
   if (user?.role !== 'admin') {

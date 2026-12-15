@@ -15,6 +15,19 @@ PUBLIC_URL="${DEPLOY_PUBLIC_URL:-https://prices.schultzsolutions.tech}"
 
 cd "$DEPLOY_DIR"
 
+# The commit that is live now: the release manifest covers PREV_SHA..SHA.
+# The server writes data/last-deployed-sha once it has come up and recorded
+# its release (server/src/release/releases.ts), so a build that crashed at
+# start never counts as deployed. Not HEAD: a deploy that failed after its
+# checkout leaves HEAD on a commit that never went live. HEAD is only the
+# fallback before the server has written the file.
+LAST_DEPLOYED_FILE="$DATA_DIR/last-deployed-sha"
+if [ -s "$LAST_DEPLOYED_FILE" ]; then
+  PREV_SHA=$(head -c 64 "$LAST_DEPLOYED_FILE" | tr -dc '0-9a-f')
+else
+  PREV_SHA=$(git rev-parse --verify --quiet HEAD || true)
+fi
+
 echo "=== Fetching origin ==="
 git fetch --quiet origin
 
@@ -24,6 +37,12 @@ git checkout --quiet --detach "$SHA"
 
 echo "=== Building server ==="
 ( cd server && npm ci --no-audit --no-fund && npm run build )
+
+# Version, notes (changes/*.md) and Feedback-Id trailers for PREV_SHA..SHA,
+# read by the server at start. A failure here stops the deploy before the
+# restart, so the live version keeps running.
+echo "=== Writing release manifest (since ${PREV_SHA:-none}) ==="
+node server/dist/release/write-manifest.js "$PREV_SHA" "$SHA" server/dist/release.json
 
 echo "=== Building client (with client/.env VITE_* vars) ==="
 ( cd client && npm ci --no-audit --no-fund && npm run build )
@@ -68,4 +87,19 @@ if [ "$LIVE_BUNDLE" != "$LOCAL_BUNDLE" ]; then
   exit 1
 fi
 echo "=== Bundle verified live: $LIVE_BUNDLE ==="
+
+# The server records its release at start. If that failed it still runs,
+# reporting version "unknown" (see the journal); fail here so the
+# deploy-failure alert says so.
+# (Captured, not piped into grep -q: with pipefail an early grep exit
+# could fail the pipeline on curl's SIGPIPE.)
+HEALTH=$(curl -s --max-time 15 "$PUBLIC_URL/api/health" || true)
+case "$HEALTH" in
+  *'"version":"v'*) ;;
+  *)
+    echo "ERROR: live server is up but could not record its release (bad release.json?); see journalctl -u price-tracker" >&2
+    exit 1
+    ;;
+esac
+echo "=== Release version live ==="
 echo "=== Deploy complete: $SHA ==="

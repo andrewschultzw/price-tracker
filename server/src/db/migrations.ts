@@ -1088,6 +1088,26 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 27,
+    description: 'releases: one row per deployed commit, with its version and notes',
+    up: () => {
+      // Written at startup from the deploy's release manifest
+      // (server/src/release). version is vYY.MM.DD[.N], Central time.
+      getDb().exec(`
+        CREATE TABLE IF NOT EXISTS releases (
+          version TEXT PRIMARY KEY,
+          sha TEXT NOT NULL UNIQUE,
+          prev_sha TEXT,
+          notes TEXT NOT NULL DEFAULT '[]',
+          -- Feedback-Id trailers in the release's range, kept so the
+          -- "fixed in" step (a later migration) can act on every release.
+          feedback_ids TEXT NOT NULL DEFAULT '[]',
+          deployed_at TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 export function runMigrations(): void {
