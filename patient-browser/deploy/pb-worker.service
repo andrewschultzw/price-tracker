@@ -1,0 +1,25 @@
+# The patient browser's worker (Node 20). Reference unit for the box's
+# Ansible role; paths are the suggested layout.
+[Unit]
+Description=Patient browser worker (relays price-tracker jobs to the browser)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=pb
+Group=pb
+# PB_SERVER_URL, PB_TOKEN, PB_LOCAL_KEY, PB_PORT (mode 600, owned by root)
+EnvironmentFile=/opt/patient-browser/.env
+ExecStart=/usr/bin/node /opt/patient-browser/worker/main.mjs
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

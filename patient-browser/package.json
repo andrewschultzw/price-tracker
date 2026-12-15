@@ -1,0 +1,14 @@
+{
+  "name": "patient-browser",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The patient browser box: a worker that relays jobs between price-tracker and a companion extension in a real Chromium. No dependencies; runs on Node 20.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node worker/main.mjs",
+    "test": "node --test"
+  }
+}

@@ -1,0 +1,31 @@
+# The patient browser itself: an ordinary Chromium on the Xvfb display, with
+# a persistent profile and the companion extension. No automation flags, no
+# remote-debugging port, sandbox ON (never --no-sandbox). Reference unit for
+# the box's Ansible role; Xvfb (:1), the window manager and x11vnc/noVNC run
+# as their own units.
+[Unit]
+Description=Patient browser (Chromium on the virtual display)
+After=pb-xvfb.service pb-worker.service
+Requires=pb-xvfb.service
+
+[Service]
+User=pb
+Group=pb
+Environment=DISPLAY=:1
+# The extension loads unpacked from a root-owned, read-only folder. Its ID
+# (fhbjojgcgmhglfjdkoebodmkjiolfbbk, fixed by "key" in its manifest) must be
+# in ExtensionInstallAllowlist when the policy blocks extensions. Chromium
+# 137 and later ignore --load-extension unless
+# DisableLoadExtensionCommandLineSwitch is turned off, as below. The
+# fallback, if the box's Chromium refuses this, is in the README.
+ExecStart=/usr/bin/chromium \
+  --user-data-dir=/var/lib/patient-browser/profile \
+  --load-extension=/opt/patient-browser/extension \
+  --disable-features=DisableLoadExtensionCommandLineSwitch \
+  --no-first-run \
+  --window-size=1366,900
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "Patient browser helper",
+  "version": "0.1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1SNmuGTsZDgD0RVJoBpQuD2/aOdO5ILe0hS7fEqRHoDW95coUlJ+naF/JGKEYJp7AHePqCd5LlB4S9mo2uJvEDaFzRncTYCCOrLcCaNBDJVznN7TZ9tWRXQouyu3sOebg9VHcLgMQm6Sx3otpVs3H09Mlx6NnL1VI5jK+FthqmmbGcwyxYnsqf1cIHxNSnpUkk0/S2MDkHv8wTxyGuQX+OYFG2NJCnyDyMW8pxpUD7KfE9mK0/Hgc50BS9yXLuDdj0dLoFepjtdfGKjZqT/QQ/ewxZak1NTJneXhbxoRsK8XA7zrhm78ESsWUztm9PgFbdMVnowWnF+lLxnSp2rZzwIDAQAB",
+  "description": "Opens price-tracker's store checks one at a time in this browser and hands each loaded page to the local worker.",
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "alarms",
+    "tabs",
+    "scripting",
+    "storage",
+    "webRequest"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ]
+}
