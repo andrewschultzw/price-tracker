@@ -46,6 +46,7 @@ beforeEach(() => {
   vi.mocked(api.getPausedStores).mockResolvedValue({ paused_hosts: [] });
   vi.mocked(api.feedbackAttachmentUrl).mockImplementation(id => `/api/feedback/attachments/${id}`);
   vi.mocked(api.listAdminFeedback).mockResolvedValue({ counts: COUNTS, total: 2, items: [listItem({ id: 8 }), listItem()] });
+  vi.mocked(api.listAgentKeys).mockResolvedValue([]);
 });
 
 describe('Admin feedback tab', () => {

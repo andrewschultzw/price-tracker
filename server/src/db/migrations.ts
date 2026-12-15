@@ -1191,6 +1191,25 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    version: 30,
+    description: 'feedback_agent_keys: hashed keys for the feedback agent API',
+    up: () => {
+      // Only the sha256 of a key is stored; the plain key is shown once.
+      // No user link on purpose: an agent key never acts as a user.
+      getDb().exec(`
+        CREATE TABLE IF NOT EXISTS feedback_agent_keys (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          key_hash TEXT NOT NULL UNIQUE,
+          prefix TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+          last_used_at TEXT,
+          revoked_at TEXT
+        );
+      `);
+    },
+  },
 ];
 
 export function runMigrations(): void {

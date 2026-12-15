@@ -165,24 +165,7 @@ export function createFeedbackRouter(limits: FeedbackRateLimits = DEFAULT_RATE_L
       res.status(404).json({ error: 'Not found' });
       return;
     }
-    // A bare name under root: send's dot-file check sees only the name, so a
-    // data folder under a dotted path still works.
-    res.sendFile(`${fileId}.webp`, {
-      root: uploadsDir(),
-      cacheControl: false,
-      lastModified: false,
-      headers: {
-        'Content-Type': 'image/webp',
-        'X-Content-Type-Options': 'nosniff',
-        'Cache-Control': 'private, no-store',
-        'Content-Security-Policy': "default-src 'none'",
-        'Content-Disposition': 'inline',
-      },
-    }, err => {
-      if (!err) return;
-      logger.error({ err, feedbackId: owner.feedback_id, fileId }, 'feedback: screenshot file could not be sent');
-      if (!res.headersSent) res.status(404).json({ error: 'Not found' });
-    });
+    sendScreenshot(res, fileId, owner.feedback_id);
   });
 
   // Errors from this router: body parsing, bad input, anything unexpected.
@@ -206,6 +189,34 @@ export function createFeedbackRouter(limits: FeedbackRateLimits = DEFAULT_RATE_L
   });
 
   return router;
+}
+
+/**
+ * Send a stored screenshot as an inert image. The caller has already
+ * checked FILE_ID and who may see it. Also used by the agent API.
+ * `onSent` gets the status actually sent, once the send has finished.
+ */
+export function sendScreenshot(res: Response, fileId: string, feedbackId: number, onSent?: (status: number) => void): void {
+  // A bare name under root: send's dot-file check sees only the name, so a
+  // data folder under a dotted path still works.
+  res.sendFile(`${fileId}.webp`, {
+    root: uploadsDir(),
+    cacheControl: false,
+    lastModified: false,
+    headers: {
+      'Content-Type': 'image/webp',
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'private, no-store',
+      'Content-Security-Policy': "default-src 'none'",
+      'Content-Disposition': 'inline',
+    },
+  }, err => {
+    if (err) {
+      logger.error({ err, feedbackId, fileId }, 'feedback: screenshot file could not be sent');
+      if (!res.headersSent) res.status(404).json({ error: 'Not found' });
+    }
+    onSent?.(res.statusCode);
+  });
 }
 
 /** Mount the feedback routes. Call before the app-wide JSON parser. */

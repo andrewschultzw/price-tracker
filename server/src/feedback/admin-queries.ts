@@ -101,21 +101,36 @@ export type StatusChange =
   | { ok: false; reason: 'not_found' }
   | { ok: false; reason: 'invalid_move'; from: FeedbackStatus; allowed: FeedbackStatus[] };
 
-/** An admin's status move: the check, the update and the event in one transaction. */
-export function changeFeedbackStatus(id: number, to: FeedbackStatus, note: string | undefined, adminId: number): StatusChange {
+/** Who is moving an item, and what they may do. */
+export interface StatusMover {
+  actor: 'admin' | 'agent';
+  /** Stored in the event's actor_ref: the admin's user id, or the agent key's prefix. */
+  ref: string;
+  allowed: (from: FeedbackStatus) => readonly FeedbackStatus[];
+  /** When set, an item in any other status counts as not found. */
+  visible?: readonly FeedbackStatus[];
+}
+
+/** A status move: the check, the update and the event in one transaction. */
+export function moveFeedbackStatus(id: number, to: FeedbackStatus, by: StatusMover, note?: string): StatusChange {
   const db = getDb();
   return db.transaction((): StatusChange => {
     const row = db.prepare('SELECT status FROM feedback WHERE id = ?').get(id) as { status: FeedbackStatus } | undefined;
-    if (!row) return { ok: false, reason: 'not_found' };
-    const allowed = allowedAdminMoves(row.status);
+    if (!row || (by.visible && !by.visible.includes(row.status))) return { ok: false, reason: 'not_found' };
+    const allowed = by.allowed(row.status);
     if (!allowed.includes(to)) return { ok: false, reason: 'invalid_move', from: row.status, allowed: [...allowed] };
     const now = new Date().toISOString();
     db.prepare('UPDATE feedback SET status = ?, admin_note = COALESCE(?, admin_note), updated_at = ? WHERE id = ?')
       .run(to, note ?? null, now, id);
     db.prepare(
       `INSERT INTO feedback_events (feedback_id, actor, actor_ref, from_status, to_status, at)
-       VALUES (?, 'admin', ?, ?, ?, ?)`,
-    ).run(id, String(adminId), row.status, to, now);
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    ).run(id, by.actor, by.ref, row.status, to, now);
     return { ok: true, from: row.status, to };
   })();
+}
+
+/** An admin's status move. */
+export function changeFeedbackStatus(id: number, to: FeedbackStatus, note: string | undefined, adminId: number): StatusChange {
+  return moveFeedbackStatus(id, to, { actor: 'admin', ref: String(adminId), allowed: allowedAdminMoves }, note);
 }

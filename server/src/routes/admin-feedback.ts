@@ -4,6 +4,7 @@
  *   GET  /api/admin/feedback              ?status&limit&offset -> { counts, total, items }
  *   GET  /api/admin/feedback/:id          -> the item, its screenshots and its events | 404
  *   POST /api/admin/feedback/:id/status   { status, note? } -> the item | 400 | 404 | 409 { error, allowed }
+ *   /api/admin/feedback/agent-keys        the agent keys (createAgentKeysRouter below)
  *
  * Admin only, by session cookie only. Like the user routes (routes/feedback.ts)
  * this is mounted without the API-key middleware, and cookieOnly refuses an
@@ -20,6 +21,7 @@ import { logger } from '../logger.js';
 import type { FeedbackStatus } from '../feedback/queries.js';
 import { FEEDBACK_STATUSES } from '../feedback/transitions.js';
 import { changeFeedbackStatus, feedbackCounts, getFeedbackForAdmin, listFeedbackForAdmin } from '../feedback/admin-queries.js';
+import { MAX_ACTIVE_AGENT_KEYS, createAgentKey, listAgentKeys, revokeAgentKey } from '../feedback/agent-keys.js';
 
 const NOTE_MAX = 1000;
 
@@ -42,8 +44,52 @@ function idParam(req: Request): number | null {
   return n >= 1 ? n : null;
 }
 
+/**
+ * Agent keys (feedback PR 4), here so they share the inbox's cookie-only guard.
+ *
+ *   GET  /agent-keys             -> { keys: [{ id, prefix, created_at, last_used_at, revoked_at }] }
+ *   POST /agent-keys             -> 201 { id, prefix, key } (the only time the key is shown) | 409 at the limit
+ *   POST /agent-keys/:id/revoke  -> { key: summary } | 404
+ */
+function createAgentKeysRouter(): Router {
+  const router = Router();
+
+  router.get('/', (_req: Request, res: Response) => {
+    res.json({ keys: listAgentKeys() });
+  });
+
+  router.post('/', (req: Request, res: Response) => {
+    const adminId = req.user!.userId;
+    const created = createAgentKey(adminId);
+    if (!created.ok) {
+      logger.info({ adminId }, 'feedback: agent key refused, at the limit');
+      res.status(409).json({ error: `At most ${MAX_ACTIVE_AGENT_KEYS} agent keys can be active. Revoke one first.` });
+      return;
+    }
+    logger.info({ adminId, keyId: created.id, agentKey: created.prefix }, 'feedback: agent key created');
+    res.set('Cache-Control', 'no-store');
+    res.status(201).json({ id: created.id, prefix: created.prefix, key: created.key });
+  });
+
+  router.post('/:id/revoke', (req: Request, res: Response) => {
+    const id = idParam(req);
+    const key = id === null ? undefined : revokeAgentKey(id);
+    if (!key) {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
+    logger.info({ adminId: req.user!.userId, keyId: key.id, agentKey: key.prefix }, 'feedback: agent key revoked');
+    res.json({ key });
+  });
+
+  return router;
+}
+
 export function createAdminFeedbackRouter(): Router {
   const router = Router();
+
+  // Before /:id, which would otherwise take "agent-keys" as an id.
+  router.use('/agent-keys', createAgentKeysRouter());
 
   router.get('/', (req: Request, res: Response) => {
     const q = listQuery.safeParse(req.query);

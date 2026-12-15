@@ -10,6 +10,7 @@ import type { User, InviteCode } from '../types';
 import useTitle from '../useTitle';
 import { PausedStoresCard } from '../components/PausedStoresCard';
 import FeedbackInbox from '../components/FeedbackInbox';
+import AgentKeysPanel from '../components/AgentKeysPanel';
 
 export default function Admin() {
   useTitle('Admin');
@@ -123,7 +124,14 @@ export default function Admin() {
       </div>
 
       {tab === 'feedback' && (
-        <FeedbackInbox selectedId={feedbackId} onSelect={selectFeedback} onCounts={onFeedbackCounts} />
+        <>
+          <FeedbackInbox selectedId={feedbackId} onSelect={selectFeedback} onCounts={onFeedbackCounts} />
+          {/* Hidden, not unmounted, while an item is open: a key just created
+              is shown only once, and must survive opening an item. */}
+          <div hidden={feedbackId !== null}>
+            <AgentKeysPanel />
+          </div>
+        </>
       )}
 
       {tab === 'users' && (

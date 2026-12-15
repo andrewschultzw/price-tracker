@@ -28,6 +28,7 @@ import { faviconRouter } from './routes/favicon.js';
 import browserBoxRoutes from './routes/browser-box.js';
 import { mountFeedback } from './routes/feedback.js';
 import { mountAdminFeedback } from './routes/admin-feedback.js';
+import { mountAgentFeedback } from './routes/agent-feedback.js';
 import { startScheduler, stopScheduler } from './scheduler/cron.js';
 import { logBrowserBoxSettings } from './scheduler/browser-box.js';
 import { waitForEmailOutboxIdle } from './notifications/email-outbox.js';
@@ -94,6 +95,10 @@ app.use('/api/browser-box', browserBoxRoutes);
 // submit route only (routes/feedback.ts).
 mountFeedback(app);
 app.use(express.json());
+// The feedback agent's API: X-Agent-Key only, its own chain. Not behind the
+// API-key or cookie middleware (those are mounted per path below, none on
+// /api/agent), and it never sets req.user.
+mountAgentFeedback(app);
 app.use(cookieParser());
 
 // Rate limiting on auth endpoints
