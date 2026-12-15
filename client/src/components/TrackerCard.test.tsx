@@ -1,9 +1,12 @@
-import { describe, it, expect } from 'vitest'
-import { render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { checkTracker } from '../api'
 import TrackerCard from './TrackerCard'
 import type { Tracker } from '../types'
 import { formatLocalTime } from '../lib/local-time'
+
+vi.mock('../api', () => ({ checkTracker: vi.fn() }))
 
 const DEFERRED = "Shopify is limiting our checks right now; we'll retry after 2026-01-02T15:42:00Z."
 
@@ -58,5 +61,90 @@ describe('TrackerCard: the seller message', () => {
   it('a blocked tracker still shows its message as an error', () => {
     renderCard(tracker({ last_error: 'This store blocks automated requests.', status: 'blocked' }))
     expect(screen.getByText('This store blocks automated requests.').className).toMatch(/text-danger/)
+  })
+})
+
+describe('TrackerCard: links', () => {
+  const linked = () => tracker({
+    seller_count: 2,
+    best_seller_url: 'https://other.example/item/9',
+    last_error: 'See https://shop.example/help for details',
+  })
+
+  it('nests no link or button inside a link (valid HTML)', () => {
+    const { container } = renderCard(linked())
+    expect(container.querySelectorAll('a a, a button')).toHaveLength(0)
+  })
+
+  it('the tracker name opens the tracker; store links open the store in a new tab', () => {
+    renderCard(linked())
+    expect(screen.getByRole('link', { name: 'Acme Log Splitter' })).toHaveAttribute('href', '/tracker/1')
+    for (const href of ['https://shop.example/products/acme', 'https://other.example/item/9', 'https://shop.example/help']) {
+      const a = screen.getAllByRole('link').find(l => l.getAttribute('href') === href)
+      expect(a, href).toBeDefined()
+      expect(a).toHaveAttribute('target', '_blank')
+    }
+    expect(screen.getByRole('button', { name: /check now/i })).toBeInTheDocument()
+  })
+})
+
+describe('TrackerCard: clicking the card', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  function renderRouted(t: Tracker) {
+    return render(
+      <MemoryRouter initialEntries={['/']}>
+        <Routes>
+          <Route path="/" element={<TrackerCard tracker={t} sparklineData={[]} onUpdate={() => {}} />} />
+          <Route path="/tracker/:id" element={<div>DETAIL PAGE</div>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+  }
+  const t = () => tracker({ last_price: 1299.99, best_seller_url: 'https://other.example/item/9', seller_count: 2 })
+
+  it('a click on the card body opens the tracker', () => {
+    renderRouted(t())
+    fireEvent.click(screen.getByText('$1299.99'))
+    expect(screen.getByText('DETAIL PAGE')).toBeInTheDocument()
+  })
+
+  it("a click on a store link or the Check button doesn't open the tracker", () => {
+    vi.mocked(checkTracker).mockResolvedValue(undefined as never)
+    renderRouted(t())
+    fireEvent.click(screen.getByRole('link', { name: 'other.example' }))
+    fireEvent.click(screen.getByRole('button', { name: /check now/i }))
+    expect(screen.queryByText('DETAIL PAGE')).toBeNull()
+  })
+
+  it("a click on a link inside the card's note doesn't open the tracker", () => {
+    renderRouted(tracker({ last_price: 1299.99, last_error: 'See https://shop.example/help for details' }))
+    fireEvent.click(screen.getByRole('link', { name: 'https://shop.example/help' }))
+    expect(screen.queryByText('DETAIL PAGE')).toBeNull()
+  })
+
+  it('a middle click on the card opens the tracker in a new tab; other buttons do nothing', () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    renderRouted(t())
+    fireEvent(screen.getByText('$1299.99'), new MouseEvent('auxclick', { bubbles: true, button: 2 }))
+    expect(open).not.toHaveBeenCalled()
+    fireEvent(screen.getByText('$1299.99'), new MouseEvent('auxclick', { bubbles: true, button: 1 }))
+    expect(open).toHaveBeenCalledWith('/tracker/1', '_blank', 'noopener')
+    expect(screen.queryByText('DETAIL PAGE')).toBeNull()
+  })
+
+  it('Ctrl/Cmd-click opens the tracker in a new tab and stays here', () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    renderRouted(t())
+    fireEvent.click(screen.getByText('$1299.99'), { metaKey: true })
+    expect(open).toHaveBeenCalledWith('/tracker/1', '_blank', 'noopener')
+    expect(screen.queryByText('DETAIL PAGE')).toBeNull()
+  })
+
+  it("selecting text on the card doesn't open the tracker", () => {
+    vi.spyOn(window, 'getSelection').mockReturnValue({ toString: () => 'Acme' } as Selection)
+    renderRouted(t())
+    fireEvent.click(screen.getByText('$1299.99'))
+    expect(screen.queryByText('DETAIL PAGE')).toBeNull()
   })
 })

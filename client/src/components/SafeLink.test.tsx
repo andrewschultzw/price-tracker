@@ -1,5 +1,5 @@
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { describe, it, expect } from 'vitest';
+import { render, screen } from '@testing-library/react';
 import { SafeLink, LinkedText, safeHttpUrl } from './SafeLink';
 
 // All URLs are made up.
@@ -54,17 +54,6 @@ describe('SafeLink', () => {
     expect(screen.queryByRole('link')).toBeNull();
     expect(container.querySelector('a')).toBeNull();
     expect(container).toHaveTextContent('javascript:alert(1)');
-  });
-
-  it('can keep a click from reaching a clickable parent (a card)', () => {
-    const parent = vi.fn();
-    render(
-      <div onClick={parent}>
-        <SafeLink href="https://shop.example/p/1" stopPropagation>Widget</SafeLink>
-      </div>,
-    );
-    fireEvent.click(screen.getByRole('link', { name: 'Widget' }));
-    expect(parent).not.toHaveBeenCalled();
   });
 });
 

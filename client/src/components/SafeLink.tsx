@@ -1,4 +1,4 @@
-import type { MouseEvent, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 
 /**
  * The one way the app shows a URL as a link. Text in URLs comes from users
@@ -33,17 +33,14 @@ interface SafeLinkProps {
   children?: ReactNode;
   className?: string;
   title?: string;
-  /** Inside a clickable card: keep the click from opening the card too. */
-  stopPropagation?: boolean;
 }
 
-export function SafeLink({ href, children, className, title, stopPropagation }: SafeLinkProps) {
+export function SafeLink({ href, children, className, title }: SafeLinkProps) {
   const safe = safeHttpUrl(href);
   const label = children ?? href ?? '';
   if (!safe) {
     return <span className={className} title={title}>{label}</span>;
   }
-  const onClick = stopPropagation ? (e: MouseEvent) => e.stopPropagation() : undefined;
   return (
     <a
       href={safe}
@@ -51,7 +48,6 @@ export function SafeLink({ href, children, className, title, stopPropagation }: 
       rel="noopener noreferrer"
       className={className ?? `text-primary hover:underline ${WRAP}`}
       title={title}
-      onClick={onClick}
     >
       {label}
     </a>
@@ -91,11 +87,10 @@ function trimUrl(raw: string): string {
 interface LinkedTextProps {
   text: string;
   linkClassName?: string;
-  stopPropagation?: boolean;
 }
 
 /** Text with any http(s) URLs in it made clickable; everything else as is. */
-export function LinkedText({ text, linkClassName, stopPropagation }: LinkedTextProps) {
+export function LinkedText({ text, linkClassName }: LinkedTextProps) {
   const parts: ReactNode[] = [];
   let last = 0;
   for (const m of text.matchAll(URL_IN_TEXT)) {
@@ -104,7 +99,7 @@ export function LinkedText({ text, linkClassName, stopPropagation }: LinkedTextP
     if (!safeHttpUrl(url)) continue;
     if (start > last) parts.push(text.slice(last, start));
     parts.push(
-      <SafeLink key={start} href={url} className={linkClassName ?? `underline hover:text-primary ${WRAP}`} stopPropagation={stopPropagation}>
+      <SafeLink key={start} href={url} className={linkClassName ?? `underline hover:text-primary ${WRAP}`}>
         {url}
       </SafeLink>,
     );

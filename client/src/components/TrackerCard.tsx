@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { ExternalLink, Clock, RefreshCw, BellOff, TrendingDown, Store, Users, Zap } from 'lucide-react'
 import type { Tracker } from '../types'
 import StatusBadge from './StatusBadge'
@@ -72,6 +72,7 @@ interface Props {
 
 export default function TrackerCard({ tracker, sparklineData, minPrice = null, onUpdate, notificationsConfigured = true, overlapCount, isPurchased = false, glow = false }: Props) {
   const [checking, setChecking] = useState(false)
+  const navigate = useNavigate()
 
   const handleCheck = async (e: React.MouseEvent) => {
     e.preventDefault()
@@ -99,15 +100,39 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
     try { return new URL(tracker.best_seller_url).hostname.replace(/^www\./, '') } catch { return null }
   })()
 
+  // The whole card opens the tracker, but the card isn't one big <a>: it holds
+  // store links and a button, and <a> can't contain either. The name is the
+  // real link (keyboard, screen readers, right click); a click anywhere else
+  // on the card follows it, and a middle or Ctrl/Cmd click opens a new tab.
+  // Clicks on the card's own links and button, and drags that select text,
+  // are left alone. An overlay link would be simpler but would hide the
+  // card's hover tooltips. Keyboard focus on the name outlines the whole card
+  // (an outline, not a ring: .bit-border-glow's unlayered box-shadow would
+  // override a ring on below-target cards).
+  const trackerPath = `/tracker/${tracker.id}`
+  const openCard = (e: React.MouseEvent<HTMLDivElement>, newTab: boolean) => {
+    const control = (e.target as Element).closest('a, button')
+    if (control && e.currentTarget.contains(control)) return
+    if (window.getSelection()?.toString()) return
+    if (newTab) window.open(trackerPath, '_blank', 'noopener')
+    else navigate(trackerPath)
+  }
+
   return (
-    <Link
-      to={`/tracker/${tracker.id}`}
-      className={`group block bg-surface border border-border rounded-xl p-5 hover:border-primary/50 hover:shadow-[0_0_20px_rgba(99,102,241,0.08)] transition-all no-underline ${isPurchased ? 'opacity-60' : ''}${glow ? ' bit-border-glow' : ''}`}
+    <div
+      data-testid="tracker-card"
+      onClick={e => openCard(e, e.metaKey || e.ctrlKey)}
+      onAuxClick={e => { if (e.button === 1) openCard(e, true) }}
+      className={`group cursor-pointer bg-surface border border-border rounded-xl p-5 hover:border-primary/50 hover:shadow-[0_0_20px_rgba(99,102,241,0.08)] has-[h3_a:focus-visible]:outline-2 has-[h3_a:focus-visible]:outline-offset-2 has-[h3_a:focus-visible]:outline-primary transition-all ${isPurchased ? 'opacity-60' : ''}${glow ? ' bit-border-glow' : ''}`}
     >
       <div className="flex items-start justify-between mb-3">
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5 min-w-0">
-            <h3 className="text-text font-semibold text-base truncate">{tracker.name}</h3>
+            <h3 className="text-text font-semibold text-base truncate">
+              <Link to={trackerPath} className="text-inherit no-underline focus-visible:outline-none">
+                {tracker.name}
+              </Link>
+            </h3>
             {isDoorbusterActiveClient(tracker) && (
               <span
                 className="inline-flex items-center gap-0.5 text-[10px] font-medium bg-warning/15 text-warning rounded px-1.5 py-0.5 flex-shrink-0"
@@ -126,7 +151,6 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
           )}
           <SafeLink
             href={tracker.url}
-            stopPropagation
             className="text-text-muted text-xs hover:text-primary flex items-center gap-1.5 mt-0.5 truncate"
           >
             <img
@@ -152,7 +176,7 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
           </div>
           {sellerCount > 1 && bestSellerHost && (
             <div className="text-[11px] text-text-muted mt-0.5 truncate" title={`Lowest price across ${sellerCount} sellers`}>
-              lowest @ <SafeLink href={tracker.best_seller_url} stopPropagation className="text-text hover:text-primary hover:underline">{bestSellerHost}</SafeLink>
+              lowest @ <SafeLink href={tracker.best_seller_url} className="text-text hover:text-primary hover:underline">{bestSellerHost}</SafeLink>
             </div>
           )}
           <div className="text-xs text-text-muted mt-0.5 flex items-center gap-2 flex-wrap">
@@ -248,9 +272,9 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
               : 'text-text-muted bg-surface-hover line-clamp-2'
           }`}
         >
-          <LinkedText text={localizeTimes(tracker.last_error)} stopPropagation />
+          <LinkedText text={localizeTimes(tracker.last_error)} />
         </div>
       )}
-    </Link>
+    </div>
   )
 }
