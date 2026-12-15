@@ -65,7 +65,7 @@ export default function AffiliateDisclosure() {
   const cfg = usePublicConfig()
   const showAffiliate = !!cfg?.amazon_affiliate_enabled
   return (
-    <footer className="max-w-6xl mx-auto px-4 py-6 text-xs text-text-muted text-center">
+    <footer className="w-full max-w-6xl mx-auto px-4 py-6 text-xs text-text-muted text-center">
       <SavingsLine />
       {showAffiliate && (
         <div>As an Amazon Associate, this site earns from qualifying purchases.</div>

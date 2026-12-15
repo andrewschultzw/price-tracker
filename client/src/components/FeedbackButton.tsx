@@ -5,7 +5,11 @@ import { useAuth } from '../context/AuthContext';
 // The form only loads when someone opens it.
 const FeedbackModal = lazy(() => import('./FeedbackModal'));
 
-/** A floating "Feedback" button, for signed-in users only. */
+/**
+ * A floating "Feedback" button, for signed-in users only. It also reserves
+ * room for itself at the very end of the page (render it after the footer),
+ * so at the bottom of a page it sits below the footer, not on top of it.
+ */
 export default function FeedbackButton() {
   const { user } = useAuth();
   const [open, setOpen] = useState(false);
@@ -20,6 +24,8 @@ export default function FeedbackButton() {
         <MessageSquarePlus className="w-4 h-4" />
         Feedback
       </button>
+      {/* bottom-4 plus the button's height, with a little air. */}
+      <div aria-hidden="true" data-testid="feedback-button-spacer" className="h-12" />
       {open && (
         <Suspense fallback={null}>
           <FeedbackModal onClose={() => setOpen(false)} />

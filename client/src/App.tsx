@@ -83,9 +83,10 @@ function App() {
   }
 
   return (
-    <div className="min-h-screen bg-bg">
+    <div className="min-h-screen bg-bg flex flex-col">
       <SiteHeader />
-      <main className="max-w-6xl mx-auto px-4 py-6 min-h-[calc(100vh-8rem)]">
+      {/* flex-1: main takes the spare height, so a short page ends exactly at the bottom of the screen. */}
+      <main className="w-full max-w-6xl mx-auto px-4 py-6 flex-1">
         <WhatsNewCard />
         <Suspense fallback={<RouteFallback />}>
           <Routes>
@@ -113,8 +114,9 @@ function App() {
           </Routes>
         </Suspense>
       </main>
-      <FeedbackButton />
       <AffiliateDisclosure />
+      {/* After the footer: it reserves room below it, so it never covers the footer. */}
+      <FeedbackButton />
     </div>
   )
 }
