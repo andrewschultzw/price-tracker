@@ -45,9 +45,16 @@ extracts. Off unless `BROWSER_BOX_ENABLED=true`.
 - [x] CI job on Node 20 for the box code
 - [x] End-to-end on localhost with a real Chromium (`--load-extension`): challenge kept, refresh re-read, price recorded
 - [x] Opus adversarial review, 3 rounds. Round 1: 4 important and 6 minor findings, all fixed. Round 2: 4 minor findings, all fixed. Round 3: clean, with one minor finding (next item).
-- [ ] TODO(debt): reloading the extension in `chrome://extensions` orphans its open tabs. `storage.session` is cleared, so the tabs get a new session id; their jobs are given back, but the tabs are no longer tracked. This is documented in the README: restart `pb-chromium` instead. To fix: on `onInstalled` with reason `update`, adopt live entries from the previous session, if that can be told apart from a browser start.
-- [ ] Debian 13 Chromium check on the box (Archy): `--load-extension` plus the allowlist under `ExtensionInstallBlocklist ["*"]`. Fallback (force-install) only if this fails.
-- [ ] PR
+- [x] PR #96 (merged, d74dedd)
+- [x] Debian 13 Chromium check on the box (Archy, 2026-12-15): the policy blocks unpacked extensions, so the route is a policy force-install. The role packs a CRX with its own key and serves it on 127.0.0.1. Its test passed: installed by policy, no disable reasons, service worker running.
+- [x] Follow-ups:
+  - an extension reload or in-place update keeps its still-open tabs (same page, by exact URL), instead of orphaning them; this was the round-3 minor;
+  - a failed `config.json` read is retried, not cached;
+  - the manifest `key` is dropped;
+  - the README and reference units now match the box (`pbworker`, `/etc/patient-browser/worker.env`, force-install, the reinstall-when-idle update);
+  - the flaky server test "checks the token before reading a large body" (ECONNRESET in about 1 run of 5) is replaced by a race-free one.
+- [ ] Follow-up PR: Opus review, CI, BigBoss merges
+- [ ] First-start checks in the remote view (sandbox on, `navigator.webdriver` false, Home Depot store set), then the CT302 `BROWSER_BOX_*` env change (Andy's yes)
 
 ### In flight — 2026-05-11
 

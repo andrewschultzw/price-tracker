@@ -60,8 +60,13 @@ globalThis.chrome = {
   scripting: { executeScript: async ({ target }) => [{ result: pages[target.tabId] }] },
 };
 
+let configState = 'ok'; // 'throws' | 'missing' while config.json can't be read
 globalThis.fetch = async (url, init = {}) => {
-  if (url === 'ext://config.json') return new Response(JSON.stringify({ workerUrl: 'http://worker.test', localKey: 'made-up-local-key' }));
+  if (url === 'ext://config.json') {
+    if (configState === 'throws') throw new TypeError('Failed to fetch');
+    if (configState === 'missing') return new Response('not found', { status: 404 });
+    return new Response(JSON.stringify({ workerUrl: 'http://worker.test', localKey: 'made-up-local-key' }));
+  }
   const path = url.replace('http://worker.test', '');
   const body = init.body ? JSON.parse(init.body) : undefined;
   workerCalls.push({ method: init.method, path, key: init.headers['X-PB-Key'], body });
@@ -70,6 +75,7 @@ globalThis.fetch = async (url, init = {}) => {
 };
 
 const bg = await import('./background.js');
+const { recaptureDue, RETRY_POST_MS } = await import('./lib.js');
 
 const URL1 = 'https://store.example/p/1';
 const PAGE1 = { html: '<html>made-up</html>', url: URL1, title: 'Bits' };
@@ -104,6 +110,19 @@ beforeEach(() => {
 });
 
 afterEach(() => mock.timers.reset());
+
+// First in the file: the extension keeps its config for the life of the
+// service worker, so this has to run before anything loads it.
+test('a config that could not be read is read again on the next poll', async () => {
+  workerReplies['GET /next'] = { status: 204 };
+  configState = 'throws';
+  await assert.rejects(bg.openNext());
+  configState = 'missing';
+  await assert.rejects(bg.openNext(), /HTTP 404/);
+  configState = 'ok';
+  await bg.openNext();
+  assert.ok(workerCalls.some(c => c.path === '/next'));
+});
 
 test('opens a job in front, in a tab it knows before the tab navigates', async () => {
   const tabId = await openJob();
@@ -281,4 +300,140 @@ test('concurrent listener updates do not overwrite each other', async () => {
   const tabs = await tabsMap();
   assert.equal(tabs[a].status, 200);
   assert.equal(tabs[200], undefined);
+});
+
+test('records the page last seen in each job tab', async () => {
+  const tabId = await openJob(7, 'https://store.example/p/1');
+  assert.equal((await tabsMap())[tabId].url, 'https://store.example/p/1');
+  // A redirect during the load: seen when the load completes.
+  await listeners.updated(tabId, { status: 'complete' }, { url: 'https://www.store.example/p/1' });
+  assert.equal((await tabsMap())[tabId].url, 'https://www.store.example/p/1');
+  // The page moved on before it was read: seen at the read.
+  pages[tabId] = { ...PAGE1, url: 'https://www.store.example/p/1?verified=1' };
+  workerReplies['POST /page'] = { status: 200, body: { keep_tab: true } };
+  await bg.capture(tabId, { withStatus: true });
+  assert.equal((await tabsMap())[tabId].url, 'https://www.store.example/p/1?verified=1');
+});
+
+function earlierEntry(extra) {
+  return { session: 'before-the-update', status: null, openedAt: Date.now(), lastCaptureAt: Date.now(), retry: false, ...extra };
+}
+
+test('after an in-place update, its still-open tabs are kept, not orphaned', async () => {
+  stored.tabs = {
+    300: earlierEntry({ jobId: 7, state: 'waiting', url: 'https://store.example/challenge' }),
+    301: earlierEntry({ jobId: 8, state: 'loading', url: 'https://shop.example/p/9' }),
+    302: earlierEntry({ jobId: 9, state: 'loading', url: 'https://shop.example/p/10' }),
+  };
+  openTabs.set(300, { url: 'https://store.example/challenge', status: 'complete' });
+  openTabs.set(301, { url: 'https://shop.example/p/9', status: 'complete' });
+  openTabs.set(302, { url: 'https://shop.example/p/10', status: 'loading' });
+
+  await listeners.installed({ reason: 'update' });
+  await bg.forgetLostTabs();
+  await bg.flushLost();
+
+  const tabs = await tabsMap();
+  assert.ok(!workerCalls.some(c => c.path === '/gone'));
+  assert.deepEqual([tabs[300].session, tabs[301].session, tabs[302].session], [thisSession(), thisSession(), thisSession()]);
+  assert.equal(tabs[300].state, 'waiting');
+  // A loaded tab whose dwell timer died with the old version is read again
+  // after the retry wait, which serves as its dwell; not straight away.
+  assert.equal(tabs[301].retry, true);
+  assert.equal(recaptureDue(tabs[301], Date.now()), false);
+  assert.equal(recaptureDue(tabs[301], Date.now() + RETRY_POST_MS), true);
+  // A tab still loading is left to its own load-complete event.
+  assert.equal(tabs[302].retry, false);
+});
+
+test('a tab that finishes loading while it is adopted is still read', async () => {
+  stored.tabs = { 303: earlierEntry({ jobId: 10, state: 'loading', url: 'https://shop.example/p/11' }) };
+  openTabs.set(303, { url: 'https://shop.example/p/11', status: 'loading' });
+  const realGet = chrome.tabs.get;
+  let calls = 0;
+  chrome.tabs.get = async id => {
+    const tab = { ...(await realGet(id)) };
+    calls += 1;
+    if (calls > 1) tab.status = 'complete'; // its load-complete event fired in between
+    return tab;
+  };
+  try {
+    await listeners.installed({ reason: 'update' });
+    await bg.forgetLostTabs();
+  } finally {
+    chrome.tabs.get = realGet;
+  }
+  const e = (await tabsMap())[303];
+  assert.equal(e.session, thisSession());
+  assert.equal(e.retry, true);
+});
+
+test('adoption matches the page however its URL is spelled, or while it is still committing', async () => {
+  stored.tabs = {
+    304: earlierEntry({ jobId: 11, state: 'loading', url: 'https://shop.example' }),
+    305: earlierEntry({ jobId: 12, state: 'loading', url: 'https://shop.example/p/12' }),
+  };
+  openTabs.set(304, { url: 'https://shop.example/', status: 'loading' }); // normalised by the browser
+  openTabs.set(305, { url: 'about:blank', pendingUrl: 'https://shop.example/p/12', status: 'loading' });
+  await listeners.installed({ reason: 'update' });
+  await bg.forgetLostTabs();
+  await bg.flushLost();
+  assert.ok(!workerCalls.some(c => c.path === '/gone'));
+  const tabs = await tabsMap();
+  assert.equal(tabs[304].session, thisSession());
+  assert.equal(tabs[305].session, thisSession());
+});
+
+test('a lost-tab sweep that starts during an update waits for the adoption', async () => {
+  stored.tabs = { 300: earlierEntry({ jobId: 7, state: 'waiting', url: 'https://store.example/challenge' }) };
+  openTabs.set(300, { url: 'https://store.example/challenge', status: 'complete' });
+  const realGet = chrome.tabs.get;
+  chrome.tabs.get = async id => { // a slow browser
+    for (let i = 0; i < 20; i++) await yieldOnce();
+    return realGet(id);
+  };
+  try {
+    await listeners.installed({ reason: 'update' });
+    await bg.forgetLostTabs(); // the poll alarm fires at the same moment
+    await bg.flushLost();
+  } finally {
+    chrome.tabs.get = realGet;
+  }
+  assert.ok(!workerCalls.some(c => c.path === '/gone'));
+  assert.equal((await tabsMap())[300].session, thisSession());
+});
+
+test('an update adopts only tabs that still show exactly the page last seen', async () => {
+  stored.tabs = {
+    300: earlierEntry({ jobId: 7, state: 'waiting', url: 'https://store.example/p/1' }),
+    301: earlierEntry({ jobId: 8, state: 'waiting', url: 'https://shop.example/p/1' }),
+    302: earlierEntry({ jobId: 9, state: 'waiting' }), // written by the previous version: no url
+  };
+  // 300 is gone; 301's id now shows another page on the same site (e.g. a
+  // reused id after a browser restart); 302 has no url to match.
+  openTabs.set(301, { url: 'https://shop.example/p/2', status: 'complete' });
+  openTabs.set(302, { url: 'https://store.example/p/3', status: 'complete' });
+
+  await listeners.installed({ reason: 'update' });
+  await bg.forgetLostTabs();
+  await bg.flushLost();
+
+  const given = workerCalls.filter(c => c.path === '/gone').map(c => c.body.job_id).sort();
+  assert.deepEqual(given, [7, 8, 9]);
+  assert.deepEqual(await tabsMap(), {});
+  assert.equal(openTabs.has(301), true); // tabs it can't vouch for are left alone
+  assert.equal(openTabs.has(302), true);
+});
+
+test('a fresh install or a browser update adopts nothing', async () => {
+  for (const reason of ['install', 'chrome_update']) {
+    stored.tabs = { 300: earlierEntry({ jobId: 7, state: 'waiting', url: 'https://store.example/p/1' }) };
+    openTabs.set(300, { url: 'https://store.example/p/1', status: 'complete' });
+    workerCalls = [];
+    await listeners.installed({ reason });
+    await bg.forgetLostTabs(); // waits for any adoption first
+    await bg.flushLost();
+    assert.deepEqual(workerCalls.filter(c => c.path === '/gone').map(c => c.body.job_id), [7], reason);
+    assert.deepEqual(await tabsMap(), {}, reason);
+  }
 });

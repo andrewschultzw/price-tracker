@@ -318,6 +318,14 @@ test('a page post counts as the extension being alive (it skips /next while load
   assert.ok(calls.some(c => c.path.endsWith('/claim')));
 });
 
+test('reading /status does not count as the extension being alive', async () => {
+  replies['POST /api/browser-box/jobs/claim'] = { status: 200, body: JOB };
+  await makeWorker({ polling: false });
+  assert.equal((await callWorker('GET', '/status')).status, 200);
+  await worker.tick();
+  assert.equal(calls.length, 0); // no claim: nothing but the deploy role has called
+});
+
 test('two posts for the loading job at once: the job is settled once, by the server', async () => {
   replies['POST /api/browser-box/jobs/claim'] = { status: 200, body: JOB };
   replies['POST /api/browser-box/jobs/:id/abandon'] = { status: 200, body: { ok: true } };
