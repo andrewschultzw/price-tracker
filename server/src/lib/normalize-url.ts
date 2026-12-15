@@ -256,13 +256,26 @@ function cleanPublicUrl(url: string): string | null {
 }
 
 /**
+ * Also personal on a shared link, though keys drop them through
+ * TRACKING_PARAMS: Google's cross-site linker (`_gl`, which carries the
+ * owner's analytics client id and an encoded ad-click id), Google
+ * Shopping's click id (`srsltid`) and the analytics client-id cookies.
+ */
+const SHARED_LINK_CLICK_PARAMS = new Set(['_gl', 'srsltid', '_ga', '_gid', '_gat']);
+
+/**
  * A link the owner shares with others (their wishlist's gift links): the
  * ad-click and email-subscriber ids are dropped, since they identify the
- * owner's own clicks and inbox. Everything else stays as typed, including
+ * owner's own clicks and inbox. Everything else stays, including
  * affiliate-network ids: the owner put those there so that a gift bought
- * through their share link credits them. The raw query string is edited
- * piece by piece, so the rest of the link (its encoding, order and
- * fragment) is unchanged. Not a URL, or not http(s): returned as is.
+ * through their share link credits them.
+ *
+ * It works on the URL parser's own form of the link (`href`), the same form
+ * a browser opens: the parser deletes tabs and newlines, so a key written
+ * `g<TAB>clid` is `gclid` by then. The query is edited piece by piece, so
+ * the rest (encoding, order, repeats, the fragment) is kept as the parser
+ * wrote it. A link with nothing to drop is returned exactly as given. Not
+ * a URL, or not http(s): returned as is.
  */
 export function stripPersonalIds(url: string): string {
   let parsed: URL;
@@ -272,12 +285,9 @@ export function stripPersonalIds(url: string): string {
     return url;
   }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return url;
-  const q = url.indexOf('?');
-  if (q === -1) return url;
-  const hashAt = url.indexOf('#', q);
-  const query = url.slice(q + 1, hashAt === -1 ? undefined : hashAt);
-  const fragment = hashAt === -1 ? '' : url.slice(hashAt);
-  const pieces = query.split('&');
+  const { href, search, hash } = parsed;
+  if (search === '') return url;
+  const pieces = search.slice(1).split('&');
   const kept = pieces.filter(piece => {
     const rawKey = piece.split('=')[0];
     let key: string;
@@ -286,8 +296,9 @@ export function stripPersonalIds(url: string): string {
     } catch {
       return true; // a malformed escape: not one of ours
     }
-    return !(AD_CLICK_PARAMS.has(key) || SUBSCRIBER_PARAMS.has(key));
+    return !(AD_CLICK_PARAMS.has(key) || SUBSCRIBER_PARAMS.has(key) || SHARED_LINK_CLICK_PARAMS.has(key));
   });
   if (kept.length === pieces.length) return url;
-  return url.slice(0, q) + (kept.length ? `?${kept.join('&')}` : '') + fragment;
+  const base = href.slice(0, href.length - search.length - hash.length);
+  return base + (kept.length ? `?${kept.join('&')}` : '') + hash;
 }

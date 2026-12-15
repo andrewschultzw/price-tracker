@@ -275,7 +275,8 @@ describe('publicProductUrl', () => {
 
 // All URLs and ids are made up.
 describe('stripPersonalIds (shared wishlist links)', () => {
-  it.each(['gclid', 'fbclid', 'msclkid', 'ttclid', 'mc_eid', 'mc_cid', '_kx', '_hsenc', '_hsmi', 'mkt_tok', 'ck_subscriber_id'])(
+  it.each(['gclid', 'fbclid', 'msclkid', 'ttclid', 'mc_eid', 'mc_cid', '_kx', '_hsenc', '_hsmi', 'mkt_tok', 'ck_subscriber_id',
+    '_gl', 'srsltid', '_ga', '_gid', '_gat'])(
     'drops the ad-click or subscriber id %s', param => {
       expect(stripPersonalIds(`https://shop.example/item/77?color=red&${param}=FAKE123&size=m`))
         .toBe('https://shop.example/item/77?color=red&size=m');
@@ -305,5 +306,22 @@ describe('stripPersonalIds (shared wishlist links)', () => {
     for (const u of ['https://shop.example/item/77', 'https://shop.example/i?id=%E0%A4%A&x=1', 'not a url', 'javascript:alert(1)?gclid=1', 'ftp://shop.example/f?gclid=1']) {
       expect(stripPersonalIds(u)).toBe(u);
     }
+  });
+
+  it('keeps a piece whose key is a malformed escape, and still drops the ids next to it', () => {
+    expect(stripPersonalIds('https://shop.example/i?%E0=1&gclid=2')).toBe('https://shop.example/i?%E0=1');
+  });
+
+  it('drops ids hidden by tabs or newlines, which the browser deletes when it opens the link', () => {
+    for (const u of ['https://shop.example/i?g\tclid=X&id=1', 'https://shop.example/i?gcl\nid=X&id=1', 'https://shop.example/i?mc_\r\neid=X&id=1']) {
+      const out = stripPersonalIds(u);
+      expect(out).toBe('https://shop.example/i?id=1');
+      expect(new URL(out).searchParams.has('gclid') || new URL(out).searchParams.has('mc_eid')).toBe(false);
+    }
+  });
+
+  it("leaves a '?' inside the fragment alone", () => {
+    expect(stripPersonalIds('https://shop.example/i?gclid=1#tab?gclid=2')).toBe('https://shop.example/i#tab?gclid=2');
+    expect(stripPersonalIds('https://shop.example/i#tab?gclid=2')).toBe('https://shop.example/i#tab?gclid=2');
   });
 });
