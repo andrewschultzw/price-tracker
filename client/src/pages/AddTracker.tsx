@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { Loader2, CheckCircle, ChevronDown, ChevronRight, RotateCw } from 'lucide-react'
+import { Loader2, CheckCircle, ChevronDown, ChevronRight, Info, RotateCw } from 'lucide-react'
 import { createTracker, testScrape, getTrackerUrls, updateTrackerUrlCondition } from '../api'
 import { localizeTimes } from '../lib/local-time'
 import type { ScrapeResult, TrackerUrlCondition } from '../types'
@@ -242,8 +242,19 @@ export default function AddTracker() {
                 Checking the price…
               </div>
             )}
+            {/* In the live region: this note, not a price, is the answer to the check. */}
+            {detectResult?.browserBox && (
+              <div className="mt-2 flex items-start gap-2 text-sm text-text-muted bg-surface-hover rounded-lg px-3 py-2">
+                <Info className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+                <span>
+                  This store is read by the patient browser, so there's no preview here. Save the
+                  tracker: its first check runs later during the patient browser's daytime hours
+                  (tomorrow, if it's late). For a price sooner, use Check Now on the tracker.
+                </span>
+              </div>
+            )}
           </div>
-          {detectResult && (detectResult.outOfStock ? (
+          {detectResult && !detectResult.browserBox && (detectResult.outOfStock ? (
             <div className="mt-2 text-sm text-warning bg-warning/10 rounded-lg px-3 py-2">
               Product found but currently out of stock — you can still track it and
               get a back-in-stock alert.

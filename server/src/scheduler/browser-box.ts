@@ -337,8 +337,14 @@ const ROUTING_SELECT = `
  *  (Andy's trackers only), the host is opted in, and it isn't a Shopify
  *  store (those keep the product-JSON pool). */
 function wantsBox(row: RoutingRow, s: BrowserBoxSettings): boolean {
-  const host = hostOf(row.url);
-  return s.enabled && row.role === 'admin' && s.hosts.has(host) && !isShopifyHost(host);
+  return boxReadsUrl(row.url, row.role, s);
+}
+
+/** Whether a seller at this URL, on a tracker of a user with this role,
+ *  would be read by the patient browser (the routing rule above). */
+export function boxReadsUrl(url: string, role: string | null | undefined, s: BrowserBoxSettings = browserBoxSettings()): boolean {
+  const host = hostOf(url);
+  return s.enabled && role === 'admin' && s.hosts.has(host) && !isShopifyHost(host);
 }
 
 /**

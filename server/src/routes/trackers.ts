@@ -28,6 +28,7 @@ import {
   affiliateTrackers,
   affiliateUrlOnObjects,
 } from '../lib/serialize-affiliate.js';
+import { boxReadsUrl, hostOf } from '../scheduler/browser-box.js';
 
 const router = Router();
 
@@ -378,6 +379,13 @@ router.post('/test-scrape', async (req: Request, res: Response) => {
   const { url, css_selector } = req.body;
   if (!url) {
     res.status(400).json({ error: 'URL is required' });
+    return;
+  }
+  // The patient browser reads this store once the tracker is saved. Loading
+  // it from the server would only hit the block the box exists to avoid.
+  if (boxReadsUrl(String(url), req.user?.role)) {
+    logger.info({ userId: req.user?.userId, host: hostOf(String(url)) }, 'Test scrape skipped: the patient browser reads this host');
+    res.json({ browserBox: true });
     return;
   }
   try {

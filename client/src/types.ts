@@ -136,6 +136,9 @@ export interface ScrapeResult {
   // Back-in-stock (phase 4): the page loaded and reported itself out of
   // stock — a healthy result with no purchasable price.
   outOfStock?: boolean;
+  // The patient browser reads this store, so the server didn't load the page
+  // (no price yet): the first price arrives after the tracker's first check.
+  browserBox?: boolean;
 }
 
 export interface User {
