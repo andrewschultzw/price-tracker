@@ -20,18 +20,19 @@ A separate box with a real Chromium checks opted-in hosts that block the server
 (Home Depot first) and posts the rendered HTML back; price-tracker classifies and
 extracts. Off unless `BROWSER_BOX_ENABLED=true`.
 
-- [ ] `extractFromHtml(html, finalUrl, opts)` split out of `extractPrice`; homedepot.com joins the regex-unsafe hosts (store-card promo copy fooled the regex)
-- [ ] Migration v26: `tracker_urls.fetch_via`, `browser_jobs`, `browser_box_hosts`, `browser_box_state`
-- [ ] Settings from env, read per call: flag, token hash, allowed IP, hosts, budget/caps/gaps/window/TZ, challenge wait
-- [ ] Routing: admin-owned, non-Shopify sellers on opted-in hosts → `browser_box` (blocked → active); back to `server` when the host/flag is off (re-park known blocked hosts)
-- [ ] `getDueTrackerUrls` skips box sellers; Check Now / confirmations queue a box job instead of a server fetch
-- [ ] Planner: one job per seller per ~day at a random time in the daytime window
-- [ ] Claim pacing: one at a time, global gap + jitter, daily budget, per-host gap and daily cap, host pause, lease expiry
-- [ ] Verdicts: ok / challenge / denied, reusing `isBotCheckPage` plus DataDome, PerimeterX and Akamai markers
-- [ ] Challenge: job waits for Andy, seller shows "Waiting for you to verify <host>", ntfy ping once per host per day in the window; resumes when the box re-posts a clean page
-- [ ] Denied: host backoff 1/3/7 days with a note
-- [ ] API `/api/browser-box/*`: claim, heartbeat, result, abandon, status — service token (sha256 on server, timing-safe), optional IP allowlist, 404 when off
-- [ ] Tests with the made-up Home Depot fixture only; gates; Opus review; PR
+- [x] `extractFromHtml(html, finalUrl, opts)` split out of `extractPrice`; homedepot.com joins the regex-unsafe hosts (store-card promo copy fooled the regex)
+- [x] Migration v26: `tracker_urls.fetch_via`, `browser_jobs`, `browser_box_loads`, `browser_box_hosts`, `browser_box_state`
+- [x] Settings from env, read per call: flag, token hash, allowed IP, hosts, budget/caps/gaps/window/TZ, challenge wait
+- [x] Routing: admin-owned, non-Shopify sellers on opted-in hosts → `browser_box` (fresh start); back to `server` when the host/flag is off (re-park known blocked hosts); routed at enqueue time too
+- [x] `getDueTrackerUrls` skips box sellers; Check Now / confirmations queue a box job instead of a server fetch
+- [x] Planner: one job per seller per local day at a random time in the daytime window
+- [x] Claim pacing: one at a time, global gap + jitter, daily budget, per-host gap and daily cap (counted in page loads), host pause, lease expiry
+- [x] Verdicts: ok / challenge / denied, reusing `isBotCheckPage` plus DataDome, PerimeterX and Akamai markers
+- [x] Challenge: job waits for Andy, seller shows "Waiting for you to verify <host>", ntfy ping once per host per day in the window; resumes when the box re-posts a clean page
+- [x] Denied: host backoff 1/3/7 days with a note
+- [x] API `/api/browser-box/*`: claim, heartbeat, result, abandon, status — service token (sha256 on server, timing-safe), optional IP allowlist, 404 when off or proxied
+- [x] Tests with the made-up Home Depot fixture only; gates; Opus review (3 rounds); PR #95, CI green
+- **Review:** the reviewer's main catch was a race in which a just-added seller could be loaded by the server and left "blocked" on the box, never planned again. The fix routes at enqueue time, and the tick repairs any it missed. Manual smoke: a local server with the flag on, the box played with curl (claim → challenge → solved page, gzipped), and 42.97 recorded from JSON-LD.
 - [ ] Debt: a tracker's own CSS selector isn't applied to box pages (the server path tries it first; `extractWithCssSelector` loads the page itself). Apply it to the posted HTML when a box tracker needs one.
 - [ ] Later: admin UI for box status / opted-in hosts (env + `/api/browser-box/status` for now); an offline alert when the box hasn't been seen in daytime.
 
