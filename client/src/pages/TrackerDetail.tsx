@@ -88,6 +88,7 @@ export default function TrackerDetail() {
   const [range, setRange] = useState('30d')
   const [loading, setLoading] = useState(true)
   const [checking, setChecking] = useState(false)
+  const [checkFailed, setCheckFailed] = useState(false)
   const [editing, setEditing] = useState(false)
   const [editName, setEditName] = useState('')
   const [editThreshold, setEditThreshold] = useState('')
@@ -111,6 +112,8 @@ export default function TrackerDetail() {
 
   const trackerId = Number(id)
   useTitle(tracker?.name || 'Tracker')
+  // A failed check belongs to the tracker it happened on.
+  useEffect(() => setCheckFailed(false), [trackerId])
 
   const load = async () => {
     try {
@@ -227,9 +230,20 @@ export default function TrackerDetail() {
 
   const handleCheck = async () => {
     setChecking(true)
+    setCheckFailed(false)
     try {
       await checkTracker(trackerId)
       await load()
+    } catch (err) {
+      // Same as the dashboard card: a check that ran but couldn't scrape
+      // still returns OK (the result shows in the tracker's state), so
+      // reaching here means the request itself failed (server error,
+      // tracker gone, session expired, network). Say so.
+      console.error('tracker detail: check failed', {
+        trackerId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+      setCheckFailed(true)
     } finally {
       setChecking(false)
     }
@@ -492,6 +506,11 @@ export default function TrackerDetail() {
             </>
           )}
         </div>
+        {checkFailed && (
+          <div role="alert" className="mt-3 text-xs rounded-lg px-3 py-2 text-danger bg-danger/10">
+            Couldn't check this tracker. Try again.
+          </div>
+        )}
       </div>
 
       <div className="bg-surface border border-border rounded-xl p-4 sm:p-6 mb-6">

@@ -59,6 +59,50 @@ function authCookie(userId: number, role: 'user' | 'admin' = 'user'): string {
   return `access_token=${token}`;
 }
 
+describe('POST /api/trackers/:id/check — the check itself failing', () => {
+  beforeEach(() => {
+    resetCrypto();
+    initSettingsCrypto(randomBytes(32).toString('base64'));
+    _setDbForTesting(new Database(':memory:'));
+    initializeSchema();
+  });
+
+  it('sends a generic 500 and logs the detail, never the raw error', async () => {
+    const { checkTracker } = await import('../scheduler/cron.js');
+    const { logger } = await import('../logger.js');
+    const logged = vi.spyOn(logger, 'error').mockImplementation(() => undefined as never);
+    vi.mocked(checkTracker).mockRejectedValueOnce(new Error('SQLITE_BUSY: database is locked at /made/up/path.db'));
+    try {
+      const userId = seedUser('check@example.test');
+      const trackerId = seedTracker(userId);
+
+      const res = await request(await makeApp())
+        .post(`/api/trackers/${trackerId}/check`)
+        .set('Cookie', authCookie(userId));
+
+      expect(res.status).toBe(500);
+      expect(res.body).toEqual({ error: 'Something went wrong running the check. Please try again.' });
+      expect(JSON.stringify(res.body)).not.toContain('SQLITE');
+      expect(logged).toHaveBeenCalledWith(
+        expect.objectContaining({ trackerId, userId, err: expect.any(Error) }),
+        'Manual check failed',
+      );
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it('still returns the tracker when the check works', async () => {
+    const userId = seedUser('check2@example.test');
+    const trackerId = seedTracker(userId);
+    const res = await request(await makeApp())
+      .post(`/api/trackers/${trackerId}/check`)
+      .set('Cookie', authCookie(userId));
+    expect(res.status).toBe(200);
+    expect(res.body.id).toBe(trackerId);
+  });
+});
+
 describe('Tracker API payload — AI fields', () => {
   beforeEach(() => {
     resetCrypto();

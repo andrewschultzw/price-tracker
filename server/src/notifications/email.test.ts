@@ -208,15 +208,73 @@ describe('testEmail', () => {
     expect(sentMessages[0].subject).toContain('Test');
   });
 
-  it('returns {ok: false, error} on SMTP failure', async () => {
-    // Re-mock createTransport to reject for this one test
+  /** Make the next sendMail reject with an SMTP-style error. */
+  async function failNextSend(fields: Record<string, unknown>, message: string) {
     const nodemailer = await import('nodemailer');
     (nodemailer.default.createTransport as any).mockReturnValueOnce({
-      sendMail: vi.fn(() => Promise.reject(new Error('EAUTH: bad credentials'))),
+      sendMail: vi.fn(() => Promise.reject(Object.assign(new Error(message), fields))),
     });
     resetEmailTransportForTesting();
-    const r = await testEmail('me@example.com');
-    expect(r.ok).toBe(false);
-    expect(r.error).toContain('EAUTH');
+  }
+
+  it("keeps the server's SMTP error out of the reply, and logs its codes (not the address)", async () => {
+    const { logger } = await import('../logger.js');
+    const logged = vi.spyOn(logger, 'error').mockImplementation(() => undefined as never);
+    try {
+      await failNextSend({ code: 'EAUTH', responseCode: 535, command: 'AUTH PLAIN' }, 'Invalid login: 535 bad credentials for smtp.made-up.test');
+      const r = await testEmail('me@example.com');
+      expect(r.ok).toBe(false);
+      expect(r.error).toBe('The test email could not be sent. Please try again later.');
+      expect(r.error).not.toContain('535');
+      expect(logged).toHaveBeenCalledWith(
+        expect.objectContaining({ code: 'EAUTH', responseCode: 535, command: 'AUTH PLAIN' }),
+        'Test email failed',
+      );
+      expect(JSON.stringify(logged.mock.calls)).not.toContain('me@example.com');
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it('tells the user to check the address when the recipient is refused', async () => {
+    const { logger } = await import('../logger.js');
+    const logged = vi.spyOn(logger, 'error').mockImplementation(() => undefined as never);
+    try {
+      await failNextSend({ code: 'EENVELOPE', responseCode: 550, command: 'RCPT TO' }, 'Can\'t send mail - all recipients were rejected: 550 <me@example.com> unknown');
+      const r = await testEmail('me@example.com');
+      expect(r.error).toBe('The test email could not be sent to that address. Check it and try again.');
+      // The rejection text names the recipient: it's not logged.
+      expect(JSON.stringify(logged.mock.calls)).not.toContain('me@example.com');
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it("doesn't blame the address for a temporary (greylisting) refusal", async () => {
+    const { logger } = await import('../logger.js');
+    const logged = vi.spyOn(logger, 'error').mockImplementation(() => undefined as never);
+    try {
+      await failNextSend({ code: 'EENVELOPE', responseCode: 450, command: 'RCPT TO' }, '450 try again later');
+      const r = await testEmail('me@example.com');
+      expect(r.error).toBe('The test email could not be sent. Please try again later.');
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it('logs the message of a non-SMTP failure, so the log says something', async () => {
+    const { logger } = await import('../logger.js');
+    const logged = vi.spyOn(logger, 'error').mockImplementation(() => undefined as never);
+    try {
+      await failNextSend({}, 'transport exploded');
+      const r = await testEmail('me@example.com');
+      expect(r.error).toBe('The test email could not be sent. Please try again later.');
+      expect(logged).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'Error', message: 'transport exploded' }),
+        'Test email failed',
+      );
+    } finally {
+      logged.mockRestore();
+    }
   });
 });
