@@ -24,19 +24,35 @@ const TRACKING_PARAMS = new Set([
  * public page: an eBay Partner Network `campid` or a Mailchimp `mc_eid`
  * there would credit the owner's affiliate account or identify them.
  * Generic names a store might use for a product (`id`, `sid`, `clickid`,
- * `campaign`) are deliberately not here.
+ * `campaign`) are deliberately not here, and eBay's own are on eBay only.
  */
 const IDENTITY_PARAMS = new Set([
-  // Ad-click ids: Google, Meta, Microsoft, TikTok, X, LinkedIn, Yandex, Instagram, Pinterest, Reddit, Snap.
-  'gclid', 'gclsrc', 'gbraid', 'wbraid', 'dclid', 'gad_source', 'fbclid', 'msclkid', 'ttclid',
-  'twclid', 'li_fat_id', 'yclid', 'igshid', 'epik', 'rdt_cid', 'ScCid',
-  // Affiliate networks: eBay Partner Network, Impact, CJ, Awin, Rakuten, ShareASale, Partnerize, AvantLink.
-  'campid', 'mkcid', 'mkrid', 'mkevt', 'toolid', 'customid', 'irclickid', 'irgwc', 'cjevent',
-  'cjdata', 'awc', 'ranMID', 'ranEAID', 'ranSiteID', 'sscid', 'clickref', 'avad',
-  // Email and marketing-automation subscriber ids: Mailchimp, Klaviyo, HubSpot, Marketo, Omeda, Vero, MailerLite.
+  // Ad-click ids: Google, Meta, Microsoft, TikTok, X, LinkedIn, Yandex, Instagram, Pinterest, Reddit,
+  // Snap, Adobe, Taboola, Outbrain, Branch.
+  'gclid', 'gclsrc', 'gbraid', 'wbraid', 'dclid', 'gad_source', 'fbclid', 'mibextid', 'msclkid', 'ttclid',
+  'twclid', 'li_fat_id', 'yclid', 'igshid', 'epik', 'rdt_cid', 'ScCid', 'ef_id', 's_kwcid', 'tblci',
+  'dicbo', '_branch_match_id',
+  // Affiliate networks: Impact, CJ, Awin, Rakuten, ShareASale, Partnerize, AvantLink, Skimlinks,
+  // Walmart's affiliate program, Refersion.
+  'irclickid', 'irgwc', 'cjevent', 'cjdata', 'awc', 'ranMID', 'ranEAID', 'ranSiteID', 'sscid',
+  'clickref', 'avad', 'xcust', 'wmlspartner', 'rfsn',
+  // Email and marketing-automation subscriber ids: Mailchimp, Klaviyo, HubSpot, Marketo, Omeda, Vero,
+  // MailerLite, Kit, Bronto, Omnisend.
   'mc_eid', 'mc_cid', '_kx', '_hsenc', '_hsmi', 'mkt_tok', 'oly_enc_id', 'oly_anon_id', 'vero_id',
-  'ml_subscriber', 'ml_subscriber_hash',
+  'ml_subscriber', 'ml_subscriber_hash', 'ck_subscriber_id', '_bta_tid', '_bta_c', 'omnisendContactID',
 ]);
+
+/**
+ * eBay Partner Network ids, stripped on eBay hosts only (exact): the
+ * owner's campaign and custom ids. On another store `toolid` or
+ * `customid` could name a product.
+ */
+const EBAY_PARAMS = new Set(['campid', 'mkcid', 'mkrid', 'mkevt', 'toolid', 'customid']);
+
+/** eBay's stores (ebay.com, ebay.co.uk, ...) and their subdomains. */
+function isEbayHost(hostname: string): boolean {
+  return /(?:^|\.)ebay\.(?:com|co\.uk|ca|de|fr|it|es|com\.au|at|ch|ie|nl|be|pl|ph|com\.sg|com\.my|com\.hk|in|to)$/i.test(hostname);
+}
 
 /**
  * Params stripped on Amazon storefront hosts only, compared lower-cased
@@ -61,8 +77,9 @@ function isAmazonStorefrontHost(hostname: string): boolean {
   return AMAZON_HOST_SUFFIXES.some(s => host === s || host.endsWith('.' + s));
 }
 
-function isTrackingParam(key: string, amazon: boolean): boolean {
+function isTrackingParam(key: string, amazon: boolean, ebay: boolean): boolean {
   if (TRACKING_PARAMS.has(key) || IDENTITY_PARAMS.has(key)) return true;
+  if (ebay && EBAY_PARAMS.has(key)) return true;
   if (key.startsWith('utm_')) return true;
   // Known Google Analytics cookie names only. A broader `_ga*` prefix
   // would match benign product params like `_gaffe`.
@@ -106,6 +123,7 @@ export function normalizeTrackerUrl(url: string): string | null {
   if (!domain) return null;
 
   const amazon = domain === 'amazon.com' || isAmazonStorefrontHost(parsed.hostname);
+  const ebay = isEbayHost(parsed.hostname);
   if (domain === 'amazon.com') {
     const m = parsed.pathname.match(AMAZON_ASIN_PATH_RE) ?? parsed.pathname.match(AMAZON_TITLE_DP_RE);
     if (m) return `amazon.com/dp/${m[1].toLowerCase()}`;
@@ -116,7 +134,7 @@ export function normalizeTrackerUrl(url: string): string | null {
 
   const kept: [string, string][] = [];
   parsed.searchParams.forEach((value, key) => {
-    if (!isTrackingParam(key, amazon)) kept.push([key, value]);
+    if (!isTrackingParam(key, amazon, ebay)) kept.push([key, value]);
   });
   kept.sort(([a], [b]) => a.localeCompare(b));
 

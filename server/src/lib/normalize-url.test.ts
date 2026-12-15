@@ -29,16 +29,28 @@ describe('normalizeTrackerUrl', () => {
 
   // Made-up ids: this repo is public.
   it.each([
-    'gclid', 'gclsrc', 'gbraid', 'wbraid', 'dclid', 'gad_source', 'fbclid', 'msclkid', 'ttclid',
-    'twclid', 'li_fat_id', 'yclid', 'igshid', 'epik', 'rdt_cid', 'ScCid',
-    'campid', 'mkcid', 'mkrid', 'mkevt', 'toolid', 'customid', 'irclickid', 'irgwc', 'cjevent',
-    'cjdata', 'awc', 'ranMID', 'ranEAID', 'ranSiteID', 'sscid', 'clickref', 'avad',
+    'gclid', 'gclsrc', 'gbraid', 'wbraid', 'dclid', 'gad_source', 'fbclid', 'mibextid', 'msclkid', 'ttclid',
+    'twclid', 'li_fat_id', 'yclid', 'igshid', 'epik', 'rdt_cid', 'ScCid', 'ef_id', 's_kwcid', 'tblci',
+    'dicbo', '_branch_match_id',
+    'irclickid', 'irgwc', 'cjevent', 'cjdata', 'awc', 'ranMID', 'ranEAID', 'ranSiteID', 'sscid',
+    'clickref', 'avad', 'xcust', 'wmlspartner', 'rfsn',
     'mc_eid', 'mc_cid', '_kx', '_hsenc', '_hsmi', 'mkt_tok', 'oly_enc_id', 'oly_anon_id', 'vero_id',
-    'ml_subscriber', 'ml_subscriber_hash',
+    'ml_subscriber', 'ml_subscriber_hash', 'ck_subscriber_id', '_bta_tid', '_bta_c', 'omnisendContactID',
   ])('strips the click, affiliate or subscriber id %s and keeps the product params', param => {
     expect(normalizeTrackerUrl(`https://shop.example/item/77?color=red&${param}=FAKE-ID-123&size=m`))
       .toBe('shop.example/item/77?color=red&size=m');
   });
+
+  it.each(['campid', 'mkcid', 'mkrid', 'mkevt', 'toolid', 'customid'])(
+    'strips the eBay Partner Network id %s on eBay hosts only', param => {
+      for (const host of ['www.ebay.com', 'ebay.co.uk', 'rover.ebay.com', 'www.ebay.de']) {
+        expect(normalizeTrackerUrl(`https://${host}/itm/123456789012?${param}=FAKE-ID-123&var=55`)).not.toContain(param);
+      }
+      // Elsewhere the name could be the store's own (a tool or a custom design).
+      expect(normalizeTrackerUrl(`https://shop.example/item/77?${param}=FAKE-ID-123`)).toContain(`${param}=FAKE-ID-123`);
+      expect(normalizeTrackerUrl(`https://notebay.example/item/77?${param}=1`)).toContain(`${param}=1`);
+    },
+  );
 
   it('strips an eBay Partner Network link down to the listing (made-up ids)', () => {
     expect(normalizeTrackerUrl(

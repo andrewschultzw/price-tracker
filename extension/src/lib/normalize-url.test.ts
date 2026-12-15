@@ -27,6 +27,9 @@ describe('normalizeTrackerUrl — parity with server', () => {
       .toBe('shop.example/item/77?color=red');
     expect(normalizeTrackerUrl('https://shop.example/p?id=5&sid=9&clickid=3&campaign=spring'))
       .toBe('shop.example/p?campaign=spring&clickid=3&id=5&sid=9');
+    // eBay's own ids are stripped on eBay only; elsewhere they could name a product.
+    expect(normalizeTrackerUrl('https://shop.example/p?toolid=7&customid=9'))
+      .toBe('shop.example/p?customid=9&toolid=7');
   });
 
   it('returns null on malformed input', () => {
