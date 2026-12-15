@@ -12,17 +12,19 @@ Requires=pb-xvfb.service
 User=pb
 Group=pb
 Environment=DISPLAY=:1
-# --load-extension needs DisableLoadExtensionCommandLineSwitch turned off on
-# recent Chromium releases. If a release drops the switch entirely, install
-# the extension by policy instead (ExtensionInstallForcelist with a local
-# update manifest) - for Archy to confirm on the box's Chromium version.
+# The extension loads unpacked from a root-owned, read-only folder. Its ID
+# (fhbjojgcgmhglfjdkoebodmkjiolfbbk, fixed by "key" in its manifest) must be
+# in ExtensionInstallAllowlist when the policy blocks extensions. Chromium
+# 137 and later ignore --load-extension unless
+# DisableLoadExtensionCommandLineSwitch is turned off, as below. The
+# fallback, if the box's Chromium refuses this, is in the README.
 ExecStart=/usr/bin/chromium \
   --user-data-dir=/var/lib/patient-browser/profile \
   --load-extension=/opt/patient-browser/extension \
   --disable-features=DisableLoadExtensionCommandLineSwitch \
   --no-first-run \
   --window-size=1366,900
-Restart=on-failure
+Restart=always
 RestartSec=15
 
 [Install]

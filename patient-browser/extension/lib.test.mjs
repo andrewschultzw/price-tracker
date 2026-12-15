@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dwellMs, isOpenableUrl, recaptureDue, loadingStale, pagePayload, RECAPTURE_EVERY_MS, LOADING_GIVE_UP_MS } from './lib.js';
+import { dwellMs, isOpenableUrl, recaptureDue, loadingStale, pagePayload, RECAPTURE_EVERY_MS, RETRY_POST_MS, LOADING_GIVE_UP_MS } from './lib.js';
 
 test('dwell is 8-20 seconds', () => {
   assert.equal(dwellMs(() => 0), 8_000);
@@ -20,6 +20,12 @@ test('a waiting tab is re-read every few minutes, a loading one is not', () => {
   assert.equal(recaptureDue({ state: 'waiting', lastCaptureAt: 0 }, RECAPTURE_EVERY_MS), true);
   assert.equal(recaptureDue({ state: 'waiting', lastCaptureAt: 1 }, RECAPTURE_EVERY_MS), false);
   assert.equal(recaptureDue({ state: 'loading', lastCaptureAt: 0 }, RECAPTURE_EVERY_MS * 10), false);
+});
+
+test('a page the worker did not take is retried after a short wait, loading or waiting', () => {
+  assert.equal(recaptureDue({ state: 'loading', retry: true, lastCaptureAt: 0 }, RETRY_POST_MS), true);
+  assert.equal(recaptureDue({ state: 'loading', retry: true, lastCaptureAt: 1 }, RETRY_POST_MS), false);
+  assert.equal(recaptureDue({ state: 'waiting', retry: true, lastCaptureAt: 0 }, RETRY_POST_MS), true);
 });
 
 test('a tab stuck loading is given up after a few minutes; a waiting one is not', () => {

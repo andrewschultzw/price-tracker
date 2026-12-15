@@ -24,8 +24,13 @@ export function isOpenableUrl(url) {
  *  also every few minutes (some checks clear without navigating). */
 export const RECAPTURE_EVERY_MS = 5 * 60_000;
 
+/** A page whose post to the worker failed is read and sent again this soon. */
+export const RETRY_POST_MS = 30_000;
+
 export function recaptureDue(entry, now) {
-  return entry.state === 'waiting' && now - (entry.lastCaptureAt ?? 0) >= RECAPTURE_EVERY_MS;
+  const since = now - (entry.lastCaptureAt ?? 0);
+  if (entry.retry) return since >= RETRY_POST_MS;
+  return entry.state === 'waiting' && since >= RECAPTURE_EVERY_MS;
 }
 
 /** A tab still loading after this is closed, so one stuck page can't block

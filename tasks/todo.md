@@ -35,7 +35,7 @@ extracts. Off unless `BROWSER_BOX_ENABLED=true`.
 - **Review:** the reviewer's main catch was a race in which a just-added seller could be loaded by the server and left "blocked" on the box, never planned again. The fix routes at enqueue time, and the tick repairs any it missed. Manual smoke: a local server with the flag on, the box played with curl (claim → challenge → solved page, gzipped), and 42.97 recorded from JSON-LD.
 - [ ] Debt: a tracker's own CSS selector isn't applied to box pages (the server path tries it first; `extractWithCssSelector` loads the page itself). Apply it to the posted HTML when a box tracker needs one.
 - [ ] Later: admin UI for box status / opted-in hosts (env + `/api/browser-box/status` for now); an offline alert when the box hasn't been seen in daytime.
-- [ ] Later (Andy, 2026-12-14: "possible later option"): Home Depot **store** price instead of the online price. The server HTML's price (JSON-LD and Apollo `pricing({storeId:"8119"})`) is the online one. Check whether the rendered DOM/hydrated Apollo cache carries a price keyed to the selected store; if so, a small Home Depot helper prefers it and records the store on the seller.
+- [ ] Later (Andy, 2026-12-14: "possible later option"): Home Depot **store** price instead of the online price. The server HTML's price (JSON-LD and the Apollo `pricing` entry for the online store) is the online one. Check whether the rendered DOM/hydrated Apollo cache carries a price keyed to the selected store; if so, a small Home Depot helper prefers it and records the store on the seller.
 
 ### In flight — patient browser, Phase 3 (the box: worker + companion extension)
 
@@ -44,7 +44,10 @@ extracts. Off unless `BROWSER_BOX_ENABLED=true`.
 - [x] `patient-browser/deploy`: reference systemd units (worker, Chromium with the extension, sandbox on, no automation flags) and Chromium policies (no sync, passwords or autofill)
 - [x] CI job on Node 20 for the box code
 - [x] End-to-end on localhost with a real Chromium (`--load-extension`): challenge kept, refresh re-read, price recorded
-- [ ] Opus review; PR
+- [x] Opus adversarial review, 3 rounds. Round 1: 4 important and 6 minor findings, all fixed. Round 2: 4 minor findings, all fixed. Round 3: clean, with one minor finding (next item).
+- [ ] TODO(debt): reloading the extension in `chrome://extensions` orphans its open tabs. `storage.session` is cleared, so the tabs get a new session id; their jobs are given back, but the tabs are no longer tracked. This is documented in the README: restart `pb-chromium` instead. To fix: on `onInstalled` with reason `update`, adopt live entries from the previous session, if that can be told apart from a browser start.
+- [ ] Debian 13 Chromium check on the box (Archy): `--load-extension` plus the allowlist under `ExtensionInstallBlocklist ["*"]`. Fallback (force-install) only if this fails.
+- [ ] PR
 
 ### In flight — 2026-05-11
 

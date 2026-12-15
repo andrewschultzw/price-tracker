@@ -46,6 +46,7 @@ void worker.tick();
 for (const sig of ['SIGTERM', 'SIGINT']) {
   process.on(sig, async () => {
     clearInterval(timer);
+    await worker.shutdown(); // gives back the job being loaded, if any
     await worker.close();
     process.exit(0);
   });
