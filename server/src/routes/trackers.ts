@@ -283,8 +283,11 @@ router.post('/:id/check', async (req: Request, res: Response) => {
     const updated = getTrackerById(tracker.id, req.user!.userId);
     res.json(updated ? affiliateTracker(updated) : updated);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    res.status(500).json({ error: msg });
+    // A scrape that fails is not an error here (it's recorded on the tracker
+    // and the 200 shows it); this is the check itself breaking. The detail
+    // goes to the log, never to the client.
+    logger.error({ err, trackerId: tracker.id, userId: req.user!.userId }, 'Manual check failed');
+    res.status(500).json({ error: 'Something went wrong running the check. Please try again.' });
   }
 });
 
