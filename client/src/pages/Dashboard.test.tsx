@@ -250,7 +250,8 @@ describe('Dashboard', () => {
       renderAt('/', allFixtures);
       await waitFor(() => screen.getByRole('heading', { name: /dashboard/i }));
 
-      const ssdCard = screen.getByText('SSD 1TB').closest('a');
+      const ssdCard = screen.getByText('SSD 1TB').closest('[data-testid="tracker-card"]');
+      expect(ssdCard).not.toBeNull();
       expect(ssdCard).toHaveClass('bit-border-glow');
     });
 
@@ -265,7 +266,8 @@ describe('Dashboard', () => {
       renderAt('/?filter=purchased', [baseTracker, boughtBelowThreshold]);
       await waitFor(() => screen.getByRole('heading', { name: /dashboard/i }));
 
-      const card = screen.getByText('Bought Chair').closest('a');
+      const card = screen.getByText('Bought Chair').closest('[data-testid="tracker-card"]');
+      expect(card).not.toBeNull();
       expect(card).not.toHaveClass('bit-border-glow');
     });
 
