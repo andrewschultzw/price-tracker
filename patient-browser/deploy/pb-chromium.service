@@ -12,16 +12,12 @@ Requires=pb-xvfb.service
 User=pb
 Group=pb
 Environment=DISPLAY=:1
-# The extension loads unpacked from a root-owned, read-only folder. Its ID
-# (fhbjojgcgmhglfjdkoebodmkjiolfbbk, fixed by "key" in its manifest) must be
-# in ExtensionInstallAllowlist when the policy blocks extensions. Chromium
-# 137 and later ignore --load-extension unless
-# DisableLoadExtensionCommandLineSwitch is turned off, as below. The
-# fallback, if the box's Chromium refuses this, is in the README.
+# The companion extension is installed by policy (ExtensionInstallForcelist,
+# from a .crx served on 127.0.0.1), not with a command-line flag: the box's
+# policy blocks unpacked extensions. See the README. The profile must be
+# persistent: the extension keeps its tab records there.
 ExecStart=/usr/bin/chromium \
   --user-data-dir=/var/lib/patient-browser/profile \
-  --load-extension=/opt/patient-browser/extension \
-  --disable-features=DisableLoadExtensionCommandLineSwitch \
   --no-first-run \
   --window-size=1366,900
 Restart=always

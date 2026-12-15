@@ -284,9 +284,10 @@ export function createWorker(opts) {
       send(res, 403, { error: 'forbidden' });
       return;
     }
-    // Any call from the extension shows it is alive (it skips /next while a
-    // tab is loading, so /next alone would look like silence).
-    lastSeenAt = now();
+    // Any call only the extension makes shows it is alive (it skips /next
+    // while a tab is loading, so /next alone would look like silence).
+    // /status is also read by operators and the deploy role, so it doesn't count.
+    if (req.url !== '/status') lastSeenAt = now();
     try {
       if (req.method === 'GET' && req.url === '/next') {
         const job = next();

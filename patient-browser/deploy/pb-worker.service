@@ -6,10 +6,11 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-User=pb
-Group=pb
+# Its own user, not the browser's: only the worker holds PB_TOKEN.
+User=pbworker
+Group=pbworker
 # PB_SERVER_URL, PB_TOKEN, PB_LOCAL_KEY, PB_PORT (mode 600, owned by root)
-EnvironmentFile=/opt/patient-browser/.env
+EnvironmentFile=/etc/patient-browser/worker.env
 ExecStart=/usr/bin/node /opt/patient-browser/worker/main.mjs
 Restart=on-failure
 RestartSec=10
