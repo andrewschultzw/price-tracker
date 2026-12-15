@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { getBuyIntent, approveBuyIntent, resolveBuyIntent, type BuyIntentView } from '../api';
+import { SafeLink, safeHttpUrl } from '../components/SafeLink';
 
 type State =
   | { kind: 'loading' }
@@ -12,6 +13,7 @@ export default function Buy() {
   const { token } = useParams<{ token: string }>();
   const [state, setState] = useState<State>({ kind: 'loading' });
   const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
 
   const load = () => {
     if (!token) { setState({ kind: 'not-found' }); return; }
@@ -36,7 +38,15 @@ export default function Buy() {
     setBusy(true);
     try {
       const { buyUrl: url } = await approveBuyIntent(token);
-      window.open(url, '_blank', 'noopener');
+      const safe = safeHttpUrl(url);
+      if (safe) {
+        window.open(safe, '_blank', 'noopener,noreferrer');
+        setNotice('');
+      } else {
+        // No token in the log: it is the bearer capability for this page.
+        console.error('buy: refusing to open a non-http(s) buy URL', { trackerId: tracker.id });
+        setNotice("Approved, but the store link didn't look safe to open.");
+      }
       load();
     } finally { setBusy(false); }
   };
@@ -57,6 +67,8 @@ export default function Buy() {
         <div className="text-sm text-gray-500">Status: {intent.status}</div>
       </div>
 
+      {notice && <div role="alert" className="text-sm text-red-600">{notice}</div>}
+
       {intent.status === 'armed' && (
         <button
           disabled={busy}
@@ -70,9 +82,9 @@ export default function Buy() {
       {intent.status === 'approved' && (
         <div className="space-y-3">
           {buyUrl && (
-            <a href={buyUrl} target="_blank" rel="noopener" className="block text-center underline">
+            <SafeLink href={buyUrl} className="block text-center underline">
               Open on Amazon
-            </a>
+            </SafeLink>
           )}
           <div className="text-xs text-gray-500">Opens the product page on Amazon — add to cart there to finish.</div>
           <div className="text-sm font-medium">Did it go through?</div>

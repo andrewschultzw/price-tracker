@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { BarChart3, Gift, ExternalLink, Check, X } from 'lucide-react';
+import { SafeLink, LinkedText } from '../components/SafeLink';
 import {
   getPublicWishlist,
   claimWishlistItem,
@@ -263,17 +264,15 @@ function WishlistView({
                   )}
                 </div>
                 {item.ai_verdict_reason && (
-                  <p className="text-xs text-text-muted">{item.ai_verdict_reason}</p>
+                  <p className="text-xs text-text-muted break-words"><LinkedText text={item.ai_verdict_reason} /></p>
                 )}
-                <a
+                <SafeLink
                   href={item.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
                   className="text-xs text-text-muted hover:text-primary flex items-center gap-1 truncate"
                 >
                   <span className="truncate">{item.url}</span>
                   <ExternalLink className="w-3 h-3 flex-shrink-0" />
-                </a>
+                </SafeLink>
 
                 <div className="mt-2">
                   {minePending ? (

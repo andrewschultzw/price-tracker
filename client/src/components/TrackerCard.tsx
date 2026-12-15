@@ -8,6 +8,7 @@ import { checkTracker } from '../api'
 import { useState } from 'react'
 import { localizeTimes } from '../lib/local-time'
 import { isErrored } from '../lib/dashboard-sort'
+import { SafeLink, LinkedText } from './SafeLink'
 
 /**
  * Mirrors the server-side isDoorbusterActive() helper in queries.ts. The
@@ -123,11 +124,9 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
               Also tracked by {overlapCount}
             </div>
           )}
-          <a
+          <SafeLink
             href={tracker.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={e => e.stopPropagation()}
+            stopPropagation
             className="text-text-muted text-xs hover:text-primary flex items-center gap-1.5 mt-0.5 truncate"
           >
             <img
@@ -138,7 +137,7 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
             />
             {getHostname(tracker.url)}
             <ExternalLink className="w-3 h-3 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity" />
-          </a>
+          </SafeLink>
         </div>
         <StatusBadge status={tracker.status} />
       </div>
@@ -153,7 +152,7 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
           </div>
           {sellerCount > 1 && bestSellerHost && (
             <div className="text-[11px] text-text-muted mt-0.5 truncate" title={`Lowest price across ${sellerCount} sellers`}>
-              lowest @ <span className="text-text">{bestSellerHost}</span>
+              lowest @ <SafeLink href={tracker.best_seller_url} stopPropagation className="text-text hover:text-primary hover:underline">{bestSellerHost}</SafeLink>
             </div>
           )}
           <div className="text-xs text-text-muted mt-0.5 flex items-center gap-2 flex-wrap">
@@ -249,7 +248,7 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
               : 'text-text-muted bg-surface-hover line-clamp-2'
           }`}
         >
-          {localizeTimes(tracker.last_error)}
+          <LinkedText text={localizeTimes(tracker.last_error)} stopPropagation />
         </div>
       )}
     </Link>

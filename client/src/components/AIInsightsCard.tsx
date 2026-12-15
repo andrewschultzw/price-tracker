@@ -1,5 +1,6 @@
 import type { Tracker } from '../types';
 import { VerdictPill } from './VerdictPill';
+import { LinkedText } from './SafeLink';
 
 function formatRelative(ms: number | null | undefined): string {
   if (!ms) return '';
@@ -37,14 +38,14 @@ export function AIInsightsCard({ tracker }: Props) {
       </div>
 
       {tracker.ai_verdict_reason && (
-        <p className="text-sm font-medium text-text mb-2">
-          {tracker.ai_verdict_reason}
+        <p className="text-sm font-medium text-text mb-2 break-words">
+          <LinkedText text={tracker.ai_verdict_reason} />
         </p>
       )}
 
       {tracker.ai_summary && (
-        <p className="text-sm italic text-text-muted">
-          {tracker.ai_summary}
+        <p className="text-sm italic text-text-muted break-words">
+          <LinkedText text={tracker.ai_summary} />
         </p>
       )}
     </div>

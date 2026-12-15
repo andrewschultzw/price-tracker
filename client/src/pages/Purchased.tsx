@@ -5,6 +5,7 @@ import { listPurchases, deletePurchase as apiDeletePurchase } from '../api';
 import type { PurchaseWithTracker } from '../types';
 import { savedAmount } from '../types';
 import useTitle from '../useTitle';
+import { SafeLink } from '../components/SafeLink';
 
 /**
  * Derive a human label from the raw URL the server returns in
@@ -97,7 +98,9 @@ export default function Purchased() {
                       {r.tracker_name}
                     </Link>
                   </td>
-                  <td className="py-2 px-3 text-text-muted">{sellerDisplay(r.seller_label)}</td>
+                  <td className="py-2 px-3 text-text-muted">
+                    <SafeLink href={r.seller_label} className="hover:text-primary hover:underline">{sellerDisplay(r.seller_label)}</SafeLink>
+                  </td>
                   <td className="py-2 px-3 text-right font-medium">${r.purchase_price.toFixed(2)}</td>
                   <td className="py-2 px-3 text-right text-text-muted">${r.first_price.toFixed(2)}</td>
                   <td className="py-2 px-3 text-right text-success font-medium">${savedAmount(r).toFixed(2)}</td>

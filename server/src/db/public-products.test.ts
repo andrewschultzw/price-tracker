@@ -62,7 +62,8 @@ describe('getProductBySlug', () => {
     const created = createSlugForUrl('amazon.com/dp/B0XYZ', 'Test');
     const fetched = getProductBySlug(created!.slug);
     // An unbound page shows data for its own stored key.
-    expect(fetched).toEqual({ ...created, key: 'amazon.com/dp/B0XYZ' });
+    // No tracker has this key, so there's no tracker URL to link.
+    expect(fetched).toEqual({ ...created, key: 'amazon.com/dp/B0XYZ', tracker_url: null });
   });
 
   it('returns null for unknown slug', () => {

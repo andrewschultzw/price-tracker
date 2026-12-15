@@ -40,6 +40,7 @@ import { AIInsightsCard } from '../components/AIInsightsCard'
 import useTitle from '../useTitle'
 import { FAILURE_KIND_LABELS } from '../lib/failure-kind'
 import { formatSqliteUtcLocal, localizeTimes } from '../lib/local-time'
+import { SafeLink, LinkedText } from '../components/SafeLink'
 
 // PriceChart pulls in recharts (~180 KB). Lazy load it so the initial
 // TrackerDetail render can paint everything else while recharts streams
@@ -348,15 +349,13 @@ export default function TrackerDetail() {
             ) : (
               <h1 className="text-xl sm:text-2xl font-bold break-words">{tracker.name}</h1>
             )}
-            <a
+            <SafeLink
               href={tracker.url}
-              target="_blank"
-              rel="noopener noreferrer"
               className="text-text-muted text-sm hover:text-primary flex items-center gap-1 mt-1 min-w-0"
             >
               <span className="truncate">{tracker.url}</span>
               <ExternalLink className="w-3.5 h-3.5 flex-shrink-0" />
-            </a>
+            </SafeLink>
             {publicSlug && (
               <a
                 href={`/p/${publicSlug}`}
@@ -525,10 +524,8 @@ export default function TrackerDetail() {
                 return (
                   <tr key={s.id} className="border-b border-border/50">
                     <td className="py-2 pr-2 min-w-0">
-                      <a
+                      <SafeLink
                         href={s.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
                         className="text-text hover:text-primary flex items-center gap-1.5 no-underline"
                       >
                         <span className="truncate">{host}</span>
@@ -555,7 +552,7 @@ export default function TrackerDetail() {
                           </span>
                         )}
                         <ExternalLink className="w-3 h-3 text-text-muted flex-shrink-0" />
-                      </a>
+                      </SafeLink>
                     </td>
                     <td className="py-2 pl-4">
                       <select
@@ -585,7 +582,7 @@ export default function TrackerDetail() {
                         </span>
                       ) : s.last_error && s.consecutive_failures === 0 && s.status !== 'blocked' ? (
                         // A note, not a failure (e.g. Shopify's limit deferred this check).
-                        <span className="text-text-muted text-xs">{localizeTimes(s.last_error)}</span>
+                        <span className="text-text-muted text-xs break-words"><LinkedText text={localizeTimes(s.last_error)} /></span>
                       ) : s.last_error ? (
                         <span className="text-danger text-xs" title={localizeTimes(s.last_error)}>
                           {s.failure_kind ? FAILURE_KIND_LABELS[s.failure_kind] : 'error'}
@@ -941,7 +938,9 @@ export default function TrackerDetail() {
                       <td className="py-2 text-text-muted whitespace-nowrap">
                         {new Date(a.sent_at.includes('Z') ? a.sent_at : a.sent_at + 'Z').toLocaleString()}
                       </td>
-                      <td className="py-2 pl-4 text-text-muted">{sellerHost}</td>
+                      <td className="py-2 pl-4 text-text-muted">
+                        <SafeLink href={a.seller_url} className="hover:text-primary hover:underline">{sellerHost}</SafeLink>
+                      </td>
                       <td className="py-2 pl-4 text-text-muted capitalize">{a.channel || 'unknown'}</td>
                       <td className="py-2 text-right font-medium">${a.price.toFixed(2)}</td>
                       <td className="py-2 text-right text-success">${(a.threshold_price - a.price).toFixed(2)}</td>

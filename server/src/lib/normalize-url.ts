@@ -153,3 +153,54 @@ export function normalizeTrackerUrl(url: string): string | null {
 export function publicProductKey(key: string): string {
   return normalizeTrackerUrl(`https://${key}`) ?? key;
 }
+
+/**
+ * A link a public page can show for its product. The key can't serve: it is
+ * lowercased, and store paths can be case-sensitive. So it's the tracker's
+ * own URL, cleaned like the key (tracking and share parameters and the
+ * fragment dropped) but with its case kept.
+ *
+ * The link is published only when it normalizes back to the page's key, so
+ * it never says more than the key already does. A tracker URL can be the
+ * owner's own: a short link, an email click link with a per-recipient token,
+ * an affiliate redirect. After the first scrape the scheduler re-keys the
+ * tracker to the final URL but keeps the URL the user typed, so that URL no
+ * longer matches the key and gives null.
+ *
+ * Amazon is stricter: only ever a canonical /dp/<ASIN> product link. Its
+ * other URLs can be private (a wishlist or registry path), so an Amazon URL
+ * with no ASIN gives null rather than a cleaned copy. An Amazon key gives
+ * its product link with no tracker URL. Null is shown as text, not a link.
+ */
+export function publicProductUrl(trackerUrl: string | null, key: string): string | null {
+  const asin = /^amazon\.com\/dp\/([a-z0-9]{10})$/i.exec(key)?.[1];
+  if (asin) return `https://www.amazon.com/dp/${asin.toUpperCase()}`;
+  const cleaned = trackerUrl ? cleanPublicUrl(trackerUrl) : null;
+  if (!cleaned) return null;
+  return normalizeTrackerUrl(cleaned) === publicProductKey(key) ? cleaned : null;
+}
+
+/** Amazon stores, regional storefronts and its short-link hosts. */
+function isAmazonFamilyHost(host: string): boolean {
+  return /(?:^|\.)(?:amazon\.[a-z.]+|amzn\.[a-z.]+|a\.co)$/i.test(host);
+}
+
+function cleanPublicUrl(url: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+  if (isAmazonFamilyHost(parsed.hostname) || isAmazonStorefrontUrl(url)) {
+    return normalizeAmazonUrl(url);
+  }
+  for (const key of [...parsed.searchParams.keys()]) {
+    if (isTrackingParam(key, false)) parsed.searchParams.delete(key);
+  }
+  parsed.hash = '';
+  parsed.username = '';
+  parsed.password = '';
+  return parsed.href;
+}

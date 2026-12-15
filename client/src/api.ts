@@ -383,6 +383,8 @@ export interface PublicProduct {
   slug: string;
   display_name: string;
   normalized_url: string;
+  // A real link to the product (cleaned server-side); null when there is none.
+  product_url: string | null;
   lowest_current_price: number | null;
   lowest_ever_price: number | null;
   sample_count: number;

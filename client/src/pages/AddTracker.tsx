@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Loader2, CheckCircle, ChevronDown, ChevronRight, Info, RotateCw } from 'lucide-react'
 import { createTracker, testScrape, getTrackerUrls, updateTrackerUrlCondition } from '../api'
 import { localizeTimes } from '../lib/local-time'
+import { LinkedText } from '../components/SafeLink'
 import type { ScrapeResult, TrackerUrlCondition } from '../types'
 import useTitle from '../useTitle'
 import {
@@ -270,7 +271,7 @@ export default function AddTracker() {
               role="alert"
               className="mt-2 flex items-center justify-between gap-3 text-sm text-danger bg-danger/10 rounded-lg px-3 py-2"
             >
-              <span>{localizeTimes(detectError)}</span>
+              <span className="break-words min-w-0"><LinkedText text={localizeTimes(detectError)} /></span>
               <button
                 type="button"
                 onClick={() => void detect(url.trim(), cssSelector.trim())}

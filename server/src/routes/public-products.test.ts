@@ -95,6 +95,44 @@ describe('GET /api/public/products/:slug', () => {
     }
   });
 
+  it("gives a clickable product_url: the store's own link, cleaned, path case kept", async () => {
+    const userId = seedUser('a@x.com');
+    const t = createTracker({
+      name: 'Cased Widget',
+      url: 'https://www.shop.example.com/Products/Widget-ABC?utm_source=feed&color=Red#reviews',
+      user_id: userId,
+    });
+    const created = createSlugForUrl(t.normalized_url, t.name, t.id);
+    const res = await request(makeApp()).get(`/api/public/products/${created!.slug}`);
+    expect(res.body.product_url).toBe('https://www.shop.example.com/Products/Widget-ABC?color=Red');
+    expect(res.text).not.toContain('utm_source');
+  });
+
+  it('product_url for a page whose tracker was deleted comes from a tracker with the same key', async () => {
+    const userId = seedUser('a@x.com');
+    const t = createTracker({ name: 'Loose Widget', url: 'https://shop.example.com/Item/77', user_id: userId });
+    const created = createSlugForUrl(t.normalized_url, t.name, t.id);
+    createTracker({ name: 'Same Widget', url: 'https://www.shop.example.com/Item/77?utm_medium=x', user_id: userId });
+    getDb().prepare('DELETE FROM trackers WHERE id = ?').run(t.id);
+
+    const res = await request(makeApp()).get(`/api/public/products/${created!.slug}`);
+    expect(res.status).toBe(200);
+    expect(res.body.product_url).toBe('https://www.shop.example.com/Item/77');
+  });
+
+  it("re-keyed after a redirect: product_url is null, never the URL the user typed", async () => {
+    const userId = seedUser('a@x.com');
+    const t = createTracker({ name: 'Wrapped Widget', url: 'https://click.mail.example/c?qs=TOKEN123', user_id: userId });
+    const created = createSlugForUrl(t.normalized_url, t.name, t.id);
+    getDb().prepare(`UPDATE trackers SET normalized_url = 'shop.example.com/item/77' WHERE id = ?`).run(t.id);
+    getDb().prepare(`UPDATE public_product_slugs SET normalized_url = 'shop.example.com/item/77' WHERE slug = ?`).run(created!.slug);
+
+    const res = await request(makeApp()).get(`/api/public/products/${created!.slug}`);
+    expect(res.status).toBe(200);
+    expect(res.body.product_url).toBeNull();
+    expect(res.text).not.toContain('TOKEN123');
+  });
+
   it('follows its tracker after the tracker is re-keyed', async () => {
     const userId = seedUser('a@x.com');
     const t = createTracker({ name: 'Moved Widget', url: 'https://shop.example.com/old', user_id: userId });
