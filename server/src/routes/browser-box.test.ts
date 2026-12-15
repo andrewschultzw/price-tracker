@@ -83,6 +83,23 @@ describe('patient browser API auth', () => {
     expect((await request(makeApp()).post('/api/browser-box/jobs/claim').set('Authorization', 'Bearer nope')).status).toBe(401);
   });
 
+  it('is not there for requests that came through the reverse proxy', async () => {
+    enable();
+    const res = await request(makeApp())
+      .post('/api/browser-box/jobs/claim')
+      .set('Authorization', `Bearer ${TOKEN}`)
+      .set('X-Forwarded-For', '203.0.113.9');
+    expect(res.status).toBe(404);
+  });
+
+  it('checks the token before reading a large body', async () => {
+    enable();
+    const res = await request(makeApp())
+      .post('/api/browser-box/jobs/1/result')
+      .send({ html: 'x'.repeat(7_000_000), final_url: HD_URL });
+    expect(res.status).toBe(401);
+  });
+
   it('rejects other addresses when one is pinned', async () => {
     enable();
     process.env.BROWSER_BOX_ALLOWED_IP = '192.0.2.10';

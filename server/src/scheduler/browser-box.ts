@@ -266,6 +266,7 @@ export interface BrowserJob {
   lease_expires_at_ms: number | null;
   challenge_at_ms: number | null;
   last_verdict: string | null;
+  manual: number;
   created_at_ms: number;
   updated_at_ms: number;
   finished_at_ms: number | null;
@@ -288,12 +289,6 @@ function finishJob(id: number, state: 'done' | 'failed', verdict: string, now: n
   ).run(state, verdict, now, now, id);
 }
 
-/** True when this seller is checked by the box (and the feature is on). */
-export function routesToBrowserBox(sellerId: number): boolean {
-  if (!browserBoxSettings().enabled) return false;
-  return getTrackerUrlById(sellerId)?.fetch_via === 'browser_box';
-}
-
 // ---------------------------------------------------------------------------
 // Routing
 
@@ -306,54 +301,81 @@ interface RoutingRow {
   role: string | null;
 }
 
-/**
- * Move sellers onto or off the box. On: the tracker belongs to an admin
- * (Andy's trackers only), the host is opted in, and it isn't a Shopify store
- * (those keep the product-JSON pool). A seller parked as 'blocked' becomes
- * active, since the box can reach it. Off (host removed, feature off, owner
- * changed): back to the server path, re-parked if its host is a known
- * blocker, and its open job is cancelled.
- */
-export function syncBrowserBoxRouting(now: number, s: BrowserBoxSettings = browserBoxSettings()): { toBox: number; toServer: number } {
-  const db = getDb();
-  const rows = db.prepare(
-    `SELECT tu.id, tu.tracker_id, tu.url, tu.status, tu.fetch_via, u.role
-     FROM tracker_urls tu
-     JOIN trackers t ON t.id = tu.tracker_id
-     LEFT JOIN users u ON u.id = t.user_id
-     ${s.enabled ? '' : "WHERE tu.fetch_via = 'browser_box'"}`,
-  ).all() as RoutingRow[];
+const ROUTING_SELECT = `
+  SELECT tu.id, tu.tracker_id, tu.url, tu.status, tu.fetch_via, u.role
+  FROM tracker_urls tu
+  JOIN trackers t ON t.id = tu.tracker_id
+  LEFT JOIN users u ON u.id = t.user_id`;
 
-  let toBox = 0;
-  let toServer = 0;
-  const touched = new Set<number>();
-  for (const row of rows) {
-    const host = hostOf(row.url);
-    const wantBox = s.enabled && row.role === 'admin' && s.hosts.has(host) && !isShopifyHost(host);
-    if (wantBox && row.fetch_via === 'server') {
-      updateTrackerUrl(row.id, {
-        fetch_via: 'browser_box',
-        ...(row.status === 'blocked' ? { status: 'active', last_error: null, failure_kind: null } : {}),
-      });
-      toBox++;
-      touched.add(row.tracker_id);
-    } else if (!wantBox && row.fetch_via === 'browser_box') {
-      const reparks = isBlockedRetailerHost(row.url);
-      updateTrackerUrl(row.id, {
-        fetch_via: 'server',
-        ...(reparks
-          ? { status: 'blocked', last_error: RETAILER_BLOCKED_ERROR_MESSAGE, failure_kind: 'blocked', consecutive_failures: 0 }
-          : {}),
-      });
-      const open = openJobFor(row.id);
-      if (open) finishJob(open.id, 'failed', 'unrouted', now);
-      toServer++;
-      touched.add(row.tracker_id);
-    }
+/** The box checks a seller when the feature is on, the tracker is an admin's
+ *  (Andy's trackers only), the host is opted in, and it isn't a Shopify
+ *  store (those keep the product-JSON pool). */
+function wantsBox(row: RoutingRow, s: BrowserBoxSettings): boolean {
+  const host = hostOf(row.url);
+  return s.enabled && row.role === 'admin' && s.hosts.has(host) && !isShopifyHost(host);
+}
+
+/**
+ * Put one seller on the path it should be on. Onto the box: a fresh start,
+ * since the server's failures, dormant backoff and "blocked" parking were
+ * about the server being turned away. A box seller that a server check left
+ * 'blocked' (one already running when it was routed) is repaired the same
+ * way. Off the box: back to the server path, re-parked if its host is a
+ * known blocker, and its open job cancelled. Returns the change made.
+ */
+function applyRoute(row: RoutingRow, s: BrowserBoxSettings, now: number): 'to_box' | 'to_server' | 'repaired' | null {
+  const box = wantsBox(row, s);
+  const freshStart = {
+    status: 'active', last_error: null, failure_kind: null,
+    consecutive_failures: 0, dormant_step: 0, next_retry_at: null,
+  } as const;
+  if (box && (row.fetch_via === 'server' || row.status === 'blocked')) {
+    const change = row.fetch_via === 'server' ? 'to_box' : 'repaired';
+    updateTrackerUrl(row.id, { fetch_via: 'browser_box', ...freshStart });
+    refreshTrackerAggregates(row.tracker_id);
+    return change;
   }
-  for (const trackerId of touched) refreshTrackerAggregates(trackerId);
-  if (toBox || toServer) logger.info({ toBox, toServer }, 'Patient browser routing updated');
-  return { toBox, toServer };
+  if (!box && row.fetch_via === 'browser_box') {
+    updateTrackerUrl(row.id, {
+      fetch_via: 'server',
+      ...(isBlockedRetailerHost(row.url)
+        ? { status: 'blocked', last_error: RETAILER_BLOCKED_ERROR_MESSAGE, failure_kind: 'blocked', consecutive_failures: 0 }
+        : {}),
+    });
+    const open = openJobFor(row.id);
+    if (open) finishJob(open.id, 'failed', 'unrouted', now);
+    refreshTrackerAggregates(row.tracker_id);
+    return 'to_server';
+  }
+  return null;
+}
+
+/**
+ * True when the box checks this seller. Routes it first, so a seller added
+ * a moment ago on an opted-in host goes to the box rather than being loaded
+ * by the server before the next tick routes it.
+ */
+export function routesToBrowserBox(sellerId: number, now: number = Date.now()): boolean {
+  const s = browserBoxSettings();
+  if (!s.enabled) return false;
+  const row = getDb().prepare(`${ROUTING_SELECT} WHERE tu.id = ?`).get(sellerId) as RoutingRow | undefined;
+  if (!row) return false;
+  applyRoute(row, s, now);
+  return wantsBox(row, s);
+}
+
+/** Route every seller (only box sellers while the feature is off). */
+export function syncBrowserBoxRouting(now: number, s: BrowserBoxSettings = browserBoxSettings()): Record<string, number> {
+  const rows = getDb().prepare(
+    `${ROUTING_SELECT} ${s.enabled ? '' : "WHERE tu.fetch_via = 'browser_box'"}`,
+  ).all() as RoutingRow[];
+  const counts: Record<string, number> = {};
+  for (const row of rows) {
+    const change = applyRoute(row, s, now);
+    if (change) counts[change] = (counts[change] ?? 0) + 1;
+  }
+  if (Object.keys(counts).length) logger.info(counts, 'Patient browser routing updated');
+  return counts;
 }
 
 // ---------------------------------------------------------------------------
@@ -369,14 +391,14 @@ export function planBrowserJobs(now: number, rand: () => number = Math.random, s
   const db = getDb();
   const sellers = db.prepare(
     `SELECT tu.id, tu.url, tu.status, tu.next_retry_at,
-            (SELECT MAX(finished_at_ms) FROM browser_jobs j WHERE j.tracker_url_id = tu.id) AS last_finished_ms
+            (SELECT MAX(at_ms) FROM browser_box_loads l WHERE l.tracker_url_id = tu.id) AS last_load_ms
      FROM tracker_urls tu
      JOIN trackers t ON t.id = tu.tracker_id
      WHERE tu.fetch_via = 'browser_box'
        AND t.status NOT IN ('paused','purchased')
        AND NOT EXISTS (SELECT 1 FROM browser_jobs j WHERE j.tracker_url_id = tu.id
                          AND j.state IN ('queued','claimed','waiting_human'))`,
-  ).all() as { id: number; url: string; status: string; next_retry_at: string | null; last_finished_ms: number | null }[];
+  ).all() as { id: number; url: string; status: string; next_retry_at: string | null; last_load_ms: number | null }[];
 
   const today = localClock(now, s.timeZone).day;
   const insert = db.prepare(
@@ -391,7 +413,9 @@ export function planBrowserJobs(now: number, rand: () => number = Math.random, s
       const retryAt = new Date(seller.next_retry_at.replace(' ', 'T') + 'Z').getTime();
       if (Number.isFinite(retryAt) && retryAt > now) earliest = retryAt;
     }
-    const checkedToday = seller.last_finished_ms !== null && localClock(seller.last_finished_ms, s.timeZone).day === today;
+    // "Today" goes by when the page was last loaded, not when its job ended:
+    // a human check left waiting past midnight still leaves today's check.
+    const checkedToday = seller.last_load_ms !== null && localClock(seller.last_load_ms, s.timeZone).day === today;
     const notBefore = earliest > now
       ? randomWindowTime(earliest, s, rand, true)
       : randomWindowTime(now, s, rand, !checkedToday);
@@ -405,23 +429,28 @@ export function planBrowserJobs(now: number, rand: () => number = Math.random, s
 /**
  * Check Now (and plausibility confirmations) for a box seller: its open
  * queued job becomes due now, or a due job is created. Pacing still applies
- * at claim time. A job the box already holds is left alone.
+ * at claim time, so the result arrives later. `manual` (Check Now) carries
+ * through to the result, as on the server path: the alert cooldown is
+ * bypassed and a failure doesn't advance a dormant backoff. A job the box
+ * already holds is left alone.
  */
-export function requestBoxCheck(sellerId: number, now: number): void {
+export function requestBoxCheck(sellerId: number, now: number, manual: boolean = false): void {
   const seller = getTrackerUrlById(sellerId);
   if (!seller) return;
   const open = openJobFor(sellerId);
   if (open) {
-    if (open.state === 'queued' && open.not_before_ms > now) {
-      getDb().prepare('UPDATE browser_jobs SET not_before_ms = ?, updated_at_ms = ? WHERE id = ?').run(now, now, open.id);
+    if (open.state === 'queued') {
+      getDb().prepare(
+        `UPDATE browser_jobs SET not_before_ms = MIN(not_before_ms, ?), manual = MAX(manual, ?), updated_at_ms = ? WHERE id = ?`,
+      ).run(now, manual ? 1 : 0, now, open.id);
     }
   } else {
     getDb().prepare(
-      `INSERT INTO browser_jobs (tracker_url_id, host, state, not_before_ms, created_at_ms, updated_at_ms)
-       VALUES (?, ?, 'queued', ?, ?, ?)`,
-    ).run(sellerId, hostOf(seller.url), now, now, now);
+      `INSERT INTO browser_jobs (tracker_url_id, host, state, not_before_ms, manual, created_at_ms, updated_at_ms)
+       VALUES (?, ?, 'queued', ?, ?, ?, ?)`,
+    ).run(sellerId, hostOf(seller.url), now, manual ? 1 : 0, now, now);
   }
-  logger.info({ trackerUrlId: sellerId }, 'Patient browser check requested');
+  logger.info({ trackerUrlId: sellerId, manual }, 'Patient browser check requested');
 }
 
 // ---------------------------------------------------------------------------
@@ -432,7 +461,7 @@ function waitingNote(host: string): string {
 }
 
 function unsolvedNote(host: string): string {
-  return `${host} asked for a human check that wasn't completed; the patient browser tries again tomorrow.`;
+  return `${host} asked for a human check that wasn't completed; the patient browser tries again on its next daily check.`;
 }
 
 function deniedNote(host: string, days: number): string {
@@ -500,7 +529,11 @@ export interface ClaimedJob {
  * time); the randomized gap since the last page has passed; the day's
  * budget isn't spent. Then the earliest due job whose host isn't paused,
  * isn't waiting on a human check, was last loaded at least the host gap ago,
- * and is under its daily cap.
+ * and is under its daily cap. Budget and caps count page loads
+ * (browser_box_loads), so a retried job counts each time it loads.
+ *
+ * A tab left open on a human check doesn't count as "out": the box carries
+ * on with other hosts while it waits for Andy (that host gets nothing more).
  */
 export function claimBrowserJob(now: number, rand: () => number = Math.random, s: BrowserBoxSettings = browserBoxSettings()): ClaimedJob | null {
   if (!s.enabled) return null;
@@ -515,7 +548,7 @@ export function claimBrowserJob(now: number, rand: () => number = Math.random, s
   if (nextClaimAt !== null && nextClaimAt > now) return null;
 
   const dayStart = localMidnight(now, s);
-  const today = db.prepare('SELECT COUNT(*) AS n FROM browser_jobs WHERE claimed_at_ms >= ?').get(dayStart) as { n: number };
+  const today = db.prepare('SELECT COUNT(*) AS n FROM browser_box_loads WHERE at_ms >= ?').get(dayStart) as { n: number };
   if (today.n >= s.dailyBudget) return null;
 
   const due = db.prepare(
@@ -529,8 +562,8 @@ export function claimBrowserJob(now: number, rand: () => number = Math.random, s
 
   const hostStats = db.prepare(
     `SELECT
-       (SELECT COUNT(*) FROM browser_jobs WHERE host = @host AND claimed_at_ms >= @dayStart) AS today,
-       (SELECT MAX(claimed_at_ms) FROM browser_jobs WHERE host = @host) AS last_claim,
+       (SELECT COUNT(*) FROM browser_box_loads WHERE host = @host AND at_ms >= @dayStart) AS today,
+       (SELECT MAX(at_ms) FROM browser_box_loads WHERE host = @host) AS last_claim,
        (SELECT COUNT(*) FROM browser_jobs WHERE host = @host AND state = 'waiting_human') AS waiting`,
   );
   const skipped = new Set<string>();
@@ -551,6 +584,8 @@ export function claimBrowserJob(now: number, rand: () => number = Math.random, s
       `UPDATE browser_jobs SET state = 'claimed', attempts = attempts + 1, claimed_at_ms = ?,
          lease_expires_at_ms = ?, updated_at_ms = ? WHERE id = ?`,
     ).run(now, leaseUntil, now, job.id);
+    db.prepare('INSERT INTO browser_box_loads (job_id, tracker_url_id, host, at_ms) VALUES (?, ?, ?, ?)')
+      .run(job.id, job.tracker_url_id, job.host, now);
     setState('next_claim_at_ms', now + s.minGapMs + Math.floor(rand() * s.gapJitterMs));
     logger.info({ jobId: job.id, trackerUrlId: job.tracker_url_id, host: job.host }, 'Patient browser job claimed');
     return { job_id: job.id, url: job.url, host: job.host, lease_expires_at: new Date(leaseUntil).toISOString() };
@@ -670,7 +705,10 @@ export async function submitBrowserResult(jobId: number, input: BoxResultInput, 
   finishJob(jobId, 'done', 'ok', now);
   const row = hostRow(job.host);
   if (row.deny_step !== 0) saveHostRow({ ...row, deny_step: 0 });
-  await checkTrackerUrl(job.tracker_url_id, false, async seller => {
+  // TODO(debt): a tracker's own CSS selector (tracker.css_selector) isn't
+  // applied to box pages; the server path tries it first. Tracked in
+  // tasks/todo.md.
+  await checkTrackerUrl(job.tracker_url_id, job.manual === 1, async seller => {
     if (input.httpStatus !== undefined && input.httpStatus >= 400) {
       const err = httpErrorFor(seller.url, input.httpStatus, {}, input.html);
       if (err) throw err;
@@ -778,7 +816,7 @@ export function browserBoxStatus(now: number): BrowserBoxStatus {
     queued: count(`SELECT COUNT(*) AS n FROM browser_jobs WHERE state = 'queued'`),
     due: count(`SELECT COUNT(*) AS n FROM browser_jobs WHERE state = 'queued' AND not_before_ms <= ?`, now),
     claimed: count(`SELECT COUNT(*) AS n FROM browser_jobs WHERE state = 'claimed'`),
-    claimed_today: count('SELECT COUNT(*) AS n FROM browser_jobs WHERE claimed_at_ms >= ?', localMidnight(now, s)),
+    claimed_today: count('SELECT COUNT(*) AS n FROM browser_box_loads WHERE at_ms >= ?', localMidnight(now, s)),
     daily_budget: s.dailyBudget,
     waiting: waiting.map(w => ({ host: w.host, since: new Date(w.since).toISOString() })),
     paused_hosts: paused.map(p => ({ host: p.host, until: new Date(p.paused_until_ms).toISOString(), deny_step: p.deny_step })),

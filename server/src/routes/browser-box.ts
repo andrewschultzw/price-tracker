@@ -36,7 +36,10 @@ function remoteAddress(req: Request): string {
 
 export function browserBoxAuth(req: Request, res: Response, next: NextFunction): void {
   const s = browserBoxSettings();
-  if (!s.enabled) {
+  // Off, or arriving through the reverse proxy (it adds X-Forwarded-For):
+  // the box calls the app directly on the LAN, so this API isn't there for
+  // anyone coming in from outside.
+  if (!s.enabled || req.header('x-forwarded-for') !== undefined) {
     res.status(404).json({ error: 'Not found' });
     return;
   }

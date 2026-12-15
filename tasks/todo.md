@@ -32,6 +32,8 @@ extracts. Off unless `BROWSER_BOX_ENABLED=true`.
 - [ ] Denied: host backoff 1/3/7 days with a note
 - [ ] API `/api/browser-box/*`: claim, heartbeat, result, abandon, status — service token (sha256 on server, timing-safe), optional IP allowlist, 404 when off
 - [ ] Tests with the made-up Home Depot fixture only; gates; Opus review; PR
+- [ ] Debt: a tracker's own CSS selector isn't applied to box pages (the server path tries it first; `extractWithCssSelector` loads the page itself). Apply it to the posted HTML when a box tracker needs one.
+- [ ] Later: admin UI for box status / opted-in hosts (env + `/api/browser-box/status` for now); an offline alert when the box hasn't been seen in daytime.
 
 ### In flight — 2026-05-11
 

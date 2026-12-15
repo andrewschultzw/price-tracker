@@ -1048,14 +1048,28 @@ const migrations: Migration[] = [
           lease_expires_at_ms INTEGER,
           challenge_at_ms INTEGER,
           last_verdict TEXT,
+          -- 1 when asked for by Check Now (alert cooldown bypassed, dormant
+          -- backoff not advanced), as on the server path.
+          manual INTEGER NOT NULL DEFAULT 0,
           created_at_ms INTEGER NOT NULL,
           updated_at_ms INTEGER NOT NULL,
           finished_at_ms INTEGER
         );
+        -- Every page the box was handed (a retried job loads again), for the
+        -- daily budget, the per-host spacing and caps, and "checked today".
+        CREATE TABLE IF NOT EXISTS browser_box_loads (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          job_id INTEGER NOT NULL,
+          tracker_url_id INTEGER NOT NULL REFERENCES tracker_urls(id) ON DELETE CASCADE,
+          host TEXT NOT NULL,
+          at_ms INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_browser_box_loads_at ON browser_box_loads(at_ms);
+        CREATE INDEX IF NOT EXISTS idx_browser_box_loads_host ON browser_box_loads(host, at_ms);
+        CREATE INDEX IF NOT EXISTS idx_browser_box_loads_seller ON browser_box_loads(tracker_url_id, at_ms);
         CREATE UNIQUE INDEX IF NOT EXISTS idx_browser_jobs_one_open
           ON browser_jobs(tracker_url_id) WHERE state IN ('queued','claimed','waiting_human');
         CREATE INDEX IF NOT EXISTS idx_browser_jobs_state ON browser_jobs(state, not_before_ms);
-        CREATE INDEX IF NOT EXISTS idx_browser_jobs_claimed ON browser_jobs(claimed_at_ms);
 
         -- Per host: paused until (after a denial), the denial backoff step,
         -- and the local day of the last "verify" ping (at most one a day).

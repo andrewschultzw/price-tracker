@@ -349,7 +349,7 @@ describe('results', () => {
     expireBrowserJobs(T10 + MIN + 6 * HOUR);
     expect(getBrowserJob(claimed.job_id)!.state).toBe('failed');
     expect(getTrackerUrlById(sellerId)!.last_error).toBe(
-      "homedepot.com asked for a human check that wasn't completed; the patient browser tries again tomorrow.",
+      "homedepot.com asked for a human check that wasn't completed; the patient browser tries again on its next daily check.",
     );
   });
 
@@ -398,6 +398,103 @@ describe('Check Now on a box seller', () => {
     const job = jobsFor(sellerId)[0];
     expect(job.not_before_ms).toBeLessThanOrEqual(Date.now());
     expect(getTrackerUrlById(sellerId)!.last_checked_at).toBeNull(); // nothing loaded
+  });
+
+  it('routes a just-added seller to the box instead of loading it on the server', async () => {
+    enable();
+    const sellerId = seedSeller(seedUser('admin', 'a@example.com'));
+    expect(getTrackerUrlById(sellerId)!.fetch_via).toBe('server'); // no tick yet
+
+    await enqueueSellerCheck(sellerId, true);
+
+    const seller = getTrackerUrlById(sellerId)!;
+    expect(seller.fetch_via).toBe('browser_box');
+    expect(seller.status).toBe('active');
+    expect(seller.last_checked_at).toBeNull();
+    const job = getDb().prepare('SELECT state, manual FROM browser_jobs WHERE tracker_url_id = ?').get(sellerId);
+    expect(job).toEqual({ state: 'queued', manual: 1 });
+  });
+
+  it('a Check Now result does not advance a dormant backoff', async () => {
+    enable();
+    const sellerId = seedSeller(seedUser('admin', 'a@example.com'));
+    browserBoxTick(T10, zero);
+    getDb().prepare(
+      `UPDATE tracker_urls SET status = 'dormant', dormant_step = 1, consecutive_failures = 3, next_retry_at = '2099-01-01 00:00:00' WHERE id = ?`,
+    ).run(sellerId);
+    getDb().prepare('DELETE FROM browser_jobs').run();
+    await enqueueSellerCheck(sellerId, true);
+    getDb().prepare('UPDATE browser_jobs SET not_before_ms = 0').run(); // stamped with the real clock
+    const claimed = claimBrowserJob(T10, zero)!;
+
+    await submitBrowserResult(claimed.job_id, { html: '<html><title>Bits</title><body>no price</body></html>', finalUrl: HD_URL }, T10 + MIN);
+
+    const seller = getTrackerUrlById(sellerId)!;
+    expect(seller.status).toBe('dormant');
+    expect(seller.dormant_step).toBe(1);
+    expect(seller.consecutive_failures).toBe(4);
+  });
+});
+
+describe('routing repairs and fresh starts', () => {
+  it('a box seller a server check left blocked is made active again', () => {
+    enable();
+    const sellerId = seedSeller(seedUser('admin', 'a@example.com'));
+    browserBoxTick(T10, half);
+    getDb().prepare(`UPDATE tracker_urls SET status = 'blocked', last_error = 'blocked' WHERE id = ?`).run(sellerId);
+
+    browserBoxTick(T10 + MIN, half);
+
+    expect(getTrackerUrlById(sellerId)!.status).toBe('active');
+    expect(getTrackerUrlById(sellerId)!.last_error).toBeNull();
+  });
+
+  it("a seller the server had put to sleep starts fresh on the box", () => {
+    enable({ BROWSER_BOX_HOSTS: 'store.example' });
+    const sellerId = seedSeller(seedUser('admin', 'a@example.com'), 'https://store.example/p/1');
+    getDb().prepare(
+      `UPDATE tracker_urls SET status = 'dormant', dormant_step = 3, consecutive_failures = 5,
+         next_retry_at = '2099-01-01 00:00:00', failure_kind = 'captcha', last_error = 'x' WHERE id = ?`,
+    ).run(sellerId);
+
+    browserBoxTick(T10, half);
+
+    const seller = getTrackerUrlById(sellerId)!;
+    expect(seller).toMatchObject({ fetch_via: 'browser_box', status: 'active', dormant_step: 0, consecutive_failures: 0, next_retry_at: null, failure_kind: null, last_error: null });
+    expect(jobsFor(sellerId)).toHaveLength(1);
+  });
+});
+
+describe('counting page loads', () => {
+  it('a retried job counts against the host cap each time it loads', () => {
+    enable({ BROWSER_BOX_HOST_DAILY_CAP: '2', BROWSER_BOX_HOST_GAP_MIN: '1', BROWSER_BOX_MIN_GAP_MIN: '1', BROWSER_BOX_GAP_JITTER_MIN: '1' });
+    const admin = seedUser('admin', 'a@example.com');
+    seedSeller(admin);
+    seedSeller(admin, 'https://www.homedepot.com/p/Other/100000002');
+    const first = claimNow();
+    abandonBrowserJob(first.job_id, 'tab crashed', T10 + MIN);
+    getDb().prepare('UPDATE browser_jobs SET not_before_ms = 0').run();
+    const second = claimBrowserJob(T10 + 5 * MIN, zero)!;
+    expect(second).not.toBeNull();
+    abandonBrowserJob(second.job_id, 'tab crashed', T10 + 6 * MIN);
+    getDb().prepare('UPDATE browser_jobs SET not_before_ms = 0').run();
+    expect(claimBrowserJob(T10 + 10 * MIN, zero)).toBeNull(); // 2 loads today already
+  });
+
+  it('a human check left waiting past midnight still leaves the new day its check', async () => {
+    enable();
+    const sellerId = seedSeller(seedUser('admin', 'a@example.com'));
+    const at2130 = T10 + 11.5 * HOUR;
+    browserBoxTick(T10, zero);
+    getDb().prepare('UPDATE browser_jobs SET not_before_ms = 0').run();
+    const claimed = claimBrowserJob(at2130, zero)!;
+    await submitBrowserResult(claimed.job_id, { html: CHALLENGE_HTML, finalUrl: HD_URL }, at2130 + MIN);
+    const at0330 = at2130 + 6 * HOUR + 2 * MIN;
+    browserBoxTick(at0330, zero); // expires the check and plans the next
+
+    const next = jobsFor(sellerId).at(-1)!;
+    expect(next.state).toBe('queued');
+    expect(next.not_before_ms).toBe(T10 - 2 * HOUR + 24 * HOUR); // 08:00 the same (new) day
   });
 });
 

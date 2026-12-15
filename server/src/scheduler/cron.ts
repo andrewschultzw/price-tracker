@@ -965,7 +965,7 @@ export function enqueueSellerCheck(sellerId: number, manual: boolean = false): P
   // the server away). Check Now, confirmations and recovery ask the box for
   // a check as soon as its pacing allows instead; the result arrives later.
   if (routesToBrowserBox(sellerId)) {
-    requestBoxCheck(sellerId, Date.now());
+    requestBoxCheck(sellerId, Date.now(), manual);
     return Promise.resolve();
   }
   const run = queue
