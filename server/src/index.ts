@@ -9,7 +9,7 @@ import { authMiddleware, adminMiddleware } from './auth/middleware.js';
 import { apiKeyMiddleware } from './auth/apiKey.js';
 import authRoutes, { generateSetupToken } from './routes/auth.js';
 import { mountAuthRateLimits } from './auth/rate-limits.js';
-import adminRoutes from './routes/admin.js';
+import adminRoutes, { mountResetPassword } from './routes/admin.js';
 import trackerRoutes from './routes/trackers.js';
 import priceRoutes from './routes/prices.js';
 import settingsRoutes from './routes/settings.js';
@@ -166,6 +166,8 @@ app.use('/api/notifications', apiKeyMiddleware, authMiddleware, notificationRout
 // sets req.user from the cookie, and cookieOnly would then refuse every
 // legitimate inbox request.
 mountAdminFeedback(app);
+// Likewise cookie-only, and before the general admin mount.
+mountResetPassword(app);
 app.use('/api/admin', apiKeyMiddleware, authMiddleware, adminMiddleware, adminRoutes);
 app.use('/api/projects', apiKeyMiddleware, authMiddleware, projectsRoutes);
 app.use('/api/web-push', apiKeyMiddleware, authMiddleware, webPushRoutes);

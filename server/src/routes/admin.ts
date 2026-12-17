@@ -1,4 +1,6 @@
-import { Router, Request, Response } from 'express';
+import { Router, Request, Response, type Express } from 'express';
+import { authMiddleware, adminMiddleware } from '../auth/middleware.js';
+import { cookieOnly } from './admin-feedback.js';
 import { z } from 'zod';
 import {
   getAllUsersForAdmin, getSafeUserById, updateUser, deleteUser,
@@ -87,7 +89,11 @@ const resetPasswordSchema = z.object({
   new_password: z.string().min(8),
 });
 
-router.post('/users/:id/reset-password', async (req: Request, res: Response) => {
+// Cookie-only (see mountResetPassword): a leaked admin API key must not be able
+// to take over an account, so this is not on the general /api/admin router.
+const resetPasswordRouter = Router({ mergeParams: true });
+
+resetPasswordRouter.post('/', async (req: Request, res: Response) => {
   const userId = Number(req.params.id);
   const parsed = resetPasswordSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -105,6 +111,8 @@ router.post('/users/:id/reset-password', async (req: Request, res: Response) => 
   resetUserPassword(userId, passwordHash);
   deleteAllRefreshTokensForUser(userId);
 
+  // Who reset whose password, never the password itself.
+  logger.info({ adminId: req.user!.userId, targetUserId: userId }, 'Admin reset a user password');
   res.json({ success: true });
 });
 
@@ -158,5 +166,15 @@ router.post('/browser-box/hosts/:host/resume', (req: Request, res: Response) => 
   logger.info({ userId: req.user?.userId, host }, 'Admin resumed a paused patient-browser store');
   res.json({ ok: true });
 });
+
+/**
+ * Mount the admin password reset on a session cookie alone: no API-key
+ * middleware, and cookieOnly refuses a key. Must come before the general
+ * /api/admin mount, whose authMiddleware sets req.user and would make
+ * cookieOnly refuse every legitimate request.
+ */
+export function mountResetPassword(app: Express): void {
+  app.use('/api/admin/users/:id/reset-password', cookieOnly, authMiddleware, adminMiddleware, resetPasswordRouter);
+}
 
 export default router;
