@@ -1,5 +1,6 @@
 import { getDb } from './connection.js';
 import { normalizeTrackerUrl, canonicalSellerUrl, publicProductKey } from '../lib/normalize-url.js';
+import { publicDisplayName } from '../lib/placeholder-name.js';
 import { buildSlug } from '../lib/build-slug.js';
 import { randomBytes, createHash } from 'crypto';
 import { logger } from '../logger.js';
@@ -1903,7 +1904,11 @@ export function getCommunityDealFeed(limit: number = 50): DealFeedEntry[] {
      LIMIT ?
   `).all(limit) as DealFeedEntry[];
   // Public output: never a stored key with share parameters in it.
-  return rows.map(r => ({ ...r, normalized_url: publicProductKey(r.normalized_url) }));
+  return rows.map(r => ({
+    ...r,
+    display_name: publicDisplayName(r.display_name),
+    normalized_url: publicProductKey(r.normalized_url),
+  }));
 }
 
 // === Wishlist / gift mode (migration v16) ===

@@ -6,6 +6,10 @@ vi.mock('../scraper/extractor.js', async (importOriginal) => {
   const orig = await importOriginal<typeof import('../scraper/extractor.js')>();
   return { ...orig, extractPrice: vi.fn() };
 });
+vi.mock('../db/tracker-title.js', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('../db/tracker-title.js')>();
+  return { ...orig, adoptScrapedTitle: vi.fn(orig.adoptScrapedTitle) };
+});
 vi.mock('../notifications/discord.js', () => ({
   sendDiscordPriceAlert: vi.fn().mockResolvedValue(true),
   sendDiscordErrorAlert: vi.fn().mockResolvedValue(true),
@@ -17,6 +21,7 @@ import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/set
 import { createTracker, setSetting, getTrackerUrlById } from '../db/queries.js';
 import { checkTrackerUrl } from './cron.js';
 import { extractPrice } from '../scraper/extractor.js';
+import { adoptScrapedTitle } from '../db/tracker-title.js';
 import { sendDiscordPriceAlert } from '../notifications/discord.js';
 
 /**
@@ -82,6 +87,64 @@ describe('back-in-stock transitions', () => {
     expect(seller.status).toBe('active');
     expect(priceRows()).toBe(0);
     expect(sendDiscordPriceAlert).not.toHaveBeenCalled();
+  });
+
+  it('a priced scrape gives a placeholder-named page the real title, and leaves a typed name alone', async () => {
+    const title = 'Example Widget 3000';
+    vi.mocked(extractPrice).mockResolvedValue({
+      price: 49.99, currency: 'USD', strategy: 'mock', finalUrl: 'https://amazon.com/dp/W', title,
+    });
+    const pageName = () => (getDb().prepare('SELECT display_name FROM public_product_slugs WHERE tracker_id = ?')
+      .get(trackerId) as { display_name: string }).display_name;
+    // The tracker has a name its owner gave it; only the page was made up.
+    getDb().prepare('UPDATE public_product_slugs SET display_name = ? WHERE tracker_id = ?')
+      .run('Amazon Product B0EXAMPLE1', trackerId);
+
+    await checkTrackerUrl(sellerId);
+
+    expect(pageName()).toBe(title);
+    expect((getDb().prepare('SELECT name FROM trackers WHERE id = ?').get(trackerId) as { name: string }).name).toBe('Widget');
+  });
+
+  it('renames a placeholder-named tracker from the scraped title', async () => {
+    vi.mocked(extractPrice).mockResolvedValue({
+      price: 49.99, currency: 'USD', strategy: 'mock', finalUrl: 'https://amazon.com/dp/W', title: 'Example Widget 3000',
+    });
+    getDb().prepare('UPDATE trackers SET name = ? WHERE id = ?').run('Amazon Product B0EXAMPLE1', trackerId);
+
+    await checkTrackerUrl(sellerId);
+
+    expect((getDb().prepare('SELECT name FROM trackers WHERE id = ?').get(trackerId) as { name: string }).name).toBe('Example Widget 3000');
+  });
+
+  it('ignores the title from a seller that is not the primary one', async () => {
+    getDb().prepare('UPDATE tracker_urls SET position = 1 WHERE id = ?').run(sellerId);
+    getDb().prepare('UPDATE trackers SET name = ? WHERE id = ?').run('Amazon Product B0EXAMPLE1', trackerId);
+    vi.mocked(extractPrice).mockResolvedValue({
+      price: 49.99, currency: 'USD', strategy: 'mock', finalUrl: 'https://amazon.com/dp/W', title: 'Text from a side seller',
+    });
+
+    await checkTrackerUrl(sellerId);
+
+    expect((getDb().prepare('SELECT name FROM trackers WHERE id = ?').get(trackerId) as { name: string }).name).toBe('Amazon Product B0EXAMPLE1');
+  });
+
+  it('records the scrape even when adopting the title throws', async () => {
+    vi.mocked(adoptScrapedTitle).mockImplementationOnce(() => { throw new Error('boom'); });
+    vi.mocked(extractPrice).mockResolvedValue({
+      price: 49.99, currency: 'USD', strategy: 'mock', finalUrl: 'https://amazon.com/dp/W', title: 'Example Widget 3000',
+    });
+
+    await checkTrackerUrl(sellerId);
+
+    expect(priceRows()).toBe(1);
+    expect(getTrackerUrlById(sellerId)!.availability).toBe('in_stock');
+    // Without the inner try/catch the error reaches the outer one and counts
+    // as a failed check.
+    const seller = getTrackerUrlById(sellerId)!;
+    expect(seller.consecutive_failures).toBe(0);
+    expect(seller.last_error).toBeNull();
+    expect(seller.status).toBe('active');
   });
 
   it('repeated OOS does not re-stamp availability_changed_at', async () => {

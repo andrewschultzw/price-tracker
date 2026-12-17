@@ -64,6 +64,15 @@ function findNameInJsonLd(data: unknown): string | null {
 }
 
 export function extractProductTitle(html: string): string | null {
+  // 0. Amazon's own title element. Its pages often carry no Product JSON-LD or
+  //    og:title, and the <title> tag adds a category ("Amazon.com: Name : Toys").
+  // Bounded, so a hostile page can't make the match run away.
+  const amazon = html.match(/<span\b[^>]{0,300}?\sid=["']productTitle["'][^>]{0,300}>([\s\S]{0,2000}?)<\/span>/i);
+  if (amazon?.[1]) {
+    const cleaned = cleanProductTitle(amazon[1].replace(/<[^>]*>/g, ' '));
+    if (cleaned) return cleaned;
+  }
+
   // 1. JSON-LD Product.name — the same blocks the price strategy reads.
   const scriptRegex = /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
   let match;

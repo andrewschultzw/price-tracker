@@ -45,6 +45,15 @@ describe('GET /api/public/products/:slug', () => {
     expect(res.body.error).toBe('Product not found');
   });
 
+  it('shows a made-up placeholder name as a plain label, never the product id', async () => {
+    const userId = seedUser('a@x.com');
+    const t = createTracker({ name: 'Amazon Product B0EXAMPLE1', url: 'https://amazon.com/dp/B0EXAMPLE1', user_id: userId });
+    const slug = createSlugForUrl(t.normalized_url, t.name)!.slug;
+    const res = await request(makeApp()).get(`/api/public/products/${slug}`);
+    expect(res.status).toBe(200);
+    expect(res.body.display_name).toBe('Amazon product (name not available)');
+  });
+
   it('returns the expected shape on a known slug', async () => {
     const userId = seedUser('a@x.com');
     const t = createTracker({

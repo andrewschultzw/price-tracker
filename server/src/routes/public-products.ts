@@ -7,6 +7,7 @@ import {
   getCommunityDealFeed,
 } from '../db/queries.js';
 import { publicProductKey, publicProductUrl } from '../lib/normalize-url.js';
+import { publicDisplayName } from '../lib/placeholder-name.js';
 
 /**
  * Public, anonymous endpoints for product price history at /p/<slug>. NO
@@ -38,7 +39,7 @@ router.get('/products/:slug', (req: Request, res: Response) => {
   res.set('Cache-Control', 'public, max-age=900, s-maxage=900');
   res.json({
     slug: product.slug,
-    display_name: product.display_name,
+    display_name: publicDisplayName(product.display_name),
     // Cleaned: an old stored key could still carry share parameters
     // (an Amazon list id, an affiliate linkId).
     normalized_url: publicProductKey(product.key),

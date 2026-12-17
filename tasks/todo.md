@@ -14,6 +14,15 @@ Deployed and live at `prices.schultzsolutions.tech` (CT 302, `192.168.1.166:3100
 
 ## Open items
 
+### Placeholder product names (2026-12-17)
+
+A made-up name ("Amazon Product B0...") from an API client was frozen as a public page's display name. Fixed: a priced primary-seller scrape replaces a placeholder tracker name and page name with the page's own title, and public pages show "<Store> product (name not available)" for any placeholder left.
+
+- [ ] Debt: `decodeEntities` in `scraper/strategies/product-title.ts` throws a RangeError on an out-of-range numeric entity (`&#99999999;`), which fails that scrape; it also decodes `&amp;lt;` twice.
+- [ ] Debt: the slug (`/p/amazon-product-b0...-abc123`) and the feed's `normalized_url` still carry the product id of a placeholder page; the slug is kept stable on purpose.
+- [ ] Debt: the Amazon `#productTitle` rule stops at the first inner `</span>`, and runs on every host, not only Amazon's.
+- [ ] Later: an out-of-stock page also carries a title; a product that stays out of stock keeps its placeholder tracker name (the public label still reads fine).
+
 ### In flight — account security: sessions, change password, admin-approved reset (2026-12-16)
 
 Three stacked PRs. Andy said yes to the design on 2026-12-16.

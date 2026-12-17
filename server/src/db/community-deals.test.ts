@@ -88,6 +88,16 @@ describe('getCommunityDealFeed', () => {
     expect(feed[0].slug.length).toBeGreaterThan(0);
   });
 
+  it('labels a made-up placeholder name plainly, with no product id', () => {
+    const u = seedUser('a@x.com', true);
+    const t = seedTrackerWithSlug(u, 'https://amazon.com/dp/B0EXAMPLE1', 'Amazon Product B0EXAMPLE1');
+    addNotification(t.id, 80, 100);
+    const feed = getCommunityDealFeed();
+    expect(feed).toHaveLength(1);
+    expect(feed[0].display_name).toBe('Amazon product (name not available)');
+    expect(feed[0].display_name).not.toContain('B0EXAMPLE1');
+  });
+
   it('excludes notifications belonging to opted-out users', () => {
     const a = seedUser('a@x.com', true);
     const b = seedUser('b@x.com', false);

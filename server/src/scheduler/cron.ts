@@ -28,6 +28,7 @@ import {
 } from '../stats/price-stats.js';
 import type { Tracker, TrackerUrl } from '../db/queries.js';
 import { extractPrice } from '../scraper/extractor.js';
+import { adoptScrapedTitle } from '../db/tracker-title.js';
 import type { ScrapeOutcome } from '../scraper/extractor.js';
 import { ScrapeError } from '../scraper/retry.js';
 import { browserBoxTick, routesToBrowserBox, requestBoxCheck } from './browser-box.js';
@@ -576,6 +577,19 @@ export async function checkTrackerUrl(
         const normalized = normalizeTrackerUrl(result.finalUrl);
         if (normalized !== tracker.normalized_url) {
           updateTrackerNormalizedUrl(tracker.id, normalized);
+        }
+      }
+
+      // A tracker added with a made-up name ("Amazon Product B0...") gets the
+      // page's real title once a primary-seller scrape reads one. Never fatal.
+      // (Out-of-stock pages return earlier and are skipped on purpose: a name
+      // fix can wait for the next priced scrape.) The page is found by the key
+      // of the page just fetched, not the tracker's stored one.
+      if (seller.position === 0 && result.title) {
+        try {
+          adoptScrapedTitle(tracker, normalizeTrackerUrl(result.finalUrl), result.title);
+        } catch (err) {
+          logger.warn({ trackerId: tracker.id, err }, 'Could not adopt the scraped title as the product name');
         }
       }
 
