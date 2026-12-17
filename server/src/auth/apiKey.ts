@@ -80,6 +80,12 @@ export function apiKeyMiddleware(req: Request, res: Response, next: NextFunction
     return;
   }
 
-  logger.info({ prefix: headerValue.slice(0, 8) }, 'api_token_auth_failed');
+  // Nothing from the key itself: a mistyped key is mostly the real one, and
+  // the shared PRICE_TRACKER_API_KEY has no public prefix at all. The mount
+  // point only, not the path: a path can carry a token (/api/buy/<token>).
+  logger.info(
+    { shape: headerValue.startsWith('pt_') ? 'user-key' : 'other', path: req.baseUrl, method: req.method },
+    'api_token_auth_failed',
+  );
   res.status(401).json({ error: 'Invalid API key' });
 }

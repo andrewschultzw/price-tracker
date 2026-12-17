@@ -37,13 +37,15 @@ router.post('/subscribe', asyncRoute(async (req: Request, res: Response) => {
   // (notifications/web-push.ts); this tells the user now.
   try {
     if (!parsed.data.endpoint.startsWith('https://')) {
-      throw new EgressBlockedError(endpointHost(parsed.data.endpoint), '', 'push endpoint not https');
+      // No host: an odd scheme's "host" is whatever was typed.
+      throw new EgressBlockedError('', '', 'push endpoint not https');
     }
     // Push services have plain host names. Anything else (";", quotes,
     // braces...) can read as a different host to web-push's URL parser.
+    // Such a host isn't logged either: it is raw text, not a real name.
     const host = endpointHost(parsed.data.endpoint);
     if (!/^[a-z0-9.-]+$/i.test(host) && !/^\[[0-9a-f:.]+\]$/i.test(host)) {
-      throw new EgressBlockedError(host, '', 'push endpoint host is not a plain name');
+      throw new EgressBlockedError('', '', 'push endpoint host is not a plain name');
     }
     await assertAllowedUrl(parsed.data.endpoint, policyForRole(req.user?.role));
   } catch (err) {

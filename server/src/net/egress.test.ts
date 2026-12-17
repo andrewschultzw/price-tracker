@@ -16,10 +16,12 @@ import {
   EgressBlockedError,
   egressFetch,
   NOT_ALLOWED,
+  NOT_HTTP,
   PUBLIC_ONLY,
   policyForRole,
   withEgressPolicy,
 } from './egress.js';
+import { logger } from '../logger.js';
 
 /**
  * The SSRF guard. Non-admins may only reach public addresses; the admin may
@@ -206,6 +208,13 @@ describe('egressFetch: the required targets', () => {
     await refused(egressFetch(`http://127.0.0.1:${port}/redirect?to=${to}`, {}, ADMIN_POLICY));
   });
 
+  it('keeps nothing from a redirect to an odd scheme (errors are logged by the notifiers)', async () => {
+    const to = encodeURIComponent('abc://T0k3nS3cr3t/path');
+    const err = await egressFetch(`http://127.0.0.1:${port}/redirect?to=${to}`, {}, ADMIN_POLICY).catch(e => e);
+    expect(err).toMatchObject({ host: '', address: '', reason: NOT_HTTP });
+    expect(JSON.stringify({ ...err, message: err.message })).not.toMatch(/T0k3n/i);
+  });
+
   it('drops credentials on a cross-origin redirect', async () => {
     const seen: (string | undefined)[] = [];
     const other = http.createServer((req, res) => { seen.push(req.headers.authorization); res.end('x'); });
@@ -318,6 +327,35 @@ describe('assertAllowedUrl (saving a URL)', () => {
 
   it('refuses something that is not a URL', async () => {
     await refused(assertAllowedUrl('not a url', ADMIN_POLICY));
+  });
+
+  it("keeps none of the raw text when it doesn't parse (callers log the error's host)", async () => {
+    // Looks like a webhook URL with a token in it, but won't parse.
+    const err = await assertAllowedUrl('https://hooks example.test/T0k3nS3cr3t', PUBLIC_ONLY).catch(e => e);
+    expect(err).toBeInstanceOf(EgressBlockedError);
+    expect(err).toMatchObject({ host: '', address: '', reason: 'not a URL' });
+    expect(JSON.stringify({ ...err, message: err.message })).not.toMatch(/T0k3n|hooks/);
+  });
+
+  it.each([
+    ['ftp://files.example.test/T0k3nS3cr3t', /T0k3n|files/],
+    // `user:password` parses, with the user as its scheme.
+    ['Sh4redUser:T0k3nS3cr3t', /T0k3n|Sh4r|sh4r/],
+    ['abc://T0k3nS3cr3t/path', /T0k3n/i],
+  ])('keeps nothing typed for a scheme that is not http(s): %s', async (raw, secret) => {
+    const err = await assertAllowedUrl(raw, ADMIN_POLICY).catch(e => e);
+    expect(err).toMatchObject({ host: '', address: '', reason: NOT_HTTP });
+    expect(JSON.stringify({ ...err, message: err.message })).not.toMatch(secret);
+  });
+
+  it('still logs the host of a parsed http(s) URL it refuses, but not its path', async () => {
+    const warn = vi.mocked(logger.warn);
+    warn.mockClear();
+    fakeDns({ 'printer.lan.test': '10.255.0.9' });
+    const err = await assertAllowedUrl('http://printer.lan.test/T0k3nS3cr3t', PUBLIC_ONLY).catch(e => e);
+    expect(err.host).toBe('printer.lan.test');
+    expect(warn).toHaveBeenCalled();
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/T0k3n/);
   });
 });
 
