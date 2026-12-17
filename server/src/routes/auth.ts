@@ -3,7 +3,7 @@ import { randomBytes } from 'crypto';
 import { z } from 'zod';
 import { hashPassword, verifyPassword } from '../auth/passwords.js';
 import {
-  signAccessToken, generateRefreshToken, hashToken,
+  signAccessToken, accessPayloadFor, generateRefreshToken, hashToken,
   setAuthCookies, setAccessCookie, clearAuthCookies,
 } from '../auth/tokens.js';
 import { graceUserFor, recordRotation } from '../auth/refresh-grace.js';
@@ -148,7 +148,7 @@ router.post('/register', async (req: Request, res: Response) => {
     setupToken = null;
   }
 
-  const accessToken = signAccessToken({ userId: user.id, email: user.email, role: user.role });
+  const accessToken = signAccessToken(accessPayloadFor(user));
   const refreshToken = generateRefreshToken();
   const expiresAt = new Date(Date.now() + config.jwtRefreshExpiryDays * 24 * 60 * 60 * 1000).toISOString();
   storeRefreshToken(user.id, refreshToken, expiresAt);
@@ -178,12 +178,19 @@ router.post('/login', async (req: Request, res: Response) => {
     return;
   }
 
-  if (!user.is_active) {
+  // Re-read after the (slow) bcrypt check: a password reset or deactivation
+  // that landed meanwhile wins, or the old password would mint a session
+  // that outlives the reset (its refresh token is stored after the reset
+  // deleted the others).
+  const current = getUserById(user.id);
+  if (!current || !current.is_active
+      || current.password_hash !== user.password_hash
+      || current.token_version !== user.token_version) {
     res.status(401).json({ error: 'Invalid credentials' });
     return;
   }
 
-  const accessToken = signAccessToken({ userId: user.id, email: user.email, role: user.role });
+  const accessToken = signAccessToken(accessPayloadFor(current));
   const refreshToken = generateRefreshToken();
   const expiresAt = new Date(Date.now() + config.jwtRefreshExpiryDays * 24 * 60 * 60 * 1000).toISOString();
   storeRefreshToken(user.id, refreshToken, expiresAt);
@@ -235,7 +242,7 @@ router.post('/refresh', (req: Request, res: Response) => {
     if (graceUserId !== null) {
       const graceUser = getUserById(graceUserId);
       if (graceUser && graceUser.is_active) {
-        setAccessCookie(res, signAccessToken({ userId: graceUser.id, email: graceUser.email, role: graceUser.role }));
+        setAccessCookie(res, signAccessToken(accessPayloadFor(graceUser)));
         logger.info({ userId: graceUser.id }, 'auth: renewed inside the rotation grace window');
         res.json({ success: true });
         return;
@@ -263,7 +270,7 @@ router.post('/refresh', (req: Request, res: Response) => {
   }
 
   deleteRefreshToken(stored.id);
-  const newAccessToken = signAccessToken({ userId: user.id, email: user.email, role: user.role });
+  const newAccessToken = signAccessToken(accessPayloadFor(user));
   const newRefreshToken = generateRefreshToken();
   const expiresAt = new Date(Date.now() + config.jwtRefreshExpiryDays * 24 * 60 * 60 * 1000).toISOString();
   storeRefreshToken(user.id, newRefreshToken, expiresAt);

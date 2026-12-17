@@ -4,11 +4,12 @@ import { cookieOnly } from './admin-feedback.js';
 import { z } from 'zod';
 import {
   getAllUsersForAdmin, getSafeUserById, updateUser, deleteUser,
-  getActiveAdminCount, resetUserPassword,
+  getActiveAdminCount, setUserPassword,
   createInviteCode, getAllInviteCodes, deleteInviteCode,
   deleteAllRefreshTokensForUser,
 } from '../db/user-queries.js';
 import { hashPassword } from '../auth/passwords.js';
+import { asyncRoute } from '../lib/http-errors.js';
 import { pausedBrowserBoxHosts, resumeBrowserBoxHost } from '../scheduler/browser-box.js';
 import { logger } from '../logger.js';
 import { inviteExpiryInput } from '../lib/utc-time.js';
@@ -93,11 +94,18 @@ const resetPasswordSchema = z.object({
 // to take over an account, so this is not on the general /api/admin router.
 const resetPasswordRouter = Router({ mergeParams: true });
 
-resetPasswordRouter.post('/', async (req: Request, res: Response) => {
+resetPasswordRouter.post('/', asyncRoute(async (req: Request, res: Response) => {
   const userId = Number(req.params.id);
   const parsed = resetPasswordSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.flatten() });
+    return;
+  }
+
+  // Not on your own account: it would end your session and revoke your API
+  // keys, and a reset is for someone who can't sign in (Andy, 2026-12-16).
+  if (userId === req.user!.userId) {
+    res.status(409).json({ error: 'You cannot reset your own password here' });
     return;
   }
 
@@ -108,13 +116,18 @@ resetPasswordRouter.post('/', async (req: Request, res: Response) => {
   }
 
   const passwordHash = await hashPassword(parsed.data.new_password);
-  resetUserPassword(userId, passwordHash);
-  deleteAllRefreshTokensForUser(userId);
+  // Account recovery: every session and every API key made with the old
+  // password ends now (setUserPassword).
+  const { updated, revokedApiTokens } = setUserPassword(userId, passwordHash, { revokeApiTokens: true });
+  if (!updated) {
+    res.status(404).json({ error: 'User not found' });
+    return;
+  }
 
   // Who reset whose password, never the password itself.
-  logger.info({ adminId: req.user!.userId, targetUserId: userId }, 'Admin reset a user password');
+  logger.info({ adminId: req.user!.userId, targetUserId: userId, revokedApiTokens }, 'Admin reset a user password');
   res.json({ success: true });
-});
+}));
 
 // POST /api/admin/invites
 const createInviteSchema = z.object({

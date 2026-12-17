@@ -72,7 +72,8 @@ export default function ResetPasswordModal({ user, onClose }: Props) {
       console.error('Failed to reset a password', { userId: user.id, err });
       const status = (err as HttpError).status;
       setError(
-        status === 404 ? 'That user no longer exists. Close this and reload the list.'
+        status === 409 ? 'You cannot reset your own password here.'
+        : status === 404 ? 'That user no longer exists. Close this and reload the list.'
         : status === 429 ? 'Too many requests. Wait a moment and try again.'
         : 'The password could not be reset. Please try again.',
       );
@@ -105,7 +106,7 @@ export default function ResetPasswordModal({ user, onClose }: Props) {
         {done !== null ? (
           <div>
             <p role="status" className="text-text mb-3">
-              Password reset for {user.display_name}. Their sign-ins end within 15 minutes (yours too, if this is your own account).
+              Password reset for {user.display_name}. They are signed out everywhere, and their API keys no longer work.
             </p>
             <div className="mb-4 rounded-lg border border-warning/40 bg-warning/10 p-3">
               <p className="text-sm text-warning mb-2">
@@ -125,7 +126,7 @@ export default function ResetPasswordModal({ user, onClose }: Props) {
         ) : (
           <form onSubmit={submit}>
             <p className="text-sm text-text-muted mb-3">
-              Set a temporary password for {user.display_name} ({user.email}). Their sign-ins end within 15 minutes (yours too, if this is your own account), and they use it to sign in.
+              Set a temporary password for {user.display_name} ({user.email}). They are signed out everywhere at once, their API keys (such as the browser extension's) stop working, and they use this password to sign in.
               {!user.is_active && ' This account is deactivated: they cannot sign in until it is activated.'}
             </p>
 

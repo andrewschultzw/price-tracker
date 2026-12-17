@@ -574,6 +574,8 @@ describe('POST /api/trackers/test-scrape — hosts the patient browser reads', (
 
   async function preview(role: 'user' | 'admin', url = BOX_URL) {
     const u = seedUser('a@x.com');
+    // authMiddleware takes the role from the row, not the token.
+    getDb().prepare('UPDATE users SET role = ? WHERE id = ?').run(role, u);
     const app = await makeApp();
     return request(app).post('/api/trackers/test-scrape').set('Cookie', authCookie(u, role)).send({ url });
   }

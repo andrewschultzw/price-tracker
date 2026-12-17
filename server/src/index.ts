@@ -5,7 +5,7 @@ import { dirname, resolve } from 'path';
 import { config, isWebPushConfigured, isAmazonAffiliateConfigured } from './config.js';
 import { initializeSchema } from './db/schema.js';
 import { closeDb } from './db/connection.js';
-import { authMiddleware, adminMiddleware } from './auth/middleware.js';
+import { authMiddleware, adminMiddleware, bearerUser } from './auth/middleware.js';
 import { apiKeyMiddleware } from './auth/apiKey.js';
 import authRoutes, { generateSetupToken } from './routes/auth.js';
 import { mountAuthRateLimits } from './auth/rate-limits.js';
@@ -40,7 +40,6 @@ import { getUserCount, deleteExpiredRefreshTokens } from './db/user-queries.js';
 import { initSettingsCrypto } from './crypto/settings-crypto.js';
 import { logger } from './logger.js';
 import { appErrorHandler } from './lib/http-errors.js';
-import { verifyAccessToken } from './auth/tokens.js';
 import { getDb } from './db/connection.js';
 import { startRelease, currentRelease } from './release/releases.js';
 import { probeImageSupport } from './feedback/images.js';
@@ -181,15 +180,11 @@ function countAIFailures(): number {
   return result.n ?? 0;
 }
 
-// Helper: soft-auth — try to decode JWT if present, return null if invalid/expired
+// Helper: soft-auth. The user a Bearer access token stands for, with the same
+// checks as authMiddleware (active, current token version, role from the
+// row), or null.
 function tryDecodeAuth(req: express.Request) {
-  const auth = req.headers.authorization;
-  if (!auth?.startsWith('Bearer ')) return null;
-  try {
-    return verifyAccessToken(auth.slice('Bearer '.length));
-  } catch {
-    return null;
-  }
+  return bearerUser(req.headers.authorization);
 }
 
 app.get('/api/health', (req, res) => {
