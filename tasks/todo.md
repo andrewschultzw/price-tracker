@@ -14,6 +14,22 @@ Deployed and live at `prices.schultzsolutions.tech` (CT 302, `192.168.1.166:3100
 
 ## Open items
 
+### In flight — account security: sessions, change password, admin-approved reset (2026-12-16)
+
+Three stacked PRs. Andy said yes to the design on 2026-12-16.
+
+- [x] PR A `fix/auth-session-revocation`:
+  - a per-user `token_version` in the access token, checked on every request (along with the active flag and the role read from the database);
+  - API keys of deactivated users refused;
+  - one `setUserPassword` function;
+  - the admin reset revokes the user's API keys;
+  - the admin reset is refused for one's own account (409);
+  - login re-checks the user after bcrypt, so a reset that lands meanwhile wins.
+- [ ] PR B: self-service password change; `must_change_password` (set by the admin reset, enforced by the server).
+- [ ] PR C: admin-approved emailed reset; `email_verified_at`.
+- [ ] Debt (found in PR A's smoke test): `appErrorHandler` logs body-parser's JSON SyntaxError, which carries the raw request body. A malformed login or register body therefore logs the password. Drop `body` from logged errors (`server/src/lib/http-errors.ts`).
+- [ ] Debt: `server/src/auth/rate-limits.test.ts`, "renewal rate limit / another spelling of the path", sometimes fails in a full server run but passes alone. This happened in 2 of 4 full runs during PR A, on two spellings (`/REFRESH` and `/refresh?x=1`); neither the file nor `rate-limits.ts` changed. It looks timing-sensitive under load. `purchases.test.ts` "removes the purchase…" failed once in the same way.
+
 ### In flight — patient browser, Phase 1 (price-tracker side, flag off)
 
 A separate box with a real Chromium checks opted-in hosts that block the server
