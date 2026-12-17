@@ -156,6 +156,8 @@ extracts. Off unless `BROWSER_BOX_ENABLED=true`.
 
 - [x] **Test with 10+ real product URLs.** ~~Integration sanity sweep across retailers.~~ **Done 2026-04-18:** new `npm run canary` dev tool (`server/src/scripts/canary-sweep.ts`) — pulls every active `tracker_urls` row from the prod DB via SSH, runs every extraction strategy against each URL, classifies outcomes as `ok` / `unavailable` / `bot_check` / `no_price` / `fetch_error`, saves intercept HTMLs to `tmp/canary/` (gitignored) for post-mortem. First run covered 25 URLs across amazon / newegg / a.co / amzn.to / ikoolcore / wisdpi / worldwidestereo / walmart. Discovered Walmart uses PerimeterX "Robot or human?" intercept.
 
+- [ ] **Raw URL text in egress-refusal logs.** When a saved URL won't parse, `assertAllowedUrl` (`server/src/net/egress.ts`) puts its first 100 characters in `EgressBlockedError.host`, and `routes/settings.ts` (also `trackers.ts`, `web-push.ts`) logs that as `host`. A mistyped webhook URL can carry its token. Log a fixed marker for unparseable input instead. Found while fixing the request-body log leak, 2026-12-16.
+
 ### Priority: polish
 
 - [x] **Bundle code-splitting.** ~~Vite is warning at ~650 KB bundle.~~ **Done 2026-04-09:** converted all non-Dashboard pages to `React.lazy()` with a shared Suspense boundary. `PriceChart` (recharts, 347 KB) and `SavingsCelebration` (canvas-confetti, 14 KB) also lazy from their usage sites. Initial gzipped payload dropped 200 KB → 66.6 KB (-67%). Vite's chunk-size warning is gone.
