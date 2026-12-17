@@ -64,6 +64,16 @@ describe('cleanProductTitle', () => {
     expect(cleanProductTitle('Ben &amp; Jerry&#39;s   Widget')).toBe("Ben & Jerry's Widget");
   });
 
+  it("reads Amazon's own title element when the page has no JSON-LD or og:title", () => {
+    // Made-up page in the shape Amazon serves: category suffix in <title>,
+    // the clean name only in #productTitle (with inner markup and padding).
+    const html = `<html><head><title>Amazon.com: Example Widget 3000 : Electronics</title></head>
+      <body><span id="productTitle" class="a-size-large">
+        Example <b>Widget</b> 3000 &amp; Case
+      </span></body></html>`;
+    expect(extractProductTitle(html)).toBe('Example Widget 3000 & Case');
+  });
+
   it('keeps hyphenated product names but drops store suffixes', () => {
     expect(cleanProductTitle('Widget Pro - Walmart.com')).toBe('Widget Pro');
     expect(cleanProductTitle('Cast Iron Skillet - 12 inch')).toBe('Cast Iron Skillet - 12 inch');
