@@ -117,8 +117,9 @@ resetPasswordRouter.post('/', asyncRoute(async (req: Request, res: Response) => 
 
   const passwordHash = await hashPassword(parsed.data.new_password);
   // Account recovery: every session and every API key made with the old
-  // password ends now (setUserPassword).
-  const { updated, revokedApiTokens } = setUserPassword(userId, passwordHash, { revokeApiTokens: true });
+  // password ends now (setUserPassword). The admin knows this password, so
+  // the user must pick their own before using anything else.
+  const { updated, revokedApiTokens } = setUserPassword(userId, passwordHash, { revokeApiTokens: true, mustChange: true });
   if (!updated) {
     res.status(404).json({ error: 'User not found' });
     return;

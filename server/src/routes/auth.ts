@@ -7,7 +7,11 @@ import {
   setAuthCookies, setAccessCookie, clearAuthCookies,
 } from '../auth/tokens.js';
 import { graceUserFor, recordRotation } from '../auth/refresh-grace.js';
-import { authMiddleware } from '../auth/middleware.js';
+import rateLimit, { MemoryStore } from 'express-rate-limit';
+import { authAllowingPasswordChange } from '../auth/middleware.js';
+import { CHANGE_PASSWORD_LIMIT } from '../auth/rate-limits.js';
+import { cookieOnly } from './admin-feedback.js';
+import { asyncRoute } from '../lib/http-errors.js';
 import { utcTimePassed } from '../lib/utc-time.js';
 import {
   getUserByEmail, getUserById, createUser, getUserCount,
@@ -15,7 +19,7 @@ import {
   storeRefreshToken, getRefreshTokenByHash,
   deleteRefreshToken, deleteAllRefreshTokensForUser,
   assignOrphanedTrackersToUser, assignOrphanedSettingsToUser,
-  getSafeUserById,
+  setUserPassword, endAllSessions,
 } from '../db/user-queries.js';
 import { getSetting } from '../db/queries.js';
 import { config } from '../config.js';
@@ -201,6 +205,8 @@ router.post('/login', async (req: Request, res: Response) => {
     email: user.email,
     display_name: user.display_name,
     role: user.role,
+    // After an admin reset: the client goes straight to the change-password page.
+    must_change_password: current.must_change_password === 1,
   });
 });
 
@@ -280,14 +286,136 @@ router.post('/refresh', (req: Request, res: Response) => {
   res.json({ success: true });
 });
 
+const changePasswordSchema = z.object({
+  current_password: z.string().min(1).max(200),
+  new_password: z.string().min(8).max(200),
+  revoke_api_tokens: z.boolean().optional(),
+});
+
+// Per user, on top of the per-IP limit in auth/rate-limits.ts: a stolen
+// session can't guess the current password from many addresses. Going over
+// it also ends every session of the user: a session lasts as long as it
+// keeps renewing, so a limit alone would allow guessing forever and would let
+// a thief keep the real user from changing the password. Ending only the
+// session that asked isn't enough, since the request decides which refresh
+// cookie it sends. The real user knows the password and signs in again; a
+// thief who doesn't is out for good.
+const changePasswordUserStore = new MemoryStore();
+const changePasswordUserLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: CHANGE_PASSWORD_LIMIT,
+  // Runs after authAllowingPasswordChange, so there is always a user.
+  keyGenerator: req => `user:${req.user!.userId}`,
+  store: changePasswordUserStore,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (req, res) => {
+    const userId = req.user!.userId;
+    endAllSessions(userId);
+    // A fresh count after signing in again: only someone who knows the
+    // password can, so this gives a thief nothing.
+    Promise.resolve(changePasswordUserStore.resetKey(`user:${userId}`)).catch(err => {
+      logger.error({ err, userId }, 'auth: could not reset the password change limit');
+    });
+    clearAuthCookies(res);
+    logger.warn({ userId }, 'auth: password change rate limited; every session ended');
+    res.status(429).json({ error: "Too many attempts, so you've been signed out everywhere. Sign in again to try once more." });
+  },
+});
+
+export function _resetChangePasswordLimitForTests(): Promise<void> {
+  return changePasswordUserStore.resetAll();
+}
+
+// POST /api/auth/change-password
+// Session cookie only: an API key (the extension's) must not be able to
+// change the password. Also open to a user who must change it after an
+// admin reset; that clears the flag.
+router.post(
+  '/change-password',
+  cookieOnly,
+  authAllowingPasswordChange,
+  changePasswordUserLimiter,
+  asyncRoute(async (req: Request, res: Response) => {
+    const parsed = changePasswordSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Enter your current password and a new one of 8 to 200 characters' });
+      return;
+    }
+    const { current_password, new_password, revoke_api_tokens } = parsed.data;
+    const userId = req.user!.userId;
+
+    const user = getUserById(userId);
+    if (!user) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    if (!await verifyPassword(current_password, user.password_hash)) {
+      // Worth noticing: a stolen session guessing looks like a run of these.
+      logger.warn({ userId }, 'auth: password change refused, wrong current password');
+      // The caller is signed in, so saying which field is wrong reveals nothing.
+      res.status(400).json({ error: 'Your current password is not right', code: 'current_password_incorrect' });
+      return;
+    }
+    if (new_password === current_password) {
+      res.status(400).json({ error: 'Choose a password different from your current one', code: 'new_password_same' });
+      return;
+    }
+    const passwordHash = await hashPassword(new_password);
+
+    // Re-read after the slow bcrypt work, with no await from here to the
+    // write: a reset, deactivation or other change that landed meanwhile
+    // wins, rather than being overwritten by a check made before it.
+    const current = getUserById(userId);
+    if (!current || !current.is_active
+        || current.password_hash !== user.password_hash
+        || current.token_version !== user.token_version) {
+      res.status(409).json({ error: 'Your account changed while this was saving. Sign in again.' });
+      return;
+    }
+    // Every other session ends (setUserPassword); the user picked this
+    // password, so the admin-reset flag clears.
+    const { updated, revokedApiTokens } = setUserPassword(userId, passwordHash, {
+      revokeApiTokens: revoke_api_tokens === true,
+      mustChange: false,
+    });
+    if (!updated) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+
+    // This browser stays signed in: fresh cookies carrying the new version.
+    const fresh = getUserById(userId)!;
+    const refreshToken = generateRefreshToken();
+    const expiresAt = new Date(Date.now() + config.jwtRefreshExpiryDays * 24 * 60 * 60 * 1000).toISOString();
+    storeRefreshToken(userId, refreshToken, expiresAt);
+    setAuthCookies(res, signAccessToken(accessPayloadFor(fresh)), refreshToken);
+
+    logger.info({ userId, revokedApiTokens }, 'User changed their password');
+    res.json({ success: true, revoked_api_tokens: revokedApiTokens });
+  }),
+);
+
 // GET /api/auth/me
-router.get('/me', authMiddleware, (req: Request, res: Response) => {
-  const user = getSafeUserById(req.user!.userId);
+// Also open to a user who must change their password: the client reads the
+// flag here to send them to the change-password page.
+router.get('/me', authAllowingPasswordChange, (req: Request, res: Response) => {
+  const user = getUserById(req.user!.userId);
   if (!user) {
     res.status(404).json({ error: 'User not found' });
     return;
   }
-  res.json(user);
+  // The safe fields only, never the hash or the token version.
+  res.json({
+    id: user.id,
+    email: user.email,
+    display_name: user.display_name,
+    role: user.role,
+    is_active: user.is_active,
+    must_change_password: user.must_change_password === 1,
+    created_at: user.created_at,
+    updated_at: user.updated_at,
+  });
 });
 
 // GET /api/auth/setup-status

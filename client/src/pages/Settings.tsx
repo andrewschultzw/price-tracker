@@ -5,6 +5,7 @@ import { getSettings, updateSettings, testWebhook, testNtfy, testGenericWebhook,
 import useTitle from '../useTitle'
 import { WebPushSettings } from '../components/WebPushSettings'
 import { ConnectedAppsCard } from '../components/ConnectedAppsCard'
+import { PasswordCard } from '../components/PasswordCard'
 import { InvitesCard } from '../components/InvitesCard'
 import { WishlistCard } from '../components/WishlistCard'
 import { AffiliateStatusCard } from '../components/AffiliateStatusCard'
@@ -325,6 +326,10 @@ export default function SettingsPage() {
       </div>
 
       <WebPushSettings />
+
+      <div className="mt-4">
+        <PasswordCard />
+      </div>
 
       <div className="mt-4">
         <ConnectedAppsCard />

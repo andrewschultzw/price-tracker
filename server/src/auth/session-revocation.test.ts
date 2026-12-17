@@ -76,7 +76,10 @@ afterEach(() => {
 describe('token version', () => {
   it('starts at 0 and is carried in the access token', () => {
     expect(getUserById(userId)!.token_version).toBe(0);
-    expect(authenticateAccessToken(tokenFor(userId))).toMatchObject({ userId, role: 'user', tv: 0 });
+    expect(authenticateAccessToken(tokenFor(userId))).toMatchObject({
+      user: { userId, role: 'user', tv: 0 },
+      mustChangePassword: false,
+    });
   });
 
   it('accepts a token signed before this change (no tv) while the version is 0', async () => {
@@ -87,7 +90,7 @@ describe('token version', () => {
 
   it('refuses that legacy token once the version has moved on', async () => {
     const legacy = signAccessToken({ userId, email: 'pat@example.test', role: 'user' });
-    setUserPassword(userId, await hashPassword('new-pass-456'), { revokeApiTokens: false });
+    setUserPassword(userId, await hashPassword('new-pass-456'), { revokeApiTokens: false, mustChange: false });
     const res = await request(app).get('/api/thing/me').set('Cookie', `access_token=${legacy}`);
     expect(res.status).toBe(401);
   });
@@ -100,7 +103,7 @@ describe('setUserPassword', () => {
     const otherKey = createUserApiToken(adminId, 'admin extension');
     const hash = await hashPassword('new-pass-456');
 
-    expect(setUserPassword(userId, hash, { revokeApiTokens: true })).toEqual({ updated: true, revokedApiTokens: 1 });
+    expect(setUserPassword(userId, hash, { revokeApiTokens: true, mustChange: false })).toEqual({ updated: true, revokedApiTokens: 1 });
 
     const row = getUserById(userId)!;
     expect(row.password_hash).toBe(hash);
@@ -111,7 +114,7 @@ describe('setUserPassword', () => {
 
   it('keeps API keys when not asked to revoke them', async () => {
     const key = createUserApiToken(userId, 'extension');
-    expect(setUserPassword(userId, await hashPassword('new-pass-456'), { revokeApiTokens: false }))
+    expect(setUserPassword(userId, await hashPassword('new-pass-456'), { revokeApiTokens: false, mustChange: false }))
       .toEqual({ updated: true, revokedApiTokens: 0 });
     expect(findActiveTokenByHash(sha256(key.token))).not.toBeNull();
   });
@@ -121,7 +124,7 @@ describe('setUserPassword', () => {
     const before = getUserById(userId)!;
     // Make the last step (revoking API keys) fail.
     getDb().exec('DROP TABLE user_api_tokens');
-    expect(() => setUserPassword(userId, 'some-new-hash', { revokeApiTokens: true })).toThrow();
+    expect(() => setUserPassword(userId, 'some-new-hash', { revokeApiTokens: true, mustChange: false })).toThrow();
     const after = getUserById(userId)!;
     expect(after.password_hash).toBe(before.password_hash);
     expect(after.token_version).toBe(before.token_version);
@@ -129,13 +132,13 @@ describe('setUserPassword', () => {
   });
 
   it('reports a missing user and changes nothing', async () => {
-    expect(setUserPassword(9999, await hashPassword('new-pass-456'), { revokeApiTokens: true }))
+    expect(setUserPassword(9999, await hashPassword('new-pass-456'), { revokeApiTokens: true, mustChange: false }))
       .toEqual({ updated: false, revokedApiTokens: 0 });
   });
 });
 
 describe('access tokens end at once', () => {
-  it('after an admin password reset: the old session is refused, the new login works', async () => {
+  it('after an admin password reset: the old session is refused, the new login must change the password', async () => {
     const before = cookieFor(userId);
     expect((await request(app).get('/api/thing/me').set('Cookie', before)).status).toBe(200);
 
@@ -150,7 +153,11 @@ describe('access tokens end at once', () => {
     const login = await request(app).post('/api/auth/login').send({ email: 'pat@example.test', password: 'Temp-pass-1234' });
     expect(login.status).toBe(200);
     const fresh = (login.headers['set-cookie'] as unknown as string[]).find(c => c.startsWith('access_token='))!.split(';')[0];
-    expect((await request(app).get('/api/thing/me').set('Cookie', fresh)).status).toBe(200);
+    // The admin knows the temporary password, so it only opens the way to
+    // changing it (routes/auth.change-password.test.ts).
+    const flagged = await request(app).get('/api/thing/me').set('Cookie', fresh);
+    expect(flagged.status).toBe(403);
+    expect(flagged.body.code).toBe('password_change_required');
   });
 
   it('after deactivation', async () => {
@@ -194,9 +201,9 @@ describe('access tokens end at once', () => {
 
   it('authenticateAccessToken applies the same checks', () => {
     const token = tokenFor(adminId);
-    expect(authenticateAccessToken(token)).toMatchObject({ userId: adminId, role: 'admin' });
+    expect(authenticateAccessToken(token)?.user).toMatchObject({ userId: adminId, role: 'admin' });
     getDb().prepare(`UPDATE users SET role = 'user' WHERE id = ?`).run(adminId);
-    expect(authenticateAccessToken(token)).toMatchObject({ role: 'user' });
+    expect(authenticateAccessToken(token)?.user).toMatchObject({ role: 'user' });
     getDb().prepare('UPDATE users SET token_version = token_version + 1 WHERE id = ?').run(adminId);
     expect(authenticateAccessToken(token)).toBeNull();
     expect(authenticateAccessToken('not-a-jwt')).toBeNull();
@@ -207,7 +214,7 @@ describe('access tokens end at once', () => {
     expect(bearerUser(`Bearer ${token}`)).toMatchObject({ userId: adminId, role: 'admin' });
     expect(bearerUser(undefined)).toBeNull();
     expect(bearerUser(token)).toBeNull(); // no "Bearer " prefix
-    setUserPassword(adminId, await hashPassword('new-pass-456'), { revokeApiTokens: false });
+    setUserPassword(adminId, await hashPassword('new-pass-456'), { revokeApiTokens: false, mustChange: false });
     expect(bearerUser(`Bearer ${token}`)).toBeNull();
   });
 });
@@ -221,7 +228,7 @@ describe('refresh after a reset', () => {
     const rotated = await request(app).post('/api/auth/refresh').set('Cookie', r1);
     expect(rotated.status).toBe(200);
 
-    setUserPassword(userId, await hashPassword('new-pass-456'), { revokeApiTokens: true });
+    setUserPassword(userId, await hashPassword('new-pass-456'), { revokeApiTokens: true, mustChange: false });
 
     expect((await request(app).post('/api/auth/refresh').set('Cookie', r1)).status).toBe(401);
     expect((await request(app).post('/api/auth/refresh').set('Cookie', refreshOf(rotated))).status).toBe(401);
