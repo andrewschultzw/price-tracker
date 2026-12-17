@@ -25,6 +25,9 @@ import { logger } from '../logger.js';
 /** What a user is told. The log says why. */
 export const NOT_ALLOWED = "That address isn't allowed.";
 
+/** The reason for any scheme but http(s); the scheme itself isn't kept (see assertAllowedUrl). */
+export const NOT_HTTP = 'not http(s)';
+
 export class EgressBlockedError extends Error {
   constructor(readonly host: string, readonly address: string, readonly reason: string) {
     super(NOT_ALLOWED);
@@ -222,12 +225,15 @@ export async function assertAllowedUrl(raw: string, policy: EgressPolicy): Promi
   try {
     url = new URL(raw);
   } catch {
-    // TODO(debt): callers log `host`, so this puts raw user text (maybe a webhook token) in the log. See tasks/todo.md.
-    throw new EgressBlockedError(String(raw).slice(0, 100), '', 'not a URL');
+    // No host: callers log `host`, and raw text that didn't parse can hold
+    // anything (a webhook token, say). The fixed reason is all the log gets.
+    throw new EgressBlockedError('', '', 'not a URL');
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    logger.warn({ protocol: url.protocol }, 'egress: blocked a non-http(s) URL');
-    throw new EgressBlockedError(url.hostname, '', `scheme ${url.protocol}`);
+    // Fixed text only: `user:password` parses with `user:` as its scheme,
+    // and an odd scheme's host can be anything the user typed.
+    logger.warn('egress: blocked a non-http(s) URL');
+    throw new EgressBlockedError('', '', NOT_HTTP);
   }
   if (policy.allowPrivate) return;
   checkLiteralHost(url.hostname, policy);
@@ -281,7 +287,7 @@ export async function egressFetch(rawUrl: string, init: EgressFetchInit, policy:
 
   for (let hop = 0; ; hop++) {
     if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-      throw new EgressBlockedError(url.hostname, '', `scheme ${url.protocol}`);
+      throw new EgressBlockedError('', '', NOT_HTTP);
     }
     checkLiteralHost(url.hostname, policy);
     const res = await requestOnce(url, method, headers, body, init.signal, policy, init.maxBytes ?? DEFAULT_MAX_BYTES, deadlineAt);

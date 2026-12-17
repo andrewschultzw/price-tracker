@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import express from 'express';
 import request from 'supertest';
@@ -6,6 +6,7 @@ import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import { apiKeyMiddleware } from './apiKey.js';
 import { createUserApiToken } from '../db/queries.js';
+import { logger } from '../logger.js';
 
 function seedUser(email = 'a@x.com'): number {
   return Number(getDb().prepare(
@@ -57,6 +58,27 @@ describe('apiKeyMiddleware — user tokens', () => {
   it('unknown token → 401', async () => {
     const res = await request(makeApp()).get('/').set('X-API-Key', 'pt_unknown' + 'x'.repeat(40));
     expect(res.status).toBe(401);
+  });
+
+  it('logs a failed key without any of its characters, or the path past the mount point', async () => {
+    // The shared key is set, so a mistyped one goes through that branch first.
+    process.env.PRICE_TRACKER_API_KEY = 'Sh4redK3yReal';
+    process.env.PRICE_TRACKER_API_KEY_USER_ID = String(seedUser('admin@x.com'));
+    const app = express();
+    app.use('/api/buy', apiKeyMiddleware, (_req, res) => { res.json({}); });
+    const info = vi.spyOn(logger, 'info').mockImplementation((() => {}) as never);
+    try {
+      // A near-miss of a real key, and a mistyped shared key, on a path holding a token.
+      await request(app).get('/api/buy/Int3ntT0k3n').set('X-API-Key', 'pt_Qz7kWm' + 'x'.repeat(40));
+      await request(app).get('/api/buy/Int3ntT0k3n').set('X-API-Key', 'Sh4redK3yTypo');
+      const lines = info.mock.calls.filter(c => c[1] === 'api_token_auth_failed').map(c => JSON.stringify(c[0]));
+      expect(lines).toHaveLength(2);
+      expect(JSON.parse(lines[0])).toEqual({ shape: 'user-key', path: '/api/buy', method: 'GET' });
+      expect(JSON.parse(lines[1])).toEqual({ shape: 'other', path: '/api/buy', method: 'GET' });
+      expect(lines.join('\n')).not.toMatch(/Qz7k|Sh4r|Int3nt/);
+    } finally {
+      info.mockRestore();
+    }
   });
 
   it('missing header → next() (delegates to JWT layer)', async () => {

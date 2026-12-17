@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { randomBytes } from 'crypto';
 import express from 'express';
@@ -7,6 +7,7 @@ import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
 import webPushRoutes from './web-push.js';
+import { logger } from '../logger.js';
 
 function makeApp(userId: number, userAgent = 'Mozilla/5.0 (Macintosh; ...) Chrome/120.0') {
   const app = express();
@@ -62,6 +63,23 @@ describe('web push routes', () => {
     const res = await request(makeApp(u))
       .post('/api/web-push/subscribe').send({ endpoint: 'not-a-url' });
     expect(res.status).toBe(400);
+  });
+
+  it.each([
+    ['not https', 'abc://T0k3nS3cr3t/path'],
+    ['a host that is not a plain name', 'https://T0k3n;S3cr3t.example.test/path'],
+  ])('POST /subscribe refuses %s and logs nothing typed', async (_label, endpoint) => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation((() => {}) as never);
+    try {
+      const u = seedUser();
+      const res = await request(makeApp(u)).post('/api/web-push/subscribe').send({ ...validBody, endpoint });
+      expect(res.status).toBe(400);
+      const refusal = warn.mock.calls.find(c => c[1] === 'web_push_subscribe_refused');
+      expect(refusal?.[0]).toMatchObject({ endpoint_host: '' });
+      expect(JSON.stringify(warn.mock.calls)).not.toMatch(/T0k3n/);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('POST /subscribe is UPSERT — same endpoint returns same id', async () => {
