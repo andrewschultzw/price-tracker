@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Users, Mail, Copy, Trash2, CheckCircle, Shield, ShieldOff, UserX, UserCheck, MessageSquare } from 'lucide-react';
+import { Users, Mail, Copy, Trash2, CheckCircle, Shield, ShieldOff, UserX, UserCheck, MessageSquare, KeyRound } from 'lucide-react';
 import {
   getUsers, adminUpdateUser, adminDeleteUser,
   createInvite, getInvites, deleteInvite, listAdminFeedback,
@@ -11,6 +11,7 @@ import useTitle from '../useTitle';
 import { PausedStoresCard } from '../components/PausedStoresCard';
 import FeedbackInbox from '../components/FeedbackInbox';
 import AgentKeysPanel from '../components/AgentKeysPanel';
+import ResetPasswordModal from '../components/ResetPasswordModal';
 
 export default function Admin() {
   useTitle('Admin');
@@ -33,6 +34,7 @@ export default function Admin() {
   const [invites, setInvites] = useState<InviteCode[]>([]);
   const [copied, setCopied] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
+  const [resetTarget, setResetTarget] = useState<User | null>(null);
 
   const loadData = async () => {
     try {
@@ -176,6 +178,12 @@ export default function Admin() {
                         className="p-1.5 rounded hover:bg-surface-hover text-text-muted hover:text-text transition-colors">
                         {user.role === 'admin' ? <ShieldOff className="w-4 h-4" /> : <Shield className="w-4 h-4" />}
                       </button>
+                      <button onClick={() => setResetTarget(user)}
+                        title="Reset password"
+                        aria-label={`Reset password for ${user.display_name}`}
+                        className="p-1.5 rounded hover:bg-surface-hover text-text-muted hover:text-text transition-colors">
+                        <KeyRound className="w-4 h-4" />
+                      </button>
                       <button onClick={() => handleToggleActive(user)}
                         title={user.is_active ? 'Deactivate' : 'Activate'}
                         className="p-1.5 rounded hover:bg-surface-hover text-text-muted hover:text-text transition-colors">
@@ -194,6 +202,8 @@ export default function Admin() {
           </table>
         </div>
       )}
+
+      {resetTarget && <ResetPasswordModal user={resetTarget} onClose={() => setResetTarget(null)} />}
 
       {tab === 'invites' && (
         <div>
