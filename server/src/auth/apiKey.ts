@@ -3,6 +3,7 @@ import { timingSafeEqual, createHash } from 'crypto';
 import { getUserById } from '../db/user-queries.js';
 import { findActiveTokenByHash, touchTokenLastUsed } from '../db/queries.js';
 import { logger } from '../logger.js';
+import { PASSWORD_CHANGE_REQUIRED } from './middleware.js';
 
 export function apiKeyMiddleware(req: Request, res: Response, next: NextFunction): void {
   const headerValue = req.header('x-api-key');
@@ -59,6 +60,14 @@ export function apiKeyMiddleware(req: Request, res: Response, next: NextFunction
     if (!user.is_active) {
       logger.warn({ tokenId: token.id, userId: user.id }, 'User token matched but its user is deactivated');
       res.status(401).json({ error: 'Invalid API key' });
+      return;
+    }
+    // An admin reset revokes every key and sets the flag, so this only
+    // catches a key that somehow outlived it. (The global key above is not
+    // a user's own credential and is left alone.)
+    if (user.must_change_password) {
+      logger.warn({ tokenId: token.id, userId: user.id }, 'User token refused: its user must change their password');
+      res.status(403).json(PASSWORD_CHANGE_REQUIRED);
       return;
     }
     touchTokenLastUsed(token.id);

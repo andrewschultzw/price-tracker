@@ -6,6 +6,13 @@ import { logger } from '../logger.js';
 export const REFRESH_LIMIT_PER_MINUTE = 60;
 
 /**
+ * Password changes allowed per 15 minutes, per client IP here and per user
+ * in routes/auth.ts: against guessing the current password from a stolen
+ * session.
+ */
+export const CHANGE_PASSWORD_LIMIT = 5;
+
+/**
  * The path as Express's router matches it: case-insensitive, an optional
  * trailing slash, and repeated slashes collapsed (Express sends
  * `/api/auth//refresh` to the refresh route). Mounting each limiter on its
@@ -24,6 +31,7 @@ let limitedSinceLog = 0;
  * Mount before the auth routes.
  *
  * - Login and register: 5 per 15 minutes, against password guessing.
+ * - Change password: its own 5 per 15 minutes (CHANGE_PASSWORD_LIMIT).
  * - Renewal: lenient. A signed-in tab renews once per 15-minute expiry (one
  *   renewal per tab, client/src/api.ts), and any full page load without a
  *   valid access cookie, visitors' included, tries one renewal. 60 a minute
@@ -58,9 +66,19 @@ export function mountAuthRateLimits(app: Express): void {
     },
   });
 
+  // Its own counter, so changing a password doesn't use up login attempts.
+  const changePasswordLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: CHANGE_PASSWORD_LIMIT,
+    message: { error: 'Too many attempts, please try again later' },
+    standardHeaders: true,
+    legacyHeaders: false,
+  });
+
   app.use('/api/auth', (req, res, next) => {
     const path = routePath(req);
     if (path === '/login' || path === '/register') return authLimiter(req, res, next);
+    if (path === '/change-password') return changePasswordLimiter(req, res, next);
     if (path === '/refresh') return refreshLimiter(req, res, next);
     next();
   });

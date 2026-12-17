@@ -148,6 +148,8 @@ export interface User {
   display_name: string;
   role: 'admin' | 'user';
   is_active: number;
+  /** True after an admin reset, until the user picks their own password (login and /auth/me). */
+  must_change_password?: boolean;
   created_at: string;
   updated_at: string;
   // Only present when returned from the admin users endpoint.

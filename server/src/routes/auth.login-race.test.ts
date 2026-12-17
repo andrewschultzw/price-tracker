@@ -6,8 +6,9 @@ import request from 'supertest';
 import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 
-// A password reset that lands while login is checking the old password must
-// win: the login is refused and leaves no session behind. Made-up values only.
+// A password reset that lands while login (or a password change) is checking
+// the old password must win: the request is refused and leaves no session
+// behind. Made-up values only.
 
 const hooks = vi.hoisted(() => ({ duringVerify: null as null | (() => void) }));
 
@@ -19,7 +20,8 @@ vi.mock('../auth/passwords.js', () => ({
   },
 }));
 
-const { setUserPassword } = await import('../db/user-queries.js');
+const { setUserPassword, getUserById } = await import('../db/user-queries.js');
+const { signAccessToken, accessPayloadFor } = await import('../auth/tokens.js');
 const { default: authRoutes } = await import('./auth.js');
 
 function makeApp(): express.Express {
@@ -51,7 +53,7 @@ describe('POST /api/auth/login racing a password reset', () => {
   it('refuses a login whose password was reset while it was being checked, and stores no session', async () => {
     hooks.duringVerify = () => {
       hooks.duringVerify = null;
-      setUserPassword(userId, 'hash:new-pass-456', { revokeApiTokens: true });
+      setUserPassword(userId, 'hash:new-pass-456', { revokeApiTokens: true, mustChange: false });
     };
     const res = await request(makeApp()).post('/api/auth/login').send({ email: 'pat@example.test', password: 'old-pass-123' });
     expect(res.status).toBe(401);
@@ -72,5 +74,23 @@ describe('POST /api/auth/login racing a password reset', () => {
     const res = await request(makeApp()).post('/api/auth/login').send({ email: 'pat@example.test', password: 'old-pass-123' });
     expect(res.status).toBe(200);
     expect(refreshRows()).toBe(1);
+  });
+});
+
+describe('POST /api/auth/change-password racing an admin reset', () => {
+  it("lets the reset win: the user's change is refused and writes nothing", async () => {
+    const access = `access_token=${signAccessToken(accessPayloadFor(getUserById(userId)!))}`;
+    hooks.duringVerify = () => {
+      hooks.duringVerify = null;
+      setUserPassword(userId, 'hash:Temp-pass-1234', { revokeApiTokens: true, mustChange: true });
+    };
+    const res = await request(makeApp()).post('/api/auth/change-password').set('Cookie', access)
+      .send({ current_password: 'old-pass-123', new_password: 'new-pass-456' });
+    expect(res.status).toBe(409);
+    expect(res.headers['set-cookie']).toBeUndefined();
+    const row = getUserById(userId)!;
+    expect(row.password_hash).toBe('hash:Temp-pass-1234');
+    expect(row.must_change_password).toBe(1);
+    expect(refreshRows()).toBe(0);
   });
 });

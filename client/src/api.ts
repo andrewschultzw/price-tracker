@@ -26,8 +26,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
           window.location.href = '/login';
           throw new Error('Session expired');
         }
-        const body = await retryRes.json().catch(() => ({}));
-        throw httpError(body.error?.toString() || `Request failed: ${retryRes.status}`, retryRes.status);
+        throw await failure(retryRes);
       }
       if (retryRes.status === 204) return undefined as T;
       return retryRes.json();
@@ -37,12 +36,27 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     }
   }
 
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw httpError(body.error?.toString() || `Request failed: ${res.status}`, res.status);
-  }
+  if (!res.ok) throw await failure(res);
   if (res.status === 204) return undefined as T;
   return res.json();
+}
+
+/** Where a user who must change their password is sent (a bare page). */
+export const CHANGE_PASSWORD_PATH = '/change-password';
+
+/**
+ * The error for a failed response. A 403 with the exact code
+ * `password_change_required` (after an admin reset) also sends the user to
+ * the change-password page, unless they are already there: no other 403
+ * redirects, so a plain "not allowed" can't start a loop.
+ */
+async function failure(res: Response): Promise<HttpError> {
+  const body = await res.json().catch(() => ({}));
+  if (res.status === 403 && body?.code === 'password_change_required'
+      && window.location.pathname !== CHANGE_PASSWORD_PATH) {
+    window.location.href = CHANGE_PASSWORD_PATH;
+  }
+  return httpError(body?.error?.toString() || `Request failed: ${res.status}`, res.status);
 }
 
 /** An Error from request(), carrying the HTTP status. */
@@ -115,6 +129,19 @@ export const logout = () =>
   authRequest<{ success: boolean }>('/auth/logout', { method: 'POST' });
 
 export const getMe = () => authRequest<User>('/auth/me', undefined, true);
+
+/**
+ * Change your own password. Every other session ends; this browser gets new
+ * cookies and stays signed in. `revokeApiTokens` also revokes your API keys
+ * (the browser extension's). A 401 (the 15-minute access cookie ran out while
+ * the form was open) renews the session and retries once: the server writes
+ * nothing before it has a valid session.
+ */
+export const changePassword = (current_password: string, new_password: string, revokeApiTokens = false) =>
+  authRequest<{ success: true; revoked_api_tokens: number }>('/auth/change-password', {
+    method: 'POST',
+    body: JSON.stringify({ current_password, new_password, revoke_api_tokens: revokeApiTokens }),
+  }, true);
 
 export const getSetupStatus = () => authRequest<SetupStatus>('/auth/setup-status');
 

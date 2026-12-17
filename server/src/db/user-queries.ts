@@ -14,6 +14,8 @@ export interface User {
   is_active: number;
   /** Bumped by setUserPassword; access tokens carry it as `tv`. */
   token_version: number;
+  /** 1 after an admin reset, until the user picks their own password. */
+  must_change_password: number;
   created_at: string;
   updated_at: string;
 }
@@ -146,11 +148,12 @@ export interface AuthState {
   role: 'admin' | 'user';
   is_active: number;
   token_version: number;
+  must_change_password: number;
 }
 
 export function getAuthStateById(id: number): AuthState | undefined {
   return getDb().prepare(
-    'SELECT id, email, role, is_active, token_version FROM users WHERE id = ?'
+    'SELECT id, email, role, is_active, token_version, must_change_password FROM users WHERE id = ?'
   ).get(id) as AuthState | undefined;
 }
 
@@ -160,17 +163,19 @@ export function getAuthStateById(id: number): AuthState | undefined {
  * once), every refresh token deleted (every session ends), and, when asked,
  * every live API key revoked. Revoke keys on account recovery (an admin
  * reset, an emailed reset): anything minted with the old password is suspect.
+ * `mustChange` sets must_change_password: true for a password someone else
+ * picked (the admin reset), false for one the user picked.
  */
 export function setUserPassword(
   id: number,
   passwordHash: string,
-  opts: { revokeApiTokens: boolean },
+  opts: { revokeApiTokens: boolean; mustChange: boolean },
 ): { updated: boolean; revokedApiTokens: number } {
   const db = getDb();
   return db.transaction(() => {
     const result = db.prepare(
-      "UPDATE users SET password_hash = ?, token_version = token_version + 1, updated_at = datetime('now') WHERE id = ?"
-    ).run(passwordHash, id);
+      "UPDATE users SET password_hash = ?, token_version = token_version + 1, must_change_password = ?, updated_at = datetime('now') WHERE id = ?"
+    ).run(passwordHash, opts.mustChange ? 1 : 0, id);
     if (result.changes === 0) return { updated: false, revokedApiTokens: 0 };
     db.prepare('DELETE FROM refresh_tokens WHERE user_id = ?').run(id);
     const revokedApiTokens = opts.revokeApiTokens
@@ -179,6 +184,21 @@ export function setUserPassword(
       ).run(Date.now(), id).changes
       : 0;
     return { updated: true, revokedApiTokens };
+  })();
+}
+
+/**
+ * End every session of a user without touching the password: a token_version
+ * bump (their access tokens are refused at once) and every refresh token
+ * deleted. API keys are left alone. Returns whether the user exists.
+ */
+export function endAllSessions(id: number): boolean {
+  const db = getDb();
+  return db.transaction(() => {
+    const result = db.prepare('UPDATE users SET token_version = token_version + 1 WHERE id = ?').run(id);
+    if (result.changes === 0) return false;
+    db.prepare('DELETE FROM refresh_tokens WHERE user_id = ?').run(id);
+    return true;
   })();
 }
 

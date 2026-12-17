@@ -1226,6 +1226,21 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    version: 32,
+    description: 'users.must_change_password: set by an admin reset, cleared by the user',
+    up: () => {
+      // While set, authMiddleware refuses everything but /me, logout and
+      // change-password (403 password_change_required): the admin knows the
+      // temporary password, so it must not stay a working login.
+      // Idempotent: some migration tests re-run later migrations.
+      const db = getDb();
+      const cols = (db.pragma('table_info(users)') as { name: string }[]).map(c => c.name);
+      if (!cols.includes('must_change_password')) {
+        db.exec(`ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0`);
+      }
+    },
+  },
 ];
 
 /**

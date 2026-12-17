@@ -19,9 +19,13 @@ declare global {
  * claims, so a demoted admin loses admin routes on the next request.
  *
  * Every place that accepts an access token goes through here
- * (authMiddleware, and /api/health's optional admin fields).
+ * (authMiddleware, and /api/health's optional admin fields). It also says
+ * whether the user must change their password; each caller decides what
+ * that allows.
  */
-export function authenticateAccessToken(token: string): TokenPayload | null {
+export function authenticateAccessToken(
+  token: string,
+): { user: TokenPayload; mustChangePassword: boolean } | null {
   let claims: TokenPayload;
   try {
     claims = verifyAccessToken(token);
@@ -32,40 +36,74 @@ export function authenticateAccessToken(token: string): TokenPayload | null {
   if (!row || !row.is_active) return null;
   const tv = claims.tv ?? 0;
   if (tv !== row.token_version) return null;
-  return { userId: row.id, email: row.email, role: row.role, tv };
+  return {
+    user: { userId: row.id, email: row.email, role: row.role, tv },
+    mustChangePassword: row.must_change_password === 1,
+  };
 }
 
-/** The user an `Authorization: Bearer <access token>` header stands for, or null (/api/health). */
+/**
+ * The user an `Authorization: Bearer <access token>` header stands for, or
+ * null (/api/health). A user who must change their password counts as no
+ * one here, like everywhere outside the password-change routes.
+ */
 export function bearerUser(authorization: string | undefined): TokenPayload | null {
   if (!authorization?.startsWith('Bearer ')) return null;
-  return authenticateAccessToken(authorization.slice('Bearer '.length));
+  const auth = authenticateAccessToken(authorization.slice('Bearer '.length));
+  return auth && !auth.mustChangePassword ? auth.user : null;
 }
 
-export function authMiddleware(req: Request, res: Response, next: NextFunction): void {
-  // If an earlier middleware (e.g., apiKeyMiddleware) has already set
-  // req.user, skip the cookie check — the request is already authenticated.
-  // req.user is set below only after every check has passed, so a refused
-  // request never carries a half-checked user to anything after it.
-  if (req.user) {
+/** The 403 every route but the password-change ones sends a flagged user. */
+export const PASSWORD_CHANGE_REQUIRED = {
+  error: 'You need to choose a new password first',
+  code: 'password_change_required',
+} as const;
+
+function sessionMiddleware(allowPasswordChange: boolean) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    // If an earlier middleware (e.g., apiKeyMiddleware) has already set
+    // req.user, skip the cookie check — the request is already
+    // authenticated (and apiKeyMiddleware applies the same flag check).
+    // req.user is set below only after every check has passed, so a refused
+    // request never carries a half-checked user to anything after it.
+    if (req.user) {
+      next();
+      return;
+    }
+
+    const token = req.cookies?.access_token;
+
+    if (!token) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+
+    const auth = authenticateAccessToken(token);
+    if (!auth) {
+      res.status(401).json({ error: 'Invalid or expired token' });
+      return;
+    }
+    if (auth.mustChangePassword && !allowPasswordChange) {
+      res.status(403).json(PASSWORD_CHANGE_REQUIRED);
+      return;
+    }
+    req.user = auth.user;
     next();
-    return;
-  }
-
-  const token = req.cookies?.access_token;
-
-  if (!token) {
-    res.status(401).json({ error: 'Authentication required' });
-    return;
-  }
-
-  const user = authenticateAccessToken(token);
-  if (!user) {
-    res.status(401).json({ error: 'Invalid or expired token' });
-    return;
-  }
-  req.user = user;
-  next();
+  };
 }
+
+/**
+ * A signed-in user from the access cookie. A user who must change their
+ * password (after an admin reset) is refused with 403
+ * `password_change_required`: the admin knows that password.
+ */
+export const authMiddleware = sessionMiddleware(false);
+
+/**
+ * authMiddleware, but also lets in a user who must change their password.
+ * Only for what that user needs to do it: /me, change-password.
+ */
+export const authAllowingPasswordChange = sessionMiddleware(true);
 
 export function adminMiddleware(req: Request, res: Response, next: NextFunction): void {
   if (req.user?.role !== 'admin') {

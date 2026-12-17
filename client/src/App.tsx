@@ -5,6 +5,7 @@ import AdminRoute from './components/AdminRoute'
 import SiteHeader from './components/SiteHeader'
 import FeedbackButton from './components/FeedbackButton'
 import WhatsNewCard from './components/WhatsNewCard'
+import { useAuth } from './context/AuthContext'
 
 // Dashboard is the landing page — loaded eagerly so first paint is
 // as fast as possible and the hero content doesn't briefly flash a
@@ -20,6 +21,8 @@ import Share from './pages/Share'
 import Login from './pages/Login'
 import Register from './pages/Register'
 import Setup from './pages/Setup'
+// After an admin reset; bare, like the pages above.
+import ChangePassword from './pages/ChangePassword'
 
 // Public product pages — /p/<slug> SEO surface, open to anonymous and signed-in
 // users. Eagerly imported since the entire route IS the page; no benefit to a
@@ -61,10 +64,13 @@ function RouteFallback() {
 // app shell: they are deliberately chrome-free. Everything else, including the
 // pages anonymous visitors may open (/deals, /savings, /p/<slug>), renders inside the
 // shell, so the header, nav and signed-in state are the same on every page.
-const BARE_PATH_PREFIXES = ['/login', '/register', '/setup', '/wishlist/']
+// /change-password is bare too: a user who must change their password gets a
+// 403 from almost every API, so the shell's own calls must not run there.
+const BARE_PATH_PREFIXES = ['/login', '/register', '/setup', '/change-password', '/wishlist/']
 
 function App() {
   const location = useLocation()
+  const { user } = useAuth()
 
   if (BARE_PATH_PREFIXES.some(p => location.pathname === p || location.pathname.startsWith(p))) {
     return (
@@ -74,12 +80,20 @@ function App() {
             <Route path="/login" element={<Login />} />
             <Route path="/register" element={<Register />} />
             <Route path="/setup" element={<Setup />} />
+            <Route path="/change-password" element={<ChangePassword />} />
             <Route path="/wishlist/:token" element={<WishlistPublic />} />
           </Routes>
         </Suspense>
         <AffiliateDisclosure />
       </>
     )
+  }
+
+  // After an admin reset the user must choose their own password before
+  // anything else, public pages included: the shell's calls (notifications,
+  // What's new, feedback) would only be refused by the server.
+  if (user?.must_change_password) {
+    return <Navigate to="/change-password" replace />
   }
 
   return (
