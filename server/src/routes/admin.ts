@@ -9,6 +9,7 @@ import {
   deleteAllRefreshTokensForUser,
 } from '../db/user-queries.js';
 import { hashPassword } from '../auth/passwords.js';
+import { closeOpenResetRequests } from '../db/password-resets.js';
 import { asyncRoute } from '../lib/http-errors.js';
 import { pausedBrowserBoxHosts, resumeBrowserBoxHost } from '../scheduler/browser-box.js';
 import { logger } from '../logger.js';
@@ -56,6 +57,8 @@ router.patch('/users/:id', (req: Request, res: Response) => {
 
   if (parsed.data.is_active === 0) {
     deleteAllRefreshTokensForUser(userId);
+    // A reset link must not come back to life if the account is reactivated.
+    closeOpenResetRequests(userId);
   }
 
   res.json(updated);

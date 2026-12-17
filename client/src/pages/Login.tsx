@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { BarChart3, LogIn } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { safeReturnPath } from '../lib/safe-return-path';
@@ -80,6 +80,9 @@ export default function Login() {
               {submitting ? 'Signing in...' : 'Sign In'}
             </button>
           </form>
+          <p className="mt-4 text-center text-sm">
+            <Link to="/forgot-password" className="text-primary hover:underline">Forgot password?</Link>
+          </p>
         </div>
       </div>
     </div>

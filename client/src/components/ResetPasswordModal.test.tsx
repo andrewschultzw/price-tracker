@@ -22,6 +22,7 @@ function type(label: string, value: string) {
 beforeEach(() => {
   vi.restoreAllMocks();
   vi.clearAllMocks();
+  vi.mocked(api.countResetRequests).mockResolvedValue({ pending: 0 });
 });
 
 describe('generatePassword', () => {

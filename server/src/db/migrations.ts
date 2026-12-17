@@ -1241,6 +1241,43 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    version: 33,
+    description: 'password_reset_requests and users.email_verified_at: admin-approved emailed resets',
+    up: () => {
+      // A user asks; an admin approves; the link goes to the account's own
+      // address (db/password-resets.ts). Only a token's sha256 is stored.
+      // pw_fingerprint is sha256(password_hash) at approval: any password
+      // write since then kills the link. At most one open request per user.
+      // Idempotent: some migration tests re-run later migrations.
+      const db = getDb();
+      const cols = (db.pragma('table_info(users)') as { name: string }[]).map(c => c.name);
+      if (!cols.includes('email_verified_at')) {
+        db.exec(`ALTER TABLE users ADD COLUMN email_verified_at TEXT`);
+      }
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS password_reset_requests (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          status TEXT NOT NULL CHECK (status IN
+            ('pending','approved','denied','completed','expired','superseded')),
+          request_count INTEGER NOT NULL DEFAULT 1,
+          requested_at TEXT NOT NULL,
+          last_requested_at TEXT NOT NULL,
+          decided_at TEXT,
+          decided_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+          token_hash TEXT UNIQUE,
+          token_expires_at TEXT,
+          pw_fingerprint TEXT,
+          email_sent_at TEXT,
+          closed_at TEXT
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_pw_reset_open_per_user
+          ON password_reset_requests(user_id) WHERE status IN ('pending','approved');
+        CREATE INDEX IF NOT EXISTS idx_pw_reset_status ON password_reset_requests(status);
+      `);
+    },
+  },
 ];
 
 /**

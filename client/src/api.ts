@@ -145,6 +145,31 @@ export const changePassword = (current_password: string, new_password: string, r
 
 export const getSetupStatus = () => authRequest<SetupStatus>('/auth/setup-status');
 
+/**
+ * The public password-reset calls. They keep the HTTP status (HttpError), so
+ * the pages can tell a rate limit (429) from a refusal (400), and they never
+ * redirect.
+ */
+async function publicRequest<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw httpError(data?.error?.toString() || `Request failed: ${res.status}`, res.status);
+  return data as T;
+}
+
+/** Ask for an admin-approved reset. The reply is the same whether or not the account exists. */
+export const requestPasswordReset = (email: string) =>
+  publicRequest<{ ok: true }>('/auth/password-reset/request', { email });
+export const checkResetLink = (token: string) =>
+  publicRequest<{ valid: boolean }>('/auth/password-reset/check', { token });
+export const completePasswordReset = (token: string, new_password: string) =>
+  publicRequest<{ ok: true }>('/auth/password-reset/complete', { token, new_password });
+
 // Trackers
 export const getTrackers = () => request<Tracker[]>('/trackers');
 export const getTracker = (id: number) => request<Tracker>(`/trackers/${id}`);
@@ -266,6 +291,33 @@ export const testEmail = (recipient: string) =>
   request<ChannelTestResult>('/settings/test-email', {
     method: 'POST', body: JSON.stringify({ recipient }),
   });
+
+// Admin: password reset requests (cookie-only on the server).
+export type ResetRequestStatus = 'pending' | 'approved' | 'denied' | 'completed' | 'expired' | 'superseded';
+export interface ResetRequest {
+  id: number;
+  user_id: number;
+  email: string;
+  display_name: string;
+  email_verified_at: string | null;
+  status: ResetRequestStatus;
+  request_count: number;
+  requested_at: string;
+  last_requested_at: string;
+  decided_at: string | null;
+  decided_by_name: string | null;
+  token_expires_at: string | null;
+  email_sent_at: string | null;
+}
+export const listResetRequests = (which: 'open' | 'recent' = 'open') =>
+  request<ResetRequest[]>(`/admin/password-resets?status=${which}`);
+export const countResetRequests = () => request<{ pending: number }>('/admin/password-resets/count');
+export const approveResetRequest = (id: number) =>
+  request<{ status: 'approved'; expires_at: string }>(`/admin/password-resets/${id}/approve`, { method: 'POST', body: '{}' });
+export const resendResetLink = (id: number) =>
+  request<{ status: 'approved'; expires_at: string }>(`/admin/password-resets/${id}/resend`, { method: 'POST', body: '{}' });
+export const denyResetRequest = (id: number) =>
+  request<{ status: 'denied' }>(`/admin/password-resets/${id}/deny`, { method: 'POST', body: '{}' });
 
 // Admin
 export const getUsers = () => request<User[]>('/admin/users');

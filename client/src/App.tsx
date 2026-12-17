@@ -23,6 +23,9 @@ import Register from './pages/Register'
 import Setup from './pages/Setup'
 // After an admin reset; bare, like the pages above.
 import ChangePassword from './pages/ChangePassword'
+// Admin-approved password reset: ask, then the emailed link's page.
+import ForgotPassword from './pages/ForgotPassword'
+import ResetPassword from './pages/ResetPassword'
 
 // Public product pages — /p/<slug> SEO surface, open to anonymous and signed-in
 // users. Eagerly imported since the entire route IS the page; no benefit to a
@@ -66,7 +69,7 @@ function RouteFallback() {
 // shell, so the header, nav and signed-in state are the same on every page.
 // /change-password is bare too: a user who must change their password gets a
 // 403 from almost every API, so the shell's own calls must not run there.
-const BARE_PATH_PREFIXES = ['/login', '/register', '/setup', '/change-password', '/wishlist/']
+const BARE_PATH_PREFIXES = ['/login', '/register', '/setup', '/change-password', '/forgot-password', '/reset-password', '/wishlist/']
 
 function App() {
   const location = useLocation()
@@ -81,6 +84,8 @@ function App() {
             <Route path="/register" element={<Register />} />
             <Route path="/setup" element={<Setup />} />
             <Route path="/change-password" element={<ChangePassword />} />
+            <Route path="/forgot-password" element={<ForgotPassword />} />
+            <Route path="/reset-password" element={<ResetPassword />} />
             <Route path="/wishlist/:token" element={<WishlistPublic />} />
           </Routes>
         </Suspense>

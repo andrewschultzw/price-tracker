@@ -29,7 +29,11 @@ Three stacked PRs. Andy said yes to the design on 2026-12-16.
   - `POST /api/auth/change-password` (session cookie only; current password required; per-IP and per-user limits). It ends every other session and keeps this browser signed in, and can optionally revoke API keys.
   - `must_change_password` (migration v32) is set by the admin reset. Until the user changes their password, the server refuses everything but `/me` and the change itself (403 `password_change_required`).
   - Client: a bare `/change-password` page and a Settings "Password" card.
-- [ ] PR C: admin-approved emailed reset; `email_verified_at`.
+- [x] PR C `feature/admin-approved-password-reset`:
+  - `/forgot-password` says the same thing for every address and records a pending request (migration v33) only for an active account; admins get a push.
+  - An admin approves in Admin → Password resets. That emails a one-hour, one-time link to the account's stored address. Using it sets the password, ends every session, revokes API keys and sets `email_verified_at`.
+  - A link stops working if the password changes some other way. The check compares a fingerprint of the password hash, not `token_version`, which an attacker can bump by tripping the change-password limit.
+  - Requests expire after 7 days; rows are deleted after 180. There are per-IP and per-address limits, and no IPs are stored.
 - [ ] Small PR after C, from the log-leak review:
   - (a) An unparseable saved URL's raw text is logged as `host` (`net/egress.ts`). Log a fixed reason, plus the scheme and host only when the URL parsed.
   - (b) `api_token_auth_failed` logs the first 8 characters of a failed key. Drop it, or cut it to 4 once the prefix format is checked: keys are `pt_` plus random text, and the 8-character prefix is also what Settings shows.
