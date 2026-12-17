@@ -12,6 +12,7 @@ import { withRetry, ScrapeError } from './retry.js';
 import { aiFallbackExtract, failureKindForPageKind, AI_FALLBACK_SOURCE } from './ai-fallback.js';
 import { config } from '../config.js';
 import { logger } from '../logger.js';
+import { canonicalHref } from '../lib/log-url.js';
 import {
   assertAllowedUrl,
   EgressBlockedError,
@@ -152,6 +153,9 @@ export async function extractPrice(
   // host that resolves to public addresses. Redirects, DNS changes and
   // subresources are checked again as they happen (egress.ts, egress-proxy.ts).
   await assertAllowedUrl(url, policy);
+  // The parser's own form from here on (it parsed above): errors that quote
+  // it then hold no raw spaces or quotes, so the logger can cut them whole.
+  url = canonicalHref(url);
 
   // If user provided a CSS selector, try that first with a separate page load
   if (cssSelector) {
@@ -211,7 +215,8 @@ export async function extractFromHtml(
   finalUrl: string,
   opts: ExtractFromHtmlOptions = {},
 ): Promise<ScrapeOutcome> {
-  const url = opts.requestedUrl ?? finalUrl;
+  finalUrl = canonicalHref(finalUrl);
+  const url = canonicalHref(opts.requestedUrl ?? finalUrl);
 
   // Affirmative out-of-stock (phase 4) — a HEALTHY outcome, not an error.
   // Amazon "Currently unavailable" short-circuits before the price pipeline

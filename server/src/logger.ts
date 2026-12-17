@@ -1,5 +1,6 @@
 import pino, { type DestinationStream } from 'pino';
 import { config } from './config.js';
+import { logUrl, redactUrls } from './lib/log-url.js';
 
 /**
  * Error fields that can hold what a client sent. body-parser puts the raw
@@ -10,7 +11,9 @@ const DROPPED_FIELDS = ['body', 'input'];
 const MAX_DEPTH = 5;
 
 /**
- * A copy of a serialized error with DROPPED_FIELDS removed at every level.
+ * A copy of a serialized error with DROPPED_FIELDS removed at every level,
+ * and every URL in its text (message, stack, causes, Playwright's call log)
+ * cut to scheme, host and path.
  * A value with its own toJSON (a Date, URL, Buffer) is kept as is, so it
  * logs as before; every other object logs as its own enumerable fields,
  * which is exactly what gets walked. Past MAX_DEPTH such an object is
@@ -19,6 +22,8 @@ const MAX_DEPTH = 5;
  * headers; if one is ever added, its errors need handling here.
  */
 function scrub(value: unknown, depth = 0): unknown {
+  if (typeof value === 'string') return redactUrls(value);
+  if (value instanceof URL) return logUrl(value.href);
   if (!value || typeof value !== 'object') return value;
   if (typeof (value as { toJSON?: unknown }).toJSON === 'function') return value;
   if (depth > MAX_DEPTH) return '[too deep to log]';
@@ -54,6 +59,8 @@ function hasParseFailure(err: unknown, depth = 0): boolean {
  *   outer message and stack.
  */
 export function errSerializer(err: unknown): unknown {
+  // Many sites log `err: err.message`, a plain string.
+  if (typeof err === 'string') return redactUrls(err);
   const serialized = pino.stdSerializers.err(err as Error) as unknown;
   if (!serialized || typeof serialized !== 'object') return serialized;
   const out = scrub(serialized) as Record<string, unknown>;
@@ -72,7 +79,36 @@ export function errSerializer(err: unknown): unknown {
 export function createLogger(destination?: DestinationStream): pino.Logger {
   const options: pino.LoggerOptions = {
     level: config.nodeEnv === 'development' ? 'debug' : 'info',
-    serializers: { err: errSerializer },
+    // Store URLs (user-supplied, so they can carry userinfo, session or
+    // affiliate ids) log as scheme, host and path only. The contract: pass a
+    // store URL as a top-level `url`, `sellerUrl` or `normalizedUrl` field,
+    // or inside an error. A nested field or another name is logged as is.
+    serializers: {
+      err: errSerializer,
+      url: logUrl,
+      sellerUrl: logUrl,
+      normalizedUrl: logUrl,
+      stack: (s: unknown) => (typeof s === 'string' ? redactUrls(s) : s),
+    },
+    hooks: {
+      // With no message, pino uses the error's own message as `msg`, past
+      // the serializers. Give it the cut one. Never throws: a log call
+      // must not turn a handled failure into an unhandled one.
+      // Not covered, by design: a message string the caller wrote, and
+      // printf arguments. The first-boot setup link is logged that way.
+      logMethod(args, method) {
+        const first = args[0] as { message?: unknown; stack?: unknown; err?: { message?: unknown } } | null;
+        const noMessage = args.slice(1).every((a) => a === undefined);
+        if (noMessage && first && typeof first === 'object') {
+          const errorLike = first instanceof Error || typeof first.stack === 'string';
+          const message = errorLike
+            ? first.message
+            : first.err && typeof first.err === 'object' ? first.err.message : undefined;
+          if (typeof message === 'string') return method.apply(this, [args[0], redactUrls(message)]);
+        }
+        return method.apply(this, args);
+      },
+    },
     transport: !destination && config.nodeEnv === 'development'
       ? { target: 'pino-pretty', options: { colorize: true } }
       : undefined,

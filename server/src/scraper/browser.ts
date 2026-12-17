@@ -4,6 +4,7 @@ import { ScrapeError } from './retry.js';
 import { failureKindForHttpStatus } from './failure-kind.js';
 import { acquireShopifySlot, isShopifyUrl, noteShopifyPageResponse } from './shopify-pool.js';
 import { logger } from '../logger.js';
+import { canonicalHref } from '../lib/log-url.js';
 import { EgressBlockedError, PUBLIC_ONLY, type EgressPolicy } from '../net/egress.js';
 import { getEgressProxy, REFUSED_HEADER, type EgressProxySession } from '../net/egress-proxy.js';
 
@@ -285,6 +286,7 @@ export function httpErrorFor(
   body: string = '',
 ): ScrapeError | null {
   if (status < 400) return null;
+  url = canonicalHref(url); // quoted below; see lib/log-url.ts
   if (isRetailerBlock(status, headers)) {
     return new ScrapeError(`Retailer WAF blocked request to ${url} (HTTP ${status})`, false, status, true, 'blocked');
   }
