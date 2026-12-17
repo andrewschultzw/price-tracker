@@ -47,6 +47,7 @@ beforeEach(() => {
   vi.mocked(api.feedbackAttachmentUrl).mockImplementation(id => `/api/feedback/attachments/${id}`);
   vi.mocked(api.listAdminFeedback).mockResolvedValue({ counts: COUNTS, total: 2, items: [listItem({ id: 8 }), listItem()] });
   vi.mocked(api.listAgentKeys).mockResolvedValue([]);
+  vi.mocked(api.countResetRequests).mockResolvedValue({ pending: 0 });
 });
 
 describe('Admin feedback tab', () => {

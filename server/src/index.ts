@@ -8,6 +8,9 @@ import { closeDb } from './db/connection.js';
 import { authMiddleware, adminMiddleware, bearerUser } from './auth/middleware.js';
 import { apiKeyMiddleware } from './auth/apiKey.js';
 import authRoutes, { generateSetupToken } from './routes/auth.js';
+import passwordResetRoutes from './routes/password-reset.js';
+import { mountAdminPasswordResets } from './routes/admin-password-resets.js';
+import { sweepResetRequests } from './db/password-resets.js';
 import { mountAuthRateLimits } from './auth/rate-limits.js';
 import adminRoutes, { mountResetPassword } from './routes/admin.js';
 import trackerRoutes from './routes/trackers.js';
@@ -105,6 +108,8 @@ app.use(cookieParser());
 mountAuthRateLimits(app);
 
 // Auth routes (public - middleware applied per-route inside)
+// Admin-approved password resets: request, check and use a link (public).
+app.use('/api/auth/password-reset', passwordResetRoutes);
 app.use('/api/auth', authRoutes);
 
 // Public favicon proxy (intentionally no auth — favicons aren't sensitive
@@ -167,6 +172,7 @@ app.use('/api/notifications', apiKeyMiddleware, authMiddleware, notificationRout
 mountAdminFeedback(app);
 // Likewise cookie-only, and before the general admin mount.
 mountResetPassword(app);
+mountAdminPasswordResets(app);
 app.use('/api/admin', apiKeyMiddleware, authMiddleware, adminMiddleware, adminRoutes);
 app.use('/api/projects', apiKeyMiddleware, authMiddleware, projectsRoutes);
 app.use('/api/web-push', apiKeyMiddleware, authMiddleware, webPushRoutes);
@@ -232,6 +238,14 @@ const server = app.listen(config.port, () => {
 // Periodic cleanup of expired refresh tokens (every hour)
 const cleanupInterval = setInterval(() => {
   deleteExpiredRefreshTokens();
+  // Password reset requests: expire stale open ones, delete closed ones
+  // past retention (db/password-resets.ts).
+  try {
+    const { expired, deleted } = sweepResetRequests();
+    if (expired || deleted) logger.info({ expired, deleted }, 'password reset: sweep');
+  } catch (err) {
+    logger.error({ err }, 'password reset: sweep failed');
+  }
 }, 60 * 60 * 1000);
 
 // Daily: screenshots of feedback closed 90+ days ago, and stray files.

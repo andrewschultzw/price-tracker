@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { Users, Mail, Copy, Trash2, CheckCircle, Shield, ShieldOff, UserX, UserCheck, MessageSquare, KeyRound } from 'lucide-react';
 import {
   getUsers, adminUpdateUser, adminDeleteUser,
-  createInvite, getInvites, deleteInvite, listAdminFeedback,
+  createInvite, getInvites, deleteInvite, listAdminFeedback, countResetRequests,
   type FeedbackCounts,
 } from '../api';
 import type { User, InviteCode } from '../types';
@@ -12,16 +12,27 @@ import { PausedStoresCard } from '../components/PausedStoresCard';
 import FeedbackInbox from '../components/FeedbackInbox';
 import AgentKeysPanel from '../components/AgentKeysPanel';
 import ResetPasswordModal from '../components/ResetPasswordModal';
+import PasswordResetRequests from '../components/PasswordResetRequests';
 
 export default function Admin() {
   useTitle('Admin');
   // The tab and open feedback item live in the URL (?tab=feedback&id=N), so a push can deep-link to one.
   const [params, setParams] = useSearchParams();
   const tabParam = params.get('tab');
-  const tab: 'users' | 'invites' | 'feedback' = tabParam === 'invites' || tabParam === 'feedback' ? tabParam : 'users';
+  type Tab = 'users' | 'invites' | 'feedback' | 'resets';
+  const tab: Tab = tabParam === 'invites' || tabParam === 'feedback' || tabParam === 'resets' ? tabParam : 'users';
   const idParam = params.get('id');
-  const feedbackId = tab === 'feedback' && idParam && /^\d{1,9}$/.test(idParam) && Number(idParam) > 0 ? Number(idParam) : null;
-  const setTab = (t: 'users' | 'invites' | 'feedback') => setParams(t === 'users' ? {} : { tab: t });
+  const validId = idParam && /^\d{1,9}$/.test(idParam) && Number(idParam) > 0 ? Number(idParam) : null;
+  const feedbackId = tab === 'feedback' ? validId : null;
+  // A push about a reset request deep-links here (?tab=resets&id=N).
+  const resetId = tab === 'resets' ? validId : null;
+  const setTab = (t: Tab) => setParams(t === 'users' ? {} : { tab: t });
+  const [pendingResets, setPendingResets] = useState(0);
+  const resetsReported = useRef(false);
+  const onResetCount = useCallback((n: number) => {
+    resetsReported.current = true;
+    setPendingResets(n);
+  }, []);
   const selectFeedback = (id: number | null) => setParams(id === null ? { tab: 'feedback' } : { tab: 'feedback', id: String(id) });
   const [submittedCount, setSubmittedCount] = useState(0);
   // Set once the inbox has reported counts: the up-front badge request is older than any of them.
@@ -53,6 +64,9 @@ export default function Admin() {
     listAdminFeedback({ limit: 1 })
       .then(r => { if (!inboxReported.current) setSubmittedCount(r.counts.submitted) })
       .catch(err => console.error('Failed to load feedback counts', err));
+    countResetRequests()
+      .then(r => { if (!resetsReported.current) setPendingResets(r.pending) })
+      .catch(err => console.error('Failed to load password reset counts', err));
   }, []);
 
   const handleCreateInvite = async () => {
@@ -123,7 +137,22 @@ export default function Admin() {
             )}
           </span>
         </button>
+        <button onClick={() => setTab('resets')} className={tabClass('resets')}>
+          <span className="flex items-center gap-2">
+            <KeyRound className="w-4 h-4" /> Password resets
+            {pendingResets > 0 && (
+              <span
+                aria-label={`${pendingResets} reset requests awaiting review`}
+                className="min-w-5 h-5 px-1.5 rounded-full bg-danger text-white text-xs font-medium inline-flex items-center justify-center tabular-nums"
+              >
+                {pendingResets}
+              </span>
+            )}
+          </span>
+        </button>
       </div>
+
+      {tab === 'resets' && <PasswordResetRequests highlightId={resetId} onCount={onResetCount} />}
 
       {tab === 'feedback' && (
         <>

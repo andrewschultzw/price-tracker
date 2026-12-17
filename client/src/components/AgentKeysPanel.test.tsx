@@ -19,6 +19,7 @@ beforeEach(() => {
   vi.restoreAllMocks();
   vi.clearAllMocks();
   vi.mocked(api.listAgentKeys).mockResolvedValue([]);
+  vi.mocked(api.countResetRequests).mockResolvedValue({ pending: 0 });
 });
 
 describe('AgentKeysPanel', () => {

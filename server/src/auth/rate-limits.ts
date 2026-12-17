@@ -12,6 +12,11 @@ export const REFRESH_LIMIT_PER_MINUTE = 60;
  */
 export const CHANGE_PASSWORD_LIMIT = 5;
 
+/** Password reset requests per client IP per hour. */
+export const RESET_REQUESTS_PER_HOUR = 5;
+/** Reset link checks and uses per client IP per 15 minutes. */
+export const RESET_LINK_ATTEMPTS = 10;
+
 /**
  * The path as Express's router matches it: case-insensitive, an optional
  * trailing slash, and repeated slashes collapsed (Express sends
@@ -32,6 +37,8 @@ let limitedSinceLog = 0;
  *
  * - Login and register: 5 per 15 minutes, against password guessing.
  * - Change password: its own 5 per 15 minutes (CHANGE_PASSWORD_LIMIT).
+ * - Password reset: asking, 5 an hour; checking or using a link, 10 per 15
+ *   minutes (routes/password-reset.ts).
  * - Renewal: lenient. A signed-in tab renews once per 15-minute expiry (one
  *   renewal per tab, client/src/api.ts), and any full page load without a
  *   valid access cookie, visitors' included, tries one renewal. 60 a minute
@@ -75,10 +82,31 @@ export function mountAuthRateLimits(app: Express): void {
     legacyHeaders: false,
   });
 
+  // Asking for a password reset: per IP. The per-address limit is counted
+  // after the reply (routes/password-reset.ts), so its headers can't tell
+  // which addresses have accounts.
+  const resetRequestLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    max: RESET_REQUESTS_PER_HOUR,
+    message: { error: 'Too many requests, please try again later' },
+    standardHeaders: true,
+    legacyHeaders: false,
+  });
+  // Checking and using a reset link: per IP, against guessing tokens.
+  const resetLinkLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: RESET_LINK_ATTEMPTS,
+    message: { error: 'Too many attempts, please try again later' },
+    standardHeaders: true,
+    legacyHeaders: false,
+  });
+
   app.use('/api/auth', (req, res, next) => {
     const path = routePath(req);
     if (path === '/login' || path === '/register') return authLimiter(req, res, next);
     if (path === '/change-password') return changePasswordLimiter(req, res, next);
+    if (path === '/password-reset/request') return resetRequestLimiter(req, res, next);
+    if (path === '/password-reset/check' || path === '/password-reset/complete') return resetLinkLimiter(req, res, next);
     if (path === '/refresh') return refreshLimiter(req, res, next);
     next();
   });
