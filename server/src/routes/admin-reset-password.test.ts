@@ -123,12 +123,16 @@ describe('POST /api/admin/users/:id/reset-password', () => {
     }
   });
 
-  it('lets an admin reset their own password', async () => {
+  it("refuses an admin's own account and changes nothing (it would end their session and revoke their keys)", async () => {
+    const before = getUserById(adminId)!;
     const res = await request(makeApp())
       .post(`/api/admin/users/${adminId}/reset-password`)
       .set('Cookie', cookieFor(adminId, 'admin'))
       .send({ new_password: 'Temp-pass-1234' });
-    expect(res.status).toBe(200);
-    expect(await verifyPassword('Temp-pass-1234', getUserById(adminId)!.password_hash)).toBe(true);
+    expect(res.status).toBe(409);
+    const after = getUserById(adminId)!;
+    expect(after.password_hash).toBe(before.password_hash);
+    expect(after.token_version).toBe(before.token_version);
+    expect(await verifyPassword('admin-old-pass', after.password_hash)).toBe(true);
   });
 });

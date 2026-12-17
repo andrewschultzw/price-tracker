@@ -22,8 +22,12 @@ function makeApp(): express.Express {
   return app;
 }
 
+// The role comes from the users row (authMiddleware), so each role signs in
+// as a real user of that role.
 function cookie(role: 'admin' | 'user'): string {
-  return `access_token=${signAccessToken({ userId: 1, email: 'a@example.com', role })}`;
+  const email = role === 'admin' ? 'a@example.com' : 'u@example.com';
+  const { id } = getDb().prepare('SELECT id FROM users WHERE email = ?').get(email) as { id: number };
+  return `access_token=${signAccessToken({ userId: id, email, role })}`;
 }
 
 function pause(host: string, untilMs: number, step: number): void {
@@ -41,6 +45,11 @@ beforeEach(() => {
   initSettingsCrypto(randomBytes(32).toString('hex'));
   _setDbForTesting(new Database(':memory:'));
   initializeSchema();
+  const add = getDb().prepare(
+    `INSERT INTO users (email, password_hash, display_name, role, is_active) VALUES (?, 'h', 'X', ?, 1)`,
+  );
+  add.run('a@example.com', 'admin');
+  add.run('u@example.com', 'user');
 });
 
 afterEach(() => {

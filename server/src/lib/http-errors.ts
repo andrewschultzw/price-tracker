@@ -1,8 +1,8 @@
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { logger } from '../logger.js';
 
-// TODO(debt): async handlers in routes/auth.ts, admin.ts, browser-box.ts,
-// favicon.ts and trackers.ts /:id/check aren't wrapped yet (tasks/todo.md).
+// TODO(debt): async handlers in routes/auth.ts, browser-box.ts, favicon.ts
+// and trackers.ts /:id/check aren't wrapped yet (tasks/todo.md).
 /**
  * Express 4 doesn't catch a rejected promise from an async handler: route
  * it to the error handler instead of an unhandled rejection and a request
@@ -30,6 +30,9 @@ export function appErrorHandler(err: unknown, req: Request, res: Response, next:
   const raw = (err as { status?: unknown; statusCode?: unknown } | null) ?? {};
   const given = typeof raw.status === 'number' ? raw.status : raw.statusCode;
   const status = typeof given === 'number' && given >= 400 && given < 500 ? given : 500;
+  // TODO(debt): body-parser's JSON SyntaxError carries the raw request body
+  // (err.body), so a malformed login or register body logs the password.
+  // Drop `body` from logged errors (tasks/todo.md).
   const fields = { err, method: req.method, path: req.path, userId: req.user?.userId, status };
   if (status >= 500) logger.error(fields, 'Request failed');
   else logger.warn(fields, 'Request rejected');

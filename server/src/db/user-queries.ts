@@ -12,6 +12,8 @@ export interface User {
   display_name: string;
   role: 'admin' | 'user';
   is_active: number;
+  /** Bumped by setUserPassword; access tokens carry it as `tv`. */
+  token_version: number;
   created_at: string;
   updated_at: string;
 }
@@ -137,11 +139,47 @@ export function getActiveAdminCount(): number {
   ).get() as { count: number }).count;
 }
 
-export function resetUserPassword(id: number, passwordHash: string): boolean {
-  const result = getDb().prepare(
-    "UPDATE users SET password_hash = ?, updated_at = datetime('now') WHERE id = ?"
-  ).run(passwordHash, id);
-  return result.changes > 0;
+/** What authMiddleware checks on every request: one primary-key read. */
+export interface AuthState {
+  id: number;
+  email: string;
+  role: 'admin' | 'user';
+  is_active: number;
+  token_version: number;
+}
+
+export function getAuthStateById(id: number): AuthState | undefined {
+  return getDb().prepare(
+    'SELECT id, email, role, is_active, token_version FROM users WHERE id = ?'
+  ).get(id) as AuthState | undefined;
+}
+
+/**
+ * The one way a password changes. In one transaction: the new hash, a
+ * token_version bump (every access token signed before it is refused at
+ * once), every refresh token deleted (every session ends), and, when asked,
+ * every live API key revoked. Revoke keys on account recovery (an admin
+ * reset, an emailed reset): anything minted with the old password is suspect.
+ */
+export function setUserPassword(
+  id: number,
+  passwordHash: string,
+  opts: { revokeApiTokens: boolean },
+): { updated: boolean; revokedApiTokens: number } {
+  const db = getDb();
+  return db.transaction(() => {
+    const result = db.prepare(
+      "UPDATE users SET password_hash = ?, token_version = token_version + 1, updated_at = datetime('now') WHERE id = ?"
+    ).run(passwordHash, id);
+    if (result.changes === 0) return { updated: false, revokedApiTokens: 0 };
+    db.prepare('DELETE FROM refresh_tokens WHERE user_id = ?').run(id);
+    const revokedApiTokens = opts.revokeApiTokens
+      ? db.prepare(
+        'UPDATE user_api_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL'
+      ).run(Date.now(), id).changes
+      : 0;
+    return { updated: true, revokedApiTokens };
+  })();
 }
 
 // --- Invite Codes ---

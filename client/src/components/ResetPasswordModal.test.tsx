@@ -148,6 +148,17 @@ describe('ResetPasswordModal', () => {
     expect(await screen.findByText(/no longer exists/)).toBeInTheDocument();
   });
 
+  it("says so when the server refuses the admin's own account", async () => {
+    const own = Object.assign(new Error('You cannot reset your own password here'), { status: 409 });
+    vi.mocked(api.resetUserPassword).mockRejectedValue(own);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(<ResetPasswordModal user={USER} onClose={vi.fn()} />);
+    type('New password', 'Temp-pass-1234');
+    type('Confirm password', 'Temp-pass-1234');
+    fireEvent.click(screen.getByRole('button', { name: 'Reset password' }));
+    expect(await screen.findByText('You cannot reset your own password here.')).toBeInTheDocument();
+  });
+
   it('does not call the server for a short password or a mismatch', () => {
     render(<ResetPasswordModal user={USER} onClose={vi.fn()} />);
     const submit = () => fireEvent.click(screen.getByRole('button', { name: 'Reset password' }));

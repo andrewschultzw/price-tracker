@@ -7,6 +7,18 @@ export interface TokenPayload {
   userId: number;
   email: string;
   role: string;
+  /**
+   * The user's token_version when the token was signed. A token without it
+   * (signed before the column existed) counts as version 0.
+   */
+  tv?: number;
+}
+
+/** The access-token claims for a user row, with its current token version. */
+export function accessPayloadFor(user: {
+  id: number; email: string; role: string; token_version: number;
+}): TokenPayload {
+  return { userId: user.id, email: user.email, role: user.role, tv: user.token_version };
 }
 
 export function signAccessToken(payload: TokenPayload): string {

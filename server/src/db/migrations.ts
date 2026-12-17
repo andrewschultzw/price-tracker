@@ -1210,7 +1210,32 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 31,
+    description: 'users.token_version: access tokens die when the password changes',
+    up: () => {
+      // Carried in every access token as `tv` and checked on each request
+      // (auth/middleware.ts). setUserPassword bumps it, so every session
+      // signed before a password change is refused at once. Existing tokens
+      // have no tv and count as 0, so the deploy signs nobody out.
+      // Idempotent: some migration tests re-run later migrations.
+      const db = getDb();
+      const cols = (db.pragma('table_info(users)') as { name: string }[]).map(c => c.name);
+      if (!cols.includes('token_version')) {
+        db.exec(`ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0`);
+      }
+    },
+  },
 ];
+
+/**
+ * Test hook: every migration's version, in source order. runMigrations skips
+ * a version already recorded without looking at what it contained, so two
+ * branches that both claim the same number would silently lose one.
+ */
+export function _migrationVersionsForTests(): number[] {
+  return migrations.map(m => m.version);
+}
 
 export function runMigrations(): void {
   const db = getDb();

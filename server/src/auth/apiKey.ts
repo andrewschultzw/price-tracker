@@ -31,6 +31,11 @@ export function apiKeyMiddleware(req: Request, res: Response, next: NextFunction
         res.status(401).json({ error: 'Invalid API key' });
         return;
       }
+      if (!user.is_active) {
+        logger.warn({ userId: user.id }, 'API key matched but its user is deactivated');
+        res.status(401).json({ error: 'Invalid API key' });
+        return;
+      }
       req.user = { userId: user.id, email: user.email, role: user.role };
       logger.info(
         { source: 'api-key', path: req.path, method: req.method, userId: user.id },
@@ -48,6 +53,11 @@ export function apiKeyMiddleware(req: Request, res: Response, next: NextFunction
     const user = getUserById(token.user_id);
     if (!user) {
       logger.warn({ tokenId: token.id, userId: token.user_id }, 'User token matched but user missing');
+      res.status(401).json({ error: 'Invalid API key' });
+      return;
+    }
+    if (!user.is_active) {
+      logger.warn({ tokenId: token.id, userId: user.id }, 'User token matched but its user is deactivated');
       res.status(401).json({ error: 'Invalid API key' });
       return;
     }
