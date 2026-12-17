@@ -23,8 +23,9 @@ const CLIENT_MESSAGES: Record<number, string> = {
 /**
  * The last handler on the app. Whatever went wrong, the client gets a
  * generic message and never a stack, path or library text; the log gets
- * the full error. A 4xx from a library (body-parser's bad JSON or size
- * limit) keeps its status.
+ * the full error under `err`, minus anything holding what the client sent
+ * (the logger's err serializer drops request bodies). A 4xx from a library
+ * (body-parser's bad JSON or size limit) keeps its status.
  */
 export function appErrorHandler(err: unknown, req: Request, res: Response, next: NextFunction): void {
   const raw = (err as { status?: unknown; statusCode?: unknown } | null) ?? {};

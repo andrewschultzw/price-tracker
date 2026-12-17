@@ -222,6 +222,7 @@ export async function assertAllowedUrl(raw: string, policy: EgressPolicy): Promi
   try {
     url = new URL(raw);
   } catch {
+    // TODO(debt): callers log `host`, so this puts raw user text (maybe a webhook token) in the log. See tasks/todo.md.
     throw new EgressBlockedError(String(raw).slice(0, 100), '', 'not a URL');
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {

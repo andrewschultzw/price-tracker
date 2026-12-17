@@ -1,9 +1,83 @@
-import pino from 'pino';
+import pino, { type DestinationStream } from 'pino';
 import { config } from './config.js';
 
-export const logger = pino({
-  level: config.nodeEnv === 'development' ? 'debug' : 'info',
-  transport: config.nodeEnv === 'development'
-    ? { target: 'pino-pretty', options: { colorize: true } }
-    : undefined,
-});
+/**
+ * Error fields that can hold what a client sent. body-parser puts the raw
+ * request text in `body` when it can't parse it; Node's ERR_INVALID_URL
+ * puts the whole URL (which can carry a token) in `input`.
+ */
+const DROPPED_FIELDS = ['body', 'input'];
+const MAX_DEPTH = 5;
+
+/**
+ * A copy of a serialized error with DROPPED_FIELDS removed at every level.
+ * A value with its own toJSON (a Date, URL, Buffer) is kept as is, so it
+ * logs as before; every other object logs as its own enumerable fields,
+ * which is exactly what gets walked. Past MAX_DEPTH such an object is
+ * replaced rather than logged unchecked. Caution: some HTTP clients' errors
+ * (e.g. axios's AxiosError) have a toJSON that emits the request body and
+ * headers; if one is ever added, its errors need handling here.
+ */
+function scrub(value: unknown, depth = 0): unknown {
+  if (!value || typeof value !== 'object') return value;
+  if (typeof (value as { toJSON?: unknown }).toJSON === 'function') return value;
+  if (depth > MAX_DEPTH) return '[too deep to log]';
+  if (Array.isArray(value)) return value.map((v) => scrub(v, depth + 1));
+  const out: Record<string, unknown> = {};
+  for (const [key, v] of Object.entries(value)) {
+    if (DROPPED_FIELDS.includes(key)) continue;
+    out[key] = scrub(v, depth + 1);
+  }
+  return out;
+}
+
+/** True if the error, or any cause or aggregated error under it, is a body-parser parse failure. */
+function hasParseFailure(err: unknown, depth = 0): boolean {
+  if (!err || typeof err !== 'object' || depth > MAX_DEPTH) return false;
+  const e = err as { type?: unknown; cause?: unknown; errors?: unknown };
+  if (e.type === 'entity.parse.failed') return true;
+  if (hasParseFailure(e.cause, depth + 1)) return true;
+  return Array.isArray(e.errors) && e.errors.some((x) => hasParseFailure(x, depth + 1));
+}
+
+/**
+ * The `err` serializer for every log line: pino's standard one, minus
+ * anything that can hold what a client sent.
+ *
+ * - `body` and `input` are dropped at every level (causes, aggregated
+ *   errors). The caller's object is never changed.
+ * - body-parser's `type` (e.g. `entity.parse.failed`, `entity.too.large`) is
+ *   kept as `bodyParserType`, since pino's `type` is the constructor name.
+ * - If a body-parser parse failure is anywhere in the chain, the message
+ *   and stack are replaced and the cause chain dropped: JSON.parse's message
+ *   quotes a snippet of the input, and pino folds cause messages into the
+ *   outer message and stack.
+ */
+export function errSerializer(err: unknown): unknown {
+  const serialized = pino.stdSerializers.err(err as Error) as unknown;
+  if (!serialized || typeof serialized !== 'object') return serialized;
+  const out = scrub(serialized) as Record<string, unknown>;
+  const kind = (err as { type?: unknown } | null)?.type;
+  if (typeof kind === 'string' && kind !== out.type) out.bodyParserType = kind;
+  if (hasParseFailure(err)) {
+    out.message = 'Request body is not valid JSON';
+    delete out.stack;
+    delete out.cause;
+    delete out.aggregateErrors;
+  }
+  return out;
+}
+
+/** The app's logger options; a destination can be given for tests. */
+export function createLogger(destination?: DestinationStream): pino.Logger {
+  const options: pino.LoggerOptions = {
+    level: config.nodeEnv === 'development' ? 'debug' : 'info',
+    serializers: { err: errSerializer },
+    transport: !destination && config.nodeEnv === 'development'
+      ? { target: 'pino-pretty', options: { colorize: true } }
+      : undefined,
+  };
+  return destination ? pino(options, destination) : pino(options);
+}
+
+export const logger = createLogger();
