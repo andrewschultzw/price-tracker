@@ -730,9 +730,13 @@ export function updateTrackerNormalizedUrl(trackerId: number, normalizedUrl: str
   }
 }
 
-/** Delete a seller's price rows (a new seller's stray one). Returns how many. */
-export function deletePriceHistoryForTrackerUrl(trackerUrlId: number): number {
-  return getDb().prepare('DELETE FROM price_history WHERE tracker_url_id = ?').run(trackerUrlId).changes;
+/**
+ * Delete a seller's price rows (a new seller's stray one). Both ids must
+ * match, so a caller passing the wrong one deletes nothing. Returns how many.
+ */
+export function deletePriceHistoryForTrackerUrl(trackerUrlId: number, trackerId: number): number {
+  return getDb().prepare('DELETE FROM price_history WHERE tracker_url_id = ? AND tracker_id = ?')
+    .run(trackerUrlId, trackerId).changes;
 }
 
 /**

@@ -30,7 +30,7 @@ describe('sendGenericPurchaseArm — payload shape', () => {
     const { body: canonicalBody } = purchaseArmContent('Gaming Chair', 179.99, 200, 'https://prices.example/buy/abc123');
     const result = await sendGenericPurchaseArm(
       'Gaming Chair', 179.99, 200, 'https://prices.example/buy/abc123',
-      'https://hooks.example/purchase', canonicalBody,
+      'https://hooks.example/purchase', canonicalBody, 1,
     );
 
     expect(result).toBe(true);
@@ -54,7 +54,7 @@ describe('sendGenericPurchaseArm — payload shape', () => {
 
     const result = await sendGenericPurchaseArm(
       'Gaming Chair', 179.99, 200, 'https://prices.example/buy/abc123',
-      'https://hooks.example/purchase', 'body text',
+      'https://hooks.example/purchase', 'body text', 1,
     );
     expect(result).toBe(false);
   });

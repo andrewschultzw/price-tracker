@@ -105,10 +105,10 @@ export async function generateAlertCopy(ctx: AlertCopyContext): Promise<string |
     return resp.text.trim();
   } catch (err) {
     if (err instanceof AIGenerationError) {
-      logger.info({ category: err.category, tracker: ctx.trackerName }, 'ai_alert_copy_skip');
+      logger.info({ trackerId: ctx.trackerId, category: err.category }, 'ai_alert_copy_skip');
       return null;
     }
-    logger.error({ err: String(err) }, 'ai_alert_copy_unexpected');
+    logger.error({ trackerId: ctx.trackerId, err: String(err) }, 'ai_alert_copy_unexpected');
     return null;
   }
 }

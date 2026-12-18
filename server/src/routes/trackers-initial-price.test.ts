@@ -31,7 +31,7 @@ import { initializeSchema } from '../db/schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
 import { authMiddleware } from '../auth/middleware.js';
 import { signAccessToken } from '../auth/tokens.js';
-import { setSetting, getDueTrackerUrls, createTracker, addTrackerUrl, addPriceRecord } from '../db/queries.js';
+import { setSetting, getDueTrackerUrls, createTracker, addTrackerUrl, addPriceRecord, deletePriceHistoryForTrackerUrl } from '../db/queries.js';
 import { logger } from '../logger.js';
 import { checkTrackerUrl } from '../scheduler/cron.js';
 import { extractPrice } from '../scraper/extractor.js';
@@ -258,6 +258,16 @@ describe('a new tracker starts with the price its preview read', () => {
     expect(seller.id).not.toBe(res.body.id);
     // Every other row is untouched.
     expect(priceRows(theirs.id).map(r => r.price).sort()).toEqual([51, 52]);
+  });
+
+  it('the stray-row delete needs both ids to match: a wrong tracker id deletes nothing', () => {
+    const t = createTracker({ name: 'Widget', url: URL, user_id: userId });
+    const seller = (getDb().prepare('SELECT id FROM tracker_urls WHERE tracker_id = ?').get(t.id) as { id: number }).id;
+    addPriceRecord(t.id, 49.99, 'USD', seller, 'json-ld');
+    expect(deletePriceHistoryForTrackerUrl(seller, t.id + 100)).toBe(0);
+    expect(priceRows(t.id)).toHaveLength(1);
+    expect(deletePriceHistoryForTrackerUrl(seller, t.id)).toBe(1);
+    expect(priceRows(t.id)).toHaveLength(0);
   });
 
   it('an AI-read preview held by the AI gate is not a failure, and the seller is read on the next tick', async () => {

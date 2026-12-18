@@ -285,7 +285,7 @@ async function recordPreviewOnNewSeller(
     });
     // The price row can land before the seller write fails: drop it, so the
     // seller starts with no history (it is brand new; no other rows are its).
-    const strayRows = deletePriceHistoryForTrackerUrl(fresh.id);
+    const strayRows = deletePriceHistoryForTrackerUrl(fresh.id, trackerId);
     refreshTrackerAggregates(trackerId);
     if (aiHeld) {
       logger.info({ ...ids, strayRows }, 'New tracker checked its preview; the AI-read price was not stored, so the first scheduled check reads the page');
