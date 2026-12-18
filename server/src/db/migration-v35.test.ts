@@ -120,6 +120,22 @@ describe('migration v35: old public slugs stored as keyed hashes', () => {
     expect(rows().every(r => r.old_slug.startsWith(SLUG_REDIRECT_KEY_PREFIX))).toBe(true);
   });
 
+  it('a plain row left by an older build is hashed on the next start even when row 35 was not deleted', async () => {
+    // The rollback note says to delete schema_migrations row 35 before
+    // re-deploying; if that's forgotten, v35 doesn't rerun, but its pass
+    // runs on every start, so the old link still redirects.
+    const live = seedPlainRedirects();
+    runMigrations();
+    getDb().prepare('INSERT INTO public_product_slug_redirects (old_slug, slug, created_at) VALUES (?, ?, 9)')
+      .run('made-up-reel-for-mom-0a1b2c', live);
+    expect(getDb().prepare('SELECT 1 FROM schema_migrations WHERE version = 35').get()).toBeTruthy();
+    runMigrations();
+    expect(rows().every(r => r.old_slug.startsWith(SLUG_REDIRECT_KEY_PREFIX))).toBe(true);
+    const res = await request(makeApp()).get('/p/made-up-reel-for-mom-0a1b2c');
+    expect(res.status).toBe(301);
+    expect(res.headers.location).toBe(`/p/${live}`);
+  });
+
   it('a live page still wins over an old link that shares its slug', () => {
     const live = seedPlainRedirects();
     getDb().prepare('INSERT INTO public_product_slug_redirects (old_slug, slug, created_at) VALUES (?, ?, 3)')

@@ -7,6 +7,7 @@ import {
   isEncrypted,
   deriveKey,
   SettingsCryptoError,
+  slugRedirectKey,
 } from './settings-crypto.js';
 import { randomBytes } from 'crypto';
 
@@ -142,6 +143,25 @@ describe('settings-crypto', () => {
       _resetForTests();
       initSettingsCrypto(keyInput);
       expect(decrypt(ct)).toBe('hello');
+    });
+  });
+
+  describe('old-slug keys', () => {
+    it('re-initialising with another key drops the cached sub-key (no test reset in between)', () => {
+      const keyA = randomBytes(32).toString('base64');
+      const keyB = randomBytes(32).toString('base64');
+      initSettingsCrypto(keyA);
+      const underA = slugRedirectKey('made-up-rod-a1b2c3');
+      initSettingsCrypto(keyB);
+      const underB = slugRedirectKey('made-up-rod-a1b2c3');
+      expect(underB).not.toBe(underA);
+      initSettingsCrypto(keyA);
+      expect(slugRedirectKey('made-up-rod-a1b2c3')).toBe(underA);
+    });
+
+    it('needs crypto initialised', () => {
+      _resetForTests();
+      expect(() => slugRedirectKey('made-up-rod-a1b2c3')).toThrow(SettingsCryptoError);
     });
   });
 });

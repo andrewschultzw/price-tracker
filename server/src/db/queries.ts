@@ -1,5 +1,5 @@
 import { getDb } from './connection.js';
-import { normalizeTrackerUrl, canonicalSellerUrl, publicProductKey } from '../lib/normalize-url.js';
+import { normalizeTrackerUrl, canonicalSellerUrl, publicProductKey, isShortLinkUrl } from '../lib/normalize-url.js';
 import { untitledSlug } from '../lib/public-name.js';
 import { slugRedirectKey } from '../crypto/settings-crypto.js';
 import { randomBytes, createHash } from 'crypto';
@@ -719,16 +719,84 @@ export function updateTrackerUrl(id: number, data: Partial<{
  */
 export function updateTrackerNormalizedUrl(trackerId: number, normalizedUrl: string | null): void {
   const db = getDb();
-  db.prepare('UPDATE trackers SET normalized_url = ? WHERE id = ?').run(normalizedUrl, trackerId);
-  // Keep the stored key of the tracker's public page in step, so the
-  // community feed join (on normalized_url) still finds it. OR IGNORE: if
-  // another page already owns the new key, this one keeps its old key and
-  // still resolves through tracker_id (getProductBySlug).
-  if (normalizedUrl) {
-    db.prepare(
-      'UPDATE OR IGNORE public_product_slugs SET normalized_url = ? WHERE tracker_id = ?',
-    ).run(normalizedUrl, trackerId);
+  db.transaction(() => {
+    db.prepare('UPDATE trackers SET normalized_url = ? WHERE id = ?').run(normalizedUrl, trackerId);
+    // Keep the stored key of the tracker's public page in step, so the
+    // community feed join (on normalized_url) still finds it. If another
+    // page already owns the new key (the full URL a short link resolved
+    // to), the two are one product and this page folds into that one.
+    if (normalizedUrl) movePagesToKey(trackerId, normalizedUrl);
+  })();
+}
+
+type BoundPage = { slug: string; normalized_url: string; tracker_id: number | null };
+
+/**
+ * Move the public page(s) bound to a tracker onto the tracker's new key.
+ * - No page on the new key: the page moves to it (as before folding).
+ * - A page owns the new key, and the page's key is the key of the
+ *   tracker's own store short link (a.co, amzn.to): the new key is what
+ *   that link resolves to, one product. The page folds into the page that
+ *   owns it (foldPageInto). While another tracker is still on the short
+ *   key, the fold waits: the page is bound to the oldest such tracker, and
+ *   folds when the last of them resolves.
+ * - A page owns the new key, and it's any other key change (one wrong final
+ *   URL, a primary seller swapped to another store): it may not be the same
+ *   product, so the page stays as it is, still bound, as before folding.
+ * After a fold or a deferral this tracker uses the page that owns its new
+ * key; createSlugForUrl only adopts that page if its tracker is gone (it
+ * exists, so nothing is made). Call inside the transaction that re-keys
+ * the tracker. Returns what changed, for logs and tests.
+ */
+export function movePagesToKey(trackerId: number, key: string): { folded: number; deferred: number; moved: number } {
+  const db = getDb();
+  const bound = db.prepare(
+    'SELECT slug, normalized_url, tracker_id FROM public_product_slugs WHERE tracker_id = ? AND normalized_url <> ?',
+  ).all(trackerId, key) as BoundPage[];
+  const owner = db.prepare('SELECT slug, normalized_url, tracker_id FROM public_product_slugs WHERE normalized_url = ?');
+  const stillOn = db.prepare('SELECT MIN(id) AS id FROM trackers WHERE normalized_url = ? AND id <> ?');
+  const tracker = db.prepare('SELECT url FROM trackers WHERE id = ?').get(trackerId) as { url: string } | undefined;
+  const shortLinkKey = tracker && isShortLinkUrl(tracker.url) ? normalizeTrackerUrl(tracker.url) : null;
+  let folded = 0;
+  let deferred = 0;
+  let moved = 0;
+  for (const page of bound) {
+    const winner = owner.get(key) as BoundPage | undefined;
+    if (!winner) {
+      db.prepare('UPDATE public_product_slugs SET normalized_url = ? WHERE slug = ?').run(key, page.slug);
+      moved++;
+      continue;
+    }
+    if (page.normalized_url !== shortLinkKey) continue;
+    const other = (stillOn.get(page.normalized_url, trackerId) as { id: number | null }).id;
+    if (other !== null) {
+      db.prepare('UPDATE public_product_slugs SET tracker_id = ? WHERE slug = ?').run(other, page.slug);
+      deferred++;
+      continue;
+    }
+    foldPageInto(page, winner, trackerId);
+    folded++;
   }
+  if (folded + deferred > 0) createSlugForUrl(key, trackerId);
+  return { folded, deferred, moved };
+}
+
+/**
+ * Fold a duplicate page into the page that owns the key: the duplicate is
+ * deleted, and its slug, and every old slug that pointed at it, redirect to
+ * the winner. The winner keeps its own title. The duplicate's title is not
+ * copied: an untitled winner is titled by the scrape of its own key
+ * (adoptScrapedTitle, which runs straight after a re-key). The tracker is
+ * then left with no bound page, so movePagesToKey's createSlugForUrl call
+ * gives it the winner (adopting it if the winner's tracker is gone).
+ */
+function foldPageInto(page: BoundPage, winner: BoundPage, trackerId: number): void {
+  const db = getDb();
+  db.prepare('DELETE FROM public_product_slugs WHERE slug = ?').run(page.slug);
+  db.prepare('UPDATE public_product_slug_redirects SET slug = ? WHERE slug = ?').run(winner.slug, page.slug);
+  db.prepare('INSERT OR REPLACE INTO public_product_slug_redirects (old_slug, slug, created_at) VALUES (?, ?, ?)')
+    .run(slugRedirectKey(page.slug), winner.slug, Date.now());
+  logger.info({ trackerId }, 'Folded a duplicate public page into the page for its product');
 }
 
 /**
