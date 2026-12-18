@@ -230,15 +230,36 @@ describe('a new tracker starts with the price its preview read', () => {
     getDb().exec(`CREATE TRIGGER made_up_failure BEFORE UPDATE ON tracker_urls
       WHEN NEW.availability = 'in_stock' AND OLD.availability <> 'in_stock'
       BEGIN SELECT RAISE(ABORT, 'database is locked (made-up)'); END;`);
+    const warn = vi.spyOn(logger, 'warn');
     await preview({ url: URL });
     const res = await create({ url: URL });
     expect(res.status).toBe(201);
     expect(res.body).toMatchObject({ last_price: null, last_error: null, consecutive_failures: 0, last_checked_at: null });
+    // The price row did land before the seller write failed, and was removed.
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ trackerId: res.body.id, strayRows: 1 }),
+      'Could not record the preview price on a new tracker; the first scheduled check will',
+    );
     const seller = getDb().prepare('SELECT id FROM tracker_urls WHERE tracker_id = ?').get(res.body.id) as { id: number };
     expect(getDueTrackerUrls().some(d => d.id === seller.id)).toBe(true);
     // The stray price row goes too: the seller starts with no history, and
     // its first check isn't measured against a price it never had.
     expect(getDb().prepare('SELECT COUNT(*) AS n FROM price_history WHERE tracker_id = ?').get(res.body.id)).toEqual({ n: 0 });
+  });
+
+  it('an AI-read preview is held by the AI gate as a healthy check: not reset, not due again at once', async () => {
+    vi.mocked(extractPrice).mockResolvedValue({ ...priced(49.99), strategy: 'ai_fallback' });
+    const warn = vi.spyOn(logger, 'warn');
+    await preview({ url: URL });
+    const res = await create({ url: URL });
+    expect(res.status).toBe(201);
+    // The gate stores no price, by design.
+    expect(res.body.last_price).toBeNull();
+    expect(getDb().prepare('SELECT COUNT(*) AS n FROM price_history WHERE tracker_id = ?').get(res.body.id)).toEqual({ n: 0 });
+    const seller = getDb().prepare('SELECT id, last_checked_at FROM tracker_urls WHERE tracker_id = ?').get(res.body.id) as { id: number; last_checked_at: string | null };
+    expect(seller.last_checked_at).not.toBeNull();
+    expect(getDueTrackerUrls().some(d => d.id === seller.id)).toBe(false);
+    expect(warn.mock.calls.some(c => c[1] === 'Could not record the preview price on a new tracker; the first scheduled check will')).toBe(false);
   });
 
   it("a check that wrote no reading (availability unchanged) isn't logged as recorded", async () => {

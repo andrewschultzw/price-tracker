@@ -26,6 +26,7 @@ import {
 } from '../stats/price-stats.js';
 import { cancelOpenIntentsForTracker } from '../db/purchase-intents.js';
 import { extractPrice } from '../scraper/extractor.js';
+import { AI_FALLBACK_SOURCE } from '../scraper/ai-fallback.js';
 import { classifyFailure, plainFailureMessage } from '../scraper/failure-kind.js';
 import { ShopifyThrottledError } from '../scraper/shopify-pool.js';
 import {
@@ -212,7 +213,10 @@ router.post('/', asyncRoute(async (req: Request, res: Response) => {
  * Record the preview as a new seller's first observation. checkTrackerUrl
  * turns its own errors into a failed check, so its result is read from
  * what it left behind:
- * - a clean check: logged as recorded;
+ * - a clean check: logged as recorded (its availability changed: the
+ *   reading reached the seller);
+ * - an AI-read price, held by the AI gate: a healthy check that stores
+ *   nothing, by design; left as checked;
  * - the observation written (the seller's price or availability), then a
  *   later step failed (an alert, say): the observation is real and stays,
  *   as does the failed check, exactly as a scheduled check would leave it;
@@ -220,7 +224,8 @@ router.post('/', asyncRoute(async (req: Request, res: Response) => {
  *   alert whose cooldown row was the part that failed;
  * - nothing written (the price insert failed, say): that is not a failed
  *   check of the store, so the seller goes back to just-created (due on
- *   the next tick, no error shown).
+ *   the next tick, no error shown), and a price row that landed before
+ *   the seller write failed is deleted.
  * The tracker exists in every case, so nothing here may fail the create.
  */
 async function recordPreviewOnNewSeller(
@@ -248,10 +253,17 @@ async function recordPreviewOnNewSeller(
     // (A price row alone is not enough: if that seller write failed, the
     // seller never got the price.)
     const written = after.availability !== fresh.availability;
-    const clean = written && thrown === null && after.last_checked_at !== null && after.consecutive_failures === 0
+    const healthy = thrown === null && after.last_checked_at !== null && after.consecutive_failures === 0
       && after.last_error === null && after.status === fresh.status;
-    if (clean) {
+    if (healthy && written) {
       logger.info(ids, 'New tracker recorded the price its preview read');
+      return;
+    }
+    // An AI-read price on a seller with no deterministic one (a new seller
+    // never has one) is held by checkTrackerUrl's AI gate: a healthy check
+    // that stores nothing, by design. Not a failure to reset.
+    if (healthy && 'strategy' in outcome && outcome.strategy === AI_FALLBACK_SOURCE) {
+      logger.info(ids, 'New tracker checked its preview; the AI-read price waits for a deterministic read');
       return;
     }
     if (written) {
