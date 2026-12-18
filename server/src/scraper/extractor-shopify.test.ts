@@ -52,9 +52,9 @@ describe('extractPrice: Shopify JSON first, page pipeline as fallback', () => {
   });
 
   it('a user CSS selector still wins: it runs first, and Shopify is skipped when it finds a price', async () => {
-    vi.mocked(extractWithCssSelector).mockResolvedValue(42);
+    vi.mocked(extractWithCssSelector).mockResolvedValue({ price: 42, title: 'Made-up Carbon Rod 7ft' });
     const r = await extractPrice(URL, '.price');
-    expect(r).toMatchObject({ price: 42, strategy: 'css-selector' });
+    expect(r).toMatchObject({ price: 42, strategy: 'css-selector', title: 'Made-up Carbon Rod 7ft' });
     expect(tryShopifyProduct).not.toHaveBeenCalled();
   });
 
