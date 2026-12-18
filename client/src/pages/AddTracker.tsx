@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Loader2, CheckCircle, ChevronDown, ChevronRight, Info, RotateCw } from 'lucide-react'
-import { createTracker, testScrape, getTrackerUrls, updateTrackerUrlCondition } from '../api'
+import { createTracker, testScrape } from '../api'
 import { localizeTimes } from '../lib/local-time'
 import { LinkedText } from '../components/SafeLink'
 import type { ScrapeResult, TrackerUrlCondition } from '../types'
@@ -187,22 +187,10 @@ export default function AddTracker() {
         threshold_price: thresholdPrice ? parseFloat(thresholdPrice) : null,
         check_interval_minutes: parseInt(interval),
         css_selector: cssSelector.trim() || null,
+        // Sent with the create, not patched after it: the server may record
+        // the previewed price (and alert) while creating the tracker.
+        condition,
       })
-      // The server creates the primary tracker_url with condition='new' by
-      // default; if the user picked a non-'new' condition, patch it now.
-      // Two round-trips is fine here — this page redirects right after.
-      if (condition !== 'new') {
-        try {
-          const urls = await getTrackerUrls(tracker.id)
-          const primary = urls.find(u => u.position === 0)
-          if (primary) {
-            await updateTrackerUrlCondition(tracker.id, primary.id, condition)
-          }
-        } catch {
-          // Non-fatal — tracker exists, condition just stays 'new'. The
-          // user can fix it from TrackerDetail's seller list.
-        }
-      }
       navigate(`/tracker/${tracker.id}`)
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to create tracker'

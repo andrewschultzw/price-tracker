@@ -149,6 +149,22 @@ describe('a new tracker starts with the price its preview read', () => {
     expect((await create({ url: URL })).body.last_price).toBeNull();
   });
 
+  it('a later preview that failed replaces an earlier good one', async () => {
+    await preview({ url: URL });
+    vi.mocked(extractPrice).mockRejectedValueOnce(new Error('page not found'));
+    expect((await preview({ url: URL })).status).toBe(422);
+    expect((await create({ url: URL })).body.last_price).toBeNull();
+  });
+
+  it('an Amazon link is previewed in the form the tracker will check', async () => {
+    const pasted = 'https://www.amazon.com/dp/B0MADEUP01?smid=MADEUPSELLER&psc=1';
+    await preview({ url: pasted });
+    expect(vi.mocked(extractPrice).mock.calls[0][0]).toBe('https://www.amazon.com/dp/B0MADEUP01');
+    const res = await create({ url: pasted });
+    expect(res.body.url).toBe('https://www.amazon.com/dp/B0MADEUP01');
+    expect(res.body.last_price).toBe(49.99);
+  });
+
   it('a failed preview leaves nothing to use', async () => {
     vi.mocked(extractPrice).mockRejectedValueOnce(new Error('page not found'));
     expect((await preview({ url: URL })).status).toBe(422);
@@ -204,6 +220,15 @@ describe('a new tracker whose preview price already meets its target', () => {
     expect(sendDiscordPriceAlert).toHaveBeenCalledTimes(1);
     expect(notifications(res.body.id)).toBe(1);
     expect(priceRows(res.body.id)).toHaveLength(2);
+  });
+
+  it('an alert at creation carries the condition chosen in the form', async () => {
+    await preview({ url: URL });
+    const res = await create({ url: URL, threshold_price: 60, condition: 'open_box' });
+    const seller = getDb().prepare('SELECT condition FROM tracker_urls WHERE tracker_id = ?').get(res.body.id) as { condition: string };
+    expect(seller.condition).toBe('open_box');
+    expect(sendDiscordPriceAlert).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(vi.mocked(sendDiscordPriceAlert).mock.calls[0])).toContain('open_box');
   });
 
   it('does not alert when the preview price is above the target', async () => {

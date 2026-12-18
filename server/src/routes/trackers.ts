@@ -10,11 +10,11 @@ import {
   searchTrackersByName,
 } from '../db/queries.js';
 import { checkTracker, checkTrackerUrl, enqueueSellerCheck } from '../scheduler/cron.js';
-import { rememberPreview, takePreview } from '../scraper/preview-cache.js';
+import { forgetPreview, rememberPreview, takePreview } from '../scraper/preview-cache.js';
 import { logger } from '../logger.js';
 import { asyncRoute } from '../lib/http-errors.js';
 import { getDailyMinHistoryForTracker, getRecentLowTiers, getTrackerIdByNormalizedUrl } from '../db/queries.js';
-import { normalizeTrackerUrl } from '../lib/normalize-url.js';
+import { canonicalSellerUrl, normalizeTrackerUrl } from '../lib/normalize-url.js';
 import {
   computePriceStats,
   percentileRank90d,
@@ -35,12 +35,17 @@ import { assertAllowedUrl, EgressBlockedError, NOT_ALLOWED, policyForRole } from
 
 const router = Router();
 
+const CONDITION_VALUES = ['new', 'warehouse', 'refurb', 'open_box'] as const;
+
 const createSchema = z.object({
   name: z.string().min(1).max(200),
   url: z.string().url(),
   threshold_price: z.number().positive().nullable().optional(),
   check_interval_minutes: z.number().int().min(5).optional(),
   css_selector: z.string().nullable().optional(),
+  // The primary seller's condition, set before its first observation (which
+  // can be recorded, and alert, while the tracker is being created).
+  condition: z.enum(CONDITION_VALUES).optional(),
 });
 
 const updateSchema = z
@@ -181,7 +186,9 @@ router.post('/', asyncRoute(async (req: Request, res: Response) => {
   // The Add Tracker preview already read this page: record that read as the
   // tracker's first observation, through the same code a scheduled check
   // runs (price history, seller state, alerts and their cooldown), so the
-  // tracker page shows the price right away instead of "--".
+  // tracker page shows the price right away instead of "--". A price already
+  // at the target alerts here, so the response waits for the sends (bounded,
+  // as when a seller is added below).
   const outcome = takePreview(userId, parsed.data.url, parsed.data.css_selector);
   const primary = outcome && getTrackerUrlsForTracker(tracker.id).find(u => u.position === 0);
   if (outcome && primary && primary.status !== 'blocked') {
@@ -325,8 +332,6 @@ router.get('/:id/overlap', (req: Request, res: Response) => {
 
 // --- Seller URLs (tracker_urls) ---
 
-const CONDITION_VALUES = ['new', 'warehouse', 'refurb', 'open_box'] as const;
-
 const addUrlSchema = z.object({
   url: z.string().url(),
   condition: z.enum(CONDITION_VALUES).default('new'),
@@ -443,10 +448,15 @@ router.post('/test-scrape', asyncRoute(async (req: Request, res: Response) => {
     return;
   }
   try {
-    const result = await extractPrice(url, css_selector, { policy: policyForRole(req.user?.role) });
+    // Read the page the tracker will check: Amazon links are stored in their
+    // canonical /dp/<ASIN> form (createTracker), and a query such as a
+    // seller id can show a different offer than the tracker will see.
+    const result = await extractPrice(canonicalSellerUrl(url), css_selector, { policy: policyForRole(req.user?.role) });
     rememberPreview(req.user!.userId, url, css_selector, result);
     res.json(result);
   } catch (err) {
+    // A later preview that failed replaces an earlier good one.
+    forgetPreview(req.user!.userId, url, css_selector);
     // The shared Shopify pool is backing off: not "this store blocks us",
     // just "try again after <time>". Its message is already plain; the
     // client shows the embedded instant (also sent as retry_at) in the

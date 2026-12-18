@@ -223,6 +223,25 @@ describe('AddTracker: auto-detect', () => {
   })
 })
 
+describe('AddTracker: condition', () => {
+  it('sends the chosen condition with the create, and patches nothing after it', async () => {
+    vi.spyOn(api, 'testScrape').mockResolvedValue({ price: 300, currency: 'USD', strategy: 'json-ld', finalUrl: URL_A } as never)
+    const create = vi.spyOn(api, 'createTracker').mockResolvedValue({ id: 7 } as never)
+    const listSellers = vi.spyOn(api, 'getTrackerUrls')
+    const patch = vi.spyOn(api, 'updateTrackerUrlCondition')
+    renderPage()
+    type(urlInput(), URL_A)
+    await settle()
+    fireEvent.change(screen.getByLabelText(/^Condition/), { target: { value: 'open_box' } })
+    type(screen.getByLabelText('Name'), 'Thing')
+    fireEvent.click(screen.getByRole('button', { name: 'Create Tracker' }))
+    await settle(0)
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ url: URL_A, condition: 'open_box' }))
+    expect(listSellers).not.toHaveBeenCalled()
+    expect(patch).not.toHaveBeenCalled()
+  })
+})
+
 describe('AddTracker: a store the patient browser reads', () => {
   it('shows loading, then a neutral note instead of an error or a price, and still saves', async () => {
     const d = deferred<ScrapeResult>()

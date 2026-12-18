@@ -37,6 +37,11 @@ export function rememberPreview(
   }
 }
 
+/** Drop the preview for this user, URL and selector (a newer read failed). */
+export function forgetPreview(userId: number, url: string, selector: string | null | undefined): void {
+  previews.delete(key(userId, url, selector));
+}
+
 /** The preview for this user, URL and selector, if fresh; it is used up. */
 export function takePreview(
   userId: number,
