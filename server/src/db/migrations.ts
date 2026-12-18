@@ -1368,23 +1368,32 @@ const migrations: Migration[] = [
       // the page kept the short key, so the product had two pages, both in
       // the sitemap. A re-key now folds the duplicate into the page that owns
       // the key (movePagesToKey); this folds the ones made before, the same
-      // way. Rows only. Idempotent: a folded page is gone, and a page already
-      // on its tracker's key is skipped.
-      const db = getDb();
-      const hasSlugs = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'public_product_slugs'").get();
-      if (!hasSlugs) return;
-      const trackers = db.prepare(
-        `SELECT DISTINCT t.id, t.normalized_url FROM public_product_slugs p
-           JOIN trackers t ON t.id = p.tracker_id
-          WHERE t.normalized_url IS NOT NULL AND t.normalized_url <> p.normalized_url
-          ORDER BY t.id`,
-      ).all() as Array<{ id: number; normalized_url: string }>;
-      let folded = 0;
-      for (const t of trackers) folded += movePagesToKey(t.id, t.normalized_url);
-      logger.info({ trackers: trackers.length, folded }, 'Duplicate public pages folded into one');
+      // way. runMigrations also repeats this pass on every start (see there).
+      logger.info(foldStalePages(), 'Duplicate public pages folded into one');
     },
   },
 ];
+
+/**
+ * Run movePagesToKey for every tracker whose bound page is on another key
+ * (v36). Rows only. Idempotent: a folded page is gone, and a page that
+ * stays (another tracker is on it, or the key change isn't a short link)
+ * is left as it was.
+ */
+function foldStalePages(): { trackers: number; folded: number } {
+  const db = getDb();
+  const hasSlugs = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'public_product_slugs'").get();
+  if (!hasSlugs) return { trackers: 0, folded: 0 };
+  const trackers = db.prepare(
+    `SELECT DISTINCT t.id, t.normalized_url FROM public_product_slugs p
+       JOIN trackers t ON t.id = p.tracker_id
+      WHERE t.normalized_url IS NOT NULL AND t.normalized_url <> p.normalized_url
+      ORDER BY t.id`,
+  ).all() as Array<{ id: number; normalized_url: string }>;
+  let folded = 0;
+  for (const t of trackers) folded += movePagesToKey(t.id, t.normalized_url);
+  return { trackers: trackers.length, folded };
+}
 
 /**
  * Store every plain old slug as its keyed hash (v35). Returns how many it
@@ -1452,4 +1461,11 @@ export function runMigrations(): void {
   // pass runs on every start: one small table, a no-op once all are hashed.
   const hashed = db.transaction(hashPlainSlugRedirects)();
   if (hashed > 0) logger.warn({ hashed }, 'Hashed old public slugs an older build stored in plain text');
+
+  // Likewise a build without v36 leaves a short link's page behind when its
+  // tracker resolves to a key another page owns, and that tracker is never
+  // re-keyed again, so v36's pass runs on every start too. One join; once
+  // pages follow their trackers it finds nothing or changes nothing.
+  const stale = db.transaction(foldStalePages)();
+  if (stale.folded > 0) logger.warn(stale, 'Folded duplicate public pages an older build left');
 }

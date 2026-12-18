@@ -19,10 +19,11 @@ import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/set
 // owns that key, and the short page's slug redirects there.
 // Made-up users, stores and products only: this repo is public.
 
-const SHORT_URL = 'https://shop.example/s/made-up-short';
-const SHORT_KEY = 'shop.example/s/made-up-short';
-const LONG_URL = 'https://shop.example/products/made-up-landing-net';
-const LONG_KEY = 'shop.example/products/made-up-landing-net';
+// A store short link (made-up code) and the made-up product page it resolves to.
+const SHORT_URL = 'https://a.co/d/MadeUpNet1';
+const SHORT_KEY = 'amazon.com/d/madeupnet1';
+const LONG_URL = 'https://www.amazon.com/dp/B0MADEUP01';
+const LONG_KEY = 'amazon.com/dp/b0madeup01';
 
 function makeApp(): express.Express {
   const app = express();
@@ -267,5 +268,86 @@ describe("a key change that isn't the same product (the primary seller swapped t
     updateTrackerNormalizedUrl(tShort.id, LONG_KEY);
 
     expect(pages()).toEqual([{ slug: shortSlug, normalized_url: LONG_KEY, product_title: null, tracker_id: tShort.id }]);
+  });
+
+  it("one wrong final URL onto another product's page folds nothing, and the re-key back leaves the page as it was", async () => {
+    const userId = seedOptedInUser();
+    const tA = createTracker({ name: 'Widget', url: ONE_URL, user_id: userId });
+    const tB = createTracker({ name: 'Gadget', url: TWO_URL, user_id: userId });
+    const ONE_KEY = getTrackerById(tA.id)!.normalized_url!;
+    const TWO_KEY = getTrackerById(tB.id)!.normalized_url!;
+    adoptScrapedTitle(getTrackerById(tA.id)!, ONE_KEY, 'Made-up Widget at Store One');
+    adoptScrapedTitle(getTrackerById(tB.id)!, TWO_KEY, 'Made-up Gadget at Store Two');
+    const before = pages();
+    const oneSlug = slugFor(ONE_KEY);
+
+    updateTrackerNormalizedUrl(tA.id, TWO_KEY); // a transient store redirect onto product B
+    expect(pages()).toEqual(before);
+    updateTrackerNormalizedUrl(tA.id, ONE_KEY); // and back
+
+    expect(pages()).toEqual(before);
+    const app = makeApp();
+    expect((await request(app).get(`/api/public/products/${oneSlug}`)).status).toBe(200);
+    expect(getSlugForTracker(tA.id, ONE_KEY)).toBe(oneSlug);
+  });
+
+  it("a page whose tracker's link isn't a store short link never folds, even on a key another page owns", () => {
+    const userId = seedOptedInUser();
+    // Same-looking key as a short link's (amazon.com/d/...), but a full URL.
+    const tA = createTracker({ name: 'Net', url: 'https://www.amazon.com/d/MadeUpNet1', user_id: userId });
+    const tLong = createTracker({ name: 'Net', url: LONG_URL, user_id: userId });
+    const before = pages();
+    expect(before).toHaveLength(2);
+
+    updateTrackerNormalizedUrl(tA.id, LONG_KEY);
+
+    expect(pages()).toEqual(before);
+    expect(pages().find(p => p.normalized_url === LONG_KEY)?.tracker_id).toBe(tLong.id);
+  });
+});
+
+describe('re-key edge cases', () => {
+  it('a tracker whose page folded gets a page again when it later re-keys to a key with no page', () => {
+    const userId = seedOptedInUser();
+    createTracker({ name: 'Net', url: LONG_URL, user_id: userId });
+    const tShort = createTracker({ name: 'Net', url: SHORT_URL, user_id: userId });
+    updateTrackerNormalizedUrl(tShort.id, LONG_KEY);
+    expect(pages()).toHaveLength(1);
+
+    updateTrackerNormalizedUrl(tShort.id, 'amazon.com/dp/b0madeup02');
+
+    const fresh = pages().find(p => p.normalized_url === 'amazon.com/dp/b0madeup02');
+    expect(fresh?.tracker_id).toBe(tShort.id);
+    expect(getSlugForTracker(tShort.id, 'amazon.com/dp/b0madeup02')).toBe(fresh!.slug);
+  });
+
+  it('with three trackers on the old key, the page goes to the oldest one left', () => {
+    const userId = seedOptedInUser();
+    const t1 = createTracker({ name: 'Net', url: SHORT_URL, user_id: userId });
+    const t2 = createTracker({ name: 'Net', url: SHORT_URL, user_id: userId });
+    const t3 = createTracker({ name: 'Net', url: SHORT_URL, user_id: userId });
+    const shortSlug = slugFor(SHORT_KEY);
+
+    updateTrackerNormalizedUrl(t1.id, LONG_KEY);
+    expect(pages().find(p => p.slug === shortSlug)?.tracker_id).toBe(t2.id);
+    updateTrackerNormalizedUrl(t2.id, LONG_KEY);
+    expect(pages().find(p => p.slug === shortSlug)?.tracker_id).toBe(t3.id);
+  });
+
+  it('a failure partway through a re-key rolls the whole re-key back', () => {
+    const userId = seedOptedInUser();
+    createTracker({ name: 'Net', url: LONG_URL, user_id: userId });
+    const tShort = createTracker({ name: 'Net', url: SHORT_URL, user_id: userId });
+    const db = getDb();
+    const redirects = () => db.prepare('SELECT * FROM public_product_slug_redirects ORDER BY old_slug').all();
+    const before = { pages: pages(), redirects: redirects() };
+    // The fold's redirect insert fails after the tracker update and the page delete.
+    db.exec(`CREATE TRIGGER zz_fail_redirect BEFORE INSERT ON public_product_slug_redirects
+             BEGIN SELECT RAISE(ABORT, 'made-up failure'); END`);
+
+    expect(() => updateTrackerNormalizedUrl(tShort.id, LONG_KEY)).toThrow(/made-up failure/);
+
+    expect(getTrackerById(tShort.id)!.normalized_url).toBe(SHORT_KEY);
+    expect({ pages: pages(), redirects: redirects() }).toEqual(before);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { normalizeTrackerUrl, normalizeAmazonUrl, canonicalSellerUrl, publicProductKey, publicProductUrl, stripPersonalIds } from './normalize-url.js';
+import { normalizeTrackerUrl, normalizeAmazonUrl, canonicalSellerUrl, publicProductKey, publicProductUrl, stripPersonalIds, isShortLinkUrl } from './normalize-url.js';
 
 describe('normalizeTrackerUrl', () => {
   it('returns null on malformed input', () => {
@@ -96,6 +96,19 @@ describe('normalizeTrackerUrl', () => {
   it('canonicalizes short-link hostnames but keeps the opaque path', () => {
     const out = normalizeTrackerUrl('https://a.co/d/xyz');
     expect(out).toBe('amazon.com/d/xyz');
+  });
+});
+
+describe('isShortLinkUrl', () => {
+  it('is true for store short links only', () => {
+    expect(isShortLinkUrl('https://a.co/d/MadeUp1')).toBe(true);
+    expect(isShortLinkUrl('https://www.amzn.to/MadeUp2')).toBe(true);
+    expect(isShortLinkUrl('https://AMZN.TO/MadeUp3')).toBe(true);
+    // Its key can't tell: a.co/d/x keys like an amazon.com/d/x page would.
+    expect(normalizeTrackerUrl('https://a.co/d/MadeUp1')).toBe(normalizeTrackerUrl('https://www.amazon.com/d/MadeUp1'));
+    expect(isShortLinkUrl('https://www.amazon.com/d/MadeUp1')).toBe(false);
+    expect(isShortLinkUrl('https://shop.example/s/made-up')).toBe(false);
+    expect(isShortLinkUrl('not a url')).toBe(false);
   });
 });
 

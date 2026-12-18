@@ -17,10 +17,11 @@ import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/set
  * does. Made-up users, stores and products only.
  */
 
-const SHORT_URL = 'https://shop.example/s/made-up-short';
-const SHORT_KEY = 'shop.example/s/made-up-short';
-const LONG_URL = 'https://shop.example/products/made-up-landing-net';
-const LONG_KEY = 'shop.example/products/made-up-landing-net';
+// A store short link (made-up code) and the made-up product page it resolves to.
+const SHORT_URL = 'https://a.co/d/MadeUpNet1';
+const SHORT_KEY = 'amazon.com/d/madeupnet1';
+const LONG_URL = 'https://www.amazon.com/dp/B0MADEUP01';
+const LONG_KEY = 'amazon.com/dp/b0madeup01';
 
 function makeApp(): express.Express {
   const app = express();
@@ -141,5 +142,41 @@ describe('migration v36: duplicate public pages folded into one', () => {
     runMigrations();
 
     expect(pages()).toEqual(before);
+  });
+
+  it("leaves a stale page alone when its tracker's link isn't a store short link", () => {
+    const db = getDb();
+    const userId = Number(db.prepare(
+      `INSERT INTO users (email, password_hash, display_name, role, is_active) VALUES ('pat@example.test', 'h', 'Pat', 'user', 1)`,
+    ).run().lastInsertRowid);
+    const one = createTracker({ name: 'Widget', url: 'https://store-one.example/products/made-up-widget', user_id: userId });
+    createTracker({ name: 'Gadget', url: LONG_URL, user_id: userId });
+    // A seller swap (or a wrong final URL) left it on another product's key.
+    db.prepare('UPDATE trackers SET normalized_url = ? WHERE id = ?').run(LONG_KEY, one.id);
+    db.prepare('DELETE FROM schema_migrations WHERE version = 36').run();
+    const before = pages();
+
+    runMigrations();
+
+    expect(pages()).toEqual(before);
+  });
+
+  it('a duplicate an older build left after v36 ran is folded on the next start, with row 36 still recorded', async () => {
+    seedDuplicate({ short: null, long: 'Made-up Landing Net' });
+    runMigrations();
+    expect(pages()).toHaveLength(1);
+    const longSlug = slugFor(LONG_KEY);
+    // The older build: a new short-link tracker resolves, and its page is left behind.
+    const db = getDb();
+    const userId = (db.prepare('SELECT id FROM users LIMIT 1').get() as { id: number }).id;
+    const again = createTracker({ name: 'Net', url: 'https://a.co/d/MadeUpNet2', user_id: userId });
+    const leftSlug = slugFor('amazon.com/d/madeupnet2');
+    db.prepare('UPDATE trackers SET normalized_url = ? WHERE id = ?').run(LONG_KEY, again.id);
+    expect(db.prepare('SELECT 1 FROM schema_migrations WHERE version = 36').get()).toBeTruthy();
+
+    runMigrations();
+
+    expect(pages().map(p => p.slug)).toEqual([longSlug]);
+    await expect301(makeApp(), leftSlug, longSlug);
   });
 });
