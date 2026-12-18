@@ -48,6 +48,8 @@ Three stacked PRs. Andy said yes to the design on 2026-12-16.
   - (b) `api_token_auth_failed` logs the first 8 characters of a failed key. Drop it, or cut it to 4 once the prefix format is checked: keys are `pt_` plus random text, and the 8-character prefix is also what Settings shows.
 - [x] Debt (found in PR A's smoke test): `appErrorHandler` logged body-parser's JSON SyntaxError, which carries the raw request body, so a malformed login or register body logged the password. Fixed in #121: the logger's err serializer drops request bodies.
 - [ ] Debt: `server/src/auth/rate-limits.test.ts`, "renewal rate limit / another spelling of the path", sometimes fails in a full server run but passes alone. This happened in 2 of 4 full runs during PR A, on two spellings (`/REFRESH` and `/refresh?x=1`); neither the file nor `rate-limits.ts` changed. It looks timing-sensitive under load. `purchases.test.ts` "removes the purchase…" failed once in the same way.
+  - Likely cause found (2026-12-18, `fix/test-misrouted-replies`): on macOS, supertest's app listened on `::` and was fetched at 127.0.0.1, so another process on 127.0.0.1 at the same port could answer the request (a detector caught 2 such replies in 6 full runs; 0 in 36,154 replies after the fix). `server/vitest.setup.ts` now serves supertest apps on 127.0.0.1 only. Close this once full runs stay clean.
+- [ ] Debt: `server/src/net/egress.test.ts` binds its fixture on `::` and fetches it at 127.0.0.1 (same macOS hazard); it also needs `[::1]`, so split the IPv6 case out before moving it to 127.0.0.1.
 
 ### In flight — patient browser, Phase 1 (price-tracker side, flag off)
 
