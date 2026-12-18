@@ -216,7 +216,8 @@ router.post('/', asyncRoute(async (req: Request, res: Response) => {
  * - a clean check: logged as recorded (its availability changed: the
  *   reading reached the seller);
  * - an AI-read price, held by the AI gate: a healthy check that stores
- *   nothing, by design; left as checked;
+ *   nothing, by design; logged as info, and the seller is put back to
+ *   just-created (below) so it is read on the next tick;
  * - the observation written (the seller's price or availability), then a
  *   later step failed (an alert, say): the observation is real and stays,
  *   as does the failed check, exactly as a scheduled check would leave it;
@@ -261,11 +262,11 @@ async function recordPreviewOnNewSeller(
     }
     // An AI-read price on a seller with no deterministic one (a new seller
     // never has one) is held by checkTrackerUrl's AI gate: a healthy check
-    // that stores nothing, by design. Not a failure to reset.
-    if (healthy && 'strategy' in outcome && outcome.strategy === AI_FALLBACK_SOURCE) {
-      logger.info(ids, 'New tracker checked its preview; the AI-read price waits for a deterministic read');
-      return;
-    }
+    // that stores nothing, by design. Not a failure (logged as info), but
+    // the seller is put back like one, so its first scheduled check reads
+    // the page on the next tick instead of a full interval later. (That
+    // check can't use AI either, so it costs no model call.)
+    const aiHeld = healthy && 'strategy' in outcome && outcome.strategy === AI_FALLBACK_SOURCE;
     if (written) {
       logger.warn(
         { ...ids, ...thrownMsg, checkError: after.last_error },
@@ -286,6 +287,10 @@ async function recordPreviewOnNewSeller(
     // seller starts with no history (it is brand new; no other rows are its).
     const strayRows = deletePriceHistoryForTrackerUrl(fresh.id);
     refreshTrackerAggregates(trackerId);
+    if (aiHeld) {
+      logger.info({ ...ids, strayRows }, 'New tracker checked its preview; the AI-read price was not stored, so the first scheduled check reads the page');
+      return;
+    }
     logger.warn(
       { ...ids, ...thrownMsg, checkError: after.last_error, strayRows },
       'Could not record the preview price on a new tracker; the first scheduled check will',

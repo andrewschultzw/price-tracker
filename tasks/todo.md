@@ -33,6 +33,8 @@ A public page took its name and slug from the first tracker's own label. Fixed i
 - [ ] Debt: `public_product_slugs.display_name` is now always `''` and unread; drop the column in a later table rebuild (kept so v34 stays additive on the live DB).
 - [ ] Debt (#128 review L3): a drop of 0.1-0.49% rounds to 0 and reads "At threshold" on Deals. Show one decimal below 1%, or "<1% below threshold".
 - [x] ~~#128 review L4: an alert row with `price = 0` (from before cron's zero-price gate) passed the deal rule and read "100% below threshold".~~ Fixed in `fix/public-product-names`: the feed query requires `price > 0`.
+- [ ] Deploy note (#129 review L1): after a rollback to a build without v34, pages made during the rollback get label slugs and names again, and v34 won't rerun on re-upgrade because version 34 is recorded. Before re-deploying, delete `schema_migrations` row 34; v34 is idempotent, so the rerun is a no-op for pages it already moved.
+- [ ] Debt (#129 review L5): `public_product_slug_redirects.old_slug` keeps each old label-bearing slug in plain text (never emitted, but kept in the DB and its backups). Store `sha256(old_slug)` and look redirects up by hash, in a v35.
 
 ### In flight — account security: sessions, change password, admin-approved reset (2026-12-16)
 
