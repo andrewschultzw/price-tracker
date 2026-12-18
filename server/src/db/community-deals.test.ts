@@ -163,6 +163,43 @@ describe('getCommunityDealFeed', () => {
     expect(feed[0].hours_ago).toBeLessThan(2);
   });
 
+  it('a restock at or below the target is a deal', () => {
+    const u = seedUser('a@x.com', true);
+    const t = seedTrackerWithSlug(u, 'https://shop.example/products/made-up-net', 'Made-up Net');
+    addNotification(t.id, 70, 100, null, null, 'back_in_stock');
+    const feed = getCommunityDealFeed();
+    expect(feed).toHaveLength(1);
+    expect(feed[0].drop_pct).toBeCloseTo(0.3);
+  });
+
+  it('a restock or record-low alert above the target is not a deal', () => {
+    const u = seedUser('a@x.com', true);
+    const restock = seedTrackerWithSlug(u, 'https://shop.example/products/made-up-rod', 'Made-up Rod');
+    const low = seedTrackerWithSlug(u, 'https://shop.example/products/made-up-reel', 'Made-up Reel');
+    // Both alerts fire above the tracker's $100 target and store it.
+    addNotification(restock.id, 131, 100, null, null, 'back_in_stock');
+    addNotification(low.id, 120, 100, null, null, 'low_30d');
+    expect(getCommunityDealFeed()).toEqual([]);
+  });
+
+  it("a newer non-threshold alert doesn't hide the tracker's last real deal", () => {
+    const u = seedUser('a@x.com', true);
+    const t = seedTrackerWithSlug(u, 'https://shop.example/products/made-up-lure', 'Made-up Lure');
+    addNotification(t.id, 80, 100); // the deal: 20% below
+    addNotification(t.id, 131, 100, null, null, 'back_in_stock'); // later, above the target
+    const feed = getCommunityDealFeed();
+    expect(feed).toHaveLength(1);
+    expect(feed[0]).toMatchObject({ current_price: 80, threshold_price: 100 });
+    expect(feed[0].drop_pct).toBeCloseTo(0.2);
+  });
+
+  it('never lists a price above its threshold, whatever the alert says', () => {
+    const u = seedUser('a@x.com', true);
+    const t = seedTrackerWithSlug(u, 'https://shop.example/products/made-up-line', 'Made-up Line');
+    seedNotification(t.id, 131, 100, new Date().toISOString().replace('T', ' ').slice(0, 19));
+    expect(getCommunityDealFeed()).toEqual([]);
+  });
+
   it('honors the limit parameter', () => {
     const u = seedUser('a@x.com', true);
     for (let i = 0; i < 5; i++) {

@@ -42,7 +42,8 @@ export default function CommunityDealsPage() {
     let cancelled = false;
     setState({ kind: 'loading' });
     getCommunityDeals()
-      .then(res => { if (!cancelled) setState({ kind: 'ready', entries: res.entries }); })
+      // Only prices at or below their threshold are deals.
+      .then(res => { if (!cancelled) setState({ kind: 'ready', entries: res.entries.filter(e => dropPctLabel(e.drop_pct) !== null) }); })
       .catch(err => {
         if (cancelled) return;
         setState({ kind: 'error', message: err instanceof Error ? err.message : 'Unknown error' });
@@ -102,8 +103,16 @@ export default function CommunityDealsPage() {
   );
 }
 
+/** "18% below threshold"; at the threshold, "At threshold". Null for a price
+ *  above it (or a bad number): a negative "below" is never shown. */
+function dropPctLabel(dropPct: number): string | null {
+  if (!Number.isFinite(dropPct) || dropPct < 0) return null;
+  const pct = Math.round(dropPct * 100);
+  return pct === 0 ? 'At threshold' : `${pct}% below threshold`;
+}
+
 function DealCard({ entry }: { entry: DealFeedEntry }) {
-  const dropPctLabel = `${(entry.drop_pct * 100).toFixed(0)}% below threshold`;
+  const dropLabel = dropPctLabel(entry.drop_pct);
   return (
     <Link
       to={`/p/${entry.slug}`}
@@ -112,7 +121,7 @@ function DealCard({ entry }: { entry: DealFeedEntry }) {
       <h3 className="text-sm font-semibold text-text mb-1 line-clamp-2">{entry.display_name}</h3>
       <p className="text-xl font-bold text-text mb-2">{fmtPrice(entry.current_price)}</p>
       <p className="text-xs text-text-muted mb-3">
-        <span className="text-success font-medium">{dropPctLabel}</span>
+        <span className="text-success font-medium">{dropLabel}</span>
         <span className="mx-1.5">•</span>
         {fmtHoursAgo(entry.hours_ago)}
       </p>
