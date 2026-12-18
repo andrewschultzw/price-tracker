@@ -205,6 +205,7 @@ export async function sendDiscordPurchaseArm(
   threshold: number,
   buyUrl: string,
   webhookUrl: string,
+  trackerId: number,
 ): Promise<boolean> {
   const embed = {
     title: `🛒 Ready to buy: ${trackerName}`,
@@ -218,9 +219,14 @@ export async function sendDiscordPurchaseArm(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ embeds: [embed] }),
     });
-    return resp.ok;
+    if (!resp.ok) {
+      // Status only: the reply text could echo the embed (the tracker name).
+      logger.error({ status: resp.status, trackerId }, 'Discord purchase-arm failed');
+      return false;
+    }
+    return true;
   } catch (err) {
-    logger.error({ err }, 'Discord purchase-arm failed');
+    logger.error({ err, trackerId }, 'Discord purchase-arm request failed');
     return false;
   }
 }

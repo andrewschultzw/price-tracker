@@ -74,6 +74,17 @@ describe('buildAlertCopyPrompt', () => {
     expect(p.maxOutputChars).toBe(120);
   });
 
+  it('keeps the tracker id (for logs only) out of the prompt', () => {
+    const p = buildAlertCopyPrompt({
+      trackerId: 987654,
+      trackerName: 'Samsung 990 Pro 4TB',
+      oldPrice: 349.99, newPrice: 279,
+      signals: sampleSignals, reasonKey: 'at_all_time_low',
+    });
+    expect(p.user).not.toContain('987654');
+    expect(JSON.stringify(p.system)).not.toContain('987654');
+  });
+
   it('includes price-change context in user block', () => {
     const p = buildAlertCopyPrompt({
       trackerName: 'Samsung 990 Pro 4TB',
