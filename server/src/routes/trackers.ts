@@ -8,12 +8,16 @@ import {
   getOverlapForTracker, getOverlapCountsForUser,
   getSlugForTracker,
   searchTrackersByName,
+  getTrackerUrlById, updateTrackerUrl,
+  type TrackerUrl,
 } from '../db/queries.js';
-import { checkTracker, enqueueSellerCheck } from '../scheduler/cron.js';
+import type { ScrapeOutcome } from '../scraper/extractor.js';
+import { checkTracker, checkTrackerUrl, enqueueSellerCheck } from '../scheduler/cron.js';
+import { forgetPreview, rememberPreview, takePreview } from '../scraper/preview-cache.js';
 import { logger } from '../logger.js';
 import { asyncRoute } from '../lib/http-errors.js';
 import { getDailyMinHistoryForTracker, getRecentLowTiers, getTrackerIdByNormalizedUrl } from '../db/queries.js';
-import { normalizeTrackerUrl } from '../lib/normalize-url.js';
+import { canonicalSellerUrl, normalizeTrackerUrl } from '../lib/normalize-url.js';
 import {
   computePriceStats,
   percentileRank90d,
@@ -34,12 +38,19 @@ import { assertAllowedUrl, EgressBlockedError, NOT_ALLOWED, policyForRole } from
 
 const router = Router();
 
+const CONDITION_VALUES = ['new', 'warehouse', 'refurb', 'open_box'] as const;
+
 const createSchema = z.object({
   name: z.string().min(1).max(200),
-  url: z.string().url(),
+  // Trimmed so the stored URL is the page the tracker checks (and the page
+  // its preview read; see takePreview below).
+  url: z.string().trim().url(),
   threshold_price: z.number().positive().nullable().optional(),
   check_interval_minutes: z.number().int().min(5).optional(),
   css_selector: z.string().nullable().optional(),
+  // The primary seller's condition, set before its first observation (which
+  // can be recorded, and alert, while the tracker is being created).
+  condition: z.enum(CONDITION_VALUES).optional(),
 });
 
 const updateSchema = z
@@ -174,9 +185,103 @@ router.post('/', asyncRoute(async (req: Request, res: Response) => {
     return;
   }
   if (await urlRefused(req, res, parsed.data.url)) return;
-  const tracker = createTracker({ ...parsed.data, user_id: req.user!.userId });
-  res.status(201).json(affiliateTracker(tracker));
+  const userId = req.user!.userId;
+  const tracker = createTracker({ ...parsed.data, user_id: userId });
+
+  // The Add Tracker preview already read this page: record that read as the
+  // tracker's first observation, through the same code a scheduled check
+  // runs (price history, seller state, alerts and their cooldown), so the
+  // tracker page shows the price right away instead of "--". A price already
+  // at the target alerts here, so the response waits for the sends (bounded,
+  // as when a seller is added below).
+  //
+  // Called directly, not through enqueueSellerCheck: between createTracker
+  // and checkTrackerUrl's last_checked_at write the only awaits are resolved
+  // promises (the injected outcome), so a scheduler tick (a timer) cannot
+  // run in between and start a second read of this new seller; after that
+  // write the seller is not due.
+  const outcome = takePreview(userId, canonicalSellerUrl(parsed.data.url), parsed.data.css_selector);
+  const primary = outcome && getTrackerUrlsForTracker(tracker.id).find(u => u.position === 0);
+  if (outcome && primary && primary.status !== 'blocked') {
+    await recordPreviewOnNewSeller(userId, tracker.id, primary, outcome);
+  }
+  res.status(201).json(affiliateTracker(getTrackerById(tracker.id, userId) ?? tracker));
 }));
+
+/**
+ * Record the preview as a new seller's first observation. checkTrackerUrl
+ * turns its own errors into a failed check, so its result is read from
+ * what it left behind:
+ * - a clean check: logged as recorded;
+ * - the observation written (the seller's price or availability), then a
+ *   later step failed (an alert, say): the observation is real and stays,
+ *   as does the failed check, exactly as a scheduled check would leave it;
+ *   re-reading at once would store the price twice and could re-send an
+ *   alert whose cooldown row was the part that failed;
+ * - nothing written (the price insert failed, say): that is not a failed
+ *   check of the store, so the seller goes back to just-created (due on
+ *   the next tick, no error shown).
+ * The tracker exists in every case, so nothing here may fail the create.
+ */
+async function recordPreviewOnNewSeller(
+  userId: number,
+  trackerId: number,
+  fresh: TrackerUrl,
+  outcome: ScrapeOutcome,
+): Promise<void> {
+  const ids = { userId, trackerId, trackerUrlId: fresh.id };
+  let thrown: unknown = null;
+  try {
+    await checkTrackerUrl(fresh.id, false, async () => outcome);
+  } catch (err) {
+    thrown = err;
+  }
+  const thrownMsg = thrown === null ? {} : { err: thrown instanceof Error ? thrown.message : String(thrown) };
+  try {
+    const after = getTrackerUrlById(fresh.id);
+    if (!after) {
+      logger.warn({ ...ids, ...thrownMsg }, 'New tracker seller gone before its preview price was recorded');
+      return;
+    }
+    const clean = thrown === null && after.last_checked_at !== null && after.consecutive_failures === 0
+      && after.last_error === null && after.status === fresh.status;
+    if (clean) {
+      logger.info(ids, 'New tracker recorded the price its preview read');
+      return;
+    }
+    // A new seller's availability is 'unknown'; a priced or out-of-stock
+    // read changes it in the same write as the price and the healthy state.
+    // (A price row alone is not enough: if that seller write failed, the
+    // seller never got the price.)
+    const written = after.availability !== fresh.availability;
+    if (written) {
+      logger.warn(
+        { ...ids, ...thrownMsg, checkError: after.last_error },
+        'New tracker recorded its preview price, but the check failed after',
+      );
+      return;
+    }
+    updateTrackerUrl(fresh.id, {
+      last_checked_at: fresh.last_checked_at,
+      last_error: fresh.last_error,
+      consecutive_failures: fresh.consecutive_failures,
+      failure_kind: fresh.failure_kind,
+      status: fresh.status,
+      dormant_step: fresh.dormant_step,
+      next_retry_at: fresh.next_retry_at,
+    });
+    refreshTrackerAggregates(trackerId);
+    logger.warn(
+      { ...ids, ...thrownMsg, checkError: after.last_error },
+      'Could not record the preview price on a new tracker; the first scheduled check will',
+    );
+  } catch (err) {
+    logger.error(
+      { ...ids, ...thrownMsg, restoreErr: err instanceof Error ? err.message : String(err) },
+      'Could not settle a new tracker after recording its preview; the tracker was created',
+    );
+  }
+}
 
 router.get('/:id', (req: Request, res: Response) => {
   const tracker = getTrackerById(Number(req.params.id), req.user!.userId);
@@ -302,8 +407,6 @@ router.get('/:id/overlap', (req: Request, res: Response) => {
 
 // --- Seller URLs (tracker_urls) ---
 
-const CONDITION_VALUES = ['new', 'warehouse', 'refurb', 'open_box'] as const;
-
 const addUrlSchema = z.object({
   url: z.string().url(),
   condition: z.enum(CONDITION_VALUES).default('new'),
@@ -412,17 +515,25 @@ router.post('/test-scrape', asyncRoute(async (req: Request, res: Response) => {
     res.status(400).json({ error: 'css_selector must be a string' });
     return;
   }
+  // Read the page the tracker will check: Amazon links are stored in their
+  // canonical /dp/<ASIN> form (createTracker), and a query such as a seller
+  // id can show a different offer than the tracker will see.
+  const target = canonicalSellerUrl(url);
   // The patient browser reads this store once the tracker is saved. Loading
   // it from the server would only hit the block the box exists to avoid.
-  if (boxReadsUrl(String(url), req.user?.role)) {
-    logger.info({ userId: req.user?.userId, host: hostOf(String(url)) }, 'Test scrape skipped: the patient browser reads this host');
+  if (boxReadsUrl(target, req.user?.role)) {
+    logger.info({ userId: req.user?.userId, host: hostOf(target) }, 'Test scrape skipped: the patient browser reads this host');
     res.json({ browserBox: true });
     return;
   }
   try {
-    const result = await extractPrice(url, css_selector, { policy: policyForRole(req.user?.role) });
+    const result = await extractPrice(target, css_selector, { policy: policyForRole(req.user?.role) });
+    // Keyed on the page actually read, as is the lookup on create.
+    rememberPreview(req.user!.userId, target, css_selector, result);
     res.json(result);
   } catch (err) {
+    // A later preview that failed replaces an earlier good one.
+    forgetPreview(req.user!.userId, target, css_selector);
     // The shared Shopify pool is backing off: not "this store blocks us",
     // just "try again after <time>". Its message is already plain; the
     // client shows the embedded instant (also sent as retry_at) in the
@@ -436,7 +547,7 @@ router.post('/test-scrape', asyncRoute(async (req: Request, res: Response) => {
     // error (status, URL) in the log only.
     const kind = classifyFailure(err);
     let host = '';
-    try { host = new URL(String(url)).hostname; } catch { host = ''; }
+    try { host = new URL(target).hostname; } catch { host = ''; }
     logger.warn(
       {
         userId: req.user?.userId,

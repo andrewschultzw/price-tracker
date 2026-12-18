@@ -310,9 +310,12 @@ export function createTracker(data: {
   check_interval_minutes?: number;
   css_selector?: string | null;
   user_id: number;
+  /** The primary seller's condition (default 'new'). */
+  condition?: TrackerUrlCondition;
 }): Tracker {
   const db = getDb();
   const interval = data.check_interval_minutes ?? 360;
+  const condition = data.condition ?? 'new';
   // Amazon product links are stored in their canonical /dp/<ASIN> form.
   const url = canonicalSellerUrl(data.url);
   const normalizedUrl = normalizeTrackerUrl(url);
@@ -336,11 +339,11 @@ export function createTracker(data: {
     // immediately rather than failing through 3 cron ticks first.
     if (isBlockedRetailerHost(url)) {
       db.prepare(
-        `INSERT INTO tracker_urls (tracker_id, url, position, status, last_error)
-         VALUES (?, ?, 0, 'blocked', ?)`,
-      ).run(trackerId, url, RETAILER_BLOCKED_ERROR_MESSAGE);
+        `INSERT INTO tracker_urls (tracker_id, url, position, condition, status, last_error)
+         VALUES (?, ?, 0, ?, 'blocked', ?)`,
+      ).run(trackerId, url, condition, RETAILER_BLOCKED_ERROR_MESSAGE);
     } else {
-      db.prepare(`INSERT INTO tracker_urls (tracker_id, url, position) VALUES (?, ?, 0)`).run(trackerId, url);
+      db.prepare(`INSERT INTO tracker_urls (tracker_id, url, position, condition) VALUES (?, ?, 0, ?)`).run(trackerId, url, condition);
     }
     return getTrackerById(trackerId, data.user_id)!;
   })();

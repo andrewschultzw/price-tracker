@@ -176,7 +176,7 @@ export const getTracker = (id: number) => request<Tracker>(`/trackers/${id}`);
 export const createTracker = (data: {
   name: string; url: string;
   threshold_price?: number | null; check_interval_minutes?: number;
-  css_selector?: string | null;
+  css_selector?: string | null; condition?: TrackerUrlCondition;
 }) => request<Tracker>('/trackers', { method: 'POST', body: JSON.stringify(data) });
 export const updateTracker = (id: number, data: Partial<Tracker>) =>
   request<Tracker>(`/trackers/${id}`, { method: 'PUT', body: JSON.stringify(data) });
