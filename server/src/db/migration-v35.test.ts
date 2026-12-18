@@ -106,6 +106,20 @@ describe('migration v35: old public slugs stored as keyed hashes', () => {
     expect(rows()).toEqual(once);
   });
 
+  it('after a rollback, a plain row an older build wrote wins over the hashed row for the same slug', () => {
+    // v35 ran, then an older build (which can't see hashed rows) reused the
+    // slug and wrote a newer plain redirect. Re-deploying reruns v35.
+    const live = seedPlainRedirects();
+    runMigrations();
+    getDb().prepare('INSERT INTO public_product_slug_redirects (old_slug, slug, created_at) VALUES (?, ?, 9)')
+      .run(LABEL_SLUG, 'made-up-newer-target-abcdef');
+    getDb().prepare('DELETE FROM schema_migrations WHERE version = 35').run();
+    runMigrations();
+    expect(getSlugRedirect(LABEL_SLUG)).toBe('made-up-newer-target-abcdef');
+    expect(getSlugRedirect(OTHER_LABEL_SLUG)).toBe(live);
+    expect(rows().every(r => r.old_slug.startsWith(SLUG_REDIRECT_KEY_PREFIX))).toBe(true);
+  });
+
   it('a live page still wins over an old link that shares its slug', () => {
     const live = seedPlainRedirects();
     getDb().prepare('INSERT INTO public_product_slug_redirects (old_slug, slug, created_at) VALUES (?, ?, 3)')

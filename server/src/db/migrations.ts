@@ -1349,6 +1349,9 @@ const migrations: Migration[] = [
       // as a redirect. Each is replaced by its keyed hash (slugRedirectKey);
       // lookups hash the requested slug, so old links keep redirecting.
       // Rows only, no table rewrite. Idempotent: hashed rows are skipped.
+      // A plain row whose hash is already stored can only be newer (an older
+      // build wrote it after a rollback, unable to see hashed rows), so it
+      // replaces the hashed one, as renamePageSlug's OR REPLACE would.
       // Freed database pages, the WAL and existing backups keep the plain
       // text until they are overwritten or deleted.
       const db = getDb();
@@ -1357,7 +1360,7 @@ const migrations: Migration[] = [
       const plain = db.prepare(
         'SELECT old_slug, slug, created_at FROM public_product_slug_redirects WHERE substr(old_slug, 1, ?) <> ?',
       ).all(SLUG_REDIRECT_KEY_PREFIX.length, SLUG_REDIRECT_KEY_PREFIX) as Array<{ old_slug: string; slug: string; created_at: number }>;
-      const add = db.prepare('INSERT OR IGNORE INTO public_product_slug_redirects (old_slug, slug, created_at) VALUES (?, ?, ?)');
+      const add = db.prepare('INSERT OR REPLACE INTO public_product_slug_redirects (old_slug, slug, created_at) VALUES (?, ?, ?)');
       const drop = db.prepare('DELETE FROM public_product_slug_redirects WHERE old_slug = ?');
       for (const row of plain) {
         add.run(slugRedirectKey(row.old_slug), row.slug, row.created_at);
