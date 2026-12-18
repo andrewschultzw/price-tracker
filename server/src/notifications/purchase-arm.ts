@@ -34,7 +34,7 @@ export async function firePurchaseArm(
   // The owner's alerts go only where the owner may send (net/egress.ts).
   withEgressPolicy(policyForUser(userId), () => {
     if (channels.discord) {
-      tasks.push({ name: 'discord', p: sendDiscordPurchaseArm(trackerName, currentPrice, threshold, buyUrl, channels.discord) });
+      tasks.push({ name: 'discord', p: sendDiscordPurchaseArm(trackerName, currentPrice, threshold, buyUrl, channels.discord, trackerId) });
     }
     if (channels.ntfy) {
       tasks.push({ name: 'ntfy', p: sendNtfyPurchaseArm(trackerName, currentPrice, threshold, buyUrl, channels.ntfy, channels.ntfyToken, trackerId) });
@@ -43,7 +43,7 @@ export async function firePurchaseArm(
       tasks.push({ name: 'web_push', p: sendWebPushPurchaseArm(trackerName, currentPrice, threshold, buyUrl, userId) });
     }
     if (channels.email) {
-      tasks.push({ name: 'email', p: sendEmailPurchaseArm(trackerName, currentPrice, buyUrl, channels.email, title, body) });
+      tasks.push({ name: 'email', p: sendEmailPurchaseArm(trackerName, currentPrice, buyUrl, channels.email, title, body, trackerId) });
     }
     if (channels.webhook) {
       tasks.push({ name: 'webhook', p: sendGenericPurchaseArm(trackerName, currentPrice, threshold, buyUrl, channels.webhook, body, trackerId) });
