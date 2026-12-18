@@ -1354,22 +1354,32 @@ const migrations: Migration[] = [
       // replaces the hashed one, as renamePageSlug's OR REPLACE would.
       // Freed database pages, the WAL and existing backups keep the plain
       // text until they are overwritten or deleted.
-      const db = getDb();
-      const hasTable = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'public_product_slug_redirects'").get();
-      if (!hasTable) return;
-      const plain = db.prepare(
-        'SELECT old_slug, slug, created_at FROM public_product_slug_redirects WHERE substr(old_slug, 1, ?) <> ?',
-      ).all(SLUG_REDIRECT_KEY_PREFIX.length, SLUG_REDIRECT_KEY_PREFIX) as Array<{ old_slug: string; slug: string; created_at: number }>;
-      const add = db.prepare('INSERT OR REPLACE INTO public_product_slug_redirects (old_slug, slug, created_at) VALUES (?, ?, ?)');
-      const drop = db.prepare('DELETE FROM public_product_slug_redirects WHERE old_slug = ?');
-      for (const row of plain) {
-        add.run(slugRedirectKey(row.old_slug), row.slug, row.created_at);
-        drop.run(row.old_slug);
-      }
-      logger.info({ hashed: plain.length }, 'Old public slugs stored as keyed hashes');
+      // runMigrations also repeats this pass on every start (see there).
+      logger.info({ hashed: hashPlainSlugRedirects() }, 'Old public slugs stored as keyed hashes');
     },
   },
 ];
+
+/**
+ * Store every plain old slug as its keyed hash (v35). Returns how many it
+ * hashed. Idempotent: hashed rows are skipped. Needs settings crypto only
+ * when there is a plain row to hash, and throws without it.
+ */
+function hashPlainSlugRedirects(): number {
+  const db = getDb();
+  const hasTable = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'public_product_slug_redirects'").get();
+  if (!hasTable) return 0;
+  const plain = db.prepare(
+    'SELECT old_slug, slug, created_at FROM public_product_slug_redirects WHERE substr(old_slug, 1, ?) <> ?',
+  ).all(SLUG_REDIRECT_KEY_PREFIX.length, SLUG_REDIRECT_KEY_PREFIX) as Array<{ old_slug: string; slug: string; created_at: number }>;
+  const add = db.prepare('INSERT OR REPLACE INTO public_product_slug_redirects (old_slug, slug, created_at) VALUES (?, ?, ?)');
+  const drop = db.prepare('DELETE FROM public_product_slug_redirects WHERE old_slug = ?');
+  for (const row of plain) {
+    add.run(slugRedirectKey(row.old_slug), row.slug, row.created_at);
+    drop.run(row.old_slug);
+  }
+  return plain.length;
+}
 
 /**
  * Test hook: every migration's version, in source order. runMigrations skips
@@ -1409,4 +1419,11 @@ export function runMigrations(): void {
 
     logger.info({ version: migration.version }, 'Migration applied');
   }
+
+  // A build without v35 (after a rollback) writes old slugs in plain text,
+  // which this build can't look up, so those old links 404. Re-upgrading
+  // without deleting schema_migrations row 35 wouldn't rerun v35, so its
+  // pass runs on every start: one small table, a no-op once all are hashed.
+  const hashed = db.transaction(hashPlainSlugRedirects)();
+  if (hashed > 0) logger.warn({ hashed }, 'Hashed old public slugs an older build stored in plain text');
 }
