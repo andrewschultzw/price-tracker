@@ -78,7 +78,10 @@ function renamePageSlug(oldSlug: string, title: string, productKey: string): boo
     if (taken.get(slug, slug)) continue;
     db.prepare('UPDATE public_product_slugs SET slug = ? WHERE slug = ?').run(slug, oldSlug);
     db.prepare('UPDATE public_product_slug_redirects SET slug = ? WHERE slug = ?').run(slug, oldSlug);
-    db.prepare('INSERT INTO public_product_slug_redirects (old_slug, slug, created_at) VALUES (?, ?, ?)')
+    // OR REPLACE: the page moving off oldSlug owns it, so an older redirect
+    // from the same slug (data from before createSlugForUrl skipped old
+    // slugs) now points here.
+    db.prepare('INSERT OR REPLACE INTO public_product_slug_redirects (old_slug, slug, created_at) VALUES (?, ?, ?)')
       .run(oldSlug, slug, Date.now());
     return true;
   }

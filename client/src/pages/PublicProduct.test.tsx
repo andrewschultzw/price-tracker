@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Routes, Route, useLocation, useNavigate } from 'react-router-dom';
 import PublicProduct from './PublicProduct';
 import { AuthProvider } from '../context/AuthContext';
 import * as api from '../api';
@@ -119,6 +119,45 @@ describe('PublicProduct', () => {
     expect(await screen.findByRole('heading', { name: 'Made-up Widget' })).toBeInTheDocument();
     await waitFor(() => expect(pathname).toBe('/p/made-up-widget-abc123'));
     expect(getProduct).toHaveBeenCalledWith('0123456789ab');
+  });
+
+  it('an in-app move to another product page stays there while it loads', async () => {
+    const product = (slug: string, name: string) => ({
+      slug, display_name: name, normalized_url: `shop.example/products/${slug}`, product_url: null,
+      lowest_current_price: 10, lowest_ever_price: 9, sample_count: 2, first_observed: '2026-01-01', price_history: [],
+    });
+    let releaseB: (v: ReturnType<typeof product>) => void = () => {};
+    vi.spyOn(api, 'getPublicProduct').mockImplementation(slug =>
+      slug === 'made-up-first-aaaaaa'
+        ? Promise.resolve(product('made-up-first-aaaaaa', 'Made-up First'))
+        : new Promise(resolve => { releaseB = resolve; }),
+    );
+    let pathname = '';
+    let go: (to: string) => void = () => {};
+    function Harness() {
+      pathname = useLocation().pathname;
+      go = useNavigate();
+      return null;
+    }
+    vi.spyOn(api, 'getSetupStatus').mockResolvedValue({ needsSetup: false, hasSetupToken: false });
+    vi.spyOn(api, 'getMe').mockRejectedValue(new Error('Not authenticated'));
+    render(
+      <MemoryRouter initialEntries={['/p/made-up-first-aaaaaa']}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/p/:slug" element={<><PublicProduct /><Harness /></>} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('heading', { name: 'Made-up First' })).toBeInTheDocument();
+    act(() => go('/p/made-up-second-bbbbbb'));
+    // The first product is still in state for a moment: that must not send us back.
+    await act(async () => { await Promise.resolve(); });
+    expect(pathname).toBe('/p/made-up-second-bbbbbb');
+    await act(async () => { releaseB(product('made-up-second-bbbbbb', 'Made-up Second')); });
+    expect(await screen.findByRole('heading', { name: 'Made-up Second' })).toBeInTheDocument();
+    expect(pathname).toBe('/p/made-up-second-bbbbbb');
   });
 
   it('stays on the address it was given when that is already the current slug', async () => {

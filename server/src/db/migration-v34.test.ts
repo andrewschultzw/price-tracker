@@ -89,6 +89,39 @@ describe('migration v34: public pages named by scraped titles only', () => {
     expect((await request(app).get('/sitemap.xml')).text).not.toMatch(/\/p\/[^<]/);
   });
 
+  it('moves every label-bearing page to its own slug and leaves a key-only page alone', async () => {
+    const db = getDb();
+    const owner = Number(db.prepare(
+      `INSERT INTO users (email, password_hash, display_name, role, is_active) VALUES ('pat@example.test', 'h', 'Pat', 'user', 1)`,
+    ).run().lastInsertRowid);
+    createTracker({ name: 'Made-up Rod (Dad) [truck]', url: `https://${KEY}`, user_id: owner });
+    const reel = createTracker({ name: 'Reel (my label)', url: 'https://shop.example/products/made-up-reel', user_id: owner });
+    const net = createTracker({ name: 'Net (my label)', url: 'https://shop.example/products/made-up-net', user_id: owner });
+    rollBackToV33();
+    // As v13 made them: two pages named from labels, and one whose slug
+    // already is the key-only one.
+    db.prepare('UPDATE public_product_slugs SET slug = ?, display_name = ? WHERE normalized_url = ?')
+      .run(OLD_SLUG, 'Made-up Rod (Dad) [truck]', KEY);
+    db.prepare('UPDATE public_product_slugs SET slug = ?, display_name = ? WHERE normalized_url = ?')
+      .run('reel-my-label-d4e5f6', 'Reel (my label)', reel.normalized_url);
+    const netSlug = (db.prepare('SELECT slug FROM public_product_slugs WHERE normalized_url = ?').get(net.normalized_url) as { slug: string }).slug;
+
+    runMigrations();
+
+    const slugs = db.prepare('SELECT normalized_url, slug, display_name FROM public_product_slugs ORDER BY normalized_url').all() as
+      { normalized_url: string; slug: string; display_name: string }[];
+    expect(slugs.every(s => /^[0-9a-f]{12}$/.test(s.slug) && s.display_name === '')).toBe(true);
+    expect(new Set(slugs.map(s => s.slug)).size).toBe(3);
+    expect(slugs.find(s => s.normalized_url === net.normalized_url)!.slug).toBe(netSlug);
+    const redirects = db.prepare('SELECT old_slug, slug FROM public_product_slug_redirects ORDER BY old_slug').all() as
+      { old_slug: string; slug: string }[];
+    expect(redirects.map(r => r.old_slug)).toEqual([OLD_SLUG, 'reel-my-label-d4e5f6']);
+    const app = makeApp();
+    for (const r of redirects) {
+      expect((await request(app).get(`/p/${r.old_slug}`)).headers.location).toBe(`/p/${r.slug}`);
+    }
+  });
+
   it('runs on a database whose pages have no titles yet, and running it again changes nothing', () => {
     seedLabelledPage();
     expect(() => runMigrations()).not.toThrow();

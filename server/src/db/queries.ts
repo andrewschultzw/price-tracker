@@ -1652,9 +1652,14 @@ export function createSlugForUrl(
      VALUES (?, ?, '', ?, ?)`,
   );
   const hasPage = db.prepare('SELECT 1 FROM public_product_slugs WHERE normalized_url = ?');
-  // A longer hash only if another product's page already holds the slug.
+  const isOldSlug = db.prepare('SELECT 1 FROM public_product_slug_redirects WHERE old_slug = ?');
+  // A longer hash only if another product's page already holds the slug, or
+  // an old link still redirects from it (this key's earlier page was re-keyed
+  // and renamed, e.g. a short link the store resolved).
   for (let extra = 0; extra <= 12 && !hasPage.get(normalized_url); extra += 4) {
-    insert.run(untitledSlug(normalized_url, extra), normalized_url, Date.now(), tracker_id);
+    const slug = untitledSlug(normalized_url, extra);
+    if (isOldSlug.get(slug)) continue;
+    insert.run(slug, normalized_url, Date.now(), tracker_id);
   }
   // An existing page for this product whose tracker is gone adopts the new
   // tracker, so the page follows it from now on.
@@ -1672,11 +1677,14 @@ export function createSlugForUrl(
 /**
  * Where an old slug now lives: a page's slug changes when its first title
  * arrives, and every page's label-bearing slug was replaced in migration
- * v34. Old slugs answer with a 301 to the current one. Null if unknown.
+ * v34. Old slugs answer with a 301 to the current one. Null if unknown, or
+ * if a live page holds the slug (a live page always wins over an old link).
  */
 export function getSlugRedirect(oldSlug: string): string | null {
   const row = getDb().prepare(
-    'SELECT slug FROM public_product_slug_redirects WHERE old_slug = ?',
+    `SELECT r.slug FROM public_product_slug_redirects r
+      WHERE r.old_slug = ?
+        AND NOT EXISTS (SELECT 1 FROM public_product_slugs p WHERE p.slug = r.old_slug)`,
   ).get(oldSlug) as { slug: string } | undefined;
   return row?.slug ?? null;
 }

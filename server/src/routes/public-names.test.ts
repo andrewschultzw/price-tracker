@@ -5,7 +5,7 @@ import express from 'express';
 import request from 'supertest';
 import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
-import { createTracker, addNotification, setSetting } from '../db/queries.js';
+import { createTracker, addNotification, setSetting, getTrackerById, updateTrackerNormalizedUrl } from '../db/queries.js';
 import { adoptScrapedTitle } from '../db/tracker-title.js';
 import publicProductRoutes, { publicPageRedirect, sitemapHandler } from './public-products.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
@@ -130,5 +130,49 @@ describe('public pages show product-level names only', () => {
     const app = makeApp();
     expect((await request(app).get('/api/public/products/made-up-nothing')).status).toBe(404);
     expect((await request(app).get('/p/made-up-nothing')).text).toBe('the client app');
+  });
+
+  it("a new page never takes a slug an old link still redirects from (a short link's key moved on)", async () => {
+    const SHORT = 'https://shop.example/s/made-up-short';
+    const SHORT_KEY = 'shop.example/s/made-up-short';
+    const LONG_KEY = 'shop.example/products/made-up-landing-net';
+    const userId = seedOptedInUser();
+    // User 1's short link: the scrape follows it to the long URL, re-keys the
+    // page, and names it, leaving a redirect from the short key's slug.
+    const t1 = createTracker({ name: 'Net (my label)', url: SHORT, user_id: userId, threshold_price: 100 });
+    const firstSlug = (getDb().prepare('SELECT slug FROM public_product_slugs WHERE normalized_url = ?').get(SHORT_KEY) as { slug: string }).slug;
+    updateTrackerNormalizedUrl(t1.id, LONG_KEY);
+    adoptScrapedTitle(getTrackerById(t1.id)!, LONG_KEY, 'Made-up Landing Net');
+    const app = makeApp();
+    const titledSlug = (await request(app).get(`/p/${firstSlug}`)).headers.location?.replace('/p/', '');
+    expect(titledSlug).toMatch(/^made-up-landing-net-[0-9a-f]{6}$/);
+
+    // User 2 adds the same short link: the short key has no page now.
+    const t2 = createTracker({ name: 'Net (other label)', url: SHORT, user_id: userId, threshold_price: 100 });
+    const second = getDb().prepare('SELECT slug FROM public_product_slugs WHERE normalized_url = ?').get(SHORT_KEY) as { slug: string };
+    expect(second.slug).not.toBe(firstSlug);
+    // The old link still reaches the first page; the new page answers at its own slug.
+    expect((await request(app).get(`/p/${firstSlug}`)).headers.location).toBe(`/p/${titledSlug}`);
+    expect((await request(app).get(`/p/${second.slug}`)).text).toBe('the client app');
+    expect((await request(app).get(`/api/public/products/${second.slug}`)).status).toBe(200);
+    // Its own title can still name it (no clash with the old redirect).
+    expect(() => adoptScrapedTitle(getTrackerById(t2.id)!, SHORT_KEY, 'Made-up Landing Net')).not.toThrow();
+  });
+
+  it('where a live page and an old link already share a slug, the live page wins and its title still lands', async () => {
+    const userId = seedOptedInUser();
+    const t = createTracker({ name: LABEL, url: URL, user_id: userId, threshold_price: 100 });
+    const live = pageSlug();
+    // A clash written before new pages skipped old slugs.
+    getDb().prepare('INSERT INTO public_product_slug_redirects (old_slug, slug, created_at) VALUES (?, ?, 0)')
+      .run(live, 'made-up-elsewhere-abcdef');
+    const app = makeApp();
+    expect((await request(app).get(`/p/${live}`)).text).toBe('the client app');
+    expect((await request(app).get(`/api/public/products/${live}`)).status).toBe(200);
+
+    adoptScrapedTitle(getTrackerById(t.id)!, KEY, 'Made-up Spinning Rod');
+    const titled = pageSlug();
+    expect(titled).toMatch(/^made-up-spinning-rod-[0-9a-f]{6}$/);
+    expect((await request(app).get(`/p/${live}`)).headers.location).toBe(`/p/${titled}`);
   });
 });
