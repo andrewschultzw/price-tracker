@@ -130,7 +130,7 @@ vi.mock('../config.js', () => ({
   config: {
     smtpHost: 'smtp.gmail.com',
     smtpPort: 465,
-    smtpUser: 'homelab.schultz@gmail.com',
+    smtpUser: 'sender@example.com',
     smtpPass: 'app-pass',
     smtpFrom: 'Price Tracker <alerts@schultzsolutions.tech>',
   },
@@ -852,21 +852,21 @@ This task is for the human — Claude walks through the steps interactively. Ski
 
 - [ ] **Step 1: Gmail app password**
 
-Ask the user to visit https://myaccount.google.com/apppasswords while signed in as `homelab.schultz@gmail.com`. Name: `Price Tracker SMTP`. Copy the 16-character value. **Keep this to paste into .env later.**
+Ask the user to visit https://myaccount.google.com/apppasswords while signed in as `sender@example.com`. Name: `Price Tracker SMTP`. Copy the 16-character value. **Keep this to paste into .env later.**
 
 - [ ] **Step 2: Cloudflare Email Routing for `alerts@schultzsolutions.tech`**
 
-Cloudflare dashboard → schultzsolutions.tech → Email → Email Routing → Routes → Create address → Custom address `alerts` → action "Send to an email" → `homelab.schultz@gmail.com` → Save.
+Cloudflare dashboard → schultzsolutions.tech → Email → Email Routing → Routes → Create address → Custom address `alerts` → action "Send to an email" → `sender@example.com` → Save.
 
 - [ ] **Step 3: Gmail Send-As**
 
-In `homelab.schultz@gmail.com`: Settings (gear) → See all settings → **Accounts** tab → **Send mail as** → **Add another email address**.
+In `sender@example.com`: Settings (gear) → See all settings → **Accounts** tab → **Send mail as** → **Add another email address**.
 - Name: `Price Tracker`
 - Email: `alerts@schultzsolutions.tech`
 - ✅ Treat as an alias (checked)
 - SMTP server: `smtp.gmail.com`
 - Port: `465`
-- Username: `homelab.schultz@gmail.com`
+- Username: `sender@example.com`
 - Password: the app password from step 1
 - Secured connection using SSL
 - Add account → paste verification code from inbox → confirm.
@@ -884,7 +884,7 @@ ssh root@192.168.1.166
 cat >> /opt/price-tracker/.env <<'EOF'
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=465
-SMTP_USER=homelab.schultz@gmail.com
+SMTP_USER=sender@example.com
 SMTP_PASS=<app password from Task 7 step 1>
 SMTP_FROM=Price Tracker <alerts@schultzsolutions.tech>
 EOF
@@ -907,7 +907,7 @@ In the browser at https://prices.schultzsolutions.tech → Settings → enter a 
 
 If it fails, check:
 - `journalctl -u price-tracker -f` for SMTP errors (`EAUTH` → wrong app password; `ETIMEDOUT` → firewall blocking 465)
-- Gmail's "Sent" folder on `homelab.schultz@gmail.com` — test messages should appear there
+- Gmail's "Sent" folder on `sender@example.com` — test messages should appear there
 - Cloudflare Email Routing Activity log for bounces
 
 - [ ] **Step 5: End-to-end price alert smoke**

@@ -114,6 +114,28 @@ describe('CommunityDeals', () => {
     expect(screen.queryByText(/-\d+% below/)).toBeNull();
   });
 
+  it('says "<1% below threshold" for a drop that rounds to 0%, however small, and "At threshold" only at it', async () => {
+    const entry = (slug: string, name: string, current_price: number, drop_pct: number) => ({
+      slug, display_name: name, current_price, threshold_price: 100, drop_pct, hours_ago: 1,
+      normalized_url: `shop.example/products/${slug}`,
+    });
+    vi.spyOn(api, 'getCommunityDeals').mockResolvedValue({
+      entries: [
+        entry('made-up-rod-eeeeee', 'Made-up Rod', 99.51, 0.0049),
+        entry('made-up-reel-ffffff', 'Made-up Reel', 99.9, 0.001),
+        entry('made-up-line-111111', 'Made-up Line', 99.99, 0.0001),
+        entry('made-up-hook-222222', 'Made-up Hook', 100, 0),
+        entry('made-up-net-333333', 'Made-up Net', 99.5, 0.005),
+      ],
+      generated_at: '2026-05-06T12:00:00.000Z',
+    });
+    renderAt('/deals');
+    expect(await screen.findByRole('heading', { name: 'Made-up Rod' })).toBeInTheDocument();
+    expect(screen.getAllByText('<1% below threshold')).toHaveLength(3);
+    expect(screen.getAllByText('At threshold')).toHaveLength(1);
+    expect(screen.getByText('1% below threshold')).toBeInTheDocument();
+  });
+
   it('leaves out an entry whose drop is missing or not a number', async () => {
     const base = { current_price: 90, threshold_price: 100, hours_ago: 1 };
     vi.spyOn(api, 'getCommunityDeals').mockResolvedValue({
