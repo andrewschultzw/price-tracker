@@ -440,18 +440,19 @@ router.post('/test-scrape', asyncRoute(async (req: Request, res: Response) => {
     res.status(400).json({ error: 'css_selector must be a string' });
     return;
   }
+  // Read the page the tracker will check: Amazon links are stored in their
+  // canonical /dp/<ASIN> form (createTracker), and a query such as a seller
+  // id can show a different offer than the tracker will see.
+  const target = canonicalSellerUrl(url);
   // The patient browser reads this store once the tracker is saved. Loading
   // it from the server would only hit the block the box exists to avoid.
-  if (boxReadsUrl(String(url), req.user?.role)) {
-    logger.info({ userId: req.user?.userId, host: hostOf(String(url)) }, 'Test scrape skipped: the patient browser reads this host');
+  if (boxReadsUrl(target, req.user?.role)) {
+    logger.info({ userId: req.user?.userId, host: hostOf(target) }, 'Test scrape skipped: the patient browser reads this host');
     res.json({ browserBox: true });
     return;
   }
   try {
-    // Read the page the tracker will check: Amazon links are stored in their
-    // canonical /dp/<ASIN> form (createTracker), and a query such as a
-    // seller id can show a different offer than the tracker will see.
-    const result = await extractPrice(canonicalSellerUrl(url), css_selector, { policy: policyForRole(req.user?.role) });
+    const result = await extractPrice(target, css_selector, { policy: policyForRole(req.user?.role) });
     rememberPreview(req.user!.userId, url, css_selector, result);
     res.json(result);
   } catch (err) {
@@ -470,7 +471,7 @@ router.post('/test-scrape', asyncRoute(async (req: Request, res: Response) => {
     // error (status, URL) in the log only.
     const kind = classifyFailure(err);
     let host = '';
-    try { host = new URL(String(url)).hostname; } catch { host = ''; }
+    try { host = new URL(target).hostname; } catch { host = ''; }
     logger.warn(
       {
         userId: req.user?.userId,

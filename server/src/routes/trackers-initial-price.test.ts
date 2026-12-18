@@ -165,6 +165,12 @@ describe('a new tracker starts with the price its preview read', () => {
     expect(res.body.last_price).toBe(49.99);
   });
 
+  it('a preview of something that is not a URL still fails plainly (no 500)', async () => {
+    vi.mocked(extractPrice).mockRejectedValueOnce(new TypeError('Invalid URL'));
+    const res = await preview({ url: 'not a url at all' });
+    expect(res.status).toBe(422);
+  });
+
   it('a failed preview leaves nothing to use', async () => {
     vi.mocked(extractPrice).mockRejectedValueOnce(new Error('page not found'));
     expect((await preview({ url: URL })).status).toBe(422);
