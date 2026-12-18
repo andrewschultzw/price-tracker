@@ -160,9 +160,10 @@ export async function extractPrice(
   // If user provided a CSS selector, try that first with a separate page load
   if (cssSelector) {
     logger.debug({ url, strategy: 'css-selector' }, 'Trying user CSS selector');
-    const price = await extractWithCssSelector(url, cssSelector, policy);
-    if (price !== null) {
-      return { price, currency: 'USD', strategy: 'css-selector', finalUrl: url, title: null };
+    const found = await extractWithCssSelector(url, cssSelector, policy);
+    if (found !== null) {
+      // TODO(debt): finalUrl is the requested URL, not the loaded one (tasks/todo.md).
+      return { price: found.price, currency: 'USD', strategy: 'css-selector', finalUrl: url, title: found.title };
     }
     logger.debug({ url }, 'User CSS selector failed, falling back to pipeline');
   }
