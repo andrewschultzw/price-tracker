@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { cleanProductTitle, extractProductTitle } from './product-title.js';
+import { cleanProductTitle, extractProductTitle, extractProductMarkupTitle } from './product-title.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const fixture = (name: string): string =>
@@ -22,6 +22,31 @@ describe('extractProductTitle', () => {
   it('finds Product.name inside @graph containers', () => {
     const html = `<script type="application/ld+json">{"@graph":[{"@type":"WebSite"},{"@type":"Product","name":"Nested Gadget"}]}</script>`;
     expect(extractProductTitle(html)).toBe('Nested Gadget');
+  });
+
+  describe('a Product in a list of other products is not the page product', () => {
+    const ld = (json: string) => `<script type="application/ld+json">${json}</script>`;
+
+    it('skips a recommendations ItemList; the markup-only read finds nothing, the share flow falls back', () => {
+      const html = `<title>No longer available | Made-up Store</title>${ld(
+        '{"@type":"ItemList","itemListElement":[{"@type":"ListItem","item":{"@type":"Product","name":"Recommended Other Rod"}}]}')}`;
+      expect(extractProductMarkupTitle(html)).toBeNull();
+      expect(extractProductTitle(html)).toBe('No longer available');
+    });
+
+    it.each(['itemListElement', 'isRelatedTo', 'isSimilarTo', 'isAccessoryOrSparePartFor'])('skips %s', (key) => {
+      const html = ld(`{"@type":"WebPage","${key}":[{"@type":"Product","name":"Made-up Other Product"}]}`);
+      expect(extractProductMarkupTitle(html)).toBeNull();
+    });
+
+    it("still finds the page's own Product next to them, in @graph or mainEntity", () => {
+      const graph = ld(`{"@graph":[
+        {"@type":"ItemList","itemListElement":[{"@type":"Product","name":"Recommended Other Rod"}]},
+        {"@type":"Product","name":"Made-up Carbon Rod","isRelatedTo":{"@type":"Product","name":"Made-up Reel"}}]}`);
+      expect(extractProductMarkupTitle(graph)).toBe('Made-up Carbon Rod');
+      const main = ld('{"@type":"WebPage","mainEntity":{"@type":"Product","name":"Made-up Landing Net"}}');
+      expect(extractProductMarkupTitle(main)).toBe('Made-up Landing Net');
+    });
   });
 
   it('falls back to og:title, both attribute orders', () => {
