@@ -1,5 +1,6 @@
 import { chromium } from 'playwright';
-import { closeContextSafely, createContext } from '../browser.js';
+import { closeContextSafely, createContext, isBotCheckPage } from '../browser.js';
+import { normalizeTrackerUrl } from '../../lib/normalize-url.js';
 import { PUBLIC_ONLY, type EgressPolicy } from '../../net/egress.js';
 import { parsePrice } from '../extractor.js';
 import { extractProductTitle } from './product-title.js';
@@ -14,8 +15,11 @@ import {
 /**
  * Extract price using a user-provided CSS selector.
  * This re-fetches the page with Playwright to use real DOM querying.
- * The product title comes from the same page (null when it has none, or
- * the read fails: a title never costs the price).
+ * The product title comes from the same page, and only from the requested
+ * product's own page: null after an error answer, a bot check, a redirect to
+ * another page, a navigation after the load, or a failed read. A first title
+ * names the public page for good (db/tracker-title.ts), so when in doubt,
+ * none. A title never costs the price.
  */
 export async function extractWithCssSelector(
   url: string,
@@ -42,6 +46,9 @@ export async function extractWithCssSelector(
     const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
     if (response) noteShopifyPageResponse(url, response.status(), response.headers());
     await page.waitForTimeout(2000);
+    // Where the load landed, read before the selector runs, so a navigation
+    // at any later point shows up as a change.
+    const loadedAt = page.url();
 
     const element = await page.$(selector);
     if (!element) return null;
@@ -52,16 +59,26 @@ export async function extractWithCssSelector(
     const price = parsePrice(text);
     if (price === null) return null;
 
-    // The title must come from the page the price came from: if the page
-    // navigated by itself since (script or meta refresh), leave it out.
-    const pricedAt = page.url();
     let title: string | null = null;
-    try {
-      const html = await page.content();
-      if (page.url() === pricedAt) title = extractProductTitle(html);
-      else logger.info({ url }, 'CSS selector page moved after the price was read; title left out');
-    } catch (err) {
-      logger.warn({ err, url }, 'CSS selector page title read failed');
+    if (!response || response.status() >= 400) {
+      logger.info({ url, status: response?.status() ?? null }, 'CSS selector page answered with an error; title left out');
+    } else if (!sameProductPage(url, loadedAt)) {
+      // A redirect (discontinued product to a category, a region or login
+      // page): its title isn't this product's. Short links land here too.
+      logger.info({ url }, 'CSS selector page loaded another address; title left out');
+    } else {
+      try {
+        const html = await page.content();
+        if (page.url() !== loadedAt) {
+          logger.info({ url }, 'CSS selector page moved after it loaded; title left out');
+        } else if (isBotCheckPage(html, loadedAt)) {
+          logger.info({ url }, 'CSS selector page is a bot check; title left out');
+        } else {
+          title = extractProductTitle(html);
+        }
+      } catch (err) {
+        logger.warn({ err, url }, 'CSS selector page title read failed');
+      }
     }
     return { price, title };
   } catch (err) {
@@ -74,4 +91,10 @@ export async function extractWithCssSelector(
   } finally {
     await closeContextSafely(context);
   }
+}
+
+/** The loaded address is the requested product's page (same tracker key). */
+function sameProductPage(requested: string, loaded: string): boolean {
+  const key = normalizeTrackerUrl(requested);
+  return key !== null && key === normalizeTrackerUrl(loaded);
 }

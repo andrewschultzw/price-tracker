@@ -5,7 +5,9 @@ vi.mock('../../logger.js', () => ({
 }));
 
 const createContext = vi.fn();
-vi.mock('../browser.js', () => ({
+vi.mock('../browser.js', async (importOriginal) => ({
+  // The real bot-check test; only the browser itself is faked.
+  ...(await importOriginal<typeof import('../browser.js')>()),
   createContext: () => createContext(),
   closeContextSafely: (c: { close(): Promise<void> }) => c.close(),
 }));
@@ -108,6 +110,80 @@ describe('extractWithCssSelector reads the product title from the same page', ()
     createContext.mockResolvedValue(fakeContext(200, {}, async () => '<html><body>$12.34</body></html>'));
     expect(await extractWithCssSelector('https://plain.example/item', '.price'))
       .toEqual({ price: 12.34, title: null });
+  });
+
+  // Review of #134: a first title names the public page for good, so it may
+  // only come from the requested product's own page.
+  it('an error answer (404) with a matching price element gives no title', async () => {
+    const html = `<html><head><title>Sorry, we couldn't find that page - Store.example</title></head>
+      <body><div class="recs"><span class="price">$12.34</span></div></body></html>`;
+    const ctx = fakeContext(404, {}, async () => html);
+    createContext.mockResolvedValue(ctx);
+    expect(await extractWithCssSelector('https://plain.example/item', '.price'))
+      .toEqual({ price: 12.34, title: null });
+    expect(ctx.page.content).not.toHaveBeenCalled();
+  });
+
+  it('no response from the load gives no title, keeps the price', async () => {
+    const ctx = fakeContext(200);
+    ctx.page.goto.mockResolvedValue(null);
+    createContext.mockResolvedValue(ctx);
+    expect(await extractWithCssSelector('https://plain.example/item', '.price'))
+      .toEqual({ price: 12.34, title: null });
+  });
+
+  it('a bot-check page gives no title', async () => {
+    const html = '<html><head><title>Robot Check</title></head><body><span class="price">$12.34</span></body></html>';
+    createContext.mockResolvedValue(fakeContext(200, {}, async () => html));
+    expect(await extractWithCssSelector('https://plain.example/item', '.price'))
+      .toEqual({ price: 12.34, title: null });
+  });
+
+  it('a load redirected to another page (a category) gives no title for the requested product', async () => {
+    const html = '<html><head><meta property="og:title" content="Made-up Fishing Rods"></head><body><span class="price">$12.34</span></body></html>';
+    createContext.mockResolvedValue(fakeContext(200, {}, async () => html, undefined, () => 'https://plain.example/c/fishing-rods'));
+    expect(await extractWithCssSelector('https://plain.example/p/discontinued-rod', '.price'))
+      .toEqual({ price: 12.34, title: null });
+  });
+
+  it('a load that lands on the same product under another form of its address keeps the title', async () => {
+    createContext.mockResolvedValue(fakeContext(200, {}, undefined, undefined, () => 'https://plain.example/item/'));
+    expect(await extractWithCssSelector('https://plain.example/item?utm_source=made-up', '.price'))
+      .toEqual({ price: 12.34, title: 'Made-up Carbon Rod 7ft' });
+  });
+
+  it('a navigation while the price is read gives no title', async () => {
+    let current = 'https://plain.example/item';
+    const element = { textContent: async () => { current = 'https://plain.example/region'; return '$12.34'; } };
+    const html = '<html><head><title>Choose your region | Store</title></head><body></body></html>';
+    createContext.mockResolvedValue(fakeContext(200, {}, async () => html, element, () => current));
+    expect(await extractWithCssSelector('https://plain.example/item', '.price'))
+      .toEqual({ price: 12.34, title: null });
+  });
+
+  it('a navigation while the price is read is caught even when it stays on the same product key', async () => {
+    // The reference address is read before the selector runs; read after the
+    // price, it would already be the new one and the change would pass.
+    let current = 'https://plain.example/item';
+    const element = { textContent: async () => { current = 'https://plain.example/item?utm_source=made-up-geo'; return '$12.34'; } };
+    const html = '<html><head><title>Choose your region | Store</title></head><body></body></html>';
+    createContext.mockResolvedValue(fakeContext(200, {}, async () => html, element, () => current));
+    expect(await extractWithCssSelector('https://plain.example/item', '.price'))
+      .toEqual({ price: 12.34, title: null });
+  });
+
+  it('selector text that is not a price returns null and reads no title', async () => {
+    const ctx = fakeContext(200, {}, undefined, { textContent: async () => 'Sold out' });
+    createContext.mockResolvedValue(ctx);
+    expect(await extractWithCssSelector('https://plain.example/item', '.price')).toBeNull();
+    expect(ctx.page.content).not.toHaveBeenCalled();
+  });
+
+  it('an empty selector element returns null and reads no title', async () => {
+    const ctx = fakeContext(200, {}, undefined, { textContent: async () => '' });
+    createContext.mockResolvedValue(ctx);
+    expect(await extractWithCssSelector('https://plain.example/item', '.price')).toBeNull();
+    expect(ctx.page.content).not.toHaveBeenCalled();
   });
 
   it('a failed title read keeps the price and logs a warning', async () => {
