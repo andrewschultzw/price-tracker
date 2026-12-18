@@ -1,0 +1,222 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import Database from 'better-sqlite3';
+import { randomBytes } from 'crypto';
+import express from 'express';
+import cookieParser from 'cookie-parser';
+import request from 'supertest';
+
+// The page fetch and the alert senders are the only fakes: the check that
+// records the first price is the real scheduler code.
+vi.mock('../scraper/extractor.js', () => ({ extractPrice: vi.fn() }));
+vi.mock('../notifications/discord.js', () => ({
+  sendDiscordPriceAlert: vi.fn().mockResolvedValue(true),
+  sendDiscordErrorAlert: vi.fn().mockResolvedValue(true),
+}));
+vi.mock('../notifications/ntfy.js', () => ({
+  sendNtfyPriceAlert: vi.fn().mockResolvedValue(true),
+  sendNtfyErrorAlert: vi.fn().mockResolvedValue(true),
+}));
+vi.mock('../notifications/webhook.js', () => ({
+  sendGenericPriceAlert: vi.fn().mockResolvedValue(true),
+  sendGenericErrorAlert: vi.fn().mockResolvedValue(true),
+}));
+// Creating a tracker checks the store's address (a DNS lookup); no network here.
+vi.mock('../net/egress.js', async importOriginal => ({
+  ...(await importOriginal<typeof import('../net/egress.js')>()),
+  assertAllowedUrl: vi.fn().mockResolvedValue(undefined),
+}));
+
+import { _setDbForTesting, getDb } from '../db/connection.js';
+import { initializeSchema } from '../db/schema.js';
+import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
+import { authMiddleware } from '../auth/middleware.js';
+import { signAccessToken } from '../auth/tokens.js';
+import { setSetting } from '../db/queries.js';
+import { checkTrackerUrl } from '../scheduler/cron.js';
+import { extractPrice } from '../scraper/extractor.js';
+import { sendDiscordPriceAlert } from '../notifications/discord.js';
+import { PREVIEW_TTL_MS, _resetPreviewsForTests } from '../scraper/preview-cache.js';
+import trackerRoutes from './trackers.js';
+
+// Made-up users and stores only: this repo is public.
+const URL = 'https://shop.example/products/widget';
+
+function makeApp(): express.Express {
+  const app = express();
+  app.use(express.json());
+  app.use(cookieParser());
+  app.use('/api/trackers', authMiddleware, trackerRoutes);
+  return app;
+}
+
+let app: express.Express;
+let userId: number;
+let cookie: string;
+
+function seedUser(email: string): number {
+  return Number(getDb().prepare(
+    `INSERT INTO users (email, password_hash, display_name, role, is_active) VALUES (?, 'h', 'Pat', 'user', 1)`,
+  ).run(email).lastInsertRowid);
+}
+const cookieFor = (id: number) => `access_token=${signAccessToken({ userId: id, email: 'pat@example.test', role: 'user' })}`;
+
+const priced = (price: number) => ({ price, currency: 'USD', strategy: 'json-ld', finalUrl: URL, title: 'Widget' });
+
+const preview = (body: object, who = cookie) =>
+  request(app).post('/api/trackers/test-scrape').set('Cookie', who).send(body);
+const create = (body: object, who = cookie) =>
+  request(app).post('/api/trackers').set('Cookie', who).send({ name: 'Widget', ...body });
+const priceRows = (trackerId: number) =>
+  getDb().prepare('SELECT price, currency, tracker_url_id FROM price_history WHERE tracker_id = ?').all(trackerId) as
+    Array<{ price: number; currency: string; tracker_url_id: number }>;
+const notifications = (trackerId: number) =>
+  (getDb().prepare('SELECT COUNT(*) AS n FROM notifications WHERE tracker_id = ?').get(trackerId) as { n: number }).n;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  resetCrypto();
+  initSettingsCrypto(randomBytes(32).toString('base64'));
+  const db = new Database(':memory:');
+  db.pragma('foreign_keys = ON');
+  _setDbForTesting(db);
+  initializeSchema();
+  _resetPreviewsForTests();
+  app = makeApp();
+  userId = seedUser('pat@example.test');
+  cookie = cookieFor(userId);
+  vi.mocked(extractPrice).mockResolvedValue(priced(49.99));
+});
+
+afterEach(() => vi.useRealTimers());
+
+describe('a new tracker starts with the price its preview read', () => {
+  it('shows the preview price as the current price right after creation', async () => {
+    expect((await preview({ url: URL })).body.price).toBe(49.99);
+    const res = await create({ url: URL });
+    expect(res.status).toBe(201);
+    expect(res.body.last_price).toBe(49.99);
+
+    const page = await request(app).get(`/api/trackers/${res.body.id}`).set('Cookie', cookie);
+    expect(page.body.last_price).toBe(49.99);
+    expect(page.body.last_checked_at).toBeTruthy();
+    // A real first observation: one history row, with currency and seller.
+    const rows = priceRows(res.body.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ price: 49.99, currency: 'USD' });
+    expect(rows[0].tracker_url_id).toBeTruthy();
+    // The store was read once, for the preview: creating did not read it again.
+    expect(extractPrice).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the preview made with the same selector, as the form sends it', async () => {
+    await preview({ url: ` ${URL} `, css_selector: '.price' });
+    const res = await create({ url: URL, css_selector: '.price' });
+    expect(res.body.last_price).toBe(49.99);
+  });
+
+  it('without a preview, creating reads nothing and leaves the price to the first check (as before)', async () => {
+    const res = await create({ url: URL });
+    expect(res.body.last_price).toBeNull();
+    expect(priceRows(res.body.id)).toHaveLength(0);
+    expect(extractPrice).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['another URL', () => create({ url: 'https://shop.example/products/other' })],
+    ['another selector', () => create({ url: URL, css_selector: '.sale-price' })],
+    ['another user', () => {
+      const other = seedUser('sam@example.test');
+      return create({ url: URL }, cookieFor(other));
+    }],
+  ])('a preview is not used for %s', async (_label, make) => {
+    await preview({ url: URL });
+    const res = await make();
+    expect(res.status).toBe(201);
+    expect(res.body.last_price).toBeNull();
+    expect(priceRows(res.body.id)).toHaveLength(0);
+  });
+
+  it('a preview older than ten minutes is not used', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    await preview({ url: URL });
+    vi.setSystemTime(Date.now() + PREVIEW_TTL_MS + 1000);
+    expect((await create({ url: URL })).body.last_price).toBeNull();
+  });
+
+  it('a preview is used once: a second tracker for the same page waits for its first check', async () => {
+    await preview({ url: URL });
+    expect((await create({ url: URL })).body.last_price).toBe(49.99);
+    expect((await create({ url: URL })).body.last_price).toBeNull();
+  });
+
+  it('a failed preview leaves nothing to use', async () => {
+    vi.mocked(extractPrice).mockRejectedValueOnce(new Error('page not found'));
+    expect((await preview({ url: URL })).status).toBe(422);
+    expect((await create({ url: URL })).body.last_price).toBeNull();
+  });
+
+  it('if recording the preview fails, the tracker is still created, and the error is logged', async () => {
+    const cron = await import('../scheduler/cron.js');
+    const { logger } = await import('../logger.js');
+    const logged = vi.spyOn(logger, 'error').mockImplementation(() => undefined as never);
+    const recording = vi.spyOn(cron, 'checkTrackerUrl').mockRejectedValueOnce(new Error('SQLITE_BUSY: made-up failure'));
+    try {
+      await preview({ url: URL });
+      const res = await create({ url: URL });
+      expect(res.status).toBe(201);
+      expect(res.body.id).toBeTruthy();
+      expect(logged).toHaveBeenCalledWith(
+        expect.objectContaining({ trackerId: res.body.id, err: 'SQLITE_BUSY: made-up failure' }),
+        'Could not record the preview price on a new tracker',
+      );
+    } finally {
+      recording.mockRestore();
+      logged.mockRestore();
+    }
+  });
+
+  it('an out-of-stock preview starts the tracker out of stock, with no price', async () => {
+    vi.mocked(extractPrice).mockResolvedValue({ outOfStock: true, finalUrl: URL, title: 'Widget' } as never);
+    await preview({ url: URL });
+    const res = await create({ url: URL });
+    expect(res.body.last_price).toBeNull();
+    expect(priceRows(res.body.id)).toHaveLength(0);
+    const seller = getDb().prepare('SELECT availability, last_checked_at FROM tracker_urls WHERE tracker_id = ?').get(res.body.id) as
+      { availability: string; last_checked_at: string | null };
+    expect(seller.availability).toBe('out_of_stock');
+    expect(seller.last_checked_at).toBeTruthy();
+  });
+});
+
+describe('a new tracker whose preview price already meets its target', () => {
+  beforeEach(() => setSetting('discord_webhook_url', 'https://discord.example/api/webhooks/made-up', userId));
+
+  it('alerts once at creation, and the next scheduled check at the same price does not alert again', async () => {
+    await preview({ url: URL });
+    const res = await create({ url: URL, threshold_price: 60 });
+    expect(res.body.last_price).toBe(49.99);
+    expect(sendDiscordPriceAlert).toHaveBeenCalledTimes(1);
+    expect(notifications(res.body.id)).toBe(1);
+
+    // The first scheduled check reads the same price: the alert cooldown holds.
+    const seller = getDb().prepare('SELECT id FROM tracker_urls WHERE tracker_id = ?').get(res.body.id) as { id: number };
+    await checkTrackerUrl(seller.id);
+    expect(sendDiscordPriceAlert).toHaveBeenCalledTimes(1);
+    expect(notifications(res.body.id)).toBe(1);
+    expect(priceRows(res.body.id)).toHaveLength(2);
+  });
+
+  it('does not alert when the preview price is above the target', async () => {
+    await preview({ url: URL });
+    const res = await create({ url: URL, threshold_price: 40 });
+    expect(res.body.last_price).toBe(49.99);
+    expect(sendDiscordPriceAlert).not.toHaveBeenCalled();
+  });
+
+  it('does not call a first observation a new low', async () => {
+    await preview({ url: URL });
+    const res = await create({ url: URL });
+    expect(sendDiscordPriceAlert).not.toHaveBeenCalled();
+    expect(notifications(res.body.id)).toBe(0);
+  });
+});

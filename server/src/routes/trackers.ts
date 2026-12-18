@@ -9,7 +9,8 @@ import {
   getSlugForTracker,
   searchTrackersByName,
 } from '../db/queries.js';
-import { checkTracker, enqueueSellerCheck } from '../scheduler/cron.js';
+import { checkTracker, checkTrackerUrl, enqueueSellerCheck } from '../scheduler/cron.js';
+import { rememberPreview, takePreview } from '../scraper/preview-cache.js';
 import { logger } from '../logger.js';
 import { asyncRoute } from '../lib/http-errors.js';
 import { getDailyMinHistoryForTracker, getRecentLowTiers, getTrackerIdByNormalizedUrl } from '../db/queries.js';
@@ -174,8 +175,30 @@ router.post('/', asyncRoute(async (req: Request, res: Response) => {
     return;
   }
   if (await urlRefused(req, res, parsed.data.url)) return;
-  const tracker = createTracker({ ...parsed.data, user_id: req.user!.userId });
-  res.status(201).json(affiliateTracker(tracker));
+  const userId = req.user!.userId;
+  const tracker = createTracker({ ...parsed.data, user_id: userId });
+
+  // The Add Tracker preview already read this page: record that read as the
+  // tracker's first observation, through the same code a scheduled check
+  // runs (price history, seller state, alerts and their cooldown), so the
+  // tracker page shows the price right away instead of "--".
+  const outcome = takePreview(userId, parsed.data.url, parsed.data.css_selector);
+  const primary = outcome && getTrackerUrlsForTracker(tracker.id).find(u => u.position === 0);
+  if (outcome && primary && primary.status !== 'blocked') {
+    try {
+      await checkTrackerUrl(primary.id, false, async () => outcome);
+      logger.info({ userId, trackerId: tracker.id }, 'New tracker recorded the price its preview read');
+    } catch (err) {
+      // The tracker exists, so creating it succeeded: an error here must not
+      // read as a failed create (the user would add it again). The first
+      // scheduled check records the price instead.
+      logger.error(
+        { userId, trackerId: tracker.id, err: err instanceof Error ? err.message : String(err) },
+        'Could not record the preview price on a new tracker',
+      );
+    }
+  }
+  res.status(201).json(affiliateTracker(getTrackerById(tracker.id, userId) ?? tracker));
 }));
 
 router.get('/:id', (req: Request, res: Response) => {
@@ -421,6 +444,7 @@ router.post('/test-scrape', asyncRoute(async (req: Request, res: Response) => {
   }
   try {
     const result = await extractPrice(url, css_selector, { policy: policyForRole(req.user?.role) });
+    rememberPreview(req.user!.userId, url, css_selector, result);
     res.json(result);
   } catch (err) {
     // The shared Shopify pool is backing off: not "this store blocks us",
