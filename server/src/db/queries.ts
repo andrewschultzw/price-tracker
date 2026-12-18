@@ -1661,6 +1661,10 @@ export function createSlugForUrl(
     if (isOldSlug.get(slug)) continue;
     insert.run(slug, normalized_url, Date.now(), tracker_id);
   }
+  if (!hasPage.get(normalized_url)) {
+    logger.warn({ trackerId: tracker_id, keyLength: normalized_url.length }, 'No free slug for a public page; the product has none');
+    return null;
+  }
   // An existing page for this product whose tracker is gone adopts the new
   // tracker, so the page follows it from now on.
   if (tracker_id !== null) {

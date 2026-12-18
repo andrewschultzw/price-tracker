@@ -38,6 +38,16 @@ describe('createSlugForUrl', () => {
     expect(row!.slug).toBe(untitledSlug('amazon.com/dp/B0XYZ'));
   });
 
+  it('skips a slug an old link redirects from, and returns null (not a missing page) when none is free', () => {
+    const key = 'shop.example/products/made-up-buoy';
+    const addRedirect = getDb().prepare('INSERT INTO public_product_slug_redirects (old_slug, slug, created_at) VALUES (?, ?, 0)');
+    addRedirect.run(untitledSlug(key, 0), 'made-up-elsewhere-aaaaaa');
+    expect(createSlugForUrl(key)!.slug).toBe(untitledSlug(key, 4));
+    getDb().prepare('DELETE FROM public_product_slugs WHERE normalized_url = ?').run(key);
+    for (const extra of [4, 8, 12]) addRedirect.run(untitledSlug(key, extra), 'made-up-elsewhere-aaaaaa');
+    expect(createSlugForUrl(key)).toBeNull();
+  });
+
   it('returns null when normalized_url is empty / null / undefined', () => {
     expect(createSlugForUrl(null)).toBeNull();
     expect(createSlugForUrl(undefined)).toBeNull();
