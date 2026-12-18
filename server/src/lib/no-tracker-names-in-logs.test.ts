@@ -6,11 +6,26 @@ vi.mock('../scraper/extractor.js', async (importOriginal) => {
   const orig = await importOriginal<typeof import('../scraper/extractor.js')>();
   return { ...orig, extractPrice: vi.fn() };
 });
-vi.mock('../notifications/discord.js', () => ({
-  sendDiscordPriceAlert: vi.fn().mockResolvedValue(true),
-  sendDiscordErrorAlert: vi.fn().mockResolvedValue(true),
-  sendDiscordPurchaseArm: vi.fn().mockResolvedValue(true),
-}));
+// Price and error alerts are faked; the purchase arm runs for real.
+vi.mock('../notifications/discord.js', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('../notifications/discord.js')>();
+  return {
+    ...orig,
+    sendDiscordPriceAlert: vi.fn().mockResolvedValue(true),
+    sendDiscordErrorAlert: vi.fn().mockResolvedValue(true),
+  };
+});
+// Email runs for real against a fake mail transport and made-up SMTP settings.
+const sendMail = vi.hoisted(() => vi.fn());
+vi.mock('nodemailer', () => ({ default: { createTransport: () => ({ sendMail }) } }));
+vi.mock('../config.js', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('../config.js')>();
+  return {
+    ...orig,
+    config: { ...orig.config, smtpHost: 'smtp.example.test', smtpPort: 465, smtpUser: 'made-up', smtpPass: 'made-up', smtpFrom: 'alerts@example.test' },
+    isEmailConfigured: () => true,
+  };
+});
 // ntfy and the generic webhook run for real; only their HTTP request is faked.
 vi.mock('../net/egress.js', async (importOriginal) => {
   const orig = await importOriginal<typeof import('../net/egress.js')>();
@@ -21,7 +36,8 @@ import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
 import { createTracker, setSetting, addPriceRecord } from '../db/queries.js';
-import { checkTrackerUrl } from '../scheduler/cron.js';
+import { checkTrackerUrl, maybeArmPurchase } from '../scheduler/cron.js';
+import { resetEmailTransportForTesting } from '../notifications/email.js';
 import { extractPrice } from '../scraper/extractor.js';
 import { firePurchaseArm } from '../notifications/purchase-arm.js';
 import { generateAlertCopy, _setClientForTesting } from '../ai/generators.js';
@@ -54,6 +70,9 @@ describe('tracker names stay out of the logs', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    resetEmailTransportForTesting();
+    sendMail.mockReset().mockResolvedValue({ messageId: 'made-up' });
+    vi.mocked(notifyFetch).mockReset();
     resetCrypto();
     initSettingsCrypto(randomBytes(32).toString('base64'));
     const db = new Database(':memory:');
@@ -123,6 +142,7 @@ describe('tracker names stay out of the logs', () => {
     discord: 'https://discord.example/api/webhooks/made-up',
     ntfy: 'https://ntfy.example/made-up-topic',
     webhook: 'https://hooks.example/made-up',
+    email: 'pat@example.test',
   };
 
   it('a purchase-arm dispatch logs the tracker id, not its name, on every channel', async () => {
@@ -132,19 +152,51 @@ describe('tracker names stay out of the logs', () => {
     ));
     expect(text).toContain('ntfy purchase-arm sent');
     expect(text).toContain('Generic webhook purchase arm sent');
-    expect(text).toContain('"sent":["discord","ntfy","webhook"]');
-    expect(text.match(/"trackerId":42/g)).toHaveLength(3);
+    expect(text).toContain('Email purchase arm sent');
+    expect(text).toContain('"sent":["discord","ntfy","email","webhook"]');
+    expect(text.match(/"trackerId":42/g)).toHaveLength(4);
     expect(text).not.toMatch(PRIVATE);
   });
 
   it('a failed purchase-arm send logs the tracker id, not its name', async () => {
-    vi.mocked(notifyFetch).mockImplementation(async () => new Response('made-up refusal', { status: 500 }));
+    vi.mocked(notifyFetch).mockImplementation(async () => new Response(`made-up refusal`, { status: 500 }));
+    sendMail.mockRejectedValue(new Error('made-up SMTP refusal'));
     const text = await loggedDuring(() => firePurchaseArm(
       LABEL, 80, 100, 'https://prices.example/buy/made-up', ARM_CHANNELS as never, userId, 42,
     ));
+    expect(text).toContain('Discord purchase-arm failed');
     expect(text).toContain('ntfy purchase-arm failed');
     expect(text).toContain('Generic webhook purchase arm failed');
-    expect(text.match(/"trackerId":42/g)).toHaveLength(3);
+    expect(text).toContain('Email purchase arm failed');
+    expect(text).toContain('"sent":[]');
+    expect(text.match(/"trackerId":42/g)).toHaveLength(5);
+    expect(text).not.toMatch(PRIVATE);
+  });
+
+  it('a purchase-arm request that throws, or a bad ntfy URL, logs the tracker id, not its name', async () => {
+    vi.mocked(notifyFetch).mockRejectedValue(new Error('made-up connection reset'));
+    const text = await loggedDuring(() => firePurchaseArm(
+      LABEL, 80, 100, 'https://prices.example/buy/made-up',
+      { ...ARM_CHANNELS, ntfy: 'not a url', email: undefined } as never, userId, 42,
+    ));
+    expect(text).toContain('Discord purchase-arm request failed');
+    expect(text).toContain('Generic webhook purchase arm request failed');
+    expect(text).toContain('Invalid ntfy URL for purchase-arm');
+    expect(text.match(/"trackerId":42/g)).toHaveLength(4);
+    expect(text).not.toMatch(PRIVATE);
+  });
+
+  it('cron arms a purchase under the tracker id, not the user id, and logs no name', async () => {
+    // A first tracker so the armed tracker's id differs from its user's id.
+    createTracker({ name: 'Made-up filler', url: 'https://shop.example/filler', user_id: userId });
+    const amazon = 'https://www.amazon.com/dp/B0MADEUP01';
+    const t = createTracker({ name: LABEL, url: amazon, threshold_price: 100, user_id: userId });
+    getDb().prepare('UPDATE trackers SET buy_armed = 1, buy_quantity = 1 WHERE id = ?').run(t.id);
+    expect(t.id).not.toBe(userId);
+    const seller = getDb().prepare('SELECT * FROM tracker_urls WHERE id = ?').get(sellerOf(t.id)) as never;
+    vi.mocked(notifyFetch).mockImplementation(async () => new Response('', { status: 200 }));
+    const text = await loggedDuring(() => maybeArmPurchase(t.id, 80, seller, { discord: ARM_CHANNELS.discord } as never));
+    expect(text).toContain(`"trackerId":${t.id},"userId":${userId},"sent":["discord"]`);
     expect(text).not.toMatch(PRIVATE);
   });
 
@@ -155,6 +207,20 @@ describe('tracker names stay out of the logs', () => {
         trackerId: 42, trackerName: LABEL, oldPrice: 100, newPrice: 80, signals: {} as never, reasonKey: 'at_all_time_low',
       }));
       expect(text).toContain('ai_alert_copy_skip');
+      expect(text).toContain('"trackerId":42');
+      expect(text).not.toMatch(PRIVATE);
+    } finally {
+      _setClientForTesting(callClaude);
+    }
+  });
+
+  it('an unexpected AI alert copy error logs the tracker id, not the name', async () => {
+    _setClientForTesting(async () => { throw new Error('made-up crash'); });
+    try {
+      const text = await loggedDuring(() => generateAlertCopy({
+        trackerId: 42, trackerName: LABEL, oldPrice: 100, newPrice: 80, signals: {} as never, reasonKey: 'at_all_time_low',
+      }));
+      expect(text).toContain('ai_alert_copy_unexpected');
       expect(text).toContain('"trackerId":42');
       expect(text).not.toMatch(PRIVATE);
     } finally {
