@@ -19,9 +19,18 @@ Deployed and live at `prices.schultzsolutions.tech` (CT 302, `192.168.1.166:3100
 A made-up name ("Amazon Product B0...") from an API client was frozen as a public page's display name. Fixed: a priced primary-seller scrape replaces a placeholder tracker name and page name with the page's own title, and public pages show "<Store> product (name not available)" for any placeholder left.
 
 - [ ] Debt: `decodeEntities` in `scraper/strategies/product-title.ts` throws a RangeError on an out-of-range numeric entity (`&#99999999;`), which fails that scrape; it also decodes `&amp;lt;` twice.
-- [ ] Debt: the slug (`/p/amazon-product-b0...-abc123`) and the feed's `normalized_url` still carry the product id of a placeholder page; the slug is kept stable on purpose.
+- [x] ~~Debt: the slug (`/p/amazon-product-b0...-abc123`) still carries the product id of a placeholder page.~~ Fixed in `fix/public-product-names`: a page has a key-only slug until a scraped title names it (the feed's `normalized_url` still shows the store path, as for every product).
 - [ ] Debt: the Amazon `#productTitle` rule stops at the first inner `</span>`, and runs on every host, not only Amazon's.
-- [ ] Later: an out-of-stock page also carries a title; a product that stays out of stock keeps its placeholder tracker name (the public label still reads fine).
+- [ ] Later: an out-of-stock page also carries a title; a product that stays out of stock keeps its placeholder tracker name, and its public page keeps the neutral "<Store> product" label (and stays off Deals and the sitemap) until a priced scrape.
+
+### Public names from scraped titles only (2026-12-18)
+
+A public page took its name and slug from the first tracker's own label. Fixed in `fix/public-product-names`: `public_product_slugs.product_title` (v34) is set only from a scraped title; until then the page has a key-only slug, a neutral "<Store> product" label, and is left out of Deals and the sitemap. The first title renames the slug once, with a 301 from the old one; v34 moved every label-bearing slug the same way.
+
+- [ ] Debt: the tracker CSS-selector scrape path returns `title: null` (`scraper/extractor.ts`), so a product only that path can price never gets a public name, and stays off Deals and the sitemap. Read the title from the same HTML there.
+- [ ] Debt: `public_product_slugs.display_name` is now always `''` and unread; drop the column in a later table rebuild (kept so v34 stays additive on the live DB).
+- [ ] Debt (#128 review L3): a drop of 0.1-0.49% rounds to 0 and reads "At threshold" on Deals. Show one decimal below 1%, or "<1% below threshold".
+- [x] ~~#128 review L4: an alert row with `price = 0` (from before cron's zero-price gate) passed the deal rule and read "100% below threshold".~~ Fixed in `fix/public-product-names`: the feed query requires `price > 0`.
 
 ### In flight — account security: sessions, change password, admin-approved reset (2026-12-16)
 

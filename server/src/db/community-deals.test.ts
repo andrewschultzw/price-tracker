@@ -196,6 +196,40 @@ describe('getCommunityDealFeed', () => {
     expect(feed[0].drop_pct).toBeCloseTo(0.2);
   });
 
+  it('a price exactly at the target is a deal, at 0% below', () => {
+    const u = seedUser('a@x.com', true);
+    const t = seedTrackerWithSlug(u, 'https://shop.example/products/made-up-hook', 'Made-up Hook');
+    addNotification(t.id, 100, 100);
+    const feed = getCommunityDealFeed();
+    expect(feed).toHaveLength(1);
+    expect(feed[0]).toMatchObject({ current_price: 100, threshold_price: 100, drop_pct: 0 });
+  });
+
+  it("a deal older than a week isn't listed, and a newer one in the week is", () => {
+    const u = seedUser('a@x.com', true);
+    const stale = seedTrackerWithSlug(u, 'https://shop.example/products/made-up-bait', 'Made-up Bait');
+    const fresh = seedTrackerWithSlug(u, 'https://shop.example/products/made-up-sinker', 'Made-up Sinker');
+    // The stale tracker's only deal is 8 days old; this week's alert is above the target.
+    getDb().prepare(`
+      INSERT INTO notifications (tracker_id, tracker_url_id, price, threshold_price, sent_at)
+      VALUES (?, NULL, 60, 100, datetime('now', '-8 days'))
+    `).run(stale.id);
+    addNotification(stale.id, 131, 100, null, null, 'back_in_stock');
+    // The fresh tracker had an old deal and a new one; the new one is listed.
+    seedNotification(fresh.id, 50, 100, '2024-01-01 12:00:00');
+    addNotification(fresh.id, 90, 100);
+    const feed = getCommunityDealFeed();
+    expect(feed).toHaveLength(1);
+    expect(feed[0]).toMatchObject({ display_name: 'Made-up Sinker', current_price: 90 });
+  });
+
+  it('never lists a price of 0 as a deal', () => {
+    const u = seedUser('a@x.com', true);
+    const t = seedTrackerWithSlug(u, 'https://shop.example/products/made-up-float', 'Made-up Float');
+    addNotification(t.id, 0, 100);
+    expect(getCommunityDealFeed()).toEqual([]);
+  });
+
   it('never lists a price above its threshold, whatever the alert says', () => {
     const u = seedUser('a@x.com', true);
     const t = seedTrackerWithSlug(u, 'https://shop.example/products/made-up-line', 'Made-up Line');

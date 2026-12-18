@@ -1913,11 +1913,19 @@ export function getCommunityDealFeed(limit: number = 50): DealFeedEntry[] {
      -- A deal is an alert at or below its threshold. Restock and record-low
      -- alerts fire at any price yet store the tracker's threshold, so one
      -- above the target read as a deal "-31% below threshold". (A restock at
-     -- or below the target is a deal.)
+     -- or below the target is a deal.) A price of 0 is a failed read from
+     -- before cron's zero-price gate, not a "100% below" deal.
+     -- The week filter inside the subquery gives the same rows (a tracker
+     -- whose latest deal is older is dropped by the outer filter anyway) but
+     -- lets it read only the last week through idx_notifications_sent_at.
+     -- The + in "+tracker_id" keeps the planner off idx_notifications_tracker_id,
+     -- which it otherwise picks (no ANALYZE stats) to scan every alert.
      WHERE n.id IN (SELECT MAX(id) FROM notifications
                      WHERE threshold_price > 0
+                       AND price > 0
                        AND price <= threshold_price
-                     GROUP BY tracker_id)
+                       AND sent_at >= datetime('now', '-7 days')
+                     GROUP BY +tracker_id)
        AND n.sent_at >= datetime('now', '-7 days')
        AND t.normalized_url IS NOT NULL
        -- Named only by a scraped title: no title yet, not listed.
