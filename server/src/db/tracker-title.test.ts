@@ -1,9 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import Database from 'better-sqlite3';
+import { randomBytes } from 'crypto';
+import { initSettingsCrypto, _resetForTests as resetCrypto, slugRedirectKey } from '../crypto/settings-crypto.js';
 import { _setDbForTesting, getDb } from './connection.js';
 import { initializeSchema } from './schema.js';
 import { createTracker, getTrackerById, getSlugRedirect } from './queries.js';
 import { adoptScrapedTitle } from './tracker-title.js';
+import { titledSlug } from '../lib/public-name.js';
 
 // All names, ids and addresses are made up.
 const PLACEHOLDER = 'Amazon Product B0EXAMPLE1';
@@ -23,6 +26,8 @@ function make(name: string, url: string) {
 }
 
 beforeEach(() => {
+  resetCrypto();
+  initSettingsCrypto(randomBytes(32).toString('base64'));
   const db = new Database(':memory:');
   db.pragma('foreign_keys = ON');
   _setDbForTesting(db);
@@ -32,7 +37,10 @@ beforeEach(() => {
   ).run().lastInsertRowid);
 });
 
-afterEach(() => _setDbForTesting(null));
+afterEach(() => {
+  _setDbForTesting(null);
+  resetCrypto();
+});
 
 describe('adoptScrapedTitle', () => {
   it("replaces a placeholder tracker name, titles the page, and moves the page's slug once (old slug redirects)", () => {
@@ -47,6 +55,26 @@ describe('adoptScrapedTitle', () => {
     expect(after.product_title).toBe('Example Widget 3000');
     expect(after.slug).toMatch(/^example-widget-3000-[0-9a-f]{6}$/);
     expect(getSlugRedirect(slugBefore)).toBe(after.slug);
+  });
+
+  it('stores the old slug only as its keyed hash', () => {
+    const t = make(PLACEHOLDER, URL1);
+    const slugBefore = page(t.id).slug;
+    adoptScrapedTitle(t, t.normalized_url, 'Example Widget 3000');
+    const stored = getDb().prepare('SELECT old_slug FROM public_product_slug_redirects').all() as { old_slug: string }[];
+    expect(stored).toEqual([{ old_slug: slugRedirectKey(slugBefore) }]);
+  });
+
+  it('a title slug an old link still redirects from is skipped (the old link keeps its target)', () => {
+    const t = make(PLACEHOLDER, URL1);
+    const first = titledSlug('Example Widget 3000', t.normalized_url!, 0);
+    getDb().prepare('INSERT INTO public_product_slug_redirects (old_slug, slug, created_at) VALUES (?, ?, 0)')
+      .run(slugRedirectKey(first), 'made-up-elsewhere-abcdef');
+
+    adoptScrapedTitle(t, t.normalized_url, 'Example Widget 3000');
+
+    expect(page(t.id).slug).toBe(titledSlug('Example Widget 3000', t.normalized_url!, 4));
+    expect(getSlugRedirect(first)).toBe('made-up-elsewhere-abcdef');
   });
 
   it("titles the page but never touches a name a person gave the tracker", () => {
@@ -73,7 +101,7 @@ describe('adoptScrapedTitle', () => {
     const t = make('My widget', URL1);
     const first = page(t.id).slug;
     // As if migration v34 had moved a label-bearing slug to this one.
-    getDb().prepare('INSERT INTO public_product_slug_redirects (old_slug, slug, created_at) VALUES (?, ?, 0)').run('my-widget-old', first);
+    getDb().prepare('INSERT INTO public_product_slug_redirects (old_slug, slug, created_at) VALUES (?, ?, 0)').run(slugRedirectKey('my-widget-old'), first);
 
     adoptScrapedTitle(t, t.normalized_url, 'Example Widget 3000');
 

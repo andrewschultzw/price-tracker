@@ -1,4 +1,4 @@
-import { randomBytes, createCipheriv, createDecipheriv, createHash } from 'crypto';
+import { randomBytes, createCipheriv, createDecipheriv, createHash, createHmac } from 'crypto';
 
 /**
  * At-rest encryption for sensitive settings (Discord webhook URLs, ntfy
@@ -30,6 +30,7 @@ const KEY_BYTES = 32;
 const AUTH_TAG_BYTES = 16;
 
 let cachedKey: Buffer | null = null;
+let cachedSlugKey: Buffer | null = null;
 
 export class SettingsCryptoError extends Error {
   constructor(message: string) {
@@ -71,11 +72,13 @@ export function initSettingsCrypto(keyInput: string | undefined | null): void {
     );
   }
   cachedKey = deriveKey(keyInput);
+  cachedSlugKey = null;
 }
 
 /** Reset cached key — for tests only. */
 export function _resetForTests(): void {
   cachedKey = null;
+  cachedSlugKey = null;
 }
 
 function getKey(): Buffer {
@@ -83,6 +86,26 @@ function getKey(): Buffer {
     throw new SettingsCryptoError('Settings crypto not initialized — call initSettingsCrypto() first');
   }
   return cachedKey;
+}
+
+/** Prefix of a stored old-slug key (see slugRedirectKey). */
+export const SLUG_REDIRECT_KEY_PREFIX = 'h1:';
+
+/**
+ * How an old public slug is stored in public_product_slug_redirects:
+ * `h1:` + HMAC-SHA256 of the slug, hex. Slugs made before migration v34
+ * came from users' tracker names ("rod-for-dad-..."), and the rest of an
+ * old slug (a product-key hash) is known from the live pages, so a plain
+ * hash could be reversed by guessing the label. The HMAC key is a sub-key
+ * of SETTINGS_ENCRYPTION_KEY, which never sits in the database. Lookups
+ * hash the requested slug the same way. Rotating SETTINGS_ENCRYPTION_KEY
+ * makes every stored old slug unreachable (old links then 404).
+ */
+export function slugRedirectKey(slug: string): string {
+  if (!cachedSlugKey) {
+    cachedSlugKey = createHmac('sha256', getKey()).update('public-slug-redirect:v1').digest();
+  }
+  return SLUG_REDIRECT_KEY_PREFIX + createHmac('sha256', cachedSlugKey).update(slug, 'utf8').digest('hex');
 }
 
 /** True if a stored value is in our v1 ciphertext format. */
