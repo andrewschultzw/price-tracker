@@ -1376,23 +1376,29 @@ const migrations: Migration[] = [
 
 /**
  * Run movePagesToKey for every tracker whose bound page is on another key
- * (v36). Rows only. Idempotent: a folded page is gone, and a page that
- * stays (another tracker is on it, or the key change isn't a short link)
- * is left as it was.
+ * (v36). Rows only. Idempotent: a folded page is gone, a deferred page is
+ * bound to a tracker still on its key, a moved page is on its tracker's
+ * key, and a page that stays (not a short link) is left as it was.
  */
-function foldStalePages(): { trackers: number; folded: number } {
+function foldStalePages(): { trackers: number; folded: number; deferred: number; moved: number } {
   const db = getDb();
+  const none = { trackers: 0, folded: 0, deferred: 0, moved: 0 };
   const hasSlugs = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'public_product_slugs'").get();
-  if (!hasSlugs) return { trackers: 0, folded: 0 };
+  if (!hasSlugs) return none;
   const trackers = db.prepare(
     `SELECT DISTINCT t.id, t.normalized_url FROM public_product_slugs p
        JOIN trackers t ON t.id = p.tracker_id
       WHERE t.normalized_url IS NOT NULL AND t.normalized_url <> p.normalized_url
       ORDER BY t.id`,
   ).all() as Array<{ id: number; normalized_url: string }>;
-  let folded = 0;
-  for (const t of trackers) folded += movePagesToKey(t.id, t.normalized_url);
-  return { trackers: trackers.length, folded };
+  const total = { ...none, trackers: trackers.length };
+  for (const t of trackers) {
+    const r = movePagesToKey(t.id, t.normalized_url);
+    total.folded += r.folded;
+    total.deferred += r.deferred;
+    total.moved += r.moved;
+  }
+  return total;
 }
 
 /**
@@ -1467,5 +1473,7 @@ export function runMigrations(): void {
   // re-keyed again, so v36's pass runs on every start too. One join; once
   // pages follow their trackers it finds nothing or changes nothing.
   const stale = db.transaction(foldStalePages)();
-  if (stale.folded > 0) logger.warn(stale, 'Folded duplicate public pages an older build left');
+  if (stale.folded + stale.deferred + stale.moved > 0) {
+    logger.warn(stale, 'Fixed public pages an older build left off their trackers\' keys');
+  }
 }

@@ -733,21 +733,22 @@ type BoundPage = { slug: string; normalized_url: string; tracker_id: number | nu
 
 /**
  * Move the public page(s) bound to a tracker onto the tracker's new key.
- * - A page another tracker is still on stays where it is, bound to the
- *   oldest such tracker.
- * - Otherwise, with no page on the new key, the page moves to it.
- * - Otherwise, if the page's key is the key of the tracker's own store
- *   short link (a.co, amzn.to), the new key is what that link resolves to,
- *   one product, and the page folds into the page that owns it
- *   (foldPageInto).
- * - Any other key change may not be the same product (one wrong final URL,
- *   or a primary seller swapped to another store), so the page stays as it
- *   is, still bound, and recovers if the tracker re-keys back.
- * A tracker left with no bound page uses the page for its new key (made if
- * there is none). Call inside the transaction that re-keys the tracker.
- * Returns how many pages were folded.
+ * - No page on the new key: the page moves to it (as before folding).
+ * - A page owns the new key, and the page's key is the key of the
+ *   tracker's own store short link (a.co, amzn.to): the new key is what
+ *   that link resolves to, one product. The page folds into the page that
+ *   owns it (foldPageInto). While another tracker is still on the short
+ *   key, the fold waits: the page is bound to the oldest such tracker, and
+ *   folds when the last of them resolves.
+ * - A page owns the new key, and it's any other key change (one wrong final
+ *   URL, a primary seller swapped to another store): it may not be the same
+ *   product, so the page stays as it is, still bound, as before folding.
+ * After a fold or a deferral this tracker uses the page that owns its new
+ * key; createSlugForUrl only adopts that page if its tracker is gone (it
+ * exists, so nothing is made). Call inside the transaction that re-keys
+ * the tracker. Returns what changed, for logs and tests.
  */
-export function movePagesToKey(trackerId: number, key: string): number {
+export function movePagesToKey(trackerId: number, key: string): { folded: number; deferred: number; moved: number } {
   const db = getDb();
   const bound = db.prepare(
     'SELECT slug, normalized_url, tracker_id FROM public_product_slugs WHERE tracker_id = ? AND normalized_url <> ?',
@@ -757,25 +758,27 @@ export function movePagesToKey(trackerId: number, key: string): number {
   const tracker = db.prepare('SELECT url FROM trackers WHERE id = ?').get(trackerId) as { url: string } | undefined;
   const shortLinkKey = tracker && isShortLinkUrl(tracker.url) ? normalizeTrackerUrl(tracker.url) : null;
   let folded = 0;
+  let deferred = 0;
+  let moved = 0;
   for (const page of bound) {
-    const other = (stillOn.get(page.normalized_url, trackerId) as { id: number | null }).id;
-    if (other !== null) {
-      db.prepare('UPDATE public_product_slugs SET tracker_id = ? WHERE slug = ?').run(other, page.slug);
-      continue;
-    }
     const winner = owner.get(key) as BoundPage | undefined;
     if (!winner) {
       db.prepare('UPDATE public_product_slugs SET normalized_url = ? WHERE slug = ?').run(key, page.slug);
+      moved++;
       continue;
     }
     if (page.normalized_url !== shortLinkKey) continue;
+    const other = (stillOn.get(page.normalized_url, trackerId) as { id: number | null }).id;
+    if (other !== null) {
+      db.prepare('UPDATE public_product_slugs SET tracker_id = ? WHERE slug = ?').run(other, page.slug);
+      deferred++;
+      continue;
+    }
     foldPageInto(page, winner, trackerId);
     folded++;
   }
-  if (!db.prepare('SELECT 1 FROM public_product_slugs WHERE tracker_id = ?').get(trackerId)) {
-    createSlugForUrl(key, trackerId);
-  }
-  return folded;
+  if (folded + deferred > 0) createSlugForUrl(key, trackerId);
+  return { folded, deferred, moved };
 }
 
 /**

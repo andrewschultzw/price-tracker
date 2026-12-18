@@ -215,18 +215,18 @@ describe('a short link and its full URL share one public page', () => {
     await expect301(makeApp(), shortSlug, longSlug);
   });
 
-  it('with no page on the new key yet, a page another tracker is still on stays and this tracker gets a new page', () => {
+  it('with no page on the new key, the page moves with the first tracker to resolve, and the other uses it once it resolves too', () => {
     const userId = seedOptedInUser();
     const t1 = createTracker({ name: 'Net', url: SHORT_URL, user_id: userId });
     const t2 = createTracker({ name: 'Net', url: SHORT_URL, user_id: userId });
     const shortSlug = slugFor(SHORT_KEY);
 
     updateTrackerNormalizedUrl(t1.id, LONG_KEY);
+    expect(pages()).toEqual([{ slug: shortSlug, normalized_url: LONG_KEY, product_title: null, tracker_id: t1.id }]);
 
-    expect(pages().find(p => p.slug === shortSlug)).toEqual({ slug: shortSlug, normalized_url: SHORT_KEY, product_title: null, tracker_id: t2.id });
-    const fresh = pages().find(p => p.normalized_url === LONG_KEY)!;
-    expect(fresh.tracker_id).toBe(t1.id);
-    expect(getSlugForTracker(t1.id, LONG_KEY)).toBe(fresh.slug);
+    updateTrackerNormalizedUrl(t2.id, LONG_KEY);
+    expect(pages()).toEqual([{ slug: shortSlug, normalized_url: LONG_KEY, product_title: null, tracker_id: t1.id }]);
+    expect(getSlugForTracker(t2.id, LONG_KEY)).toBe(shortSlug);
   });
 });
 
@@ -234,7 +234,7 @@ describe("a key change that isn't the same product (the primary seller swapped t
   const ONE_URL = 'https://store-one.example/products/made-up-widget';
   const TWO_URL = 'https://store-two.example/products/made-up-gadget';
 
-  it("never folds or moves a page other trackers are still on; it stays, titled and listed, and doesn't redirect", async () => {
+  it("onto another product's page, never folds: the page stays, titled, listed and not redirected, as before folding", async () => {
     const userId = seedOptedInUser();
     const tA = createTracker({ name: 'Widget', url: ONE_URL, user_id: userId });
     const tC = createTracker({ name: 'Widget', url: ONE_URL, user_id: seedOptedInUser('sam@example.test') });
@@ -249,15 +249,16 @@ describe("a key change that isn't the same product (the primary seller swapped t
     // A's store-one primary is deleted; store two's seller is promoted and scraped.
     updateTrackerNormalizedUrl(tA.id, TWO_KEY);
 
+    // Still bound to A, as on main; which data a titled page shows after a
+    // swap is item C's question.
     expect(pages().find(p => p.slug === oneSlug)).toEqual(
-      { slug: oneSlug, normalized_url: ONE_KEY, product_title: 'Made-up Widget at Store One', tracker_id: tC.id });
+      { slug: oneSlug, normalized_url: ONE_KEY, product_title: 'Made-up Widget at Store One', tracker_id: tA.id });
     const app = makeApp();
     const page = await request(app).get(`/api/public/products/${oneSlug}`);
     expect(page.status).toBe(200);
     expect(page.body.display_name).toBe('Made-up Widget at Store One');
     expect(sitemapSlugs((await request(app).get('/sitemap.xml')).text).sort()).toEqual([oneSlug, twoSlug].sort());
     expect(getSlugForTracker(tC.id, ONE_KEY)).toBe(oneSlug);
-    expect(getSlugForTracker(tA.id, TWO_KEY)).toBe(twoSlug);
   });
 
   it('a re-key with no page on the new key still just moves the page (no merge)', () => {
@@ -307,22 +308,45 @@ describe("a key change that isn't the same product (the primary seller swapped t
 });
 
 describe('re-key edge cases', () => {
-  it('a tracker whose page folded gets a page again when it later re-keys to a key with no page', () => {
+  const OLD_URL = 'https://store-one.example/products/made-up-kettle';
+  const NEW_KEY = 'store-one.example/products/made-up-kettle-2';
+  const WRONG_KEY = 'store-one.example/products/made-up-unrelated-thing';
+
+  it('a store moving a product two trackers follow leaves one page (no second page for the new URL)', async () => {
     const userId = seedOptedInUser();
-    createTracker({ name: 'Net', url: LONG_URL, user_id: userId });
-    const tShort = createTracker({ name: 'Net', url: SHORT_URL, user_id: userId });
-    updateTrackerNormalizedUrl(tShort.id, LONG_KEY);
-    expect(pages()).toHaveLength(1);
+    const tA = createTracker({ name: 'Kettle', url: OLD_URL, user_id: userId });
+    const tC = createTracker({ name: 'Kettle', url: OLD_URL, user_id: seedOptedInUser('sam@example.test') });
 
-    updateTrackerNormalizedUrl(tShort.id, 'amazon.com/dp/b0madeup02');
+    scrape(tA.id, NEW_KEY, 'Made-up Kettle');
+    scrape(tC.id, NEW_KEY, 'Made-up Kettle');
 
-    const fresh = pages().find(p => p.normalized_url === 'amazon.com/dp/b0madeup02');
-    expect(fresh?.tracker_id).toBe(tShort.id);
-    expect(getSlugForTracker(tShort.id, 'amazon.com/dp/b0madeup02')).toBe(fresh!.slug);
+    const all = pages();
+    expect(all).toHaveLength(1);
+    expect(all[0]).toMatchObject({ normalized_url: NEW_KEY, product_title: 'Made-up Kettle' });
+    expect(sitemapSlugs((await request(makeApp()).get('/sitemap.xml')).text)).toEqual([all[0].slug]);
   });
 
-  it('with three trackers on the old key, the page goes to the oldest one left', () => {
+  it('a tracker with no page of its own that bounces off a wrong URL and back makes no stray page', async () => {
     const userId = seedOptedInUser();
+    const tC = createTracker({ name: 'Kettle', url: OLD_URL, user_id: userId });
+    const tA = createTracker({ name: 'Kettle', url: OLD_URL, user_id: seedOptedInUser('sam@example.test') });
+    const OLD_KEY = getTrackerById(tC.id)!.normalized_url!;
+
+    scrape(tA.id, WRONG_KEY, 'Made-up Unrelated Thing');
+    scrape(tA.id, OLD_KEY, 'Made-up Kettle');
+    scrape(tC.id, OLD_KEY, 'Made-up Kettle');
+
+    const all = pages();
+    expect(all).toHaveLength(1);
+    expect(all[0]).toMatchObject({ normalized_url: OLD_KEY, product_title: 'Made-up Kettle', tracker_id: tC.id });
+    const sitemap = sitemapSlugs((await request(makeApp()).get('/sitemap.xml')).text);
+    expect(sitemap).toEqual([all[0].slug]);
+    expect(sitemap.join(' ')).not.toMatch(/unrelated/);
+  });
+
+  it('with three trackers on the short key, the deferred page goes to the oldest one left', () => {
+    const userId = seedOptedInUser();
+    createTracker({ name: 'Net', url: LONG_URL, user_id: userId });
     const t1 = createTracker({ name: 'Net', url: SHORT_URL, user_id: userId });
     const t2 = createTracker({ name: 'Net', url: SHORT_URL, user_id: userId });
     const t3 = createTracker({ name: 'Net', url: SHORT_URL, user_id: userId });
