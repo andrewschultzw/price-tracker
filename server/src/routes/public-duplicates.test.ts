@@ -7,7 +7,7 @@ import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import {
   createTracker, addNotification, setSetting, getTrackerById, updateTrackerNormalizedUrl,
-  getSlugForTracker, deleteTracker,
+  getSlugForTracker, deleteTracker, updateTracker,
 } from '../db/queries.js';
 import { adoptScrapedTitle } from '../db/tracker-title.js';
 import publicProductRoutes, { publicPageRedirect, sitemapHandler } from './public-products.js';
@@ -304,6 +304,26 @@ describe("a key change that isn't the same product (the primary seller swapped t
 
     expect(pages()).toEqual(before);
     expect(pages().find(p => p.normalized_url === LONG_KEY)?.tracker_id).toBe(tLong.id);
+  });
+});
+
+describe('which link counts as the short link', () => {
+  it("a tracker edited to a different short link doesn't fold the page of the link it had before", async () => {
+    const userId = seedOptedInUser();
+    const tLong = createTracker({ name: 'Net', url: LONG_URL, user_id: userId });
+    const t = createTracker({ name: 'Net', url: SHORT_URL, user_id: userId });
+    const shortSlug = slugFor(SHORT_KEY);
+    // The user swaps the link for another product's short link; the page
+    // still has the first link's key until a scrape re-keys the tracker.
+    updateTracker(t.id, { url: 'https://a.co/d/MadeUpOther9' }, userId);
+    const before = pages();
+
+    updateTrackerNormalizedUrl(t.id, LONG_KEY);
+
+    expect(pages()).toEqual(before);
+    expect(pages().find(p => p.slug === shortSlug)?.tracker_id).toBe(t.id);
+    expect(pages().find(p => p.normalized_url === LONG_KEY)?.tracker_id).toBe(tLong.id);
+    expect((await request(makeApp()).get(`/api/public/products/${shortSlug}`)).status).toBe(200);
   });
 });
 
