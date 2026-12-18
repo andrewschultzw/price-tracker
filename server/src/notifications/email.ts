@@ -463,6 +463,7 @@ export async function sendEmailPurchaseArm(
   recipient: string,
   title: string,
   plainText: string,
+  trackerId: number,
 ): Promise<boolean> {
   const html = `<!doctype html>
 <html><body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #1a1a1a; max-width: 520px; margin: 0 auto; padding: 24px;">
@@ -480,11 +481,11 @@ export async function sendEmailPurchaseArm(
       text: plainText,
       html,
     });
-    // No tracker name (the user's own label); purchase_arm_dispatched logs the id.
-    logger.info({ price: currentPrice }, 'Email purchase arm sent');
+    // The tracker id, never its name (the user's own label).
+    logger.info({ trackerId, price: currentPrice }, 'Email purchase arm sent');
     return true;
   } catch (err) {
-    logger.error({ err }, 'Email purchase arm failed');
+    logger.error({ err, trackerId }, 'Email purchase arm failed');
     return false;
   }
 }
