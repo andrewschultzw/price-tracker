@@ -89,20 +89,18 @@ describe('back-in-stock transitions', () => {
     expect(sendDiscordPriceAlert).not.toHaveBeenCalled();
   });
 
-  it('a priced scrape gives a placeholder-named page the real title, and leaves a typed name alone', async () => {
+  it("a priced scrape gives the product's public page the real title, and leaves a typed tracker name alone", async () => {
     const title = 'Example Widget 3000';
     vi.mocked(extractPrice).mockResolvedValue({
       price: 49.99, currency: 'USD', strategy: 'mock', finalUrl: 'https://amazon.com/dp/W', title,
     });
-    const pageName = () => (getDb().prepare('SELECT display_name FROM public_product_slugs WHERE tracker_id = ?')
-      .get(trackerId) as { display_name: string }).display_name;
-    // The tracker has a name its owner gave it; only the page was made up.
-    getDb().prepare('UPDATE public_product_slugs SET display_name = ? WHERE tracker_id = ?')
-      .run('Amazon Product B0EXAMPLE1', trackerId);
+    const pageTitle = () => (getDb().prepare('SELECT product_title FROM public_product_slugs WHERE tracker_id = ?')
+      .get(trackerId) as { product_title: string | null }).product_title;
+    expect(pageTitle()).toBeNull();
 
     await checkTrackerUrl(sellerId);
 
-    expect(pageName()).toBe(title);
+    expect(pageTitle()).toBe(title);
     expect((getDb().prepare('SELECT name FROM trackers WHERE id = ?').get(trackerId) as { name: string }).name).toBe('Widget');
   });
 

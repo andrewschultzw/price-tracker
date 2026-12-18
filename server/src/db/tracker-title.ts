@@ -1,29 +1,33 @@
 import { getDb } from './connection.js';
 import { isPlaceholderName, usableScrapedTitle } from '../lib/placeholder-name.js';
+import { titledSlug } from '../lib/public-name.js';
 import { logger } from '../logger.js';
 
 /**
- * Give a placeholder-named tracker (and its public page) the real product
- * title a scrape just read. Called after a successful primary-seller scrape.
+ * Use the product title a scrape just read. Called after a successful
+ * primary-seller scrape.
  *
- * Narrow on purpose:
- * - a tracker's name changes only when it still IS a placeholder (compared
- *   again inside the UPDATE, so a rename that lands between the read and the
- *   write wins);
- * - a public page is found by the key of the page this scrape actually
- *   fetched (`pageKey`, the normalized final URL), never by the tracker's
- *   possibly stale stored key, so the title can only land on the page it came
- *   from;
- * - a page's display name changes only when it is a placeholder too.
- * The page's slug is left alone: its URL stays stable. Returns what changed,
- * for the caller's log and for tests.
+ * - The product's public page(s) get it as product_title: the only name a
+ *   public surface shows (never a user's tracker name). A page is found by
+ *   the key of the page this scrape actually fetched (`pageKey`, the
+ *   normalized final URL), directly or through the tracker it is bound to,
+ *   never by the tracker's possibly stale stored key, so the title can only
+ *   land on the page it came from. A changed title replaces the old one.
+ * - A page's FIRST title also renames its slug, once, from the key-only
+ *   slug to "<title words>-<hash>". The old slug, and any older ones that
+ *   pointed at it, redirect to the new one.
+ * - The tracker's own name changes only when it still IS a made-up
+ *   placeholder ("Amazon Product B0..."), compared again inside the UPDATE
+ *   so a rename that lands between the read and the write wins. A name the
+ *   user typed is theirs and is never touched.
+ * Returns what changed, for the caller's log and for tests.
  */
 export function adoptScrapedTitle(
   tracker: { id: number; name: string },
   pageKey: string | null | undefined,
   rawTitle: string | null | undefined,
-): { renamedTracker: boolean; renamedPage: boolean } {
-  const none = { renamedTracker: false, renamedPage: false };
+): { renamedTracker: boolean; titledPages: number; renamedSlugs: number } {
+  const none = { renamedTracker: false, titledPages: 0, renamedSlugs: 0 };
   const title = usableScrapedTitle(rawTitle);
   if (!title) return none;
 
@@ -36,23 +40,51 @@ export function adoptScrapedTitle(
       ).run(title, tracker.id, tracker.name).changes > 0;
     }
 
-    let renamedPage = false;
+    let titledPages = 0;
+    let renamedSlugs = 0;
     if (pageKey) {
       const pages = db.prepare(
-        `SELECT slug, display_name FROM public_product_slugs WHERE normalized_url = ?`,
-      ).all(pageKey) as Array<{ slug: string; display_name: string }>;
+        `SELECT pps.slug, pps.normalized_url, pps.product_title
+           FROM public_product_slugs pps
+          WHERE pps.normalized_url = ?
+             OR pps.tracker_id IN (SELECT id FROM trackers WHERE normalized_url = ?)`,
+      ).all(pageKey, pageKey) as Array<{ slug: string; normalized_url: string; product_title: string | null }>;
       for (const page of pages) {
-        if (!isPlaceholderName(page.display_name)) continue;
-        const changed = db.prepare(
-          `UPDATE public_product_slugs SET display_name = ? WHERE slug = ? AND display_name = ?`,
-        ).run(title, page.slug, page.display_name).changes > 0;
-        renamedPage = renamedPage || changed;
+        if (page.product_title === title) continue;
+        db.prepare('UPDATE public_product_slugs SET product_title = ? WHERE slug = ?').run(title, page.slug);
+        titledPages++;
+        if (page.product_title === null && renamePageSlug(page.slug, title, page.normalized_url)) renamedSlugs++;
       }
     }
 
-    if (renamedTracker || renamedPage) {
-      logger.info({ trackerId: tracker.id, renamedTracker, renamedPage }, 'Replaced a placeholder product name with the page title');
+    if (renamedTracker || titledPages > 0) {
+      logger.info({ trackerId: tracker.id, renamedTracker, titledPages, renamedSlugs }, 'Used the scraped page title as the product name');
     }
-    return { renamedTracker, renamedPage };
+    return { renamedTracker, titledPages, renamedSlugs };
   })();
+}
+
+/** Move a page to its title slug, leaving a redirect from the old one. */
+function renamePageSlug(oldSlug: string, title: string, productKey: string): boolean {
+  const db = getDb();
+  const taken = db.prepare(
+    `SELECT 1 FROM public_product_slugs WHERE slug = ?
+     UNION ALL SELECT 1 FROM public_product_slug_redirects WHERE old_slug = ?`,
+  );
+  // A longer hash only if another page (or an old slug) already holds it.
+  for (let extra = 0; extra <= 12; extra += 4) {
+    const slug = titledSlug(title, productKey, extra);
+    if (slug === oldSlug) return false;
+    if (taken.get(slug, slug)) continue;
+    db.prepare('UPDATE public_product_slugs SET slug = ? WHERE slug = ?').run(slug, oldSlug);
+    db.prepare('UPDATE public_product_slug_redirects SET slug = ? WHERE slug = ?').run(slug, oldSlug);
+    // OR REPLACE: the page moving off oldSlug owns it, so an older redirect
+    // from the same slug (data from before createSlugForUrl skipped old
+    // slugs) now points here.
+    db.prepare('INSERT OR REPLACE INTO public_product_slug_redirects (old_slug, slug, created_at) VALUES (?, ?, ?)')
+      .run(oldSlug, slug, Date.now());
+    return true;
+  }
+  logger.warn({ productKeyLength: productKey.length }, 'No free title slug for a public page; it keeps its key-only slug');
+  return false;
 }

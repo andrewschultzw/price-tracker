@@ -22,7 +22,7 @@ import releaseRoutes from './routes/releases.js';
 import notificationRoutes from './routes/notifications.js';
 import projectsRoutes from './routes/projects.js';
 import webPushRoutes from './routes/web-push.js';
-import publicProductRoutes, { sitemapHandler } from './routes/public-products.js';
+import publicProductRoutes, { publicPageRedirect, sitemapHandler } from './routes/public-products.js';
 import wishlistRoutes from './routes/wishlist.js';
 import publicWishlistRoutes from './routes/public-wishlist.js';
 import { trackerPurchasesRouter, purchasesRouter } from './routes/purchases.js';
@@ -135,6 +135,8 @@ app.use('/api/public', publicProductRoutes);
 // Sitemap at root path so search engines can discover it via robots.txt
 // without needing the /api prefix.
 app.get('/sitemap.xml', sitemapHandler);
+// An old public-page slug: 301 to the current one (else the client app).
+app.get('/p/:slug', publicPageRedirect);
 
 // Public config endpoint — exposes flags + non-sensitive values the
 // client needs at boot to render compliance UI (Amazon Associates

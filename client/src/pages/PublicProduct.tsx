@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { Link, useLocation, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { getPublicProduct, type PublicProduct } from '../api';
 import { SafeLink } from '../components/SafeLink';
@@ -44,11 +44,24 @@ type LoadState =
   | { kind: 'loading' }
   | { kind: 'not-found' }
   | { kind: 'error'; message: string }
-  | { kind: 'ready'; product: PublicProduct };
+  // `requested`: the slug this product was fetched for.
+  | { kind: 'ready'; product: PublicProduct; requested: string };
 
 export default function PublicProductPage() {
   const { slug } = useParams<{ slug: string }>();
   const [state, setState] = useState<LoadState>({ kind: 'loading' });
+  const navigate = useNavigate();
+
+  // An old slug is answered (through a redirect) with the page's current
+  // one: show that in the address bar, so it's the one copied and shared.
+  // Only for the answer to the address now shown: right after an in-app move
+  // to another /p/ page, the previous product is still in state.
+  const currentSlug = state.kind === 'ready' && state.requested === slug ? state.product.slug : null;
+  useEffect(() => {
+    if (currentSlug && slug && currentSlug !== slug) {
+      navigate(`/p/${encodeURIComponent(currentSlug)}`, { replace: true });
+    }
+  }, [currentSlug, slug, navigate]);
 
   useEffect(() => {
     if (!slug) {
@@ -58,7 +71,7 @@ export default function PublicProductPage() {
     let cancelled = false;
     setState({ kind: 'loading' });
     getPublicProduct(slug)
-      .then(product => { if (!cancelled) setState({ kind: 'ready', product }); })
+      .then(product => { if (!cancelled) setState({ kind: 'ready', product, requested: slug }); })
       .catch(err => {
         if (cancelled) return;
         if (err instanceof Error && err.message === 'NOT_FOUND') {

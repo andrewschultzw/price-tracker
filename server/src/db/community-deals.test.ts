@@ -27,12 +27,17 @@ function seedUser(email: string, optIn: boolean): number {
 }
 
 /**
- * Create a tracker and let createTracker stamp the public_product_slug for
- * its normalized URL — same path used by the production tracker-creation
- * flow. Returns the resulting tracker (which carries the normalized_url).
+ * Create a tracker and let createTracker make the public page for its
+ * normalized URL — same path used by the production tracker-creation flow —
+ * then give the page `productTitle` as if a scrape had read it from the store
+ * (the only name the feed shows). The tracker gets a different, private
+ * name so a test would see it leak. Returns the tracker.
  */
-function seedTrackerWithSlug(userId: number, url: string, displayName: string) {
-  return createTracker({ name: displayName, url, user_id: userId });
+function seedTrackerWithSlug(userId: number, url: string, productTitle: string) {
+  const t = createTracker({ name: `${productTitle} (my own label)`, url, user_id: userId });
+  getDb().prepare('UPDATE public_product_slugs SET product_title = ? WHERE normalized_url = ?')
+    .run(productTitle, t.normalized_url);
+  return t;
 }
 
 /**
@@ -83,19 +88,17 @@ describe('getCommunityDealFeed', () => {
     // Just-now notification rounds to 0 hours ago.
     expect(feed[0].hours_ago).toBeGreaterThanOrEqual(0);
     expect(feed[0].hours_ago).toBeLessThan(2);
-    // Slug is built off the display name + normalized URL.
     expect(typeof feed[0].slug).toBe('string');
     expect(feed[0].slug.length).toBeGreaterThan(0);
+    // The scraped title, never the user's own tracker name.
+    expect(JSON.stringify(feed)).not.toContain('my own label');
   });
 
-  it('labels a made-up placeholder name plainly, with no product id', () => {
+  it('leaves out a product whose page has no scraped title yet', () => {
     const u = seedUser('a@x.com', true);
-    const t = seedTrackerWithSlug(u, 'https://amazon.com/dp/B0EXAMPLE1', 'Amazon Product B0EXAMPLE1');
+    const t = createTracker({ name: 'Amazon Product B0EXAMPLE1', url: 'https://amazon.com/dp/B0EXAMPLE1', user_id: u });
     addNotification(t.id, 80, 100);
-    const feed = getCommunityDealFeed();
-    expect(feed).toHaveLength(1);
-    expect(feed[0].display_name).toBe('Amazon product (name not available)');
-    expect(feed[0].display_name).not.toContain('B0EXAMPLE1');
+    expect(getCommunityDealFeed()).toEqual([]);
   });
 
   it('excludes notifications belonging to opted-out users', () => {
@@ -191,6 +194,40 @@ describe('getCommunityDealFeed', () => {
     expect(feed).toHaveLength(1);
     expect(feed[0]).toMatchObject({ current_price: 80, threshold_price: 100 });
     expect(feed[0].drop_pct).toBeCloseTo(0.2);
+  });
+
+  it('a price exactly at the target is a deal, at 0% below', () => {
+    const u = seedUser('a@x.com', true);
+    const t = seedTrackerWithSlug(u, 'https://shop.example/products/made-up-hook', 'Made-up Hook');
+    addNotification(t.id, 100, 100);
+    const feed = getCommunityDealFeed();
+    expect(feed).toHaveLength(1);
+    expect(feed[0]).toMatchObject({ current_price: 100, threshold_price: 100, drop_pct: 0 });
+  });
+
+  it("a deal older than a week isn't listed, and a newer one in the week is", () => {
+    const u = seedUser('a@x.com', true);
+    const stale = seedTrackerWithSlug(u, 'https://shop.example/products/made-up-bait', 'Made-up Bait');
+    const fresh = seedTrackerWithSlug(u, 'https://shop.example/products/made-up-sinker', 'Made-up Sinker');
+    // The stale tracker's only deal is 8 days old; this week's alert is above the target.
+    getDb().prepare(`
+      INSERT INTO notifications (tracker_id, tracker_url_id, price, threshold_price, sent_at)
+      VALUES (?, NULL, 60, 100, datetime('now', '-8 days'))
+    `).run(stale.id);
+    addNotification(stale.id, 131, 100, null, null, 'back_in_stock');
+    // The fresh tracker had an old deal and a new one; the new one is listed.
+    seedNotification(fresh.id, 50, 100, '2024-01-01 12:00:00');
+    addNotification(fresh.id, 90, 100);
+    const feed = getCommunityDealFeed();
+    expect(feed).toHaveLength(1);
+    expect(feed[0]).toMatchObject({ display_name: 'Made-up Sinker', current_price: 90 });
+  });
+
+  it('never lists a price of 0 as a deal', () => {
+    const u = seedUser('a@x.com', true);
+    const t = seedTrackerWithSlug(u, 'https://shop.example/products/made-up-float', 'Made-up Float');
+    addNotification(t.id, 0, 100);
+    expect(getCommunityDealFeed()).toEqual([]);
   });
 
   it('never lists a price above its threshold, whatever the alert says', () => {

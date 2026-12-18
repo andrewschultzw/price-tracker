@@ -13,7 +13,7 @@ import {
   getStatsForNormalizedUrl,
 } from './queries.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
-import { buildSlug } from '../lib/build-slug.js';
+import { untitledSlug } from '../lib/public-name.js';
 
 function seedUser(email: string): number {
   return Number(getDb().prepare(
@@ -30,36 +30,50 @@ beforeEach(() => {
 });
 
 describe('createSlugForUrl', () => {
-  it('inserts a fresh slug row when normalized_url is new', () => {
-    const row = createSlugForUrl('amazon.com/dp/B0XYZ', 'Test Product');
+  it('inserts a fresh page with a key-only slug and no title', () => {
+    const row = createSlugForUrl('amazon.com/dp/B0XYZ');
     expect(row).not.toBeNull();
     expect(row!.normalized_url).toBe('amazon.com/dp/B0XYZ');
-    expect(row!.display_name).toBe('Test Product');
-    expect(row!.slug).toBe(buildSlug('Test Product', 'amazon.com/dp/B0XYZ'));
+    expect(row!.product_title).toBeNull();
+    expect(row!.slug).toBe(untitledSlug('amazon.com/dp/B0XYZ'));
+  });
+
+  it('skips a slug an old link redirects from, and returns null (not a missing page) when none is free', () => {
+    const key = 'shop.example/products/made-up-buoy';
+    const addRedirect = getDb().prepare('INSERT INTO public_product_slug_redirects (old_slug, slug, created_at) VALUES (?, ?, 0)');
+    addRedirect.run(untitledSlug(key, 0), 'made-up-elsewhere-aaaaaa');
+    expect(createSlugForUrl(key)!.slug).toBe(untitledSlug(key, 4));
+    getDb().prepare('DELETE FROM public_product_slugs WHERE normalized_url = ?').run(key);
+    for (const extra of [4, 8, 12]) addRedirect.run(untitledSlug(key, extra), 'made-up-elsewhere-aaaaaa');
+    expect(createSlugForUrl(key)).toBeNull();
   });
 
   it('returns null when normalized_url is empty / null / undefined', () => {
-    expect(createSlugForUrl(null, 'X')).toBeNull();
-    expect(createSlugForUrl(undefined, 'X')).toBeNull();
-    expect(createSlugForUrl('', 'X')).toBeNull();
+    expect(createSlugForUrl(null)).toBeNull();
+    expect(createSlugForUrl(undefined)).toBeNull();
+    expect(createSlugForUrl('')).toBeNull();
   });
 
-  it('first-caller wins display_name (INSERT OR IGNORE)', () => {
-    const first = createSlugForUrl('amazon.com/dp/B0XYZ', 'First Name');
-    const second = createSlugForUrl('amazon.com/dp/B0XYZ', 'Second Name');
-    expect(first!.display_name).toBe('First Name');
-    // Second call returns the existing row, NOT a fresh one with the new name.
-    expect(second!.display_name).toBe('First Name');
-    expect(second!.slug).toBe(first!.slug);
-    // Only one row should exist.
+  it('returns the existing page for a key it already has (INSERT OR IGNORE)', () => {
+    const first = createSlugForUrl('amazon.com/dp/B0XYZ');
+    const second = createSlugForUrl('amazon.com/dp/B0XYZ');
+    expect(second).toEqual(first);
     const n = getDb().prepare('SELECT COUNT(*) AS n FROM public_product_slugs').get() as { n: number };
     expect(n.n).toBe(1);
+  });
+
+  it('takes a longer hash when another page already holds the slug', () => {
+    getDb().prepare(
+      `INSERT INTO public_product_slugs (slug, normalized_url, display_name, created_at) VALUES (?, 'shop.example/other', '', 0)`,
+    ).run(untitledSlug('amazon.com/dp/B0XYZ'));
+    const row = createSlugForUrl('amazon.com/dp/B0XYZ');
+    expect(row!.slug).toBe(untitledSlug('amazon.com/dp/B0XYZ', 4));
   });
 });
 
 describe('getProductBySlug', () => {
   it('returns the row by slug', () => {
-    const created = createSlugForUrl('amazon.com/dp/B0XYZ', 'Test');
+    const created = createSlugForUrl('amazon.com/dp/B0XYZ');
     const fetched = getProductBySlug(created!.slug);
     // An unbound page shows data for its own stored key.
     // No tracker has this key, so there's no tracker URL to link.
@@ -72,39 +86,41 @@ describe('getProductBySlug', () => {
 });
 
 describe('listAllSlugs', () => {
-  it('returns slugs ordered by creation time ascending', () => {
+  it('returns titled pages ordered by creation time ascending, and leaves untitled ones out', () => {
     const userId = seedUser('s@x.com');
-    createTracker({ name: 'A', url: 'https://example.com/a', user_id: userId });
-    createTracker({ name: 'B', url: 'https://example.com/b', user_id: userId });
+    const a = createTracker({ name: 'A', url: 'https://example.com/a', user_id: userId });
+    const b = createTracker({ name: 'B', url: 'https://example.com/b', user_id: userId });
+    createTracker({ name: 'C', url: 'https://example.com/c', user_id: userId });
+    getDb().prepare(`UPDATE public_product_slugs SET created_at = 2, product_title = 'Made-up A' WHERE normalized_url = ?`).run(a.normalized_url);
+    getDb().prepare(`UPDATE public_product_slugs SET created_at = 1, product_title = 'Made-up B' WHERE normalized_url = ?`).run(b.normalized_url);
     const all = listAllSlugs();
-    expect(all).toHaveLength(2);
-    expect(all.every(r => typeof r.slug === 'string' && typeof r.created_at === 'number')).toBe(true);
+    expect(all.map(r => r.created_at)).toEqual([1, 2]);
+    expect(all.every(r => typeof r.slug === 'string')).toBe(true);
   });
 });
 
-describe('createTracker auto-creates a public_product_slug', () => {
-  it('inserts a slug row for a fresh normalized_url after createTracker', () => {
+describe('createTracker auto-creates a public page', () => {
+  it('makes a page for a fresh normalized_url, never named or slugged after the tracker', () => {
     const userId = seedUser('a@x.com');
     const t = createTracker({
-      name: 'Samsung 990 Pro',
+      name: 'Samsung 990 Pro (for Dad)',
       url: 'https://amazon.com/dp/B0SAMSUNG',
       user_id: userId,
     });
     expect(t.normalized_url).toBe('amazon.com/dp/b0samsung');
-    const slug = buildSlug('Samsung 990 Pro', 'amazon.com/dp/b0samsung');
-    const fetched = getProductBySlug(slug);
+    const fetched = getProductBySlug(untitledSlug('amazon.com/dp/b0samsung'));
     expect(fetched).not.toBeNull();
-    expect(fetched!.display_name).toBe('Samsung 990 Pro');
+    expect(fetched!.product_title).toBeNull();
+    const stored = getDb().prepare('SELECT display_name FROM public_product_slugs').get() as { display_name: string };
+    expect(stored.display_name).toBe('');
   });
 
-  it('does NOT overwrite an existing slug row when a second tracker on the same URL is created', () => {
+  it('keeps one page when a second tracker on the same URL is created', () => {
     const userId = seedUser('a@x.com');
     createTracker({ name: 'Original Name', url: 'https://amazon.com/dp/B0X', user_id: userId });
     createTracker({ name: 'Second Name', url: 'https://amazon.com/dp/B0X', user_id: userId });
-    const slugs = listAllSlugs();
-    expect(slugs).toHaveLength(1);
-    const row = getProductBySlug(slugs[0].slug)!;
-    expect(row.display_name).toBe('Original Name');
+    const n = getDb().prepare('SELECT COUNT(*) AS n FROM public_product_slugs').get() as { n: number };
+    expect(n.n).toBe(1);
   });
 });
 

@@ -5,9 +5,10 @@ import {
   getStatsForNormalizedUrl,
   listAllSlugs,
   getCommunityDealFeed,
+  getSlugRedirect,
 } from '../db/queries.js';
 import { publicProductKey, publicProductUrl } from '../lib/normalize-url.js';
-import { publicDisplayName } from '../lib/placeholder-name.js';
+import { publicProductName } from '../lib/public-name.js';
 
 /**
  * Public, anonymous endpoints for product price history at /p/<slug>. NO
@@ -27,6 +28,13 @@ router.get('/products/:slug', (req: Request, res: Response) => {
   const slug = String(req.params.slug ?? '');
   const product = getProductBySlug(slug);
   if (!product) {
+    // An old slug (renamed when the page got its title, or one that carried
+    // a user's label before migration v34) moved for good.
+    const moved = getSlugRedirect(slug);
+    if (moved) {
+      res.redirect(301, `/api/public/products/${encodeURIComponent(moved)}`);
+      return;
+    }
     res.status(404).json({ error: 'Product not found' });
     return;
   }
@@ -39,7 +47,8 @@ router.get('/products/:slug', (req: Request, res: Response) => {
   res.set('Cache-Control', 'public, max-age=900, s-maxage=900');
   res.json({
     slug: product.slug,
-    display_name: publicDisplayName(product.display_name),
+    // The scraped title, else "<Store> product": never a user's tracker name.
+    display_name: publicProductName(product.product_title, product.key),
     // Cleaned: an old stored key could still carry share parameters
     // (an Amazon list id, an affiliate linkId).
     normalized_url: publicProductKey(product.key),
@@ -64,6 +73,21 @@ router.get('/deals', (_req: Request, res: Response) => {
   res.set('Cache-Control', 'public, max-age=300, s-maxage=300');
   res.json({ entries, generated_at: new Date().toISOString() });
 });
+
+/**
+ * The /p/<slug> page itself is the client app; an OLD slug answers here,
+ * before the app is served, with a 301 to the page's current slug, so a
+ * shared or indexed link keeps working and search engines move on. Anything
+ * else falls through to the app. Registered at the app root in index.ts.
+ */
+export function publicPageRedirect(req: Request, res: Response, next: () => void): void {
+  const moved = getSlugRedirect(String(req.params.slug ?? ''));
+  if (!moved) {
+    next();
+    return;
+  }
+  res.redirect(301, `/p/${encodeURIComponent(moved)}`);
+}
 
 /**
  * Sitemap handler — registered at the app root in index.ts (NOT under

@@ -1,7 +1,6 @@
 import { getDb } from './connection.js';
 import { normalizeTrackerUrl, canonicalSellerUrl, publicProductKey } from '../lib/normalize-url.js';
-import { publicDisplayName } from '../lib/placeholder-name.js';
-import { buildSlug } from '../lib/build-slug.js';
+import { untitledSlug } from '../lib/public-name.js';
 import { randomBytes, createHash } from 'crypto';
 import { logger } from '../logger.js';
 import type { FailureKind } from '../scraper/failure-kind.js';
@@ -353,12 +352,12 @@ export function createTracker(data: {
   // the aggregate output); needed when the seller landed as 'blocked'.
   refreshTrackerAggregates(tracker.id);
 
-  // Best-effort: also stamp a public-product slug for this normalized URL.
-  // First-tracker-wins on the display name (INSERT OR IGNORE inside the helper).
-  // Wrapped in try/catch so a slug failure never breaks tracker creation.
+  // Best-effort: also make sure the product has a public page (named only
+  // by a scraped title later, never by this tracker's name). Wrapped in
+  // try/catch so a page failure never breaks tracker creation.
   if (normalizedUrl) {
     try {
-      createSlugForUrl(normalizedUrl, data.name, tracker.id);
+      createSlugForUrl(normalizedUrl, tracker.id);
     } catch (err) {
       logger.warn({ err, normalizedUrl }, 'Failed to create public_product_slug at tracker creation');
     }
@@ -1630,7 +1629,10 @@ export function updateWebPushLastUsedAt(id: number): void {
 export interface PublicProductSlug {
   slug: string;
   normalized_url: string;
-  display_name: string;
+  /** The title a scrape read from the store's page (migration v34); NULL
+   *  until one has. The only name a public surface may show, never a
+   *  user's tracker name (the old display_name column is left empty). */
+  product_title: string | null;
   created_at: number;
   // The tracker the page follows (migration v24). NULL for pages whose
   // tracker was deleted; those fall back to normalized_url.
@@ -1638,26 +1640,36 @@ export interface PublicProductSlug {
 }
 
 /**
- * INSERT-OR-IGNORE a slug row for a normalized URL. First caller for a given
- * `normalized_url` "wins" the display name — subsequent calls return the
- * existing row unchanged. Returns null when normalized_url is empty (callers
- * are expected to skip slug creation in that case).
- *
- * Pure DB helper — no side effects beyond the INSERT. Safe to call from
- * within a tracker-creation transaction OR from migration backfill.
+ * INSERT-OR-IGNORE a public page for a normalized URL. The page gets a slug
+ * from the product key alone (no title yet, and never the tracker's name:
+ * that is the user's own label); its first scraped title renames it
+ * (db/tracker-title.ts). An existing page for the key is returned unchanged.
+ * Returns null when normalized_url is empty (callers skip pages then).
  */
 export function createSlugForUrl(
   normalized_url: string | null | undefined,
-  display_name: string,
   tracker_id: number | null = null,
 ): PublicProductSlug | null {
   if (!normalized_url) return null;
   const db = getDb();
-  const slug = buildSlug(display_name, normalized_url);
-  db.prepare(
+  const insert = db.prepare(
     `INSERT OR IGNORE INTO public_product_slugs (slug, normalized_url, display_name, created_at, tracker_id)
-     VALUES (?, ?, ?, ?, ?)`,
-  ).run(slug, normalized_url, display_name, Date.now(), tracker_id);
+     VALUES (?, ?, '', ?, ?)`,
+  );
+  const hasPage = db.prepare('SELECT 1 FROM public_product_slugs WHERE normalized_url = ?');
+  const isOldSlug = db.prepare('SELECT 1 FROM public_product_slug_redirects WHERE old_slug = ?');
+  // A longer hash only if another product's page already holds the slug, or
+  // an old link still redirects from it (this key's earlier page was re-keyed
+  // and renamed, e.g. a short link the store resolved).
+  for (let extra = 0; extra <= 12 && !hasPage.get(normalized_url); extra += 4) {
+    const slug = untitledSlug(normalized_url, extra);
+    if (isOldSlug.get(slug)) continue;
+    insert.run(slug, normalized_url, Date.now(), tracker_id);
+  }
+  if (!hasPage.get(normalized_url)) {
+    logger.warn({ trackerId: tracker_id, keyLength: normalized_url.length }, 'No free slug for a public page; the product has none');
+    return null;
+  }
   // An existing page for this product whose tracker is gone adopts the new
   // tracker, so the page follows it from now on.
   if (tracker_id !== null) {
@@ -1665,13 +1677,25 @@ export function createSlugForUrl(
       `UPDATE public_product_slugs SET tracker_id = ? WHERE normalized_url = ? AND tracker_id IS NULL`,
     ).run(tracker_id, normalized_url);
   }
-  // Re-fetch by normalized_url so we always return the canonical row (in
-  // case the slug we just built lost a race to a previous insert with a
-  // different display name).
   return getDb().prepare(
-    `SELECT slug, normalized_url, display_name, created_at, tracker_id
+    `SELECT slug, normalized_url, product_title, created_at, tracker_id
      FROM public_product_slugs WHERE normalized_url = ?`,
   ).get(normalized_url) as PublicProductSlug | null;
+}
+
+/**
+ * Where an old slug now lives: a page's slug changes when its first title
+ * arrives, and every page's label-bearing slug was replaced in migration
+ * v34. Old slugs answer with a 301 to the current one. Null if unknown, or
+ * if a live page holds the slug (a live page always wins over an old link).
+ */
+export function getSlugRedirect(oldSlug: string): string | null {
+  const row = getDb().prepare(
+    `SELECT r.slug FROM public_product_slug_redirects r
+      WHERE r.old_slug = ?
+        AND NOT EXISTS (SELECT 1 FROM public_product_slugs p WHERE p.slug = r.old_slug)`,
+  ).get(oldSlug) as { slug: string } | undefined;
+  return row?.slug ?? null;
 }
 
 /**
@@ -1690,7 +1714,7 @@ export interface ResolvedPublicProduct extends PublicProductSlug {
 
 export function getProductBySlug(slug: string): ResolvedPublicProduct | null {
   const row = getDb().prepare(
-    `SELECT pps.slug, pps.normalized_url, pps.display_name, pps.created_at, pps.tracker_id,
+    `SELECT pps.slug, pps.normalized_url, pps.product_title, pps.created_at, pps.tracker_id,
             COALESCE(t.normalized_url, pps.normalized_url) AS key,
             COALESCE(t.url, (SELECT o.url FROM trackers o WHERE o.normalized_url = pps.normalized_url
                               ORDER BY o.id LIMIT 1)) AS tracker_url
@@ -1727,8 +1751,9 @@ export function getSlugForTracker(trackerId: number, normalized_url: string | nu
 export function listAllSlugs(): Array<{ slug: string; created_at: number }> {
   return getDb().prepare(
     `SELECT pps.slug, pps.created_at FROM public_product_slugs pps
-      WHERE EXISTS (SELECT 1 FROM trackers t WHERE t.id = pps.tracker_id)
-         OR EXISTS (SELECT 1 FROM trackers t WHERE t.normalized_url = pps.normalized_url)
+      WHERE pps.product_title IS NOT NULL -- an unnamed page isn't worth indexing yet
+        AND (EXISTS (SELECT 1 FROM trackers t WHERE t.id = pps.tracker_id)
+             OR EXISTS (SELECT 1 FROM trackers t WHERE t.normalized_url = pps.normalized_url))
       ORDER BY pps.created_at ASC`,
   ).all() as Array<{ slug: string; created_at: number }>;
 }
@@ -1890,7 +1915,7 @@ export interface DealFeedEntry {
 export function getCommunityDealFeed(limit: number = 50): DealFeedEntry[] {
   const rows = getDb().prepare(`
     SELECT pps.slug,
-           pps.display_name,
+           pps.product_title AS display_name,
            pps.normalized_url,
            n.price AS current_price,
            n.threshold_price,
@@ -1905,13 +1930,23 @@ export function getCommunityDealFeed(limit: number = 50): DealFeedEntry[] {
      -- A deal is an alert at or below its threshold. Restock and record-low
      -- alerts fire at any price yet store the tracker's threshold, so one
      -- above the target read as a deal "-31% below threshold". (A restock at
-     -- or below the target is a deal.)
+     -- or below the target is a deal.) A price of 0 is a failed read from
+     -- before cron's zero-price gate, not a "100% below" deal.
+     -- The week filter inside the subquery gives the same rows (a tracker
+     -- whose latest deal is older is dropped by the outer filter anyway) but
+     -- lets it read only the last week through idx_notifications_sent_at.
+     -- The + in "+tracker_id" keeps the planner off idx_notifications_tracker_id,
+     -- which it otherwise picks (no ANALYZE stats) to scan every alert.
      WHERE n.id IN (SELECT MAX(id) FROM notifications
                      WHERE threshold_price > 0
+                       AND price > 0
                        AND price <= threshold_price
-                     GROUP BY tracker_id)
+                       AND sent_at >= datetime('now', '-7 days')
+                     GROUP BY +tracker_id)
        AND n.sent_at >= datetime('now', '-7 days')
        AND t.normalized_url IS NOT NULL
+       -- Named only by a scraped title: no title yet, not listed.
+       AND pps.product_title IS NOT NULL
      GROUP BY pps.slug
      HAVING n.id = MAX(n.id)
      ORDER BY drop_pct DESC, n.sent_at DESC
@@ -1920,7 +1955,6 @@ export function getCommunityDealFeed(limit: number = 50): DealFeedEntry[] {
   // Public output: never a stored key with share parameters in it.
   return rows.map(r => ({
     ...r,
-    display_name: publicDisplayName(r.display_name),
     normalized_url: publicProductKey(r.normalized_url),
   }));
 }
