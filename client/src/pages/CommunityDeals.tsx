@@ -103,12 +103,14 @@ export default function CommunityDealsPage() {
   );
 }
 
-/** "18% below threshold"; at the threshold, "At threshold". Null for a price
- *  above it (or a bad number): a negative "below" is never shown. */
+/** "18% below threshold"; below it by less than half a percent, "<1% below
+ *  threshold"; exactly at it, "At threshold". Null for a price above it (or a
+ *  bad number): a negative "below" is never shown. */
 function dropPctLabel(dropPct: number): string | null {
   if (!Number.isFinite(dropPct) || dropPct < 0) return null;
+  if (dropPct === 0) return 'At threshold';
   const pct = Math.round(dropPct * 100);
-  return pct === 0 ? 'At threshold' : `${pct}% below threshold`;
+  return pct === 0 ? '<1% below threshold' : `${pct}% below threshold`;
 }
 
 function DealCard({ entry }: { entry: DealFeedEntry }) {
