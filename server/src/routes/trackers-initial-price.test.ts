@@ -236,6 +236,29 @@ describe('a new tracker starts with the price its preview read', () => {
     expect(res.body).toMatchObject({ last_price: null, last_error: null, consecutive_failures: 0, last_checked_at: null });
     const seller = getDb().prepare('SELECT id FROM tracker_urls WHERE tracker_id = ?').get(res.body.id) as { id: number };
     expect(getDueTrackerUrls().some(d => d.id === seller.id)).toBe(true);
+    // The stray price row goes too: the seller starts with no history, and
+    // its first check isn't measured against a price it never had.
+    expect(getDb().prepare('SELECT COUNT(*) AS n FROM price_history WHERE tracker_id = ?').get(res.body.id)).toEqual({ n: 0 });
+  });
+
+  it("a check that wrote no reading (availability unchanged) isn't logged as recorded", async () => {
+    // Every step succeeds, but the seller's availability ends where it began:
+    // the seller never got the preview's reading.
+    getDb().exec(`CREATE TRIGGER made_up_undo AFTER UPDATE OF availability ON tracker_urls
+      WHEN NEW.availability <> 'unknown'
+      BEGIN UPDATE tracker_urls SET availability = 'unknown' WHERE id = NEW.id; END;`);
+    const info = vi.spyOn(logger, 'info');
+    const warn = vi.spyOn(logger, 'warn');
+    await preview({ url: URL });
+    const res = await create({ url: URL });
+    expect(res.status).toBe(201);
+    expect(info.mock.calls.some(c => c[1] === 'New tracker recorded the price its preview read')).toBe(false);
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ trackerId: res.body.id }),
+      'Could not record the preview price on a new tracker; the first scheduled check will',
+    );
+    const seller = getDb().prepare('SELECT id FROM tracker_urls WHERE tracker_id = ?').get(res.body.id) as { id: number };
+    expect(getDueTrackerUrls().some(d => d.id === seller.id)).toBe(true);
   });
 
   it('a preview never changes a seller on a store known to block us', async () => {

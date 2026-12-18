@@ -8,7 +8,7 @@ import {
   getOverlapForTracker, getOverlapCountsForUser,
   getSlugForTracker,
   searchTrackersByName,
-  getTrackerUrlById, updateTrackerUrl,
+  getTrackerUrlById, updateTrackerUrl, deletePriceHistoryForTrackerUrl,
   type TrackerUrl,
 } from '../db/queries.js';
 import type { ScrapeOutcome } from '../scraper/extractor.js';
@@ -243,17 +243,17 @@ async function recordPreviewOnNewSeller(
       logger.warn({ ...ids, ...thrownMsg }, 'New tracker seller gone before its preview price was recorded');
       return;
     }
-    const clean = thrown === null && after.last_checked_at !== null && after.consecutive_failures === 0
-      && after.last_error === null && after.status === fresh.status;
-    if (clean) {
-      logger.info(ids, 'New tracker recorded the price its preview read');
-      return;
-    }
     // A new seller's availability is 'unknown'; a priced or out-of-stock
     // read changes it in the same write as the price and the healthy state.
     // (A price row alone is not enough: if that seller write failed, the
     // seller never got the price.)
     const written = after.availability !== fresh.availability;
+    const clean = written && thrown === null && after.last_checked_at !== null && after.consecutive_failures === 0
+      && after.last_error === null && after.status === fresh.status;
+    if (clean) {
+      logger.info(ids, 'New tracker recorded the price its preview read');
+      return;
+    }
     if (written) {
       logger.warn(
         { ...ids, ...thrownMsg, checkError: after.last_error },
@@ -270,9 +270,12 @@ async function recordPreviewOnNewSeller(
       dormant_step: fresh.dormant_step,
       next_retry_at: fresh.next_retry_at,
     });
+    // The price row can land before the seller write fails: drop it, so the
+    // seller starts with no history (it is brand new; no other rows are its).
+    const strayRows = deletePriceHistoryForTrackerUrl(fresh.id);
     refreshTrackerAggregates(trackerId);
     logger.warn(
-      { ...ids, ...thrownMsg, checkError: after.last_error },
+      { ...ids, ...thrownMsg, checkError: after.last_error, strayRows },
       'Could not record the preview price on a new tracker; the first scheduled check will',
     );
   } catch (err) {
