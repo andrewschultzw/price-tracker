@@ -44,6 +44,10 @@ beforeAll(async () => {
       res.end('ok');
     }
   });
+  // TODO(debt): bound on '::' but fetched at 127.0.0.1, so on macOS another
+  // process listening on 127.0.0.1 at the same port can answer instead (the
+  // supertest case vitest.setup.ts fixes). Listen on '127.0.0.1' once the
+  // tests that need an IPv6 fixture are split out.
   await new Promise<void>(r => server.listen(0, '::', () => r()));
   port = (server.address() as AddressInfo).port;
 });
