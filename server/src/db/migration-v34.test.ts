@@ -9,6 +9,7 @@ import { runMigrations } from './migrations.js';
 import { addNotification, createTracker, setSetting } from './queries.js';
 import publicProductRoutes, { publicPageRedirect, sitemapHandler } from '../routes/public-products.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto, slugRedirectKey } from '../crypto/settings-crypto.js';
+import { untitledSlug } from '../lib/public-name.js';
 
 /**
  * Migration v34: public pages stop carrying users' tracker names. A page
@@ -135,5 +136,23 @@ describe('migration v34: public pages named by scraped titles only', () => {
     runMigrations();
     expect(db.prepare('SELECT * FROM public_product_slugs').all()).toEqual(before);
     expect(db.prepare('SELECT * FROM public_product_slug_redirects').all()).toEqual(redirects);
+  });
+
+  it('a rerun never moves a page onto a key-only slug an old link (stored hashed) still redirects from', async () => {
+    seedLabelledPage();
+    const db = getDb();
+    // The key-only slug was already given up once (a rerun after a rollback):
+    // an old link redirects from it, stored as its keyed hash, as v35 does.
+    db.exec(`CREATE TABLE public_product_slug_redirects (
+      old_slug TEXT PRIMARY KEY, slug TEXT NOT NULL, created_at INTEGER NOT NULL)`);
+    db.prepare('INSERT INTO public_product_slug_redirects (old_slug, slug, created_at) VALUES (?, ?, 1)')
+      .run(slugRedirectKey(untitledSlug(KEY)), 'made-up-elsewhere-abcdef');
+    runMigrations();
+
+    const page = db.prepare('SELECT slug FROM public_product_slugs WHERE normalized_url = ?').get(KEY) as { slug: string };
+    expect(page.slug).toBe(untitledSlug(KEY, 4));
+    expect(db.prepare('SELECT slug FROM public_product_slug_redirects WHERE old_slug = ?').get(slugRedirectKey(untitledSlug(KEY))))
+      .toEqual({ slug: 'made-up-elsewhere-abcdef' });
+    expect((await request(makeApp()).get(`/p/${OLD_SLUG}`)).headers.location).toBe(`/p/${page.slug}`);
   });
 });
