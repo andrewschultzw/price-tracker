@@ -29,7 +29,7 @@ A public page took its name and slug from the first tracker's own label. Fixed i
 
 - [ ] Debt: the tracker CSS-selector scrape path returns `title: null` (`scraper/extractor.ts`), so a product only that path can price never gets a public name, and stays off Deals and the sitemap. Read the title from the same HTML there.
 - [ ] Debt (pre-existing, noted in review): two trackers on keys that resolve to one product (a short link and its full URL) get two public pages; once both are titled, both are listed in the sitemap and Deals under the same name. Merge on re-key, or point the second page at the first.
-- [ ] Debt (found in this PR's browser smoke): the server log carries users' tracker names (`name` on "Checking seller", `trackerName` on "…no notification channels are configured — alert skipped"). Not a public surface, but a tracker name can hold private notes; log the tracker id only.
+- [x] ~~Debt (found in #129's browser smoke): the server log carries users' tracker names.~~ Fixed in `fix/no-tracker-names-in-logs`: nine log lines (cron, AI copy, purchase arm, email) now log ids only, and the logger drops any top-level `trackerName`.
 - [ ] Debt: `public_product_slugs.display_name` is now always `''` and unread; drop the column in a later table rebuild (kept so v34 stays additive on the live DB).
 - [ ] Debt (#128 review L3): a drop of 0.1-0.49% rounds to 0 and reads "At threshold" on Deals. Show one decimal below 1%, or "<1% below threshold".
 - [x] ~~#128 review L4: an alert row with `price = 0` (from before cron's zero-price gate) passed the deal rule and read "100% below threshold".~~ Fixed in `fix/public-product-names`: the feed query requires `price > 0`.

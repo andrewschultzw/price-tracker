@@ -89,6 +89,9 @@ export function createLogger(destination?: DestinationStream): pino.Logger {
       sellerUrl: logUrl,
       normalizedUrl: logUrl,
       stack: (s: unknown) => (typeof s === 'string' ? redactUrls(s) : s),
+      // A tracker's name is the user's own label (it can hold private
+      // notes): log the tracker id. A top-level trackerName is dropped.
+      trackerName: () => undefined,
     },
     hooks: {
       // With no message, pino uses the error's own message as `msg`, past

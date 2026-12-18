@@ -26,6 +26,7 @@ export async function firePurchaseArm(
   buyUrl: string,
   channels: EnabledChannels,
   userId: number,
+  trackerId: number,
 ): Promise<string[]> {
   const { title, body } = purchaseArmContent(trackerName, currentPrice, threshold, buyUrl);
   const tasks: { name: string; p: Promise<boolean> }[] = [];
@@ -51,6 +52,7 @@ export async function firePurchaseArm(
 
   const results = await Promise.all(tasks.map(t => t.p));
   const sent = tasks.filter((_, i) => results[i]).map(t => t.name);
-  logger.info({ trackerName, sent }, 'purchase_arm_dispatched');
+  // The tracker's name is the user's own label: logs carry the id only.
+  logger.info({ trackerId, userId, sent }, 'purchase_arm_dispatched');
   return sent;
 }

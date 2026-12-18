@@ -251,7 +251,7 @@ export async function maybeArmPurchase(
   });
 
   const buyUrl = `${PUBLIC_ORIGIN}/buy/${intent.token}`;
-  await firePurchaseArm(tracker.name, currentPrice, tracker.threshold_price, buyUrl, channels, tracker.user_id!);
+  await firePurchaseArm(tracker.name, currentPrice, tracker.threshold_price, buyUrl, channels, tracker.user_id!, tracker.id);
   logger.info({ tracker_id: trackerId, intent_id: intent.id, asin }, 'purchase_armed');
   return true;
 }
@@ -383,7 +383,6 @@ async function firePriceAlertsForOwner(
               {
                 trackerId: alertTracker.id,
                 trackerUrlId: seller.id,
-                trackerName: alertTracker.name,
                 channel: name,
                 cooldownHours,
                 lastSentAt: last.sent_at,
@@ -482,7 +481,7 @@ export async function checkTrackerUrl(
     const channels = getEnabledChannels(tracker.user_id);
 
     logger.info(
-      { trackerId: tracker.id, trackerUrlId: seller.id, name: tracker.name, sellerUrl: seller.url },
+      { trackerId: tracker.id, trackerUrlId: seller.id, sellerUrl: seller.url },
       'Checking seller',
     );
 
@@ -688,7 +687,6 @@ export async function checkTrackerUrl(
             {
               trackerId: tracker.id,
               trackerUrlId: seller.id,
-              trackerName: tracker.name,
               sellerUrl: seller.url,
               userId: tracker.user_id,
               currentPrice: result.price,
@@ -737,7 +735,6 @@ export async function checkTrackerUrl(
               {
                 trackerId: tracker.id,
                 trackerUrlId: seller.id,
-                trackerName: tracker.name,
                 price: result.price,
                 medianBaseline,
                 baselineSamples: baselineHistory.length,
@@ -938,7 +935,7 @@ export async function checkTrackerUrl(
       if (backoff?.entered) {
         if (!hasAnyChannel(channels)) {
           logger.warn(
-            { trackerId: tracker.id, trackerUrlId: seller.id, trackerName: tracker.name, userId: tracker.user_id },
+            { trackerId: tracker.id, trackerUrlId: seller.id, userId: tracker.user_id },
             'Seller went dormant but no notification channels are configured — alert skipped',
           );
         } else {
