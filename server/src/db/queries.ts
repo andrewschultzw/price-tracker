@@ -1897,10 +1897,16 @@ export function getCommunityDealFeed(limit: number = 50): DealFeedEntry[] {
       JOIN settings s ON s.user_id = t.user_id
                      AND s.key = 'share_in_deal_feed'
                      AND s.value = 'true'
-     WHERE n.id IN (SELECT MAX(id) FROM notifications GROUP BY tracker_id)
+     -- A deal is an alert at or below its threshold. Restock and record-low
+     -- alerts fire at any price yet store the tracker's threshold, so one
+     -- above the target read as a deal "-31% below threshold". (A restock at
+     -- or below the target is a deal.)
+     WHERE n.id IN (SELECT MAX(id) FROM notifications
+                     WHERE threshold_price > 0
+                       AND price <= threshold_price
+                     GROUP BY tracker_id)
        AND n.sent_at >= datetime('now', '-7 days')
        AND t.normalized_url IS NOT NULL
-       AND n.threshold_price > 0
      GROUP BY pps.slug
      HAVING n.id = MAX(n.id)
      ORDER BY drop_pct DESC, n.sent_at DESC

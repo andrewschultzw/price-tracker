@@ -83,6 +83,56 @@ describe('CommunityDeals', () => {
     expect(screen.getByText(/3h ago/)).toBeInTheDocument();
   });
 
+  it('never lists a price above its threshold (no negative "below"), and says "At threshold" at it', async () => {
+    vi.spyOn(api, 'getCommunityDeals').mockResolvedValue({
+      entries: [
+        {
+          slug: 'made-up-rod-cccccc',
+          display_name: 'Made-up Rod',
+          current_price: 131,
+          threshold_price: 100,
+          drop_pct: -0.31,
+          hours_ago: 2,
+          normalized_url: 'shop.example/products/made-up-rod',
+        },
+        {
+          slug: 'made-up-reel-dddddd',
+          display_name: 'Made-up Reel',
+          current_price: 100,
+          threshold_price: 100,
+          drop_pct: 0,
+          hours_ago: 1,
+          normalized_url: 'shop.example/products/made-up-reel',
+        },
+      ],
+      generated_at: '2026-05-06T12:00:00.000Z',
+    });
+    renderAt('/deals');
+    expect(await screen.findByRole('heading', { name: 'Made-up Reel' })).toBeInTheDocument();
+    expect(screen.getByText('At threshold')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Made-up Rod' })).toBeNull();
+    expect(screen.queryByText(/-\d+% below/)).toBeNull();
+  });
+
+  it('shows the empty state when no entry is at or below its threshold', async () => {
+    vi.spyOn(api, 'getCommunityDeals').mockResolvedValue({
+      entries: [
+        {
+          slug: 'made-up-rod-cccccc',
+          display_name: 'Made-up Rod',
+          current_price: 131,
+          threshold_price: 100,
+          drop_pct: -0.31,
+          hours_ago: 2,
+          normalized_url: 'shop.example/products/made-up-rod',
+        },
+      ],
+      generated_at: '2026-05-06T12:00:00.000Z',
+    });
+    renderAt('/deals');
+    expect(await screen.findByText(/No deals yet/i)).toBeInTheDocument();
+  });
+
   it('renders cards as links pointing to /p/<slug>', async () => {
     vi.spyOn(api, 'getCommunityDeals').mockResolvedValue({
       entries: [
