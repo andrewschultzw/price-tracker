@@ -77,6 +77,7 @@ export async function sendGenericPriceAlert(
     });
 
     if (!response.ok) {
+      // TODO(debt): the receiver's reply can echo the payload (tracker name); log status and length only. See tasks/todo.md.
       logger.error(
         { status: response.status, body: await response.text(), trackerId: tracker.id },
         'Generic webhook price alert failed',
@@ -181,6 +182,7 @@ export async function sendGenericPurchaseArm(
   buyUrl: string,
   webhookUrl: string,
   body: string,
+  trackerId: number,
 ): Promise<boolean> {
   try {
     assertWebhookUrl(webhookUrl);
@@ -199,16 +201,17 @@ export async function sendGenericPurchaseArm(
       body: JSON.stringify(payload),
     });
     if (!response.ok) {
+      // TODO(debt): the receiver's reply can echo the payload (tracker name); log status and length only. See tasks/todo.md.
       logger.error(
-        { status: response.status, body: await response.text(), trackerName },
+        { status: response.status, body: await response.text(), trackerId },
         'Generic webhook purchase arm failed',
       );
       return false;
     }
-    logger.info({ trackerName, price: currentPrice }, 'Generic webhook purchase arm sent');
+    logger.info({ trackerId, price: currentPrice }, 'Generic webhook purchase arm sent');
     return true;
   } catch (err) {
-    logger.error({ err, trackerName }, 'Generic webhook purchase arm request failed');
+    logger.error({ err, trackerId }, 'Generic webhook purchase arm request failed');
     return false;
   }
 }

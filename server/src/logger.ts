@@ -90,7 +90,8 @@ export function createLogger(destination?: DestinationStream): pino.Logger {
       normalizedUrl: logUrl,
       stack: (s: unknown) => (typeof s === 'string' ? redactUrls(s) : s),
       // A tracker's name is the user's own label (it can hold private
-      // notes): log the tracker id. A top-level trackerName is dropped.
+      // notes): log the tracker id. This only drops a top-level field
+      // called trackerName; a name passed under any other key is logged.
       trackerName: () => undefined,
     },
     hooks: {

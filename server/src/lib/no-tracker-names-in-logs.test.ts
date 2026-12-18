@@ -11,6 +11,11 @@ vi.mock('../notifications/discord.js', () => ({
   sendDiscordErrorAlert: vi.fn().mockResolvedValue(true),
   sendDiscordPurchaseArm: vi.fn().mockResolvedValue(true),
 }));
+// ntfy and the generic webhook run for real; only their HTTP request is faked.
+vi.mock('../net/egress.js', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('../net/egress.js')>();
+  return { ...orig, notifyFetch: vi.fn() };
+});
 
 import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
@@ -22,6 +27,7 @@ import { firePurchaseArm } from '../notifications/purchase-arm.js';
 import { generateAlertCopy, _setClientForTesting } from '../ai/generators.js';
 import { AIGenerationError } from '../ai/types.js';
 import { callClaude } from '../ai/client.js';
+import { notifyFetch } from '../net/egress.js';
 import { createLogger, logger } from '../logger.js';
 
 // A tracker's name is the user's own label and can hold private notes
@@ -113,29 +119,50 @@ describe('tracker names stay out of the logs', () => {
     expect(text).not.toMatch(PRIVATE);
   });
 
-  it('a purchase-arm dispatch logs the tracker id, not its name', async () => {
+  const ARM_CHANNELS = {
+    discord: 'https://discord.example/api/webhooks/made-up',
+    ntfy: 'https://ntfy.example/made-up-topic',
+    webhook: 'https://hooks.example/made-up',
+  };
+
+  it('a purchase-arm dispatch logs the tracker id, not its name, on every channel', async () => {
+    vi.mocked(notifyFetch).mockImplementation(async () => new Response('', { status: 200 }));
     const text = await loggedDuring(() => firePurchaseArm(
-      LABEL, 80, 100, 'https://prices.example/buy/made-up', { discord: 'https://discord.example/api/webhooks/made-up' } as never, userId, 42,
+      LABEL, 80, 100, 'https://prices.example/buy/made-up', ARM_CHANNELS as never, userId, 42,
     ));
-    expect(text).toContain('purchase_arm_dispatched');
-    expect(text).toContain('"trackerId":42');
+    expect(text).toContain('ntfy purchase-arm sent');
+    expect(text).toContain('Generic webhook purchase arm sent');
+    expect(text).toContain('"sent":["discord","ntfy","webhook"]');
+    expect(text.match(/"trackerId":42/g)).toHaveLength(3);
+    expect(text).not.toMatch(PRIVATE);
+  });
+
+  it('a failed purchase-arm send logs the tracker id, not its name', async () => {
+    vi.mocked(notifyFetch).mockImplementation(async () => new Response('made-up refusal', { status: 500 }));
+    const text = await loggedDuring(() => firePurchaseArm(
+      LABEL, 80, 100, 'https://prices.example/buy/made-up', ARM_CHANNELS as never, userId, 42,
+    ));
+    expect(text).toContain('ntfy purchase-arm failed');
+    expect(text).toContain('Generic webhook purchase arm failed');
+    expect(text.match(/"trackerId":42/g)).toHaveLength(3);
     expect(text).not.toMatch(PRIVATE);
   });
 
   it('a skipped AI alert copy logs no name', async () => {
-    _setClientForTesting(async () => { throw new AIGenerationError('made-up refusal', 'refusal' as never); });
+    _setClientForTesting(async () => { throw new AIGenerationError('refusal', 'made-up refusal'); });
     try {
       const text = await loggedDuring(() => generateAlertCopy({
-        trackerName: LABEL, oldPrice: 100, newPrice: 80, signals: {} as never, reasonKey: 'x' as never, confidence: 0.5,
-      } as never));
+        trackerId: 42, trackerName: LABEL, oldPrice: 100, newPrice: 80, signals: {} as never, reasonKey: 'at_all_time_low',
+      }));
       expect(text).toContain('ai_alert_copy_skip');
+      expect(text).toContain('"trackerId":42');
       expect(text).not.toMatch(PRIVATE);
     } finally {
       _setClientForTesting(callClaude);
     }
   });
 
-  it('the logger itself drops a trackerName field, so a new log line cannot carry one', () => {
+  it('the logger itself drops a top-level trackerName field', () => {
     const lines: string[] = [];
     const log = createLogger({ write: (line: string) => { lines.push(line); } });
     log.info({ trackerId: 7, trackerName: LABEL }, 'made-up line');

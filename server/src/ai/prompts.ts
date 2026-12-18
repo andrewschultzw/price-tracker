@@ -77,6 +77,8 @@ Compose the summary.`;
 }
 
 export interface AlertCopyContext {
+  /** For logs only; never sent to the model. */
+  trackerId: number;
   trackerName: string;
   oldPrice: number;
   newPrice: number;

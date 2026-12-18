@@ -321,6 +321,7 @@ async function firePriceAlertsForOwner(
         const oldPrice = seller.last_price ?? currentPrice;
         aiCommentary = await Promise.race([
           generateAlertCopy({
+            trackerId: alertTracker.id,
             trackerName: alertTracker.name,
             oldPrice,
             newPrice: currentPrice,
