@@ -17,11 +17,11 @@ vi.mock('nodemailer', () => ({
 // Swap config to a fully-populated SMTP block for these tests.
 vi.mock('../config.js', () => ({
   config: {
-    smtpHost: 'smtp.gmail.com',
+    smtpHost: 'smtp.example.test',
     smtpPort: 465,
-    smtpUser: 'homelab.schultz@gmail.com',
+    smtpUser: 'alerts@example.test',
     smtpPass: 'app-pass',
-    smtpFrom: 'Price Tracker <alerts@schultzsolutions.tech>',
+    smtpFrom: 'Price Tracker <alerts@example.test>',
   },
   isEmailConfigured: () => true,
 }));
@@ -71,7 +71,7 @@ describe('sendEmailPriceAlert', () => {
     expect(sentMessages).toHaveLength(1);
     const m = sentMessages[0];
     expect(m.to).toBe('me@example.com');
-    expect(m.from).toBe('Price Tracker <alerts@schultzsolutions.tech>');
+    expect(m.from).toBe('Price Tracker <alerts@example.test>');
     expect(m.subject).toContain('Price drop');
     expect(m.subject).toContain('WD Red Plus 10TB HDD');
     expect(m.subject).toContain('189.99');
