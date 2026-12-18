@@ -15,7 +15,7 @@ import { Server as TlsServer } from 'node:tls';
 type SupertestTest = {
   url: string;
   _server?: Server;
-  _loopback?: { ready: Promise<void>; app: Server; path: string; ended: boolean };
+  _loopback?: { ready: Promise<void>; app: Server; path: string; ended: boolean; sent: boolean };
 };
 type EndCallback = ((err: unknown, res?: unknown) => void) | undefined;
 
@@ -42,15 +42,18 @@ if (!proto[PATCHED]) {
       });
     });
     this._server = app; // closed after the reply, as supertest does
-    this._loopback = { ready, app, path, ended: false };
+    this._loopback = { ready, app, path, ended: false, sent: false };
     return `http://127.0.0.1${path}`; // the port is filled in once listening
   };
 
   proto.end = function (fn) {
     const loopback = this._loopback;
-    if (!loopback) return originalEnd.call(this, fn);
-    // As superagent does; and a second call must never go out to the
-    // port-less placeholder URL (port 80).
+    // Once the request has gone out, superagent decides: following a
+    // redirect, it resets its own end() check and calls end() again on the
+    // new URL (allowed); a caller's second end() it refuses itself.
+    if (!loopback || loopback.sent) return originalEnd.call(this, fn);
+    // A second call before then: refused, as superagent would, and it must
+    // never go out to the port-less placeholder URL (port 80).
     if (loopback.ended) throw new Error('.end() was called twice. This is not supported in superagent');
     loopback.ended = true;
     loopback.ready.then(
@@ -58,6 +61,7 @@ if (!proto[PATCHED]) {
         const { port } = loopback.app.address() as { port: number };
         const protocol = loopback.app instanceof TlsServer ? 'https' : 'http';
         this.url = `${protocol}://127.0.0.1:${port}${loopback.path}`;
+        loopback.sent = true;
         try {
           originalEnd.call(this, fn);
         } catch (err) {
