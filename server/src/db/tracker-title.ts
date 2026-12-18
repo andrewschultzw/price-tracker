@@ -50,6 +50,7 @@ export function adoptScrapedTitle(
              OR pps.tracker_id IN (SELECT id FROM trackers WHERE normalized_url = ?)`,
       ).all(pageKey, pageKey) as Array<{ slug: string; normalized_url: string; product_title: string | null }>;
       for (const page of pages) {
+        // TODO(debt): any differing read replaces the title, so two read paths can flip it (tasks/todo.md).
         if (page.product_title === title) continue;
         db.prepare('UPDATE public_product_slugs SET product_title = ? WHERE slug = ?').run(title, page.slug);
         titledPages++;
