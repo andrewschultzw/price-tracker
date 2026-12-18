@@ -22,14 +22,6 @@ export function isPlaceholderName(name: string | null | undefined): boolean {
   return typeof name === 'string' && PLACEHOLDER_RE.test(name.trim());
 }
 
-/**
- * What public pages (the deals feed, /p/<slug>) show for a stored name: the
- * name itself, or for a placeholder a plain label with no product id in it.
- */
-export function publicDisplayName(name: string): string {
-  const m = PLACEHOLDER_RE.exec(name.trim());
-  return m ? `${m[1] ?? m[2]} product (name not available)` : name;
-}
 
 // Titles a retailer shows on a block, error or empty page: never a product name.
 const GENERIC_TITLES = new Set([

@@ -3,6 +3,7 @@ import { logger } from '../logger.js';
 import { encrypt, isEncrypted } from '../crypto/settings-crypto.js';
 import { normalizeTrackerUrl, normalizeAmazonUrl, publicProductKey } from '../lib/normalize-url.js';
 import { buildSlug } from '../lib/build-slug.js';
+import { untitledSlug } from '../lib/public-name.js';
 
 interface Migration {
   version: number;
@@ -1276,6 +1277,68 @@ const migrations: Migration[] = [
           ON password_reset_requests(user_id) WHERE status IN ('pending','approved');
         CREATE INDEX IF NOT EXISTS idx_pw_reset_status ON password_reset_requests(status);
       `);
+    },
+  },
+  {
+    version: 34,
+    description: 'Public pages named by scraped titles only: product_title, key-only slugs, old slugs redirect',
+    up: () => {
+      // A public page's name and slug used to come from the first tracker's
+      // name: a user's own label ("... (Dad)"), public in /p/<slug>, the
+      // deals feed and the sitemap. From here a page shows only
+      // product_title, the title a scrape reads from the store's page
+      // (db/tracker-title.ts), and until it has one a neutral label.
+      // Additive and cheap on a live database: a nullable column, a new
+      // table, and row updates (no table rewrite). Every existing page
+      // moves to a slug from its product key alone, its old slug kept as a
+      // redirect, and the stored copy of the tracker name is emptied, so no
+      // label-bearing slug or name is served from now on, titled or not.
+      // Idempotent: some migration tests re-run later migrations.
+      const db = getDb();
+      const hasSlugs = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'public_product_slugs'").get();
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS public_product_slug_redirects (
+          old_slug TEXT PRIMARY KEY,
+          slug TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_public_product_slug_redirects_slug ON public_product_slug_redirects(slug);
+      `);
+      if (!hasSlugs) return; // partial test fixtures only
+      const cols = (db.pragma('table_info(public_product_slugs)') as { name: string }[]).map(c => c.name);
+      if (!cols.includes('product_title')) {
+        db.exec('ALTER TABLE public_product_slugs ADD COLUMN product_title TEXT');
+      }
+
+      const pages = db.prepare(
+        'SELECT slug, normalized_url FROM public_product_slugs WHERE product_title IS NULL ORDER BY created_at, slug',
+      ).all() as Array<{ slug: string; normalized_url: string }>;
+      const taken = db.prepare(
+        `SELECT 1 FROM public_product_slugs WHERE slug = ?
+         UNION ALL SELECT 1 FROM public_product_slug_redirects WHERE old_slug = ?`,
+      );
+      const move = db.prepare('UPDATE public_product_slugs SET slug = ? WHERE slug = ?');
+      const repoint = db.prepare('UPDATE public_product_slug_redirects SET slug = ? WHERE slug = ?');
+      const redirect = db.prepare(
+        'INSERT OR REPLACE INTO public_product_slug_redirects (old_slug, slug, created_at) VALUES (?, ?, ?)',
+      );
+      const now = Date.now();
+      let moved = 0;
+      for (const page of pages) {
+        if (page.slug === untitledSlug(page.normalized_url)) continue; // already key-only
+        let slug: string | null = null;
+        for (let extra = 0; extra <= 52 && slug === null; extra += 4) {
+          const candidate = untitledSlug(page.normalized_url, extra);
+          if (candidate === page.slug || !taken.get(candidate, candidate)) slug = candidate;
+        }
+        if (slug === null || slug === page.slug) continue;
+        move.run(slug, page.slug);
+        repoint.run(slug, page.slug);
+        redirect.run(page.slug, slug, now);
+        moved++;
+      }
+      const emptied = db.prepare("UPDATE public_product_slugs SET display_name = '' WHERE display_name <> ''").run().changes;
+      logger.info({ pages: pages.length, moved, namesEmptied: emptied }, 'Public pages moved to key-only slugs');
     },
   },
 ];

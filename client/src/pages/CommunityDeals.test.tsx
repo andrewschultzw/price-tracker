@@ -114,6 +114,25 @@ describe('CommunityDeals', () => {
     expect(screen.queryByText(/-\d+% below/)).toBeNull();
   });
 
+  it('leaves out an entry whose drop is missing or not a number', async () => {
+    const base = { current_price: 90, threshold_price: 100, hours_ago: 1 };
+    vi.spyOn(api, 'getCommunityDeals').mockResolvedValue({
+      entries: [
+        // JSON turns a NaN into null, so null is what a bad row looks like on the wire.
+        { ...base, slug: 'made-up-null-eeeeee', display_name: 'Made-up Null', drop_pct: null as unknown as number, normalized_url: 'shop.example/products/null' },
+        { ...base, slug: 'made-up-nan-ffffff', display_name: 'Made-up NaN', drop_pct: Number.NaN, normalized_url: 'shop.example/products/nan' },
+        { ...base, slug: 'made-up-good-aaaaaa', display_name: 'Made-up Good', drop_pct: 0.1, normalized_url: 'shop.example/products/good' },
+      ],
+      generated_at: '2026-05-06T12:00:00.000Z',
+    });
+    renderAt('/deals');
+    expect(await screen.findByRole('heading', { name: 'Made-up Good' })).toBeInTheDocument();
+    expect(screen.getByText('10% below threshold')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Made-up Null' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Made-up NaN' })).toBeNull();
+    expect(screen.queryByText(/NaN/)).toBeNull();
+  });
+
   it('shows the empty state when no entry is at or below its threshold', async () => {
     vi.spyOn(api, 'getCommunityDeals').mockResolvedValue({
       entries: [

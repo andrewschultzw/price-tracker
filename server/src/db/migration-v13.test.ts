@@ -18,7 +18,8 @@ describe('migration v13 — public_product_slugs', () => {
     const cols = (getDb()
       .prepare(`PRAGMA table_info(public_product_slugs)`)
       .all() as Array<{ name: string }>).map(c => c.name).sort();
-    expect(cols).toEqual(['created_at', 'display_name', 'normalized_url', 'slug', 'tracker_id']);
+    // product_title from v34 (the schema runs every migration).
+    expect(cols).toEqual(['created_at', 'display_name', 'normalized_url', 'product_title', 'slug', 'tracker_id']);
 
     const indexes = (getDb()
       .prepare(`SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='public_product_slugs'`)
