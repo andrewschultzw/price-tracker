@@ -8,7 +8,7 @@ import {
   getOverlapForTracker, getOverlapCountsForUser,
   getSlugForTracker,
   searchTrackersByName,
-  getTrackerUrlById, updateTrackerUrl,
+  getTrackerUrlById, updateTrackerUrl, deletePriceHistoryForTrackerUrl,
   type TrackerUrl,
 } from '../db/queries.js';
 import type { ScrapeOutcome } from '../scraper/extractor.js';
@@ -26,6 +26,7 @@ import {
 } from '../stats/price-stats.js';
 import { cancelOpenIntentsForTracker } from '../db/purchase-intents.js';
 import { extractPrice } from '../scraper/extractor.js';
+import { AI_FALLBACK_SOURCE } from '../scraper/ai-fallback.js';
 import { classifyFailure, plainFailureMessage } from '../scraper/failure-kind.js';
 import { ShopifyThrottledError } from '../scraper/shopify-pool.js';
 import {
@@ -212,7 +213,11 @@ router.post('/', asyncRoute(async (req: Request, res: Response) => {
  * Record the preview as a new seller's first observation. checkTrackerUrl
  * turns its own errors into a failed check, so its result is read from
  * what it left behind:
- * - a clean check: logged as recorded;
+ * - a clean check: logged as recorded (its availability changed: the
+ *   reading reached the seller);
+ * - an AI-read price, held by the AI gate: a healthy check that stores
+ *   nothing, by design; logged as info, and the seller is put back to
+ *   just-created (below) so it is read on the next tick;
  * - the observation written (the seller's price or availability), then a
  *   later step failed (an alert, say): the observation is real and stays,
  *   as does the failed check, exactly as a scheduled check would leave it;
@@ -220,7 +225,8 @@ router.post('/', asyncRoute(async (req: Request, res: Response) => {
  *   alert whose cooldown row was the part that failed;
  * - nothing written (the price insert failed, say): that is not a failed
  *   check of the store, so the seller goes back to just-created (due on
- *   the next tick, no error shown).
+ *   the next tick, no error shown), and a price row that landed before
+ *   the seller write failed is deleted.
  * The tracker exists in every case, so nothing here may fail the create.
  */
 async function recordPreviewOnNewSeller(
@@ -243,17 +249,24 @@ async function recordPreviewOnNewSeller(
       logger.warn({ ...ids, ...thrownMsg }, 'New tracker seller gone before its preview price was recorded');
       return;
     }
-    const clean = thrown === null && after.last_checked_at !== null && after.consecutive_failures === 0
-      && after.last_error === null && after.status === fresh.status;
-    if (clean) {
-      logger.info(ids, 'New tracker recorded the price its preview read');
-      return;
-    }
     // A new seller's availability is 'unknown'; a priced or out-of-stock
     // read changes it in the same write as the price and the healthy state.
     // (A price row alone is not enough: if that seller write failed, the
     // seller never got the price.)
     const written = after.availability !== fresh.availability;
+    const healthy = thrown === null && after.last_checked_at !== null && after.consecutive_failures === 0
+      && after.last_error === null && after.status === fresh.status;
+    if (healthy && written) {
+      logger.info(ids, 'New tracker recorded the price its preview read');
+      return;
+    }
+    // An AI-read price on a seller with no deterministic one (a new seller
+    // never has one) is held by checkTrackerUrl's AI gate: a healthy check
+    // that stores nothing, by design. Not a failure (logged as info), but
+    // the seller is put back like one, so its first scheduled check reads
+    // the page on the next tick instead of a full interval later. (That
+    // check can't use AI either, so it costs no model call.)
+    const aiHeld = healthy && 'strategy' in outcome && outcome.strategy === AI_FALLBACK_SOURCE;
     if (written) {
       logger.warn(
         { ...ids, ...thrownMsg, checkError: after.last_error },
@@ -270,9 +283,16 @@ async function recordPreviewOnNewSeller(
       dormant_step: fresh.dormant_step,
       next_retry_at: fresh.next_retry_at,
     });
+    // The price row can land before the seller write fails: drop it, so the
+    // seller starts with no history (it is brand new; no other rows are its).
+    const strayRows = deletePriceHistoryForTrackerUrl(fresh.id);
     refreshTrackerAggregates(trackerId);
+    if (aiHeld) {
+      logger.info({ ...ids, strayRows }, 'New tracker checked its preview; the AI-read price was not stored, so the first scheduled check reads the page');
+      return;
+    }
     logger.warn(
-      { ...ids, ...thrownMsg, checkError: after.last_error },
+      { ...ids, ...thrownMsg, checkError: after.last_error, strayRows },
       'Could not record the preview price on a new tracker; the first scheduled check will',
     );
   } catch (err) {

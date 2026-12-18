@@ -130,3 +130,12 @@ Pattern for the issue body:
 **Rule 2:** Component tests must cover both the loading state AND the loaded state — exercising the path where state transitions cause additional hooks to run. A test that only renders the empty/loading case will silently miss a hooks-order regression.
 
 **Rule 3:** UI changes need a real browser smoke before merging, not just `tsc` + `vitest`. The plan deferred "Manual UI exercise" to post-merge; that was the gap.
+
+### Two green PRs can make a red main
+**What happened (2026-12-18):** #129 and #130 were each green in CI and in local gates, but on different bases. #130 patched supertest (`server/vitest.setup.ts`) to refuse a second `end()`. #129 added the suite's first `.redirects()` test, and superagent follows a redirect by calling `end()` again. #129's checks ran before #130 was on main, so nothing ever ran the two together until main's CI, which went red and blocked the deploy.
+
+**Rule 1:** Before handing over a PR, merge current main into it, rerun the full gates, push, and wait for green CI on that head. If main moves before the merge, do it again.
+
+**Rule 2:** When two of your own PRs are open at once, run the gates on the combination too, not only on each branch.
+
+**Rule 3:** A test-only patch of a library (like the supertest patch) must be tested against the library's own internal calls, such as redirects and retries, not only against the calls our tests make today.

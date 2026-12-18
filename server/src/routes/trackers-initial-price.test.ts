@@ -31,7 +31,7 @@ import { initializeSchema } from '../db/schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
 import { authMiddleware } from '../auth/middleware.js';
 import { signAccessToken } from '../auth/tokens.js';
-import { setSetting, getDueTrackerUrls } from '../db/queries.js';
+import { setSetting, getDueTrackerUrls, createTracker, addTrackerUrl, addPriceRecord } from '../db/queries.js';
 import { logger } from '../logger.js';
 import { checkTrackerUrl } from '../scheduler/cron.js';
 import { extractPrice } from '../scraper/extractor.js';
@@ -226,14 +226,117 @@ describe('a new tracker starts with the price its preview read', () => {
   });
 
   it('a price row the seller never got (its write failed) is not taken as recorded: the seller is due on the next tick', async () => {
+    // History that must survive: another user's tracker on the same page,
+    // with two sellers, so the new tracker's id and its seller's id differ
+    // (a delete by the wrong column, or too wide, would show).
+    const other = seedUser('sam@example.test');
+    const theirs = createTracker({ name: 'Widget (theirs)', url: URL, user_id: other });
+    const theirOtherSeller = addTrackerUrl(theirs.id, 'https://shop.example/products/widget-blue');
+    const theirSeller = (getDb().prepare('SELECT id FROM tracker_urls WHERE tracker_id = ? AND position = 0').get(theirs.id) as { id: number }).id;
+    addPriceRecord(theirs.id, 52, 'USD', theirSeller, 'json-ld');
+    addPriceRecord(theirs.id, 51, 'USD', theirOtherSeller.id, 'json-ld');
     // The price insert succeeds; the seller write that follows fails.
     getDb().exec(`CREATE TRIGGER made_up_failure BEFORE UPDATE ON tracker_urls
       WHEN NEW.availability = 'in_stock' AND OLD.availability <> 'in_stock'
       BEGIN SELECT RAISE(ABORT, 'database is locked (made-up)'); END;`);
+    const warn = vi.spyOn(logger, 'warn');
     await preview({ url: URL });
     const res = await create({ url: URL });
     expect(res.status).toBe(201);
     expect(res.body).toMatchObject({ last_price: null, last_error: null, consecutive_failures: 0, last_checked_at: null });
+    // The price row did land before the seller write failed, and was removed.
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ trackerId: res.body.id, strayRows: 1 }),
+      'Could not record the preview price on a new tracker; the first scheduled check will',
+    );
+    const seller = getDb().prepare('SELECT id FROM tracker_urls WHERE tracker_id = ?').get(res.body.id) as { id: number };
+    expect(getDueTrackerUrls().some(d => d.id === seller.id)).toBe(true);
+    // The stray price row goes too: the seller starts with no history, and
+    // its first check isn't measured against a price it never had.
+    expect(getDb().prepare('SELECT COUNT(*) AS n FROM price_history WHERE tracker_id = ?').get(res.body.id)).toEqual({ n: 0 });
+    // Ids differ, so the delete's scope is really tested.
+    expect(seller.id).not.toBe(res.body.id);
+    // Every other row is untouched.
+    expect(priceRows(theirs.id).map(r => r.price).sort()).toEqual([51, 52]);
+  });
+
+  it('an AI-read preview held by the AI gate is not a failure, and the seller is read on the next tick', async () => {
+    vi.mocked(extractPrice).mockResolvedValue({ ...priced(49.99), strategy: 'ai_fallback' });
+    const info = vi.spyOn(logger, 'info');
+    const warn = vi.spyOn(logger, 'warn');
+    await preview({ url: URL });
+    const res = await create({ url: URL });
+    expect(res.status).toBe(201);
+    // The gate stores no price, by design.
+    expect(res.body.last_price).toBeNull();
+    expect(getDb().prepare('SELECT COUNT(*) AS n FROM price_history WHERE tracker_id = ?').get(res.body.id)).toEqual({ n: 0 });
+    const seller = getDb().prepare('SELECT id, last_checked_at, last_error FROM tracker_urls WHERE tracker_id = ?').get(res.body.id) as
+      { id: number; last_checked_at: string | null; last_error: string | null };
+    expect(seller).toMatchObject({ last_checked_at: null, last_error: null });
+    expect(getDueTrackerUrls().some(d => d.id === seller.id)).toBe(true);
+    expect(info).toHaveBeenCalledWith(
+      expect.objectContaining({ trackerId: res.body.id, strayRows: 0 }),
+      'New tracker checked its preview; the AI-read price was not stored, so the first scheduled check reads the page',
+    );
+    expect(warn.mock.calls.some(c => c[1] === 'Could not record the preview price on a new tracker; the first scheduled check will')).toBe(false);
+  });
+
+  it('an AI-read preview whose check failed is still a failure (warned), not an AI hold', async () => {
+    vi.mocked(extractPrice).mockResolvedValue({ ...priced(49.99), strategy: 'ai_fallback' });
+    // The gate's healthy write fails; the check records the failure.
+    getDb().exec(`CREATE TRIGGER made_up_failure BEFORE UPDATE ON tracker_urls
+      WHEN NEW.last_checked_at IS NOT NULL AND NEW.consecutive_failures = 0
+      BEGIN SELECT RAISE(ABORT, 'database is locked (made-up)'); END;`);
+    const info = vi.spyOn(logger, 'info');
+    const warn = vi.spyOn(logger, 'warn');
+    await preview({ url: URL });
+    const res = await create({ url: URL });
+    expect(res.status).toBe(201);
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ trackerId: res.body.id }),
+      'Could not record the preview price on a new tracker; the first scheduled check will',
+    );
+    expect(info.mock.calls.some(c => typeof c[1] === 'string' && c[1].startsWith('New tracker checked its preview'))).toBe(false);
+  });
+
+  it('a check that threw after the reading was written is not logged as recorded', async () => {
+    // The price and seller are written; recording the alert fails, and so
+    // does writing that failure down, so the check throws.
+    setSetting('discord_webhook_url', 'https://discord.example/api/webhooks/made-up', userId);
+    getDb().exec(`CREATE TRIGGER made_up_failure BEFORE INSERT ON notifications
+      BEGIN SELECT RAISE(ABORT, 'database is locked (made-up)'); END;
+      CREATE TRIGGER made_up_failure_write BEFORE UPDATE ON tracker_urls
+      WHEN NEW.consecutive_failures > 0
+      BEGIN SELECT RAISE(ABORT, 'disk I/O error (made-up)'); END;`);
+    const info = vi.spyOn(logger, 'info');
+    const warn = vi.spyOn(logger, 'warn');
+    await preview({ url: URL });
+    const res = await create({ url: URL, threshold_price: 60 });
+    expect(res.status).toBe(201);
+    expect(res.body.last_price).toBe(49.99);
+    expect(info.mock.calls.some(c => c[1] === 'New tracker recorded the price its preview read')).toBe(false);
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ trackerId: res.body.id, err: expect.any(String) }),
+      'New tracker recorded its preview price, but the check failed after',
+    );
+  });
+
+  it("a check that wrote no reading (availability unchanged) isn't logged as recorded", async () => {
+    // Every step succeeds, but the seller's availability ends where it began:
+    // the seller never got the preview's reading.
+    getDb().exec(`CREATE TRIGGER made_up_undo AFTER UPDATE OF availability ON tracker_urls
+      WHEN NEW.availability <> 'unknown'
+      BEGIN UPDATE tracker_urls SET availability = 'unknown' WHERE id = NEW.id; END;`);
+    const info = vi.spyOn(logger, 'info');
+    const warn = vi.spyOn(logger, 'warn');
+    await preview({ url: URL });
+    const res = await create({ url: URL });
+    expect(res.status).toBe(201);
+    expect(info.mock.calls.some(c => c[1] === 'New tracker recorded the price its preview read')).toBe(false);
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ trackerId: res.body.id }),
+      'Could not record the preview price on a new tracker; the first scheduled check will',
+    );
     const seller = getDb().prepare('SELECT id FROM tracker_urls WHERE tracker_id = ?').get(res.body.id) as { id: number };
     expect(getDueTrackerUrls().some(d => d.id === seller.id)).toBe(true);
   });
