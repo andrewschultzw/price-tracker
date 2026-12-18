@@ -69,7 +69,7 @@ Pattern for the issue body:
 **Rule:** When a `.env` value contains `<`, `>`, `|`, `&`, `(`, `)`, `"`, `'`, `` ` ``, `$`, `;`, or spaces in a way that could confuse a POSIX shell, wrap the value in double quotes: `SMTP_FROM="Price Tracker <alerts@schultzsolutions.tech>"`. Both systemd and shell sourcing accept quoted values. Quote defensively any time you're not sure — the cost is one character pair; the benefit is portability across env consumers.
 
 ### Gmail Send-As "Treat as alias" is the right mode for app SMTP sending
-**What happened:** Setting up `alerts@schultzsolutions.tech` as a Send-As alias on `homelab.schultz@gmail.com`. Gmail offers two paths: (1) Treat as alias (uses Google's outbound infrastructure; DKIM is gmail.com's), or (2) Send through another SMTP relay (requires running an SMTP server for the alias domain).
+**What happened:** Setting up `alerts@schultzsolutions.tech` as a Send-As alias on `sender@example.com`. Gmail offers two paths: (1) Treat as alias (uses Google's outbound infrastructure; DKIM is gmail.com's), or (2) Send through another SMTP relay (requires running an SMTP server for the alias domain).
 
 **Rule:** For homelab / small-volume sending where the alias is a Cloudflare Email Routing forward back to the same Gmail account, "Treat as alias" is the right choice. Outbound traffic goes through smtp.gmail.com with the app password; the `From:` header shows the alias. Deliverability is fine for personal-use volumes. If the `schultzsolutions.tech` domain ever gets flagged by a strict receiver, the escape hatch is a transactional service (Resend/Postmark) with proper DKIM — but that's only worth doing when it bites.
 

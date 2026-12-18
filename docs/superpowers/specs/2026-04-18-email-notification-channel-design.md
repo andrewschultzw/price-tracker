@@ -6,12 +6,12 @@
 
 ## Overview
 
-Add email as the fourth notification channel for price alerts, alongside Discord, ntfy, and generic webhook. Email is the most accessible channel for non-technical users — no app install, no webhook setup, just paste an address. Uses the existing `homelab.schultz@gmail.com` account as the SMTP sender, with a verified Gmail "Send As" alias of `alerts@schultzsolutions.tech` so the from-address matches the domain.
+Add email as the fourth notification channel for price alerts, alongside Discord, ntfy, and generic webhook. Email is the most accessible channel for non-technical users — no app install, no webhook setup, just paste an address. Uses the existing `sender@example.com` account as the SMTP sender, with a verified Gmail "Send As" alias of `alerts@schultzsolutions.tech` so the from-address matches the domain.
 
 ## Decisions
 
 - **Transport:** Gmail SMTP (`smtp.gmail.com:465`) via nodemailer with app-password auth. Rationale: reuses the existing Gmail account already used by Paperless for inbound relay; simplest path; the ~500/day quota is far above any homelab tracker volume.
-- **From-address:** `Price Tracker <alerts@schultzsolutions.tech>` via a Gmail Send-As alias. Cloudflare Email Routing forwards `alerts@schultzsolutions.tech` to `homelab.schultz@gmail.com` for verification and any replies.
+- **From-address:** `Price Tracker <alerts@schultzsolutions.tech>` via a Gmail Send-As alias. Cloudflare Email Routing forwards `alerts@schultzsolutions.tech` to `sender@example.com` for verification and any replies.
 - **Credentials location:** App-wide in server `.env`. The SMTP account is the *sender*; each user configures only their *recipient* address.
 - **Recipient format:** Single email per user (no comma-separated lists, no separate cc). Multi-recipient use cases are solved by multiple user accounts, which the app already supports.
 - **Body format:** Multipart HTML + plaintext fallback (nodemailer's `html:` + `text:` fields).
@@ -35,7 +35,7 @@ Creates a shared nodemailer transport on first use (module-level singleton, mirr
 ```
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=465
-SMTP_USER=homelab.schultz@gmail.com
+SMTP_USER=sender@example.com
 SMTP_PASS=<Gmail app password>
 SMTP_FROM="Price Tracker <alerts@schultzsolutions.tech>"
 ```
@@ -100,7 +100,7 @@ Same pattern as the other three channels:
 
 - SMTP transport errors → throw up to the cron try/catch → recorded as `last_error`, increments `consecutive_failures`, status flips to `error` after `maxConsecutiveFailures`.
 - Bad recipient → 400 at the save endpoint; never reaches the SMTP layer.
-- Silent bounces (soft / hard) land in the `homelab.schultz@gmail.com` inbox via Cloudflare forwarding; not handled in-app for MVP. If it becomes a problem we can add bounce parsing later.
+- Silent bounces (soft / hard) land in the `sender@example.com` inbox via Cloudflare forwarding; not handled in-app for MVP. If it becomes a problem we can add bounce parsing later.
 
 ## Testing
 
@@ -117,11 +117,11 @@ Same pattern as the other three channels:
 
 These are one-time Gmail / Cloudflare configuration steps that have to happen outside the codebase. Claude will walk through them interactively during deploy.
 
-### 1. Gmail app password for `homelab.schultz@gmail.com`
+### 1. Gmail app password for `sender@example.com`
 
 Requires 2-Step Verification on the Gmail account (enable first if off).
 
-1. Visit https://myaccount.google.com/apppasswords while signed in as `homelab.schultz@gmail.com`.
+1. Visit https://myaccount.google.com/apppasswords while signed in as `sender@example.com`.
 2. Enter a name like `Price Tracker SMTP` and click **Create**.
 3. Copy the 16-character password (shown once, no spaces).
 4. This value becomes `SMTP_PASS` in `/opt/price-tracker/.env` on CT 302.
@@ -131,16 +131,16 @@ Requires 2-Step Verification on the Gmail account (enable first if off).
 1. Cloudflare dashboard → **schultzsolutions.tech** zone → **Email** → **Email Routing** → **Routes**.
 2. Click **Create address**.
 3. Custom address: `alerts`
-4. Action: **Send to an email** → destination `homelab.schultz@gmail.com` (same destination you already use for `docs@`).
+4. Action: **Send to an email** → destination `sender@example.com` (same destination you already use for `docs@`).
 5. Save. Verify the MX/SPF records for Email Routing are already in place (they should be — Paperless has been using them).
 
 ### 3. Gmail "Send As" alias
 
-1. `homelab.schultz@gmail.com` → **Settings** (gear) → **See all settings** → **Accounts** tab.
+1. `sender@example.com` → **Settings** (gear) → **See all settings** → **Accounts** tab.
 2. Under **Send mail as**, click **Add another email address**.
 3. Name: `Price Tracker`. Email: `alerts@schultzsolutions.tech`. ✅ **Treat as an alias** (leave checked). **Next step**.
-4. SMTP server: `smtp.gmail.com`. Port: `465`. Username: `homelab.schultz@gmail.com`. Password: the app password from step 1. **Secured connection using SSL** (selected by default). **Add account**.
-5. Gmail sends a verification code to `alerts@schultzsolutions.tech` → Cloudflare Routing forwards to `homelab.schultz@gmail.com` inbox. Copy the code, paste into the verification dialog, confirm.
+4. SMTP server: `smtp.gmail.com`. Port: `465`. Username: `sender@example.com`. Password: the app password from step 1. **Secured connection using SSL** (selected by default). **Add account**.
+5. Gmail sends a verification code to `alerts@schultzsolutions.tech` → Cloudflare Routing forwards to `sender@example.com` inbox. Copy the code, paste into the verification dialog, confirm.
 6. In **Send mail as**, optionally set the alias as default — not required; we set the `from` explicitly in the SMTP envelope.
 
 ### 4. Populate `/opt/price-tracker/.env` on CT 302
@@ -149,7 +149,7 @@ Append:
 ```
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=465
-SMTP_USER=homelab.schultz@gmail.com
+SMTP_USER=sender@example.com
 SMTP_PASS=<app password from step 1>
 SMTP_FROM="Price Tracker <alerts@schultzsolutions.tech>"
 ```
