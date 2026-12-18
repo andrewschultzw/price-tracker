@@ -210,12 +210,18 @@ router.post('/', asyncRoute(async (req: Request, res: Response) => {
 
 /**
  * Record the preview as a new seller's first observation. checkTrackerUrl
- * turns its own errors (a failed price insert, say) into a failed check:
- * an error shown on a brand-new tracker, and no check due for a whole
- * interval. A preview that could not be recorded is not a failed check of
- * the store, so the seller goes back to just-created (due on the next
- * tick, as before previews were recorded) and a warning is logged. The
- * tracker exists either way, so the create still succeeds.
+ * turns its own errors into a failed check, so its result is read from
+ * what it left behind:
+ * - a clean check: logged as recorded;
+ * - the observation written (the seller's price or availability), then a
+ *   later step failed (an alert, say): the observation is real and stays,
+ *   as does the failed check, exactly as a scheduled check would leave it;
+ *   re-reading at once would store the price twice and could re-send an
+ *   alert whose cooldown row was the part that failed;
+ * - nothing written (the price insert failed, say): that is not a failed
+ *   check of the store, so the seller goes back to just-created (due on
+ *   the next tick, no error shown).
+ * The tracker exists in every case, so nothing here may fail the create.
  */
 async function recordPreviewOnNewSeller(
   userId: number,
@@ -223,22 +229,38 @@ async function recordPreviewOnNewSeller(
   fresh: TrackerUrl,
   outcome: ScrapeOutcome,
 ): Promise<void> {
+  const ids = { userId, trackerId, trackerUrlId: fresh.id };
   let thrown: unknown = null;
   try {
     await checkTrackerUrl(fresh.id, false, async () => outcome);
   } catch (err) {
     thrown = err;
   }
-  const after = getTrackerUrlById(fresh.id);
-  // Every successful path (priced, out of stock, AI reading held back)
-  // stamps last_checked_at with a healthy seller.
-  const recorded = thrown === null && after !== undefined && after.last_checked_at !== null
-    && after.consecutive_failures === 0 && after.last_error === null && after.status === fresh.status;
-  if (recorded) {
-    logger.info({ userId, trackerId }, 'New tracker recorded the price its preview read');
-    return;
-  }
-  if (after) {
+  const thrownMsg = thrown === null ? {} : { err: thrown instanceof Error ? thrown.message : String(thrown) };
+  try {
+    const after = getTrackerUrlById(fresh.id);
+    if (!after) {
+      logger.warn({ ...ids, ...thrownMsg }, 'New tracker seller gone before its preview price was recorded');
+      return;
+    }
+    const clean = thrown === null && after.last_checked_at !== null && after.consecutive_failures === 0
+      && after.last_error === null && after.status === fresh.status;
+    if (clean) {
+      logger.info(ids, 'New tracker recorded the price its preview read');
+      return;
+    }
+    // A new seller's availability is 'unknown'; a priced or out-of-stock
+    // read changes it in the same write as the price and the healthy state.
+    // (A price row alone is not enough: if that seller write failed, the
+    // seller never got the price.)
+    const written = after.availability !== fresh.availability;
+    if (written) {
+      logger.warn(
+        { ...ids, ...thrownMsg, checkError: after.last_error },
+        'New tracker recorded its preview price, but the check failed after',
+      );
+      return;
+    }
     updateTrackerUrl(fresh.id, {
       last_checked_at: fresh.last_checked_at,
       last_error: fresh.last_error,
@@ -249,15 +271,16 @@ async function recordPreviewOnNewSeller(
       next_retry_at: fresh.next_retry_at,
     });
     refreshTrackerAggregates(trackerId);
+    logger.warn(
+      { ...ids, ...thrownMsg, checkError: after.last_error },
+      'Could not record the preview price on a new tracker; the first scheduled check will',
+    );
+  } catch (err) {
+    logger.error(
+      { ...ids, ...thrownMsg, restoreErr: err instanceof Error ? err.message : String(err) },
+      'Could not settle a new tracker after recording its preview; the tracker was created',
+    );
   }
-  logger.warn(
-    {
-      userId, trackerId, trackerUrlId: fresh.id,
-      ...(thrown !== null ? { err: thrown instanceof Error ? thrown.message : String(thrown) } : {}),
-      ...(after ? { checkError: after.last_error } : {}),
-    },
-    'Could not record the preview price on a new tracker; the first scheduled check will',
-  );
 }
 
 router.get('/:id', (req: Request, res: Response) => {

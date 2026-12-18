@@ -197,13 +197,45 @@ describe('a new tracker starts with the price its preview read', () => {
     ).get(res.body.id) as { id: number; status: string; consecutive_failures: number; failure_kind: string | null; last_error: string | null; last_checked_at: string | null };
     expect(seller).toMatchObject({ status: 'active', consecutive_failures: 0, failure_kind: null, last_error: null, last_checked_at: null });
     expect(getDueTrackerUrls().some(d => d.id === seller.id)).toBe(true);
-    expect(res.body.status).toBe('active');
+    // The tracker (its aggregates) shows no failure either.
+    expect(res.body).toMatchObject({ status: 'active', last_error: null, consecutive_failures: 0, last_checked_at: null });
     // No success line for a recording that failed; a warning instead.
     expect(info.mock.calls.some(c => c[1] === 'New tracker recorded the price its preview read')).toBe(false);
     expect(warn).toHaveBeenCalledWith(
       expect.objectContaining({ trackerId: res.body.id }),
       'Could not record the preview price on a new tracker; the first scheduled check will',
     );
+  });
+
+  it('if the database is still failing when the seller is put back, the tracker was created: 201, not 500', async () => {
+    // A 500 here would have the user add the same tracker again.
+    getDb().exec(`CREATE TRIGGER made_up_failure BEFORE INSERT ON price_history
+      BEGIN SELECT RAISE(ABORT, 'disk I/O error (made-up)'); END;
+      CREATE TRIGGER made_up_update_failure BEFORE UPDATE ON tracker_urls
+      BEGIN SELECT RAISE(ABORT, 'disk I/O error (made-up)'); END;`);
+    const error = vi.spyOn(logger, 'error');
+    await preview({ url: URL });
+    const res = await create({ url: URL });
+    expect(res.status).toBe(201);
+    expect(res.body.id).toEqual(expect.any(Number));
+    expect((getDb().prepare('SELECT COUNT(*) AS n FROM trackers').get() as { n: number }).n).toBe(1);
+    expect(error).toHaveBeenCalledWith(
+      expect.objectContaining({ trackerId: res.body.id }),
+      'Could not settle a new tracker after recording its preview; the tracker was created',
+    );
+  });
+
+  it('a price row the seller never got (its write failed) is not taken as recorded: the seller is due on the next tick', async () => {
+    // The price insert succeeds; the seller write that follows fails.
+    getDb().exec(`CREATE TRIGGER made_up_failure BEFORE UPDATE ON tracker_urls
+      WHEN NEW.availability = 'in_stock' AND OLD.availability <> 'in_stock'
+      BEGIN SELECT RAISE(ABORT, 'database is locked (made-up)'); END;`);
+    await preview({ url: URL });
+    const res = await create({ url: URL });
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({ last_price: null, last_error: null, consecutive_failures: 0, last_checked_at: null });
+    const seller = getDb().prepare('SELECT id FROM tracker_urls WHERE tracker_id = ?').get(res.body.id) as { id: number };
+    expect(getDueTrackerUrls().some(d => d.id === seller.id)).toBe(true);
   });
 
   it('a preview never changes a seller on a store known to block us', async () => {
@@ -255,6 +287,31 @@ describe('a new tracker whose preview price already meets its target', () => {
     expect(sendDiscordPriceAlert).toHaveBeenCalledTimes(1);
     expect(notifications(res.body.id)).toBe(1);
     expect(priceRows(res.body.id)).toHaveLength(2);
+  });
+
+  it('a price recorded before a later step failed is kept, and is not read (or alerted) again at once', async () => {
+    // The price row is written and the alert sent; recording the alert
+    // (its cooldown row) then fails, and the check records the failure.
+    getDb().exec(`CREATE TRIGGER made_up_failure BEFORE INSERT ON notifications
+      BEGIN SELECT RAISE(ABORT, 'database is locked (made-up)'); END;`);
+    const warn = vi.spyOn(logger, 'warn');
+    await preview({ url: URL });
+    const res = await create({ url: URL, threshold_price: 60 });
+    expect(res.status).toBe(201);
+    expect(res.body.last_price).toBe(49.99);
+    expect(priceRows(res.body.id)).toHaveLength(1);
+    expect(sendDiscordPriceAlert).toHaveBeenCalledTimes(1);
+    // Not due on the next tick: that would store the price again and,
+    // with no cooldown row, send the same alert again within a minute.
+    const seller = getDb().prepare('SELECT id, last_checked_at FROM tracker_urls WHERE tracker_id = ?').get(res.body.id) as
+      { id: number; last_checked_at: string | null };
+    expect(seller.last_checked_at).toBeTruthy();
+    expect(getDueTrackerUrls().some(d => d.id === seller.id)).toBe(false);
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ trackerId: res.body.id }),
+      'New tracker recorded its preview price, but the check failed after',
+    );
+    expect(warn.mock.calls.some(c => c[1] === 'Could not record the preview price on a new tracker; the first scheduled check will')).toBe(false);
   });
 
   it('an alert at creation carries the condition chosen in the form', async () => {
