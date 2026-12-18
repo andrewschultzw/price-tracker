@@ -2,6 +2,7 @@ import { chromium } from 'playwright';
 import { closeContextSafely, createContext } from '../browser.js';
 import { PUBLIC_ONLY, type EgressPolicy } from '../../net/egress.js';
 import { parsePrice } from '../extractor.js';
+import { extractProductTitle } from './product-title.js';
 import { logger } from '../../logger.js';
 import {
   acquireShopifySlot,
@@ -13,12 +14,14 @@ import {
 /**
  * Extract price using a user-provided CSS selector.
  * This re-fetches the page with Playwright to use real DOM querying.
+ * The product title comes from the same page (null when it has none, or
+ * the read fails: a title never costs the price).
  */
 export async function extractWithCssSelector(
   url: string,
   selector: string,
   policy: EgressPolicy = PUBLIC_ONLY,
-): Promise<number | null> {
+): Promise<{ price: number; title: string | null } | null> {
   // A page load like any other: known Shopify stores wait their turn in the
   // shared pool and aren't loaded while it backs off (throws).
   if (isShopifyUrl(url)) await acquireShopifySlot();
@@ -44,7 +47,16 @@ export async function extractWithCssSelector(
     const text = await element.textContent();
     if (!text) return null;
 
-    return parsePrice(text);
+    const price = parsePrice(text);
+    if (price === null) return null;
+
+    let title: string | null = null;
+    try {
+      title = extractProductTitle(await page.content());
+    } catch (err) {
+      logger.warn({ err, url }, 'CSS selector page title read failed');
+    }
+    return { price, title };
   } catch (err) {
     if (err instanceof ShopifyThrottledError) throw err; // deferral, not a selector miss
     // A refused address shows up here as a failed load. Not judged here: by

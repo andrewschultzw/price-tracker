@@ -11,6 +11,7 @@ vi.mock('../browser.js', () => ({
 }));
 
 import { extractWithCssSelector } from './css-selector.js';
+import { logger } from '../../logger.js';
 import {
   _resetShopifyPoolForTests,
   markShopifyHost,
@@ -19,13 +20,22 @@ import {
   ShopifyThrottledError,
 } from '../shopify-pool.js';
 
+const PRODUCT_HTML = `<html><head><title>Made-up Rod | Made-up Store</title>
+<script type="application/ld+json">{"@type":"Product","name":"Made-up Carbon Rod 7ft"}</script>
+</head><body><span class="price">$12.34</span></body></html>`;
+
 /** A fake Playwright context whose one page answers goto with `status`. */
-function fakeContext(status: number, headers: Record<string, string> = {}) {
+function fakeContext(
+  status: number,
+  headers: Record<string, string> = {},
+  content: () => Promise<string> = async () => PRODUCT_HTML,
+) {
   const page = {
     route: vi.fn(),
     goto: vi.fn().mockResolvedValue({ status: () => status, headers: () => headers }),
     waitForTimeout: vi.fn(),
     $: vi.fn().mockResolvedValue({ textContent: async () => '$12.34' }),
+    content: vi.fn(content),
   };
   return { newPage: async () => page, close: vi.fn() };
 }
@@ -54,6 +64,36 @@ describe('extractWithCssSelector and the Shopify pool', () => {
 
   it('an ordinary page still reads the selector', async () => {
     createContext.mockResolvedValue(fakeContext(200));
-    expect(await extractWithCssSelector('https://plain.example/item', '.price')).toBe(12.34);
+    expect(await extractWithCssSelector('https://plain.example/item', '.price'))
+      .toMatchObject({ price: 12.34 });
+  });
+});
+
+describe('extractWithCssSelector reads the product title from the same page', () => {
+  beforeEach(() => {
+    _resetShopifyPoolForTests();
+    createContext.mockReset();
+    vi.mocked(logger.warn).mockClear();
+  });
+
+  it('returns the page title next to the price, with one page load', async () => {
+    const ctx = fakeContext(200);
+    createContext.mockResolvedValue(ctx);
+    expect(await extractWithCssSelector('https://plain.example/item', '.price'))
+      .toEqual({ price: 12.34, title: 'Made-up Carbon Rod 7ft' });
+    expect(createContext).toHaveBeenCalledTimes(1);
+  });
+
+  it('a page with no usable title gives a null title and keeps the price', async () => {
+    createContext.mockResolvedValue(fakeContext(200, {}, async () => '<html><body>$12.34</body></html>'));
+    expect(await extractWithCssSelector('https://plain.example/item', '.price'))
+      .toEqual({ price: 12.34, title: null });
+  });
+
+  it('a failed title read keeps the price and logs a warning', async () => {
+    createContext.mockResolvedValue(fakeContext(200, {}, async () => { throw new Error('made-up page closed'); }));
+    expect(await extractWithCssSelector('https://plain.example/item', '.price'))
+      .toEqual({ price: 12.34, title: null });
+    expect(logger.warn).toHaveBeenCalledTimes(1);
   });
 });
