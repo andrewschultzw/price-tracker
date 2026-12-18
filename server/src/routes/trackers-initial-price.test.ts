@@ -275,7 +275,7 @@ describe('a new tracker starts with the price its preview read', () => {
     expect(seller).toMatchObject({ last_checked_at: null, last_error: null });
     expect(getDueTrackerUrls().some(d => d.id === seller.id)).toBe(true);
     expect(info).toHaveBeenCalledWith(
-      expect.objectContaining({ trackerId: res.body.id }),
+      expect.objectContaining({ trackerId: res.body.id, strayRows: 0 }),
       'New tracker checked its preview; the AI-read price was not stored, so the first scheduled check reads the page',
     );
     expect(warn.mock.calls.some(c => c[1] === 'Could not record the preview price on a new tracker; the first scheduled check will')).toBe(false);
