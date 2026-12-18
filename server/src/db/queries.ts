@@ -2,6 +2,7 @@ import { getDb } from './connection.js';
 import { normalizeTrackerUrl, canonicalSellerUrl, publicProductKey } from '../lib/normalize-url.js';
 import { untitledSlug } from '../lib/public-name.js';
 import { slugRedirectKey } from '../crypto/settings-crypto.js';
+import { movePagesToKey } from './tracker-title.js';
 import { randomBytes, createHash } from 'crypto';
 import { logger } from '../logger.js';
 import type { FailureKind } from '../scraper/failure-kind.js';
@@ -719,16 +720,14 @@ export function updateTrackerUrl(id: number, data: Partial<{
  */
 export function updateTrackerNormalizedUrl(trackerId: number, normalizedUrl: string | null): void {
   const db = getDb();
-  db.prepare('UPDATE trackers SET normalized_url = ? WHERE id = ?').run(normalizedUrl, trackerId);
-  // Keep the stored key of the tracker's public page in step, so the
-  // community feed join (on normalized_url) still finds it. OR IGNORE: if
-  // another page already owns the new key, this one keeps its old key and
-  // still resolves through tracker_id (getProductBySlug).
-  if (normalizedUrl) {
-    db.prepare(
-      'UPDATE OR IGNORE public_product_slugs SET normalized_url = ? WHERE tracker_id = ?',
-    ).run(normalizedUrl, trackerId);
-  }
+  db.transaction(() => {
+    db.prepare('UPDATE trackers SET normalized_url = ? WHERE id = ?').run(normalizedUrl, trackerId);
+    // Keep the stored key of the tracker's public page in step, so the
+    // community feed join (on normalized_url) still finds it. If another
+    // page already owns the new key (the full URL a short link resolved
+    // to), the two are one product and this page folds into that one.
+    if (normalizedUrl) movePagesToKey(trackerId, normalizedUrl);
+  })();
 }
 
 /**

@@ -4,6 +4,7 @@ import { encrypt, isEncrypted, slugRedirectKey, SLUG_REDIRECT_KEY_PREFIX } from 
 import { normalizeTrackerUrl, normalizeAmazonUrl, publicProductKey } from '../lib/normalize-url.js';
 import { buildSlug } from '../lib/build-slug.js';
 import { untitledSlug } from '../lib/public-name.js';
+import { movePagesToKey } from './tracker-title.js';
 
 interface Migration {
   version: number;
@@ -1356,6 +1357,31 @@ const migrations: Migration[] = [
       // text until they are overwritten or deleted.
       // runMigrations also repeats this pass on every start (see there).
       logger.info({ hashed: hashPlainSlugRedirects() }, 'Old public slugs stored as keyed hashes');
+    },
+  },
+  {
+    version: 36,
+    description: 'Duplicate public pages (a short link and its full URL) folded into one',
+    up: () => {
+      // A tracker added by a short link got a page for the short key. When
+      // a scrape resolved it to a full URL that another page already owned,
+      // the page kept the short key, so the product had two pages, both in
+      // the sitemap. A re-key now folds the duplicate into the page that owns
+      // the key (movePagesToKey); this folds the ones made before, the same
+      // way. Rows only. Idempotent: a folded page is gone, and a page already
+      // on its tracker's key is skipped.
+      const db = getDb();
+      const hasSlugs = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'public_product_slugs'").get();
+      if (!hasSlugs) return;
+      const trackers = db.prepare(
+        `SELECT DISTINCT t.id, t.normalized_url FROM public_product_slugs p
+           JOIN trackers t ON t.id = p.tracker_id
+          WHERE t.normalized_url IS NOT NULL AND t.normalized_url <> p.normalized_url
+          ORDER BY t.id`,
+      ).all() as Array<{ id: number; normalized_url: string }>;
+      let folded = 0;
+      for (const t of trackers) folded += movePagesToKey(t.id, t.normalized_url);
+      logger.info({ trackers: trackers.length, folded }, 'Duplicate public pages folded into one');
     },
   },
 ];

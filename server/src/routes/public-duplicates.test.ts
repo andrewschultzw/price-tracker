@@ -1,0 +1,205 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import Database from 'better-sqlite3';
+import { randomBytes } from 'crypto';
+import express from 'express';
+import request from 'supertest';
+import { _setDbForTesting, getDb } from '../db/connection.js';
+import { initializeSchema } from '../db/schema.js';
+import {
+  createTracker, addNotification, setSetting, getTrackerById, updateTrackerNormalizedUrl,
+  getSlugForTracker, deleteTracker,
+} from '../db/queries.js';
+import { adoptScrapedTitle } from '../db/tracker-title.js';
+import publicProductRoutes, { publicPageRedirect, sitemapHandler } from './public-products.js';
+import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
+
+// A short link and the full URL it resolves to are one product. Each
+// tracker gets a page for its own key when it is added; once the short
+// link's tracker resolves to the full URL, its page folds into the page that
+// owns that key, and the short page's slug redirects there.
+// Made-up users, stores and products only: this repo is public.
+
+const SHORT_URL = 'https://shop.example/s/made-up-short';
+const SHORT_KEY = 'shop.example/s/made-up-short';
+const LONG_URL = 'https://shop.example/products/made-up-landing-net';
+const LONG_KEY = 'shop.example/products/made-up-landing-net';
+
+function makeApp(): express.Express {
+  const app = express();
+  app.use('/api/public', publicProductRoutes);
+  app.get('/sitemap.xml', sitemapHandler);
+  app.get('/p/:slug', publicPageRedirect);
+  app.get('*', (_req, res) => { res.send('the client app'); });
+  return app;
+}
+
+function seedOptedInUser(email = 'pat@example.test'): number {
+  const id = Number(getDb().prepare(
+    `INSERT INTO users (email, password_hash, display_name, role, is_active) VALUES (?, 'h', 'Pat', 'user', 1)`,
+  ).run(email).lastInsertRowid);
+  setSetting('share_in_deal_feed', 'true', id);
+  return id;
+}
+
+type PageRow = { slug: string; normalized_url: string; product_title: string | null; tracker_id: number | null };
+const pages = (): PageRow[] =>
+  getDb().prepare('SELECT slug, normalized_url, product_title, tracker_id FROM public_product_slugs ORDER BY created_at, slug').all() as PageRow[];
+const slugFor = (key: string): string =>
+  (getDb().prepare('SELECT slug FROM public_product_slugs WHERE normalized_url = ?').get(key) as { slug: string }).slug;
+
+/** The scheduler's order for a priced primary-seller scrape: re-key, then title. */
+function scrape(trackerId: number, finalKey: string, title: string): void {
+  const before = getTrackerById(trackerId)!;
+  if (before.normalized_url !== finalKey) updateTrackerNormalizedUrl(trackerId, finalKey);
+  adoptScrapedTitle(getTrackerById(trackerId)!, finalKey, title);
+}
+
+async function expect301(app: express.Express, from: string, to: string): Promise<void> {
+  const page = await request(app).get(`/p/${from}`);
+  expect(page.status).toBe(301);
+  expect(page.headers.location).toBe(`/p/${to}`);
+  const api = await request(app).get(`/api/public/products/${from}`);
+  expect(api.status).toBe(301);
+  expect(api.headers.location).toBe(`/api/public/products/${to}`);
+}
+
+const sitemapSlugs = (xml: string): string[] => [...xml.matchAll(/\/p\/([^<]+)</g)].map(m => m[1]);
+
+beforeEach(() => {
+  resetCrypto();
+  initSettingsCrypto(randomBytes(32).toString('base64'));
+  const db = new Database(':memory:');
+  db.pragma('foreign_keys = ON');
+  _setDbForTesting(db);
+  initializeSchema();
+});
+afterEach(() => {
+  _setDbForTesting(null);
+  resetCrypto();
+});
+
+describe('a short link and its full URL share one public page', () => {
+  it('once the short link resolves, its page folds into the full URL page: one page in the sitemap and Deals, and the short slug 301s', async () => {
+    const userId = seedOptedInUser();
+    const tShort = createTracker({ name: 'Net (my label)', url: SHORT_URL, user_id: userId, threshold_price: 100 });
+    const tLong = createTracker({ name: 'Net (other label)', url: LONG_URL, user_id: userId, threshold_price: 100 });
+    const shortSlug = slugFor(SHORT_KEY);
+    expect(pages()).toHaveLength(2);
+
+    scrape(tShort.id, LONG_KEY, 'Made-up Landing Net');
+    scrape(tLong.id, LONG_KEY, 'Made-up Landing Net');
+    addNotification(tShort.id, 80, 100);
+    addNotification(tLong.id, 85, 100);
+
+    const all = pages();
+    expect(all).toHaveLength(1);
+    const winner = all[0];
+    expect(winner).toMatchObject({ normalized_url: LONG_KEY, product_title: 'Made-up Landing Net', tracker_id: tLong.id });
+    expect(winner.slug).toMatch(/^made-up-landing-net-[0-9a-f]{6}$/);
+
+    const app = makeApp();
+    expect(sitemapSlugs((await request(app).get('/sitemap.xml')).text)).toEqual([winner.slug]);
+    const deals = (await request(app).get('/api/public/deals')).body.entries;
+    expect(deals.map((d: { slug: string }) => d.slug)).toEqual([winner.slug]);
+    await expect301(app, shortSlug, winner.slug);
+    // Both trackers' "public page" links reach it.
+    expect(getSlugForTracker(tShort.id, getTrackerById(tShort.id)!.normalized_url)).toBe(winner.slug);
+    expect(getSlugForTracker(tLong.id, getTrackerById(tLong.id)!.normalized_url)).toBe(winner.slug);
+  });
+
+  it('the full URL page added second still wins (it holds the resolved key), and the page the short link made redirects to it', async () => {
+    const userId = seedOptedInUser();
+    const tLong = createTracker({ name: 'Net', url: LONG_URL, user_id: userId });
+    const tShort = createTracker({ name: 'Net', url: SHORT_URL, user_id: userId });
+    const longSlug = slugFor(LONG_KEY);
+    const shortSlug = slugFor(SHORT_KEY);
+
+    updateTrackerNormalizedUrl(tShort.id, LONG_KEY);
+
+    expect(pages()).toEqual([{ slug: longSlug, normalized_url: LONG_KEY, product_title: null, tracker_id: tLong.id }]);
+    await expect301(makeApp(), shortSlug, longSlug);
+  });
+
+  it('a titled short-link page gives its title to an untitled winner, whose slug moves to it; every old slug ends at the new one', async () => {
+    const userId = seedOptedInUser();
+    const tShort = createTracker({ name: 'Net', url: SHORT_URL, user_id: userId });
+    const shortKeySlug = slugFor(SHORT_KEY);
+    // The short link's page was titled while its tracker still had the short
+    // key (a scrape the store didn't redirect), so it has a title slug and a
+    // redirect from its key-only slug.
+    adoptScrapedTitle(getTrackerById(tShort.id)!, SHORT_KEY, 'Made-up Landing Net');
+    const shortTitledSlug = slugFor(SHORT_KEY);
+    expect(shortTitledSlug).not.toBe(shortKeySlug);
+    const tLong = createTracker({ name: 'Net', url: LONG_URL, user_id: userId });
+    const longKeySlug = slugFor(LONG_KEY);
+
+    updateTrackerNormalizedUrl(tShort.id, LONG_KEY);
+
+    const all = pages();
+    expect(all).toHaveLength(1);
+    expect(all[0]).toMatchObject({ normalized_url: LONG_KEY, product_title: 'Made-up Landing Net', tracker_id: tLong.id });
+    const winnerSlug = all[0].slug;
+    expect(winnerSlug).toMatch(/^made-up-landing-net-[0-9a-f]{6}$/);
+    expect(winnerSlug).not.toBe(shortTitledSlug);
+    const app = makeApp();
+    for (const old of [shortKeySlug, shortTitledSlug, longKeySlug]) await expect301(app, old, winnerSlug);
+    expect(sitemapSlugs((await request(app).get('/sitemap.xml')).text)).toEqual([winnerSlug]);
+  });
+
+  it('when both pages are titled, the winner keeps its own title and slug', async () => {
+    const userId = seedOptedInUser();
+    const tShort = createTracker({ name: 'Net', url: SHORT_URL, user_id: userId });
+    adoptScrapedTitle(getTrackerById(tShort.id)!, SHORT_KEY, 'Made-up Net (short page read)');
+    const shortSlug = slugFor(SHORT_KEY);
+    const tLong = createTracker({ name: 'Net', url: LONG_URL, user_id: userId });
+    adoptScrapedTitle(getTrackerById(tLong.id)!, LONG_KEY, 'Made-up Landing Net');
+    const longSlug = slugFor(LONG_KEY);
+
+    updateTrackerNormalizedUrl(tShort.id, LONG_KEY);
+
+    expect(pages()).toEqual([{ slug: longSlug, normalized_url: LONG_KEY, product_title: 'Made-up Landing Net', tracker_id: tLong.id }]);
+    await expect301(makeApp(), shortSlug, longSlug);
+  });
+
+  it("a winner whose tracker was deleted adopts the re-keyed tracker", () => {
+    const userId = seedOptedInUser();
+    const tShort = createTracker({ name: 'Net', url: SHORT_URL, user_id: userId });
+    const tLong = createTracker({ name: 'Net', url: LONG_URL, user_id: userId });
+    deleteTracker(tLong.id, userId);
+    expect(pages().find(p => p.normalized_url === LONG_KEY)?.tracker_id).toBeNull();
+
+    updateTrackerNormalizedUrl(tShort.id, LONG_KEY);
+
+    expect(pages()).toEqual([expect.objectContaining({ normalized_url: LONG_KEY, tracker_id: tShort.id })]);
+  });
+
+  it('a later tracker on the short link gets a fresh page (never the old slug), which folds in again when it resolves', async () => {
+    const userId = seedOptedInUser();
+    const tLong = createTracker({ name: 'Net', url: LONG_URL, user_id: userId });
+    const t1 = createTracker({ name: 'Net', url: SHORT_URL, user_id: userId });
+    const firstShortSlug = slugFor(SHORT_KEY);
+    scrape(t1.id, LONG_KEY, 'Made-up Landing Net');
+    const winnerSlug = slugFor(LONG_KEY);
+
+    const t2 = createTracker({ name: 'Net', url: SHORT_URL, user_id: userId });
+    const secondShortSlug = slugFor(SHORT_KEY);
+    expect(secondShortSlug).not.toBe(firstShortSlug);
+    const app = makeApp();
+    await expect301(app, firstShortSlug, winnerSlug);
+
+    scrape(t2.id, LONG_KEY, 'Made-up Landing Net');
+    expect(pages()).toEqual([expect.objectContaining({ slug: winnerSlug, tracker_id: tLong.id })]);
+    await expect301(app, secondShortSlug, winnerSlug);
+    await expect301(app, firstShortSlug, winnerSlug);
+  });
+
+  it('a re-key with no page on the new key still just moves the page (no merge)', () => {
+    const userId = seedOptedInUser();
+    const tShort = createTracker({ name: 'Net', url: SHORT_URL, user_id: userId });
+    const shortSlug = slugFor(SHORT_KEY);
+
+    updateTrackerNormalizedUrl(tShort.id, LONG_KEY);
+
+    expect(pages()).toEqual([{ slug: shortSlug, normalized_url: LONG_KEY, product_title: null, tracker_id: tShort.id }]);
+  });
+});
