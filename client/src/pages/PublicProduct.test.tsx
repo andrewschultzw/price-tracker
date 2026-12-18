@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Routes, Route } from 'react-router-dom';
+import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 import PublicProduct from './PublicProduct';
 import { AuthProvider } from '../context/AuthContext';
 import * as api from '../api';
@@ -86,6 +86,56 @@ describe('PublicProduct', () => {
     renderAt('/p/widget-cccccc');
     expect(await screen.findByText('shop.example/products/widget-abc')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /shop\.example/ })).toBeNull();
+  });
+
+  it("puts the page's current slug in the address bar when an old one was followed", async () => {
+    const getProduct = vi.spyOn(api, 'getPublicProduct').mockResolvedValue({
+      slug: 'made-up-widget-abc123',
+      display_name: 'Made-up Widget',
+      normalized_url: 'shop.example/products/widget',
+      product_url: null,
+      lowest_current_price: 10,
+      lowest_ever_price: 9,
+      sample_count: 2,
+      first_observed: '2026-01-01',
+      price_history: [],
+    });
+    let pathname = '';
+    function WhereAmI() {
+      pathname = useLocation().pathname;
+      return null;
+    }
+    vi.spyOn(api, 'getSetupStatus').mockResolvedValue({ needsSetup: false, hasSetupToken: false });
+    vi.spyOn(api, 'getMe').mockRejectedValue(new Error('Not authenticated'));
+    render(
+      <MemoryRouter initialEntries={['/p/0123456789ab']}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/p/:slug" element={<><PublicProduct /><WhereAmI /></>} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('heading', { name: 'Made-up Widget' })).toBeInTheDocument();
+    await waitFor(() => expect(pathname).toBe('/p/made-up-widget-abc123'));
+    expect(getProduct).toHaveBeenCalledWith('0123456789ab');
+  });
+
+  it('stays on the address it was given when that is already the current slug', async () => {
+    const getProduct = vi.spyOn(api, 'getPublicProduct').mockResolvedValue({
+      slug: 'made-up-widget-abc123',
+      display_name: 'Made-up Widget',
+      normalized_url: 'shop.example/products/widget',
+      product_url: null,
+      lowest_current_price: 10,
+      lowest_ever_price: 9,
+      sample_count: 2,
+      first_observed: '2026-01-01',
+      price_history: [],
+    });
+    renderAt('/p/made-up-widget-abc123');
+    expect(await screen.findByRole('heading', { name: 'Made-up Widget' })).toBeInTheDocument();
+    expect(getProduct).toHaveBeenCalledTimes(1);
   });
 
   it('renders the "Product not found" state on 404', async () => {

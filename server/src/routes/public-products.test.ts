@@ -22,6 +22,11 @@ function seedUser(email: string): number {
   ).run(email).lastInsertRowid);
 }
 
+/** As if a scrape had read the product's title from the store's page. */
+function giveTitle(normalizedUrl: string | null, title: string): void {
+  getDb().prepare('UPDATE public_product_slugs SET product_title = ? WHERE normalized_url = ?').run(title, normalizedUrl);
+}
+
 function makeApp(): express.Express {
   const app = express();
   app.use(express.json());
@@ -45,13 +50,13 @@ describe('GET /api/public/products/:slug', () => {
     expect(res.body.error).toBe('Product not found');
   });
 
-  it('shows a made-up placeholder name as a plain label, never the product id', async () => {
+  it('names a page with no scraped title by its store only: never the tracker name or the product id', async () => {
     const userId = seedUser('a@x.com');
     const t = createTracker({ name: 'Amazon Product B0EXAMPLE1', url: 'https://amazon.com/dp/B0EXAMPLE1', user_id: userId });
-    const slug = createSlugForUrl(t.normalized_url, t.name)!.slug;
+    const slug = createSlugForUrl(t.normalized_url)!.slug;
     const res = await request(makeApp()).get(`/api/public/products/${slug}`);
     expect(res.status).toBe(200);
-    expect(res.body.display_name).toBe('Amazon product (name not available)');
+    expect(res.body.display_name).toBe('Amazon product');
   });
 
   it('returns the expected shape on a known slug', async () => {
@@ -65,12 +70,13 @@ describe('GET /api/public/products/:slug', () => {
     addPriceRecord(t.id, 100);
     addPriceRecord(t.id, 99);
 
-    const created = createSlugForUrl(t.normalized_url, t.name);
+    const created = createSlugForUrl(t.normalized_url);
+    getDb().prepare(`UPDATE public_product_slugs SET product_title = 'Made-up Sample Product' WHERE slug = ?`).run(created!.slug);
     const res = await request(makeApp()).get(`/api/public/products/${created!.slug}`);
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({
       slug: created!.slug,
-      display_name: 'Sample Product',
+      display_name: 'Made-up Sample Product',
       normalized_url: 'amazon.com/dp/b0sample',
       lowest_current_price: 99,
       lowest_ever_price: 99,
@@ -97,7 +103,7 @@ describe('GET /api/public/products/:slug', () => {
       `INSERT INTO public_product_slugs (slug, normalized_url, display_name, created_at)
        VALUES ('old-shared-widget', 'amazon.com/hz/wishlist/ls?colid=FAKELIST&coliid=IFAKE&linkid=fakelink', 'Shared Widget', 1)`,
     ).run();
-    for (const slug of ['old-shared-widget', createSlugForUrl(t.normalized_url, t.name)!.slug]) {
+    for (const slug of ['old-shared-widget', createSlugForUrl(t.normalized_url)!.slug]) {
       const res = await request(makeApp()).get(`/api/public/products/${slug}`);
       expect(res.status).toBe(200);
       expect(res.text).not.toMatch(/FAKELIST|IFAKE|fakelink|fake-20|colid|linkid/i);
@@ -113,7 +119,7 @@ describe('GET /api/public/products/:slug', () => {
       user_id: userId,
     });
     expect(t.normalized_url).toBe('ebay.com/itm/123456789012?siteid=0');
-    const created = createSlugForUrl(t.normalized_url, t.name, t.id)!;
+    const created = createSlugForUrl(t.normalized_url, t.id)!;
     // A tracker keyed before these ids were stripped (its next scrape re-keys it).
     getDb().prepare('UPDATE trackers SET normalized_url = ? WHERE id = ?').run(
       'ebay.com/itm/123456789012?campid=5330000000&customid=fakeowner&gclid=FAKECLICK&mc_eid=FAKESUB&mkcid=1&mkevt=1&siteid=0', t.id,
@@ -132,7 +138,7 @@ describe('GET /api/public/products/:slug', () => {
       url: 'https://www.shop.example.com/Products/Widget-ABC?utm_source=feed&color=Red#reviews',
       user_id: userId,
     });
-    const created = createSlugForUrl(t.normalized_url, t.name, t.id);
+    const created = createSlugForUrl(t.normalized_url, t.id);
     const res = await request(makeApp()).get(`/api/public/products/${created!.slug}`);
     expect(res.body.product_url).toBe('https://www.shop.example.com/Products/Widget-ABC?color=Red');
     expect(res.text).not.toContain('utm_source');
@@ -141,7 +147,7 @@ describe('GET /api/public/products/:slug', () => {
   it('product_url for a page whose tracker was deleted comes from a tracker with the same key', async () => {
     const userId = seedUser('a@x.com');
     const t = createTracker({ name: 'Loose Widget', url: 'https://shop.example.com/Item/77', user_id: userId });
-    const created = createSlugForUrl(t.normalized_url, t.name, t.id);
+    const created = createSlugForUrl(t.normalized_url, t.id);
     createTracker({ name: 'Same Widget', url: 'https://www.shop.example.com/Item/77?utm_medium=x', user_id: userId });
     getDb().prepare('DELETE FROM trackers WHERE id = ?').run(t.id);
 
@@ -153,7 +159,7 @@ describe('GET /api/public/products/:slug', () => {
   it("re-keyed after a redirect: product_url is null, never the URL the user typed", async () => {
     const userId = seedUser('a@x.com');
     const t = createTracker({ name: 'Wrapped Widget', url: 'https://click.mail.example/c?qs=TOKEN123', user_id: userId });
-    const created = createSlugForUrl(t.normalized_url, t.name, t.id);
+    const created = createSlugForUrl(t.normalized_url, t.id);
     getDb().prepare(`UPDATE trackers SET normalized_url = 'shop.example.com/item/77' WHERE id = ?`).run(t.id);
     getDb().prepare(`UPDATE public_product_slugs SET normalized_url = 'shop.example.com/item/77' WHERE slug = ?`).run(created!.slug);
 
@@ -166,7 +172,7 @@ describe('GET /api/public/products/:slug', () => {
   it('follows its tracker after the tracker is re-keyed', async () => {
     const userId = seedUser('a@x.com');
     const t = createTracker({ name: 'Moved Widget', url: 'https://shop.example.com/old', user_id: userId });
-    const created = createSlugForUrl(t.normalized_url, t.name, t.id);
+    const created = createSlugForUrl(t.normalized_url, t.id);
     getDb().prepare(`UPDATE trackers SET normalized_url = 'shop.example.com/new', last_price = 42 WHERE id = ?`).run(t.id);
     addPriceRecord(t.id, 42);
 
@@ -182,7 +188,7 @@ describe('GET /api/public/products/:slug', () => {
       url: 'https://amazon.com/dp/B0ANON',
       user_id: userId,
     });
-    const created = createSlugForUrl(t.normalized_url, t.name);
+    const created = createSlugForUrl(t.normalized_url);
     // Note: NO `.set('Cookie')`, NO `.set('Authorization')`, NO `.set('X-API-Key')`.
     const res = await request(makeApp())
       .get(`/api/public/products/${created!.slug}`);
@@ -197,7 +203,7 @@ describe('GET /api/public/products/:slug', () => {
       url: 'https://amazon.com/dp/B0CACHE',
       user_id: userId,
     });
-    const created = createSlugForUrl(t.normalized_url, t.name);
+    const created = createSlugForUrl(t.normalized_url);
     const res = await request(makeApp()).get(`/api/public/products/${created!.slug}`);
     expect(res.headers['cache-control']).toMatch(/max-age=900/);
     expect(res.headers['cache-control']).toMatch(/s-maxage=900/);
@@ -218,10 +224,11 @@ describe('GET /api/public/deals', () => {
     const userId = seedUser('a@x.com');
     setSetting('share_in_deal_feed', 'true', userId);
     const t = createTracker({
-      name: 'Deal Sample',
+      name: 'Deal Sample (my own label)',
       url: 'https://amazon.com/dp/B0DEAL',
       user_id: userId,
     });
+    giveTitle(t.normalized_url, 'Made-up Deal Sample');
     addNotification(t.id, 80, 100);
 
     const res = await request(makeApp()).get('/api/public/deals');
@@ -230,7 +237,7 @@ describe('GET /api/public/deals', () => {
     expect(res.body.entries).toHaveLength(1);
     const e = res.body.entries[0];
     expect(e).toMatchObject({
-      display_name: 'Deal Sample',
+      display_name: 'Made-up Deal Sample',
       current_price: 80,
       threshold_price: 100,
       normalized_url: 'amazon.com/dp/b0deal',
@@ -260,13 +267,15 @@ describe('GET /api/public/deals', () => {
     const userId = seedUser('a@x.com');
     setSetting('share_in_deal_feed', 'true', userId);
     const t = createTracker({
-      name: 'Privacy Sample',
+      name: 'Privacy Sample (my own label)',
       url: 'https://amazon.com/dp/B0PRIV',
       user_id: userId,
     });
+    giveTitle(t.normalized_url, 'Made-up Privacy Sample');
     addNotification(t.id, 50, 100);
     const res = await request(makeApp()).get('/api/public/deals');
     expect(res.status).toBe(200);
+    expect(res.text).not.toContain('my own label');
     const e = res.body.entries[0];
     expect(e).not.toHaveProperty('user_id');
     expect(e).not.toHaveProperty('tracker_id');
@@ -276,12 +285,13 @@ describe('GET /api/public/deals', () => {
 });
 
 describe('GET /sitemap.xml', () => {
-  it('returns text/xml with all slugs and a 1-hour cache header', async () => {
+  it('returns text/xml with every titled page and a 1-hour cache header', async () => {
     const userId = seedUser('a@x.com');
     const t1 = createTracker({ name: 'P1', url: 'https://amazon.com/dp/B01', user_id: userId });
     const t2 = createTracker({ name: 'P2', url: 'https://amazon.com/dp/B02', user_id: userId });
-    expect(t1.normalized_url).not.toBeNull();
-    expect(t2.normalized_url).not.toBeNull();
+    createTracker({ name: 'P3, no title yet', url: 'https://amazon.com/dp/B03', user_id: userId });
+    giveTitle(t1.normalized_url, 'Made-up Product One');
+    giveTitle(t2.normalized_url, 'Made-up Product Two');
 
     const res = await request(makeApp()).get('/sitemap.xml');
     expect(res.status).toBe(200);

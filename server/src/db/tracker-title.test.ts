@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import Database from 'better-sqlite3';
 import { _setDbForTesting, getDb } from './connection.js';
 import { initializeSchema } from './schema.js';
-import { createTracker, getTrackerById } from './queries.js';
+import { createTracker, getTrackerById, getSlugRedirect } from './queries.js';
 import { adoptScrapedTitle } from './tracker-title.js';
 
 // All names, ids and addresses are made up.
@@ -12,9 +12,9 @@ const URL2 = 'https://www.amazon.com/dp/B0EXAMPLE2';
 
 let userId: number;
 
-function page(trackerId: number): { slug: string; display_name: string } {
-  return getDb().prepare('SELECT slug, display_name FROM public_product_slugs WHERE tracker_id = ?').get(trackerId) as
-    { slug: string; display_name: string };
+function page(trackerId: number): { slug: string; product_title: string | null } {
+  return getDb().prepare('SELECT slug, product_title FROM public_product_slugs WHERE tracker_id = ?').get(trackerId) as
+    { slug: string; product_title: string | null };
 }
 
 function make(name: string, url: string) {
@@ -35,39 +35,51 @@ beforeEach(() => {
 afterEach(() => _setDbForTesting(null));
 
 describe('adoptScrapedTitle', () => {
-  it('replaces a placeholder name on the tracker and its public page, keeping the slug', () => {
+  it("replaces a placeholder tracker name, titles the page, and moves the page's slug once (old slug redirects)", () => {
     const t = make(PLACEHOLDER, URL1);
     const slugBefore = page(t.id).slug;
 
     const r = adoptScrapedTitle(t, t.normalized_url, 'Example Widget 3000');
 
-    expect(r).toEqual({ renamedTracker: true, renamedPage: true });
+    expect(r).toEqual({ renamedTracker: true, titledPages: 1, renamedSlugs: 1 });
     expect(getTrackerById(t.id)!.name).toBe('Example Widget 3000');
-    expect(page(t.id)).toEqual({ slug: slugBefore, display_name: 'Example Widget 3000' });
+    const after = page(t.id);
+    expect(after.product_title).toBe('Example Widget 3000');
+    expect(after.slug).toMatch(/^example-widget-3000-[0-9a-f]{6}$/);
+    expect(getSlugRedirect(slugBefore)).toBe(after.slug);
   });
 
-  it('never touches a name a person gave the tracker, or its page', () => {
+  it("titles the page but never touches a name a person gave the tracker", () => {
     const t = make('My widget', URL1);
 
     const r = adoptScrapedTitle(t, t.normalized_url, 'Example Widget 3000');
 
-    expect(r).toEqual({ renamedTracker: false, renamedPage: false });
+    expect(r).toEqual({ renamedTracker: false, titledPages: 1, renamedSlugs: 1 });
     expect(getTrackerById(t.id)!.name).toBe('My widget');
-    expect(page(t.id).display_name).toBe('My widget');
+    expect(page(t.id).product_title).toBe('Example Widget 3000');
   });
 
-  it('fixes a placeholder page even when this tracker has a real name', () => {
-    // The first tracker for a product names its page; a later one added with a
-    // real name must not leave the page stuck on the placeholder.
-    const first = make(PLACEHOLDER, URL1);
-    const second = make('Widget (mine)', URL1);
+  it("a page's later, different title replaces the name but keeps the slug; the same title changes nothing", () => {
+    const t = make('My widget', URL1);
+    adoptScrapedTitle(t, t.normalized_url, 'Example Widget 3000');
+    const slug = page(t.id).slug;
 
-    const r = adoptScrapedTitle(second, second.normalized_url, 'Example Widget 3000');
+    expect(adoptScrapedTitle(t, t.normalized_url, 'Example Widget 3000')).toEqual({ renamedTracker: false, titledPages: 0, renamedSlugs: 0 });
+    expect(adoptScrapedTitle(t, t.normalized_url, 'Example Widget 3000 (2nd gen)')).toEqual({ renamedTracker: false, titledPages: 1, renamedSlugs: 0 });
+    expect(page(t.id)).toEqual({ slug, product_title: 'Example Widget 3000 (2nd gen)' });
+  });
 
-    expect(r).toEqual({ renamedTracker: false, renamedPage: true });
-    expect(getTrackerById(second.id)!.name).toBe('Widget (mine)');
-    expect(getTrackerById(first.id)!.name).toBe(PLACEHOLDER); // that tracker's own scrape renames it
-    expect(page(first.id).display_name).toBe('Example Widget 3000');
+  it('redirects every older slug to the newest one', () => {
+    const t = make('My widget', URL1);
+    const first = page(t.id).slug;
+    // As if migration v34 had moved a label-bearing slug to this one.
+    getDb().prepare('INSERT INTO public_product_slug_redirects (old_slug, slug, created_at) VALUES (?, ?, 0)').run('my-widget-old', first);
+
+    adoptScrapedTitle(t, t.normalized_url, 'Example Widget 3000');
+
+    const now = page(t.id).slug;
+    expect(getSlugRedirect('my-widget-old')).toBe(now);
+    expect(getSlugRedirect(first)).toBe(now);
   });
 
   it('only touches the page for the key it is given, never a stale one', () => {
@@ -79,18 +91,28 @@ describe('adoptScrapedTitle', () => {
 
     const r = adoptScrapedTitle(a, b.normalized_url, 'Text from another page');
 
-    expect(r.renamedPage).toBe(true);
-    expect(page(a.id).display_name).toBe(PLACEHOLDER);
-    expect(page(b.id).display_name).toBe('Text from another page');
-    expect(adoptScrapedTitle(a, null, 'Text from another page').renamedPage).toBe(false);
+    expect(r.titledPages).toBe(1);
+    expect(page(a.id).product_title).toBeNull();
+    expect(page(b.id).product_title).toBe('Text from another page');
+    expect(adoptScrapedTitle(a, null, 'Text from another page').titledPages).toBe(0);
+  });
+
+  it('titles a page bound to a tracker whose key it no longer stores', () => {
+    const t = make('My widget', URL1);
+    // The page kept an old key (migration v24); it follows its tracker.
+    getDb().prepare(`UPDATE public_product_slugs SET normalized_url = 'amazon.com/dp/old-key' WHERE tracker_id = ?`).run(t.id);
+
+    expect(adoptScrapedTitle(t, t.normalized_url, 'Example Widget 3000').titledPages).toBe(1);
+    expect(page(t.id).product_title).toBe('Example Widget 3000');
   });
 
   it('leaves everything alone for an unusable title', () => {
     const t = make(PLACEHOLDER, URL1);
     for (const bad of ['Amazon.com', 'Robot Check', null, '', 'ab']) {
-      expect(adoptScrapedTitle(t, t.normalized_url, bad)).toEqual({ renamedTracker: false, renamedPage: false });
+      expect(adoptScrapedTitle(t, t.normalized_url, bad)).toEqual({ renamedTracker: false, titledPages: 0, renamedSlugs: 0 });
     }
     expect(getTrackerById(t.id)!.name).toBe(PLACEHOLDER);
+    expect(page(t.id).product_title).toBeNull();
   });
 
   it('loses to a rename that landed after the tracker was read', () => {
@@ -104,13 +126,13 @@ describe('adoptScrapedTitle', () => {
     expect(getTrackerById(t.id)!.name).toBe('Renamed by the user');
   });
 
-  it('does not rename a different product with the same kind of placeholder', () => {
+  it('does not rename or title a different product with the same kind of placeholder', () => {
     const a = make(PLACEHOLDER, URL1);
     const b = make('Amazon Product B0EXAMPLE2', URL2);
 
     adoptScrapedTitle(a, a.normalized_url, 'Example Widget 3000');
 
     expect(getTrackerById(b.id)!.name).toBe('Amazon Product B0EXAMPLE2');
-    expect(page(b.id).display_name).toBe('Amazon Product B0EXAMPLE2');
+    expect(page(b.id).product_title).toBeNull();
   });
 });

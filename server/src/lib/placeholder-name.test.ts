@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isPlaceholderName, publicDisplayName, usableScrapedTitle } from './placeholder-name.js';
+import { isPlaceholderName, usableScrapedTitle } from './placeholder-name.js';
 
 // All ids and names are made up.
 describe('isPlaceholderName', () => {
@@ -27,16 +27,6 @@ describe('isPlaceholderName', () => {
     }
     expect(isPlaceholderName(null)).toBe(false);
     expect(isPlaceholderName(undefined)).toBe(false);
-  });
-});
-
-describe('publicDisplayName', () => {
-  it('replaces a placeholder with a plain label that carries no product id', () => {
-    expect(publicDisplayName('Amazon Product B0EXAMPLE1')).toBe('Amazon product (name not available)');
-  });
-
-  it('leaves a real name untouched', () => {
-    expect(publicDisplayName('Example Widget 3000')).toBe('Example Widget 3000');
   });
 });
 

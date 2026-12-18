@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { Link, useLocation, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { getPublicProduct, type PublicProduct } from '../api';
 import { SafeLink } from '../components/SafeLink';
@@ -49,6 +49,16 @@ type LoadState =
 export default function PublicProductPage() {
   const { slug } = useParams<{ slug: string }>();
   const [state, setState] = useState<LoadState>({ kind: 'loading' });
+  const navigate = useNavigate();
+
+  // An old slug is answered (through a redirect) with the page's current
+  // one: show that in the address bar, so it's the one copied and shared.
+  const currentSlug = state.kind === 'ready' ? state.product.slug : null;
+  useEffect(() => {
+    if (currentSlug && slug && currentSlug !== slug) {
+      navigate(`/p/${encodeURIComponent(currentSlug)}`, { replace: true });
+    }
+  }, [currentSlug, slug, navigate]);
 
   useEffect(() => {
     if (!slug) {
