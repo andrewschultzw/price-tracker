@@ -17,8 +17,16 @@ const MAX_ENTRIES = 500;
 
 const previews = new Map<string, { outcome: ScrapeOutcome; at: number }>();
 
+/**
+ * Callers pass the URL that is (or will be) fetched. It is keyed as the URL
+ * parser resolves it, the same way the page load does: surrounding ASCII
+ * spaces drop out, but a no-break space stays (encoded), so "X " never
+ * matches "X". (String.trim() would strip both, and match pages that differ.)
+ */
 function key(userId: number, url: string, selector: string | null | undefined): string {
-  return JSON.stringify([userId, url.trim(), (selector ?? '').trim()]);
+  let page = url;
+  try { page = new URL(url).href; } catch { /* not a URL: keyed as given */ }
+  return JSON.stringify([userId, page, (selector ?? '').trim()]);
 }
 
 export function rememberPreview(

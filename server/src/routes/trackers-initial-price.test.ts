@@ -31,7 +31,8 @@ import { initializeSchema } from '../db/schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
 import { authMiddleware } from '../auth/middleware.js';
 import { signAccessToken } from '../auth/tokens.js';
-import { setSetting } from '../db/queries.js';
+import { setSetting, getDueTrackerUrls } from '../db/queries.js';
+import { logger } from '../logger.js';
 import { checkTrackerUrl } from '../scheduler/cron.js';
 import { extractPrice } from '../scraper/extractor.js';
 import { sendDiscordPriceAlert } from '../notifications/discord.js';
@@ -87,7 +88,10 @@ beforeEach(() => {
   vi.mocked(extractPrice).mockResolvedValue(priced(49.99));
 });
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe('a new tracker starts with the price its preview read', () => {
   it('shows the preview price as the current price right after creation', async () => {
@@ -177,24 +181,49 @@ describe('a new tracker starts with the price its preview read', () => {
     expect((await create({ url: URL })).body.last_price).toBeNull();
   });
 
-  it('if recording the preview fails, the tracker is still created, and the error is logged', async () => {
-    const cron = await import('../scheduler/cron.js');
-    const { logger } = await import('../logger.js');
-    const logged = vi.spyOn(logger, 'error').mockImplementation(() => undefined as never);
-    const recording = vi.spyOn(cron, 'checkTrackerUrl').mockRejectedValueOnce(new Error('SQLITE_BUSY: made-up failure'));
-    try {
-      await preview({ url: URL });
-      const res = await create({ url: URL });
-      expect(res.status).toBe(201);
-      expect(res.body.id).toBeTruthy();
-      expect(logged).toHaveBeenCalledWith(
-        expect.objectContaining({ trackerId: res.body.id, err: 'SQLITE_BUSY: made-up failure' }),
-        'Could not record the preview price on a new tracker',
-      );
-    } finally {
-      recording.mockRestore();
-      logged.mockRestore();
-    }
+  it('if recording the preview fails, the new tracker is left as if just created: no error, due on the next tick', async () => {
+    // No mocks: the real check runs and the price insert itself fails.
+    getDb().exec(`CREATE TRIGGER made_up_failure BEFORE INSERT ON price_history
+      BEGIN SELECT RAISE(ABORT, 'database is locked (made-up)'); END;`);
+    const info = vi.spyOn(logger, 'info');
+    const warn = vi.spyOn(logger, 'warn');
+    await preview({ url: URL });
+    const res = await create({ url: URL });
+    expect(res.status).toBe(201);
+    expect(res.body.last_price).toBeNull();
+
+    const seller = getDb().prepare(
+      'SELECT id, status, consecutive_failures, failure_kind, last_error, last_checked_at FROM tracker_urls WHERE tracker_id = ?',
+    ).get(res.body.id) as { id: number; status: string; consecutive_failures: number; failure_kind: string | null; last_error: string | null; last_checked_at: string | null };
+    expect(seller).toMatchObject({ status: 'active', consecutive_failures: 0, failure_kind: null, last_error: null, last_checked_at: null });
+    expect(getDueTrackerUrls().some(d => d.id === seller.id)).toBe(true);
+    expect(res.body.status).toBe('active');
+    // No success line for a recording that failed; a warning instead.
+    expect(info.mock.calls.some(c => c[1] === 'New tracker recorded the price its preview read')).toBe(false);
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ trackerId: res.body.id }),
+      'Could not record the preview price on a new tracker; the first scheduled check will',
+    );
+  });
+
+  it('a preview never changes a seller on a store known to block us', async () => {
+    const blocked = 'https://www.homedepot.com/p/made-up-widget/100000001';
+    await preview({ url: blocked });
+    const res = await create({ url: blocked });
+    const seller = getDb().prepare('SELECT status FROM tracker_urls WHERE tracker_id = ?').get(res.body.id) as { status: string };
+    expect(seller.status).toBe('blocked');
+    expect(priceRows(res.body.id)).toHaveLength(0);
+  });
+
+  it('a link with a trailing no-break space is a different page: its preview is not used', async () => {
+    // The URL parser keeps (and encodes) a no-break space, but trim() drops
+    // it, so "X " was read as another page than the tracker for "X".
+    await preview({ url: `${URL} ` });
+    expect(vi.mocked(extractPrice).mock.calls[0][0]).toBe(`${URL} `);
+    const res = await create({ url: `${URL} ` });
+    expect(res.status).toBe(201);
+    expect(res.body.url).toBe(URL);
+    expect(res.body.last_price).toBeNull();
   });
 
   it('an out-of-stock preview starts the tracker out of stock, with no price', async () => {
