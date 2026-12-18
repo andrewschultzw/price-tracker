@@ -3,7 +3,8 @@
  * price strategies: regex over raw HTML, structured data first, cascading
  * fallbacks, null when nothing trustworthy is found.
  *
- * Precedence: JSON-LD Product.name → og:title → <title>. The <title> tag is
+ * Precedence: Amazon's #productTitle → JSON-LD Product.name → og:title →
+ * <title>. The <title> tag is
  * the noisiest source, so retailer boilerplate is stripped before returning.
  */
 
@@ -65,8 +66,10 @@ function findNameInJsonLd(data: unknown): string | null {
 
 /**
  * A title from product markup only: Amazon's title element or a JSON-LD
- * Product name. Error, category and region pages don't carry these, while
- * their og:title and <title> name the page, not a product.
+ * Product name. An error or region page rarely carries these, while its
+ * og:title and <title> name the page, not a product.
+ * TODO(debt): any nested Product counts, so a recommendations or category
+ * list (an ItemList of Products) can still name the page (tasks/todo.md).
  */
 export function extractProductMarkupTitle(html: string): string | null {
   // 0. Amazon's own title element. Its pages often carry no Product JSON-LD or

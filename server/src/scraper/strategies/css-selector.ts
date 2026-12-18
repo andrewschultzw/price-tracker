@@ -20,7 +20,7 @@ import {
  * another page, a navigation after the load, or a failed read. Only product
  * markup counts (Amazon's title element, a JSON-LD Product name), never
  * og:title or <title>: a selector can match a price on a "no longer
- * available" page that still answers 200. A first title names the public
+ * available" page that still answers 200, whose headings name the error. A first title names the public
  * page for good (db/tracker-title.ts), so when in doubt, none. A title never
  * costs the price.
  */
