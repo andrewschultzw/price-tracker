@@ -162,6 +162,7 @@ export async function extractPrice(
     logger.debug({ url, strategy: 'css-selector' }, 'Trying user CSS selector');
     const found = await extractWithCssSelector(url, cssSelector, policy);
     if (found !== null) {
+      // TODO(debt): finalUrl is the requested URL, not the loaded one (tasks/todo.md).
       return { price: found.price, currency: 'USD', strategy: 'css-selector', finalUrl: url, title: found.title };
     }
     logger.debug({ url }, 'User CSS selector failed, falling back to pipeline');

@@ -3,7 +3,7 @@ import { closeContextSafely, createContext, isBotCheckPage } from '../browser.js
 import { normalizeTrackerUrl } from '../../lib/normalize-url.js';
 import { PUBLIC_ONLY, type EgressPolicy } from '../../net/egress.js';
 import { parsePrice } from '../extractor.js';
-import { extractProductTitle } from './product-title.js';
+import { extractProductMarkupTitle } from './product-title.js';
 import { logger } from '../../logger.js';
 import {
   acquireShopifySlot,
@@ -17,9 +17,12 @@ import {
  * This re-fetches the page with Playwright to use real DOM querying.
  * The product title comes from the same page, and only from the requested
  * product's own page: null after an error answer, a bot check, a redirect to
- * another page, a navigation after the load, or a failed read. A first title
- * names the public page for good (db/tracker-title.ts), so when in doubt,
- * none. A title never costs the price.
+ * another page, a navigation after the load, or a failed read. Only product
+ * markup counts (Amazon's title element, a JSON-LD Product name), never
+ * og:title or <title>: a selector can match a price on a "no longer
+ * available" page that still answers 200. A first title names the public
+ * page for good (db/tracker-title.ts), so when in doubt, none. A title never
+ * costs the price.
  */
 export async function extractWithCssSelector(
   url: string,
@@ -74,7 +77,7 @@ export async function extractWithCssSelector(
         } else if (isBotCheckPage(html, loadedAt)) {
           logger.info({ url }, 'CSS selector page is a bot check; title left out');
         } else {
-          title = extractProductTitle(html);
+          title = extractProductMarkupTitle(html);
         }
       } catch (err) {
         logger.warn({ err, url }, 'CSS selector page title read failed');

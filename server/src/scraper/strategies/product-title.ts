@@ -63,7 +63,12 @@ function findNameInJsonLd(data: unknown): string | null {
   return null;
 }
 
-export function extractProductTitle(html: string): string | null {
+/**
+ * A title from product markup only: Amazon's title element or a JSON-LD
+ * Product name. Error, category and region pages don't carry these, while
+ * their og:title and <title> name the page, not a product.
+ */
+export function extractProductMarkupTitle(html: string): string | null {
   // 0. Amazon's own title element. Its pages often carry no Product JSON-LD or
   //    og:title, and the <title> tag adds a category ("Amazon.com: Name : Toys").
   // Bounded, so a hostile page can't make the match run away.
@@ -87,6 +92,12 @@ export function extractProductTitle(html: string): string | null {
       // Invalid JSON, skip — same tolerance as the price strategy.
     }
   }
+  return null;
+}
+
+export function extractProductTitle(html: string): string | null {
+  const fromMarkup = extractProductMarkupTitle(html);
+  if (fromMarkup) return fromMarkup;
 
   // 2. og:title (either attribute order).
   const og =
