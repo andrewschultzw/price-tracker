@@ -29,15 +29,18 @@ function fakeContext(
   status: number,
   headers: Record<string, string> = {},
   content: () => Promise<string> = async () => PRODUCT_HTML,
+  element: unknown = { textContent: async () => '$12.34' },
+  url: () => string = () => 'https://plain.example/item',
 ) {
   const page = {
     route: vi.fn(),
     goto: vi.fn().mockResolvedValue({ status: () => status, headers: () => headers }),
     waitForTimeout: vi.fn(),
-    $: vi.fn().mockResolvedValue({ textContent: async () => '$12.34' }),
+    $: vi.fn().mockResolvedValue(element),
     content: vi.fn(content),
+    url: vi.fn(url),
   };
-  return { newPage: async () => page, close: vi.fn() };
+  return { newPage: async () => page, close: vi.fn(), page };
 }
 
 describe('extractWithCssSelector and the Shopify pool', () => {
@@ -74,6 +77,7 @@ describe('extractWithCssSelector reads the product title from the same page', ()
     _resetShopifyPoolForTests();
     createContext.mockReset();
     vi.mocked(logger.warn).mockClear();
+    vi.mocked(logger.error).mockClear();
   });
 
   it('returns the page title next to the price, with one page load', async () => {
@@ -82,6 +86,22 @@ describe('extractWithCssSelector reads the product title from the same page', ()
     expect(await extractWithCssSelector('https://plain.example/item', '.price'))
       .toEqual({ price: 12.34, title: 'Made-up Carbon Rod 7ft' });
     expect(createContext).toHaveBeenCalledTimes(1);
+    expect(ctx.page.goto).toHaveBeenCalledTimes(1);
+  });
+
+  it('a selector miss reads no title and returns null', async () => {
+    const ctx = fakeContext(200, {}, undefined, null);
+    createContext.mockResolvedValue(ctx);
+    expect(await extractWithCssSelector('https://plain.example/item', '.price')).toBeNull();
+    expect(ctx.page.content).not.toHaveBeenCalled();
+  });
+
+  it('a page that navigated after the price was read gives no title, keeps the price', async () => {
+    const urls = ['https://plain.example/item', 'https://plain.example/region-picker'];
+    const ctx = fakeContext(200, {}, undefined, undefined, () => urls.shift() ?? 'https://plain.example/region-picker');
+    createContext.mockResolvedValue(ctx);
+    expect(await extractWithCssSelector('https://plain.example/item', '.price'))
+      .toEqual({ price: 12.34, title: null });
   });
 
   it('a page with no usable title gives a null title and keeps the price', async () => {
@@ -95,5 +115,7 @@ describe('extractWithCssSelector reads the product title from the same page', ()
     expect(await extractWithCssSelector('https://plain.example/item', '.price'))
       .toEqual({ price: 12.34, title: null });
     expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(logger.warn).mock.calls[0][1]).toBe('CSS selector page title read failed');
+    expect(logger.error).not.toHaveBeenCalled();
   });
 });

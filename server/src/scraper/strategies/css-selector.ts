@@ -37,6 +37,8 @@ export async function extractWithCssSelector(
       return route.continue();
     });
 
+    // TODO(debt): no page-wide timeout here, unlike loadPage in browser.ts; a
+    // page that wedges after domcontentloaded can hang page.$ or content().
     const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
     if (response) noteShopifyPageResponse(url, response.status(), response.headers());
     await page.waitForTimeout(2000);
@@ -50,9 +52,14 @@ export async function extractWithCssSelector(
     const price = parsePrice(text);
     if (price === null) return null;
 
+    // The title must come from the page the price came from: if the page
+    // navigated by itself since (script or meta refresh), leave it out.
+    const pricedAt = page.url();
     let title: string | null = null;
     try {
-      title = extractProductTitle(await page.content());
+      const html = await page.content();
+      if (page.url() === pricedAt) title = extractProductTitle(html);
+      else logger.info({ url }, 'CSS selector page moved after the price was read; title left out');
     } catch (err) {
       logger.warn({ err, url }, 'CSS selector page title read failed');
     }
