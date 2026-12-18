@@ -4,7 +4,7 @@ import { encrypt, isEncrypted, slugRedirectKey, SLUG_REDIRECT_KEY_PREFIX } from 
 import { normalizeTrackerUrl, normalizeAmazonUrl, publicProductKey } from '../lib/normalize-url.js';
 import { buildSlug } from '../lib/build-slug.js';
 import { untitledSlug } from '../lib/public-name.js';
-import { movePagesToKey } from './tracker-title.js';
+import { movePagesToKey } from './queries.js';
 
 interface Migration {
   version: number;

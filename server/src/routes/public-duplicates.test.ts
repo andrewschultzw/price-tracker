@@ -120,27 +120,25 @@ describe('a short link and its full URL share one public page', () => {
     await expect301(makeApp(), shortSlug, longSlug);
   });
 
-  it('a titled short-link page gives its title to an untitled winner, whose slug moves to it; every old slug ends at the new one', async () => {
+  it("a folded page's title isn't copied: the winner is named by its own scrape, and every old slug ends at its title slug", async () => {
     const userId = seedOptedInUser();
     const tShort = createTracker({ name: 'Net', url: SHORT_URL, user_id: userId });
     const shortKeySlug = slugFor(SHORT_KEY);
     // The short link's page was titled while its tracker still had the short
     // key (a scrape the store didn't redirect), so it has a title slug and a
     // redirect from its key-only slug.
-    adoptScrapedTitle(getTrackerById(tShort.id)!, SHORT_KEY, 'Made-up Landing Net');
+    adoptScrapedTitle(getTrackerById(tShort.id)!, SHORT_KEY, 'Made-up Words From Another Page');
     const shortTitledSlug = slugFor(SHORT_KEY);
     expect(shortTitledSlug).not.toBe(shortKeySlug);
     const tLong = createTracker({ name: 'Net', url: LONG_URL, user_id: userId });
     const longKeySlug = slugFor(LONG_KEY);
 
     updateTrackerNormalizedUrl(tShort.id, LONG_KEY);
+    expect(pages()).toEqual([{ slug: longKeySlug, normalized_url: LONG_KEY, product_title: null, tracker_id: tLong.id }]);
 
-    const all = pages();
-    expect(all).toHaveLength(1);
-    expect(all[0]).toMatchObject({ normalized_url: LONG_KEY, product_title: 'Made-up Landing Net', tracker_id: tLong.id });
-    const winnerSlug = all[0].slug;
+    adoptScrapedTitle(getTrackerById(tShort.id)!, LONG_KEY, 'Made-up Landing Net');
+    const winnerSlug = slugFor(LONG_KEY);
     expect(winnerSlug).toMatch(/^made-up-landing-net-[0-9a-f]{6}$/);
-    expect(winnerSlug).not.toBe(shortTitledSlug);
     const app = makeApp();
     for (const old of [shortKeySlug, shortTitledSlug, longKeySlug]) await expect301(app, old, winnerSlug);
     expect(sitemapSlugs((await request(app).get('/sitemap.xml')).text)).toEqual([winnerSlug]);
@@ -191,6 +189,74 @@ describe('a short link and its full URL share one public page', () => {
     expect(pages()).toEqual([expect.objectContaining({ slug: winnerSlug, tracker_id: tLong.id })]);
     await expect301(app, secondShortSlug, winnerSlug);
     await expect301(app, firstShortSlug, winnerSlug);
+  });
+
+  it('a page another tracker is still on stays (bound to that tracker) until the last one resolves, then folds', async () => {
+    const userId = seedOptedInUser();
+    const tLong = createTracker({ name: 'Net', url: LONG_URL, user_id: userId });
+    const t1 = createTracker({ name: 'Net', url: SHORT_URL, user_id: userId });
+    const t2 = createTracker({ name: 'Net', url: SHORT_URL, user_id: userId });
+    const shortSlug = slugFor(SHORT_KEY);
+    const longSlug = slugFor(LONG_KEY);
+
+    updateTrackerNormalizedUrl(t1.id, LONG_KEY);
+    const after = pages();
+    expect(after).toHaveLength(2);
+    expect(after).toEqual(expect.arrayContaining([
+      { slug: shortSlug, normalized_url: SHORT_KEY, product_title: null, tracker_id: t2.id },
+      { slug: longSlug, normalized_url: LONG_KEY, product_title: null, tracker_id: tLong.id },
+    ]));
+    expect(getSlugForTracker(t1.id, LONG_KEY)).toBe(longSlug);
+    expect(getSlugForTracker(t2.id, SHORT_KEY)).toBe(shortSlug);
+
+    updateTrackerNormalizedUrl(t2.id, LONG_KEY);
+    expect(pages()).toEqual([{ slug: longSlug, normalized_url: LONG_KEY, product_title: null, tracker_id: tLong.id }]);
+    await expect301(makeApp(), shortSlug, longSlug);
+  });
+
+  it('with no page on the new key yet, a page another tracker is still on stays and this tracker gets a new page', () => {
+    const userId = seedOptedInUser();
+    const t1 = createTracker({ name: 'Net', url: SHORT_URL, user_id: userId });
+    const t2 = createTracker({ name: 'Net', url: SHORT_URL, user_id: userId });
+    const shortSlug = slugFor(SHORT_KEY);
+
+    updateTrackerNormalizedUrl(t1.id, LONG_KEY);
+
+    expect(pages().find(p => p.slug === shortSlug)).toEqual({ slug: shortSlug, normalized_url: SHORT_KEY, product_title: null, tracker_id: t2.id });
+    const fresh = pages().find(p => p.normalized_url === LONG_KEY)!;
+    expect(fresh.tracker_id).toBe(t1.id);
+    expect(getSlugForTracker(t1.id, LONG_KEY)).toBe(fresh.slug);
+  });
+});
+
+describe("a key change that isn't the same product (the primary seller swapped to another store)", () => {
+  const ONE_URL = 'https://store-one.example/products/made-up-widget';
+  const TWO_URL = 'https://store-two.example/products/made-up-gadget';
+
+  it("never folds or moves a page other trackers are still on; it stays, titled and listed, and doesn't redirect", async () => {
+    const userId = seedOptedInUser();
+    const tA = createTracker({ name: 'Widget', url: ONE_URL, user_id: userId });
+    const tC = createTracker({ name: 'Widget', url: ONE_URL, user_id: seedOptedInUser('sam@example.test') });
+    const tB = createTracker({ name: 'Gadget', url: TWO_URL, user_id: userId });
+    const ONE_KEY = getTrackerById(tA.id)!.normalized_url!;
+    const TWO_KEY = getTrackerById(tB.id)!.normalized_url!;
+    adoptScrapedTitle(getTrackerById(tA.id)!, ONE_KEY, 'Made-up Widget at Store One');
+    adoptScrapedTitle(getTrackerById(tB.id)!, TWO_KEY, 'Made-up Gadget at Store Two');
+    const oneSlug = slugFor(ONE_KEY);
+    const twoSlug = slugFor(TWO_KEY);
+
+    // A's store-one primary is deleted; store two's seller is promoted and scraped.
+    updateTrackerNormalizedUrl(tA.id, TWO_KEY);
+
+    expect(pages().find(p => p.slug === oneSlug)).toEqual(
+      { slug: oneSlug, normalized_url: ONE_KEY, product_title: 'Made-up Widget at Store One', tracker_id: tC.id });
+    const app = makeApp();
+    const page = await request(app).get(`/api/public/products/${oneSlug}`);
+    expect(page.status).toBe(200);
+    expect(page.body.display_name).toBe('Made-up Widget at Store One');
+    expect(sitemapSlugs((await request(app).get('/sitemap.xml')).text).sort()).toEqual([oneSlug, twoSlug].sort());
+    expect(getSlugForTracker(tC.id, ONE_KEY)).toBe(oneSlug);
+    expect(getSlugForTracker(tA.id, TWO_KEY)).toBe(twoSlug);
   });
 
   it('a re-key with no page on the new key still just moves the page (no merge)', () => {

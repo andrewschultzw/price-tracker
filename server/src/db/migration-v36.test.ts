@@ -91,20 +91,29 @@ describe('migration v36: duplicate public pages folded into one', () => {
     await expect301(app, shortSlug, longSlug);
   });
 
-  it('an untitled winner takes the short page title and a title slug; both old slugs redirect to it', async () => {
-    seedDuplicate({ short: 'Made-up Landing Net', long: null });
+  it("an untitled winner stays untitled (the folded page's title isn't copied) and the short slug 301s to it", async () => {
+    const { tLong } = seedDuplicate({ short: 'Made-up Landing Net', long: null });
     const shortSlug = slugFor(SHORT_KEY);
     const longSlug = slugFor(LONG_KEY);
 
     runMigrations();
 
-    const all = pages();
-    expect(all).toHaveLength(1);
-    expect(all[0]).toMatchObject({ normalized_url: LONG_KEY, product_title: 'Made-up Landing Net' });
-    expect(all[0].slug).toMatch(/^made-up-landing-net-[0-9a-f]{6}$/);
-    const app = makeApp();
-    await expect301(app, shortSlug, all[0].slug);
-    await expect301(app, longSlug, all[0].slug);
+    expect(pages()).toEqual([{ slug: longSlug, normalized_url: LONG_KEY, product_title: null, tracker_id: tLong }]);
+    await expect301(makeApp(), shortSlug, longSlug);
+  });
+
+  it('leaves a stale page alone while another tracker is still on its key', () => {
+    const { tShort } = seedDuplicate({ short: 'Made-up Landing Net', long: 'Made-up Landing Net' });
+    const db = getDb();
+    const userId = (db.prepare('SELECT user_id FROM trackers WHERE id = ?').get(tShort) as { user_id: number }).user_id;
+    const other = createTracker({ name: 'Net', url: SHORT_URL, user_id: userId });
+    const before = pages();
+
+    runMigrations();
+
+    const after = pages();
+    expect(after).toHaveLength(2);
+    expect(after.find(p => p.normalized_url === SHORT_KEY)).toEqual({ ...before.find(p => p.normalized_url === SHORT_KEY)!, tracker_id: other.id });
   });
 
   it('running it again changes nothing', () => {
