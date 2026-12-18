@@ -82,6 +82,7 @@ async function publish(
     });
     if (!response.ok) {
       const body = await response.text();
+      // TODO(debt): the receiver's reply can echo the payload (tracker name); log status and length only. See tasks/todo.md.
       return { ok: false, error: `ntfy returned ${response.status}: ${body.slice(0, 200)}` };
     }
     return { ok: true };
@@ -252,13 +253,14 @@ export async function sendNtfyPurchaseArm(
   threshold: number,
   buyUrl: string,
   ntfyUrl: string,
-  ntfyToken?: string,
+  ntfyToken: string | undefined,
+  trackerId: number,
 ): Promise<boolean> {
   let target: NtfyTarget;
   try {
     target = parseNtfyUrl(ntfyUrl);
   } catch (err) {
-    logger.error({ err }, 'Invalid ntfy URL for purchase-arm');
+    logger.error({ err, trackerId }, 'Invalid ntfy URL for purchase-arm');
     return false;
   }
 
@@ -272,10 +274,10 @@ export async function sendNtfyPurchaseArm(
   }, ntfyToken);
 
   if (!result.ok) {
-    logger.error({ error: result.error }, 'ntfy purchase-arm failed');
+    logger.error({ error: result.error, trackerId }, 'ntfy purchase-arm failed');
     return false;
   }
-  logger.info({ trackerName, price: currentPrice }, 'ntfy purchase-arm sent');
+  logger.info({ trackerId, price: currentPrice }, 'ntfy purchase-arm sent');
   return true;
 }
 

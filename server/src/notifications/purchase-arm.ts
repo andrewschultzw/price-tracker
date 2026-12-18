@@ -26,6 +26,7 @@ export async function firePurchaseArm(
   buyUrl: string,
   channels: EnabledChannels,
   userId: number,
+  trackerId: number,
 ): Promise<string[]> {
   const { title, body } = purchaseArmContent(trackerName, currentPrice, threshold, buyUrl);
   const tasks: { name: string; p: Promise<boolean> }[] = [];
@@ -36,7 +37,7 @@ export async function firePurchaseArm(
       tasks.push({ name: 'discord', p: sendDiscordPurchaseArm(trackerName, currentPrice, threshold, buyUrl, channels.discord) });
     }
     if (channels.ntfy) {
-      tasks.push({ name: 'ntfy', p: sendNtfyPurchaseArm(trackerName, currentPrice, threshold, buyUrl, channels.ntfy, channels.ntfyToken) });
+      tasks.push({ name: 'ntfy', p: sendNtfyPurchaseArm(trackerName, currentPrice, threshold, buyUrl, channels.ntfy, channels.ntfyToken, trackerId) });
     }
     if (channels.web_push) {
       tasks.push({ name: 'web_push', p: sendWebPushPurchaseArm(trackerName, currentPrice, threshold, buyUrl, userId) });
@@ -45,12 +46,13 @@ export async function firePurchaseArm(
       tasks.push({ name: 'email', p: sendEmailPurchaseArm(trackerName, currentPrice, buyUrl, channels.email, title, body) });
     }
     if (channels.webhook) {
-      tasks.push({ name: 'webhook', p: sendGenericPurchaseArm(trackerName, currentPrice, threshold, buyUrl, channels.webhook, body) });
+      tasks.push({ name: 'webhook', p: sendGenericPurchaseArm(trackerName, currentPrice, threshold, buyUrl, channels.webhook, body, trackerId) });
     }
   });
 
   const results = await Promise.all(tasks.map(t => t.p));
   const sent = tasks.filter((_, i) => results[i]).map(t => t.name);
-  logger.info({ trackerName, sent }, 'purchase_arm_dispatched');
+  // The tracker's name is the user's own label: logs carry the id only.
+  logger.info({ trackerId, userId, sent }, 'purchase_arm_dispatched');
   return sent;
 }

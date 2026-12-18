@@ -1,0 +1,174 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import Database from 'better-sqlite3';
+import { randomBytes } from 'crypto';
+
+vi.mock('../scraper/extractor.js', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('../scraper/extractor.js')>();
+  return { ...orig, extractPrice: vi.fn() };
+});
+vi.mock('../notifications/discord.js', () => ({
+  sendDiscordPriceAlert: vi.fn().mockResolvedValue(true),
+  sendDiscordErrorAlert: vi.fn().mockResolvedValue(true),
+  sendDiscordPurchaseArm: vi.fn().mockResolvedValue(true),
+}));
+// ntfy and the generic webhook run for real; only their HTTP request is faked.
+vi.mock('../net/egress.js', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('../net/egress.js')>();
+  return { ...orig, notifyFetch: vi.fn() };
+});
+
+import { _setDbForTesting, getDb } from '../db/connection.js';
+import { initializeSchema } from '../db/schema.js';
+import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
+import { createTracker, setSetting, addPriceRecord } from '../db/queries.js';
+import { checkTrackerUrl } from '../scheduler/cron.js';
+import { extractPrice } from '../scraper/extractor.js';
+import { firePurchaseArm } from '../notifications/purchase-arm.js';
+import { generateAlertCopy, _setClientForTesting } from '../ai/generators.js';
+import { AIGenerationError } from '../ai/types.js';
+import { callClaude } from '../ai/client.js';
+import { notifyFetch } from '../net/egress.js';
+import { createLogger, logger } from '../logger.js';
+
+// A tracker's name is the user's own label and can hold private notes
+// (who it's for, why). Logs carry ids, never the name. Made-up labels only.
+const LABEL = 'Made-up Rod (Dad) [truck/termination]';
+const PRIVATE = /Dad|truck|termination/;
+const URL = 'https://shop.example/products/made-up-rod';
+
+/** Every argument of every log call made while `run` runs, as text. */
+async function loggedDuring(run: () => Promise<unknown>): Promise<string> {
+  const spies = (['trace', 'debug', 'info', 'warn', 'error', 'fatal'] as const).map(level => vi.spyOn(logger, level));
+  try {
+    await run();
+  } finally {
+    // keep the spies until read below
+  }
+  const text = spies.flatMap(s => s.mock.calls).map(args => JSON.stringify(args)).join('\n');
+  spies.forEach(s => s.mockRestore());
+  return text;
+}
+
+describe('tracker names stay out of the logs', () => {
+  let userId: number;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetCrypto();
+    initSettingsCrypto(randomBytes(32).toString('base64'));
+    const db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    _setDbForTesting(db);
+    initializeSchema();
+    userId = Number(getDb().prepare(
+      `INSERT INTO users (email, password_hash, display_name, role, is_active) VALUES ('pat@example.test', 'h', 'Pat', 'user', 1)`,
+    ).run().lastInsertRowid);
+  });
+
+  afterEach(() => {
+    _setDbForTesting(null);
+    resetCrypto();
+  });
+
+  const sellerOf = (trackerId: number) =>
+    (getDb().prepare('SELECT id FROM tracker_urls WHERE tracker_id = ?').get(trackerId) as { id: number }).id;
+  const priced = (price: number) =>
+    vi.mocked(extractPrice).mockResolvedValue({ price, currency: 'USD', strategy: 'json-ld', finalUrl: URL, title: null });
+
+  it('a check at or below the target with no channel set up logs ids only', async () => {
+    const t = createTracker({ name: LABEL, url: URL, threshold_price: 100, user_id: userId });
+    priced(80);
+    const text = await loggedDuring(() => checkTrackerUrl(sellerOf(t.id)));
+    expect(text).toContain('Checking seller');
+    expect(text).toContain('no notification channels are configured');
+    expect(text).toContain(`"trackerId":${t.id}`);
+    expect(text).not.toMatch(PRIVATE);
+  });
+
+  it('an alert held by its cooldown logs ids only', async () => {
+    setSetting('discord_webhook_url', 'https://discord.example/api/webhooks/made-up', userId);
+    const t = createTracker({ name: LABEL, url: URL, threshold_price: 100, user_id: userId });
+    priced(80);
+    await checkTrackerUrl(sellerOf(t.id));
+    priced(79);
+    const text = await loggedDuring(() => checkTrackerUrl(sellerOf(t.id)));
+    expect(text).toMatch(/cooldown/i);
+    expect(text).not.toMatch(PRIVATE);
+  });
+
+  it('a sudden drop held for confirmation logs ids only', async () => {
+    // The guard runs where an alert would go out: a channel, and the target met.
+    setSetting('discord_webhook_url', 'https://discord.example/api/webhooks/made-up', userId);
+    const t = createTracker({ name: LABEL, url: URL, threshold_price: 50, user_id: userId });
+    const seller = sellerOf(t.id);
+    for (let i = 0; i < 12; i++) addPriceRecord(t.id, 100, 'USD', seller, 'json-ld');
+    getDb().prepare("UPDATE tracker_urls SET last_price = 100, availability = 'in_stock' WHERE id = ?").run(seller);
+    priced(10);
+    const text = await loggedDuring(() => checkTrackerUrl(seller));
+    expect(text).toMatch(/confirm/i);
+    expect(text).not.toMatch(PRIVATE);
+  });
+
+  it('a seller going dormant with no channel set up logs ids only', async () => {
+    const t = createTracker({ name: LABEL, url: URL, threshold_price: 100, user_id: userId });
+    const seller = sellerOf(t.id);
+    getDb().prepare('UPDATE tracker_urls SET consecutive_failures = 2 WHERE id = ?').run(seller);
+    vi.mocked(extractPrice).mockRejectedValue(new Error('made-up network failure'));
+    const text = await loggedDuring(() => checkTrackerUrl(seller));
+    expect(text).toContain('Seller went dormant');
+    expect(text).not.toMatch(PRIVATE);
+  });
+
+  const ARM_CHANNELS = {
+    discord: 'https://discord.example/api/webhooks/made-up',
+    ntfy: 'https://ntfy.example/made-up-topic',
+    webhook: 'https://hooks.example/made-up',
+  };
+
+  it('a purchase-arm dispatch logs the tracker id, not its name, on every channel', async () => {
+    vi.mocked(notifyFetch).mockImplementation(async () => new Response('', { status: 200 }));
+    const text = await loggedDuring(() => firePurchaseArm(
+      LABEL, 80, 100, 'https://prices.example/buy/made-up', ARM_CHANNELS as never, userId, 42,
+    ));
+    expect(text).toContain('ntfy purchase-arm sent');
+    expect(text).toContain('Generic webhook purchase arm sent');
+    expect(text).toContain('"sent":["discord","ntfy","webhook"]');
+    expect(text.match(/"trackerId":42/g)).toHaveLength(3);
+    expect(text).not.toMatch(PRIVATE);
+  });
+
+  it('a failed purchase-arm send logs the tracker id, not its name', async () => {
+    vi.mocked(notifyFetch).mockImplementation(async () => new Response('made-up refusal', { status: 500 }));
+    const text = await loggedDuring(() => firePurchaseArm(
+      LABEL, 80, 100, 'https://prices.example/buy/made-up', ARM_CHANNELS as never, userId, 42,
+    ));
+    expect(text).toContain('ntfy purchase-arm failed');
+    expect(text).toContain('Generic webhook purchase arm failed');
+    expect(text.match(/"trackerId":42/g)).toHaveLength(3);
+    expect(text).not.toMatch(PRIVATE);
+  });
+
+  it('a skipped AI alert copy logs no name', async () => {
+    _setClientForTesting(async () => { throw new AIGenerationError('refusal', 'made-up refusal'); });
+    try {
+      const text = await loggedDuring(() => generateAlertCopy({
+        trackerId: 42, trackerName: LABEL, oldPrice: 100, newPrice: 80, signals: {} as never, reasonKey: 'at_all_time_low',
+      }));
+      expect(text).toContain('ai_alert_copy_skip');
+      expect(text).toContain('"trackerId":42');
+      expect(text).not.toMatch(PRIVATE);
+    } finally {
+      _setClientForTesting(callClaude);
+    }
+  });
+
+  it('the logger itself drops a top-level trackerName field', () => {
+    const lines: string[] = [];
+    const log = createLogger({ write: (line: string) => { lines.push(line); } });
+    log.info({ trackerId: 7, trackerName: LABEL }, 'made-up line');
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('"trackerId":7');
+    expect(lines[0]).not.toMatch(PRIVATE);
+    expect(lines[0]).not.toContain('trackerName');
+  });
+});

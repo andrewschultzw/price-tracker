@@ -480,10 +480,11 @@ export async function sendEmailPurchaseArm(
       text: plainText,
       html,
     });
-    logger.info({ trackerName, price: currentPrice }, 'Email purchase arm sent');
+    // No tracker name (the user's own label); purchase_arm_dispatched logs the id.
+    logger.info({ price: currentPrice }, 'Email purchase arm sent');
     return true;
   } catch (err) {
-    logger.error({ err, trackerName }, 'Email purchase arm failed');
+    logger.error({ err }, 'Email purchase arm failed');
     return false;
   }
 }

@@ -91,7 +91,7 @@ describe('generateAlertCopy', () => {
     const resp: ClaudeResponse = { text: '  9-month low.  ', inputTokens: 100, outputTokens: 5, cachedTokens: 90, latencyMs: 30 };
     mockCall.mockResolvedValueOnce(resp);
     const out = await generateAlertCopy({
-      trackerName: 'X', oldPrice: 100, newPrice: 80,
+      trackerId: 1, trackerName: 'X', oldPrice: 100, newPrice: 80,
       signals: {} as never, reasonKey: 'at_all_time_low',
     });
     expect(out).toBe('9-month low.');
@@ -100,7 +100,7 @@ describe('generateAlertCopy', () => {
   it('returns null on AIGenerationError', async () => {
     mockCall.mockRejectedValueOnce(new AIGenerationError('rate_limit', '429'));
     const out = await generateAlertCopy({
-      trackerName: 'X', oldPrice: 100, newPrice: 80,
+      trackerId: 1, trackerName: 'X', oldPrice: 100, newPrice: 80,
       signals: {} as never, reasonKey: 'at_all_time_low',
     });
     expect(out).toBeNull();
