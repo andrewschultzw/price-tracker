@@ -66,6 +66,28 @@ describe('supertest serves the app on 127.0.0.1 only', () => {
     expect(((await first) as { body: { ok: boolean } }).body.ok).toBe(true);
   });
 
+  it('follows redirects: superagent re-sends through end() itself, which is not a second call', async () => {
+    const app = express();
+    app.get('/old', (_req, res) => { res.redirect(301, '/middle?x=1'); });
+    app.get('/middle', (req, res) => { res.redirect(302, `/new?x=${String(req.query.x)}`); });
+    app.get('/new', (req, res) => { res.json({ at: 'new', x: req.query.x, local: req.socket.localAddress }); });
+    const one = await request(app).get('/middle?x=2').redirects(1);
+    expect(one.status).toBe(200);
+    expect(one.body).toEqual({ at: 'new', x: '2', local: '127.0.0.1' });
+    const two = await request(app).get('/old').redirects(2);
+    expect(two.body).toEqual({ at: 'new', x: '1', local: '127.0.0.1' });
+    expect(two.redirects).toHaveLength(2);
+  });
+
+  it('a second end() after the request went out is still refused (superagent\'s own check)', async () => {
+    const app = express();
+    app.get('/once', (_req, res) => { res.json({ ok: true }); });
+    const test = request(app).get('/once');
+    const res = await new Promise<{ body: { ok: boolean } }>(resolve => test.end((_err, r) => resolve(r as { body: { ok: boolean } })));
+    expect(res.body.ok).toBe(true);
+    expect(() => test.end(() => undefined)).toThrow('.end() was called twice');
+  });
+
   it('a listen failure fails the request instead of hanging', async () => {
     const server = http.createServer((_q, s) => s.end());
     server.listen = function (this: http.Server) {
