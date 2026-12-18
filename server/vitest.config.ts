@@ -7,5 +7,7 @@ export default defineConfig({
     // those to execute.
     include: ['src/**/*.test.ts'],
     exclude: ['node_modules', 'dist'],
+    // supertest's servers listen on 127.0.0.1 only (see the file).
+    setupFiles: ['./vitest.setup.ts'],
   },
 })
