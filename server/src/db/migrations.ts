@@ -1,6 +1,6 @@
 import { getDb } from './connection.js';
 import { logger } from '../logger.js';
-import { encrypt, isEncrypted } from '../crypto/settings-crypto.js';
+import { encrypt, isEncrypted, slugRedirectKey, SLUG_REDIRECT_KEY_PREFIX } from '../crypto/settings-crypto.js';
 import { normalizeTrackerUrl, normalizeAmazonUrl, publicProductKey } from '../lib/normalize-url.js';
 import { buildSlug } from '../lib/build-slug.js';
 import { untitledSlug } from '../lib/public-name.js';
@@ -1329,16 +1329,41 @@ const migrations: Migration[] = [
         let slug: string | null = null;
         for (let extra = 0; extra <= 52 && slug === null; extra += 4) {
           const candidate = untitledSlug(page.normalized_url, extra);
-          if (candidate === page.slug || !taken.get(candidate, candidate)) slug = candidate;
+          if (candidate === page.slug || !taken.get(candidate, slugRedirectKey(candidate))) slug = candidate;
         }
         if (slug === null || slug === page.slug) continue;
         move.run(slug, page.slug);
         repoint.run(slug, page.slug);
-        redirect.run(page.slug, slug, now);
+        redirect.run(slugRedirectKey(page.slug), slug, now);
         moved++;
       }
       const emptied = db.prepare("UPDATE public_product_slugs SET display_name = '' WHERE display_name <> ''").run().changes;
       logger.info({ pages: pages.length, moved, namesEmptied: emptied }, 'Public pages moved to key-only slugs');
+    },
+  },
+  {
+    version: 35,
+    description: 'Old public slugs stored as keyed hashes, not plain text',
+    up: () => {
+      // v34 kept every label-bearing slug ("rod-for-dad-...") in plain text
+      // as a redirect. Each is replaced by its keyed hash (slugRedirectKey);
+      // lookups hash the requested slug, so old links keep redirecting.
+      // Rows only, no table rewrite. Idempotent: hashed rows are skipped.
+      // Freed database pages, the WAL and existing backups keep the plain
+      // text until they are overwritten or deleted.
+      const db = getDb();
+      const hasTable = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'public_product_slug_redirects'").get();
+      if (!hasTable) return;
+      const plain = db.prepare(
+        'SELECT old_slug, slug, created_at FROM public_product_slug_redirects WHERE substr(old_slug, 1, ?) <> ?',
+      ).all(SLUG_REDIRECT_KEY_PREFIX.length, SLUG_REDIRECT_KEY_PREFIX) as Array<{ old_slug: string; slug: string; created_at: number }>;
+      const add = db.prepare('INSERT OR IGNORE INTO public_product_slug_redirects (old_slug, slug, created_at) VALUES (?, ?, ?)');
+      const drop = db.prepare('DELETE FROM public_product_slug_redirects WHERE old_slug = ?');
+      for (const row of plain) {
+        add.run(slugRedirectKey(row.old_slug), row.slug, row.created_at);
+        drop.run(row.old_slug);
+      }
+      logger.info({ hashed: plain.length }, 'Old public slugs stored as keyed hashes');
     },
   },
 ];

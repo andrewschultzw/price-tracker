@@ -2,6 +2,7 @@ import { getDb } from './connection.js';
 import { isPlaceholderName, usableScrapedTitle } from '../lib/placeholder-name.js';
 import { titledSlug } from '../lib/public-name.js';
 import { logger } from '../logger.js';
+import { slugRedirectKey } from '../crypto/settings-crypto.js';
 
 /**
  * Use the product title a scrape just read. Called after a successful
@@ -75,14 +76,14 @@ function renamePageSlug(oldSlug: string, title: string, productKey: string): boo
   for (let extra = 0; extra <= 12; extra += 4) {
     const slug = titledSlug(title, productKey, extra);
     if (slug === oldSlug) return false;
-    if (taken.get(slug, slug)) continue;
+    if (taken.get(slug, slugRedirectKey(slug))) continue;
     db.prepare('UPDATE public_product_slugs SET slug = ? WHERE slug = ?').run(slug, oldSlug);
     db.prepare('UPDATE public_product_slug_redirects SET slug = ? WHERE slug = ?').run(slug, oldSlug);
     // OR REPLACE: the page moving off oldSlug owns it, so an older redirect
     // from the same slug (data from before createSlugForUrl skipped old
     // slugs) now points here.
     db.prepare('INSERT OR REPLACE INTO public_product_slug_redirects (old_slug, slug, created_at) VALUES (?, ?, ?)')
-      .run(oldSlug, slug, Date.now());
+      .run(slugRedirectKey(oldSlug), slug, Date.now());
     return true;
   }
   logger.warn({ productKeyLength: productKey.length }, 'No free title slug for a public page; it keeps its key-only slug');

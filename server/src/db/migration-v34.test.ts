@@ -8,7 +8,7 @@ import { initializeSchema } from './schema.js';
 import { runMigrations } from './migrations.js';
 import { addNotification, createTracker, setSetting } from './queries.js';
 import publicProductRoutes, { publicPageRedirect, sitemapHandler } from '../routes/public-products.js';
-import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
+import { initSettingsCrypto, _resetForTests as resetCrypto, slugRedirectKey } from '../crypto/settings-crypto.js';
 
 /**
  * Migration v34: public pages stop carrying users' tracker names. A page
@@ -73,7 +73,8 @@ describe('migration v34: public pages named by scraped titles only', () => {
       { slug: string; display_name: string; product_title: string | null };
     expect(page.slug).toMatch(/^[0-9a-f]{12}$/);
     expect(page).toMatchObject({ display_name: '', product_title: null });
-    expect(db.prepare('SELECT slug FROM public_product_slug_redirects WHERE old_slug = ?').get(OLD_SLUG)).toEqual({ slug: page.slug });
+    expect(db.prepare('SELECT slug FROM public_product_slug_redirects WHERE old_slug = ?').get(slugRedirectKey(OLD_SLUG))).toEqual({ slug: page.slug });
+    expect(db.prepare('SELECT 1 FROM public_product_slug_redirects WHERE old_slug = ?').get(OLD_SLUG)).toBeUndefined();
 
     // The old link lands on a page that no longer shows the label.
     const app = makeApp();
@@ -115,10 +116,12 @@ describe('migration v34: public pages named by scraped titles only', () => {
     expect(slugs.find(s => s.normalized_url === net.normalized_url)!.slug).toBe(netSlug);
     const redirects = db.prepare('SELECT old_slug, slug FROM public_product_slug_redirects ORDER BY old_slug').all() as
       { old_slug: string; slug: string }[];
-    expect(redirects.map(r => r.old_slug)).toEqual([OLD_SLUG, 'reel-my-label-d4e5f6']);
+    const oldSlugs = [OLD_SLUG, 'reel-my-label-d4e5f6'];
+    expect(redirects.map(r => r.old_slug).sort()).toEqual(oldSlugs.map(slugRedirectKey).sort());
     const app = makeApp();
-    for (const r of redirects) {
-      expect((await request(app).get(`/p/${r.old_slug}`)).headers.location).toBe(`/p/${r.slug}`);
+    for (const old of oldSlugs) {
+      const target = redirects.find(r => r.old_slug === slugRedirectKey(old))!.slug;
+      expect((await request(app).get(`/p/${old}`)).headers.location).toBe(`/p/${target}`);
     }
   });
 

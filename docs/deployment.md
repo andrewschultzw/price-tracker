@@ -112,6 +112,7 @@ bash scripts/deploy.sh
 - **Pragmas:** WAL mode, foreign keys ON
 - **Backups:** Auto-backup before each deploy to `/opt/price-tracker-backups/`
 - **Migrations:** Run automatically on server start via `db/migrations.ts` (version tracked in `schema_migrations` table)
+- **`SETTINGS_ENCRYPTION_KEY` rotation:** the key encrypts the stored notification settings, and (from migration v35) a sub-key of it hashes old public-page slugs in `public_product_slug_redirects`. Rotating it without re-encrypting breaks both: stored webhook/ntfy settings stop decrypting, and every old `/p/<slug>` link that used to 301 now 404s.
 
 ## Auth System
 

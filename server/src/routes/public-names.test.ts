@@ -8,7 +8,7 @@ import { initializeSchema } from '../db/schema.js';
 import { createTracker, addNotification, setSetting, getTrackerById, updateTrackerNormalizedUrl } from '../db/queries.js';
 import { adoptScrapedTitle } from '../db/tracker-title.js';
 import publicProductRoutes, { publicPageRedirect, sitemapHandler } from './public-products.js';
-import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
+import { initSettingsCrypto, _resetForTests as resetCrypto, slugRedirectKey } from '../crypto/settings-crypto.js';
 
 // A public page names a product only by the title a scrape read from the
 // store, never by a user's tracker name (their own label, which can hold
@@ -165,7 +165,7 @@ describe('public pages show product-level names only', () => {
     const live = pageSlug();
     // A clash written before new pages skipped old slugs.
     getDb().prepare('INSERT INTO public_product_slug_redirects (old_slug, slug, created_at) VALUES (?, ?, 0)')
-      .run(live, 'made-up-elsewhere-abcdef');
+      .run(slugRedirectKey(live), 'made-up-elsewhere-abcdef');
     const app = makeApp();
     expect((await request(app).get(`/p/${live}`)).text).toBe('the client app');
     expect((await request(app).get(`/api/public/products/${live}`)).status).toBe(200);

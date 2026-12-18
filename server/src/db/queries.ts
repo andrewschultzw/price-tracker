@@ -1,6 +1,7 @@
 import { getDb } from './connection.js';
 import { normalizeTrackerUrl, canonicalSellerUrl, publicProductKey } from '../lib/normalize-url.js';
 import { untitledSlug } from '../lib/public-name.js';
+import { slugRedirectKey } from '../crypto/settings-crypto.js';
 import { randomBytes, createHash } from 'crypto';
 import { logger } from '../logger.js';
 import type { FailureKind } from '../scraper/failure-kind.js';
@@ -1667,7 +1668,7 @@ export function createSlugForUrl(
   // and renamed, e.g. a short link the store resolved).
   for (let extra = 0; extra <= 12 && !hasPage.get(normalized_url); extra += 4) {
     const slug = untitledSlug(normalized_url, extra);
-    if (isOldSlug.get(slug)) continue;
+    if (isOldSlug.get(slugRedirectKey(slug))) continue;
     insert.run(slug, normalized_url, Date.now(), tracker_id);
   }
   if (!hasPage.get(normalized_url)) {
@@ -1692,13 +1693,14 @@ export function createSlugForUrl(
  * arrives, and every page's label-bearing slug was replaced in migration
  * v34. Old slugs answer with a 301 to the current one. Null if unknown, or
  * if a live page holds the slug (a live page always wins over an old link).
+ * Old slugs are stored keyed-hashed (slugRedirectKey), so the lookup hashes.
  */
 export function getSlugRedirect(oldSlug: string): string | null {
   const row = getDb().prepare(
     `SELECT r.slug FROM public_product_slug_redirects r
       WHERE r.old_slug = ?
-        AND NOT EXISTS (SELECT 1 FROM public_product_slugs p WHERE p.slug = r.old_slug)`,
-  ).get(oldSlug) as { slug: string } | undefined;
+        AND NOT EXISTS (SELECT 1 FROM public_product_slugs p WHERE p.slug = ?)`,
+  ).get(slugRedirectKey(oldSlug), oldSlug) as { slug: string } | undefined;
   return row?.slug ?? null;
 }
 

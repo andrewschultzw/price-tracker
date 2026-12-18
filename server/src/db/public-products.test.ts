@@ -12,7 +12,7 @@ import {
   getDailyMinHistoryForNormalizedUrl,
   getStatsForNormalizedUrl,
 } from './queries.js';
-import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
+import { initSettingsCrypto, _resetForTests as resetCrypto, slugRedirectKey } from '../crypto/settings-crypto.js';
 import { untitledSlug } from '../lib/public-name.js';
 
 function seedUser(email: string): number {
@@ -41,10 +41,10 @@ describe('createSlugForUrl', () => {
   it('skips a slug an old link redirects from, and returns null (not a missing page) when none is free', () => {
     const key = 'shop.example/products/made-up-buoy';
     const addRedirect = getDb().prepare('INSERT INTO public_product_slug_redirects (old_slug, slug, created_at) VALUES (?, ?, 0)');
-    addRedirect.run(untitledSlug(key, 0), 'made-up-elsewhere-aaaaaa');
+    addRedirect.run(slugRedirectKey(untitledSlug(key, 0)), 'made-up-elsewhere-aaaaaa');
     expect(createSlugForUrl(key)!.slug).toBe(untitledSlug(key, 4));
     getDb().prepare('DELETE FROM public_product_slugs WHERE normalized_url = ?').run(key);
-    for (const extra of [4, 8, 12]) addRedirect.run(untitledSlug(key, extra), 'made-up-elsewhere-aaaaaa');
+    for (const extra of [4, 8, 12]) addRedirect.run(slugRedirectKey(untitledSlug(key, extra)), 'made-up-elsewhere-aaaaaa');
     expect(createSlugForUrl(key)).toBeNull();
   });
 
