@@ -136,6 +136,16 @@ describe('extractWithCssSelector reads the product title from the same page', ()
       .toEqual({ price: 12.34, title: null });
   });
 
+  it('a "no longer available" page answering 200 whose only Product is a recommendation gives no title', async () => {
+    // The #134 round-3 reviewer's probe: an ItemList of recommended Products.
+    const html = `<html><head><title>No longer available</title><script type="application/ld+json">` +
+      '{"@type":"ItemList","itemListElement":[{"@type":"ListItem","item":{"@type":"Product","name":"Recommended Other Rod"}}]}' +
+      '</script></head><body><div class="recs"><span class="price">$12.34</span></div></body></html>';
+    createContext.mockResolvedValue(fakeContext(200, {}, async () => html));
+    expect(await extractWithCssSelector('https://plain.example/item', '.price'))
+      .toEqual({ price: 12.34, title: null });
+  });
+
   it("Amazon's own title element names the product", async () => {
     const html = '<html><head><title>Amazon.com: Made-up Reel : Sports</title></head><body><span id="productTitle"> Made-up Spinning Reel 3000 </span></body></html>';
     createContext.mockResolvedValue(fakeContext(200, {}, async () => html));

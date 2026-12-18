@@ -41,6 +41,15 @@ export function cleanProductTitle(raw: string): string | null {
   return t.length > MAX_TITLE_LENGTH ? t.slice(0, MAX_TITLE_LENGTH).trim() : t;
 }
 
+/**
+ * JSON-LD properties that hold OTHER products: a recommendations strip or a
+ * category list (ItemList.itemListElement), related, similar and accessory
+ * products. A Product found under one of these isn't the page's product, so
+ * the walk doesn't go in. @graph and mainEntity (the page's own product) and
+ * other containers are still walked.
+ */
+const OTHER_PRODUCT_KEYS = new Set(['itemListElement', 'isRelatedTo', 'isSimilarTo', 'isAccessoryOrSparePartFor']);
+
 function findNameInJsonLd(data: unknown): string | null {
   if (!data || typeof data !== 'object') return null;
   if (Array.isArray(data)) {
@@ -54,8 +63,10 @@ function findNameInJsonLd(data: unknown): string | null {
   if (obj['@type'] === 'Product' && typeof obj.name === 'string' && obj.name.trim()) {
     return obj.name;
   }
-  // @graph / nested containers (mirrors findPriceInJsonLd's recursion).
-  for (const value of Object.values(obj)) {
+  // @graph / nested containers (mirrors findPriceInJsonLd's recursion),
+  // except those that list other products.
+  for (const [key, value] of Object.entries(obj)) {
+    if (OTHER_PRODUCT_KEYS.has(key)) continue;
     if (value && typeof value === 'object') {
       const name = findNameInJsonLd(value);
       if (name !== null) return name;
@@ -67,9 +78,8 @@ function findNameInJsonLd(data: unknown): string | null {
 /**
  * A title from product markup only: Amazon's title element or a JSON-LD
  * Product name. An error or region page rarely carries these, while its
- * og:title and <title> name the page, not a product.
- * TODO(debt): any nested Product counts, so a recommendations or category
- * list (an ItemList of Products) can still name the page (tasks/todo.md).
+ * og:title and <title> name the page, not a product. A Product inside a
+ * list of other products (recommendations, related items) doesn't count.
  */
 export function extractProductMarkupTitle(html: string): string | null {
   // 0. Amazon's own title element. Its pages often carry no Product JSON-LD or
