@@ -4,7 +4,8 @@ import { ScrapeError } from './retry.js';
 import { failureKindForHttpStatus } from './failure-kind.js';
 import { acquireShopifySlot, isShopifyUrl, noteShopifyPageResponse } from './shopify-pool.js';
 import { logger } from '../logger.js';
-import { canonicalHref } from '../lib/log-url.js';
+import { canonicalHref, logUrl } from '../lib/log-url.js';
+import { normalizeTrackerUrl } from '../lib/normalize-url.js';
 import { EgressBlockedError, PUBLIC_ONLY, type EgressPolicy } from '../net/egress.js';
 import { getEgressProxy, REFUSED_HEADER, type EgressProxySession } from '../net/egress-proxy.js';
 
@@ -139,6 +140,13 @@ async function recycleBrowser(): Promise<void> {
 export interface FetchResult {
   html: string;
   finalUrl: string;
+  /**
+   * The page the HTML was read on: finalUrl if the page was still on that
+   * page's key when it was read, null if a script had moved it elsewhere
+   * (before or during the read), so the read can't name its page.
+   * Absent from fetchers that don't report it (then finalUrl).
+   */
+  readOnUrl?: string | null;
 }
 
 /** Navigate + extract on a fresh page. The caller owns the context lifecycle
@@ -206,7 +214,24 @@ async function loadPage(context: BrowserContext, url: string): Promise<FetchResu
   // ~1s for slow sites, so total page time is bounded at ~6s in practice.
   await page.waitForTimeout(5000);
 
+  // The HTML is read some seconds after the response, and a script may have
+  // moved the page since (to another product, or another site). As on the
+  // CSS-selector path, the read names the response's page only if the page
+  // is still on that page's key, before and after the read; else it names
+  // none, and its price counts on no public page. (Keying it on where the
+  // page went instead would split a primary seller's prices from its
+  // tracker's page, which follows the response URL.)
+  const finalUrl = response?.url() ?? url;
+  const before = page.url();
   const html = await page.content();
+  const after = page.url();
+  const stayed = after === before && normalizeTrackerUrl(after) === normalizeTrackerUrl(finalUrl);
+  if (!stayed) {
+    // `url` is cut to scheme, host and path by the logger; `readOn` isn't
+    // one of its URL fields, so it is cut here.
+    logger.info({ url: finalUrl, readOn: logUrl(after) }, 'page_moved_before_read');
+  }
+  const readOnUrl = stayed ? finalUrl : null;
 
   // Bot-check / captcha detection. Amazon (and some other retailers)
   // occasionally serve an intercept page instead of the real product
@@ -217,10 +242,10 @@ async function loadPage(context: BrowserContext, url: string): Promise<FetchResu
   // extractPrice() take another pass (usually with a different user
   // agent, since the context is recreated per attempt), which
   // frequently clears the intercept.
-  if (isBotCheckPage(html, response?.url() ?? url)) {
+  if (isBotCheckPage(html, finalUrl)) {
     throw new ScrapeError(`Bot check / captcha page detected for ${url}`, true, undefined, false, 'captcha');
   }
-  return { html, finalUrl: response?.url() ?? url };
+  return { html, finalUrl, readOnUrl };
 }
 
 /**

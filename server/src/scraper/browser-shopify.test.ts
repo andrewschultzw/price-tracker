@@ -18,6 +18,7 @@ const page = {
   goto,
   waitForTimeout: vi.fn(),
   content: vi.fn().mockResolvedValue('<html><body>ok</body></html>'),
+  url: vi.fn(() => 'https://x.example/'),
 };
 const fakeBrowser = {
   isConnected: () => true,
@@ -27,6 +28,7 @@ const fakeBrowser = {
 vi.mock('playwright', () => ({ chromium: { launch: async () => fakeBrowser } }));
 
 import { fetchPageContent } from './browser.js';
+import { logger } from '../logger.js';
 import {
   _resetShopifyPoolForTests,
   isShopifyHost,
@@ -68,5 +70,52 @@ describe('fetchPageContent and the Shopify pool', () => {
     const r = await fetchPageContent('https://plain.example/item');
     expect(goto).toHaveBeenCalledTimes(1);
     expect(r.html).toContain('ok');
+  });
+});
+
+describe('fetchPageContent reports where it read the HTML', () => {
+  beforeEach(() => {
+    _resetShopifyPoolForTests();
+    answer = { status: 200, headers: {} };
+    page.url.mockReset();
+    vi.mocked(logger.info).mockClear();
+  });
+
+  it('a page still on the response URL is read on it', async () => {
+    page.url.mockReturnValue('https://x.example/');
+    const r = await fetchPageContent('https://plain.example/item');
+    expect(r).toMatchObject({ finalUrl: 'https://x.example/', readOnUrl: 'https://x.example/' });
+  });
+
+  it("a page whose script only adds tracking parameters is still on the response URL's page", async () => {
+    page.url.mockReturnValue('https://x.example/?utm_source=made-up');
+    const r = await fetchPageContent('https://plain.example/item');
+    expect(r).toMatchObject({ finalUrl: 'https://x.example/', readOnUrl: 'https://x.example/' });
+  });
+
+  it('a page a script moved after the response names no page', async () => {
+    page.url.mockReturnValue('https://made-up-elsewhere.example/landing');
+    const r = await fetchPageContent('https://plain.example/item');
+    expect(r).toMatchObject({ finalUrl: 'https://x.example/', readOnUrl: null });
+  });
+
+  it("logs a moved page's addresses as scheme, host and path only", async () => {
+    page.url.mockReturnValue('https://made-up-user:made-up-pw@made-up-elsewhere.example/signed-in?session=made-up-token#top');
+    await fetchPageContent('https://plain.example/item');
+    const calls = vi.mocked(logger.info).mock.calls.filter(c => c[1] === 'page_moved_before_read');
+    // The response URL goes in `url`, which the logger cuts itself; `readOn` is cut here.
+    expect(calls.map(c => c[0])).toEqual([{ url: 'https://x.example/', readOn: 'https://made-up-elsewhere.example/signed-in' }]);
+  });
+
+  it('a page that comes back to the response URL while it is read names no page', async () => {
+    page.url.mockReturnValueOnce('https://made-up-elsewhere.example/landing').mockReturnValue('https://x.example/');
+    const r = await fetchPageContent('https://plain.example/item');
+    expect(r).toMatchObject({ finalUrl: 'https://x.example/', readOnUrl: null });
+  });
+
+  it('a page that moves while it is read names no page', async () => {
+    page.url.mockReturnValueOnce('https://x.example/').mockReturnValue('https://made-up-elsewhere.example/landing');
+    const r = await fetchPageContent('https://plain.example/item');
+    expect(r).toMatchObject({ finalUrl: 'https://x.example/', readOnUrl: null });
   });
 });

@@ -88,8 +88,9 @@ describe('migration v37: prices keyed by the page they were read on', () => {
     runMigrations();
 
     expect(sellerKeys()).toEqual([{ id: primary, page_key: STORE_KEY }, { id: other, page_key: OTHER_KEY }]);
-    expect(priceKeys()).toEqual([{ price: 30, page_key: STORE_KEY }, { price: 1, page_key: OTHER_KEY }, { price: 2, page_key: null }]);
-    expect(alertKeys()).toEqual([{ price: 30, page_key: STORE_KEY }, { price: 1, page_key: OTHER_KEY }, { price: 2, page_key: null }]);
+    // A deleted seller's rows get '' (counted on no page), so the next start's pass finds nothing.
+    expect(priceKeys()).toEqual([{ price: 30, page_key: STORE_KEY }, { price: 1, page_key: OTHER_KEY }, { price: 2, page_key: '' }]);
+    expect(alertKeys()).toEqual([{ price: 30, page_key: STORE_KEY }, { price: 1, page_key: OTHER_KEY }, { price: 2, page_key: '' }]);
     expect(getStatsForNormalizedUrl(STORE_KEY)).toMatchObject({ lowest_current_price: 30, lowest_ever_price: 30, sample_count: 1 });
     expect(getDb().prepare('SELECT 1 FROM schema_migrations WHERE version = 37').get()).toBeTruthy();
   });

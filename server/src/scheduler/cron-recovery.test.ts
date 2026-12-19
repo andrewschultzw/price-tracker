@@ -60,7 +60,7 @@ function seedSellerWithStalePending(
     .prepare('SELECT * FROM tracker_urls WHERE tracker_id = ?')
     .get(tracker.id) as { id: number };
   // Some history so the guard can run on the recovery scrape.
-  for (let i = 0; i < 10; i++) addPriceRecord(tracker.id, 600, 'USD', seller.id);
+  for (let i = 0; i < 10; i++) addPriceRecord(tracker.id, 600, 'USD', seller.id, 'json-ld');
   // Plant a stale pending flag.
   getDb()
     .prepare(

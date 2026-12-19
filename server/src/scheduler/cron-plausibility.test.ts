@@ -79,7 +79,7 @@ function seedTracker(
     .prepare('SELECT * FROM tracker_urls WHERE tracker_id = ?')
     .get(tracker.id) as { id: number };
   for (let i = 0; i < historyCount; i++) {
-    addPriceRecord(tracker.id, historicalPrice, 'USD', seller.id);
+    addPriceRecord(tracker.id, historicalPrice, 'USD', seller.id, 'json-ld');
   }
   return { trackerId: tracker.id, sellerId: seller.id };
 }

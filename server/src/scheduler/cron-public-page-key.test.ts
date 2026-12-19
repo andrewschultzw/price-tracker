@@ -13,6 +13,10 @@ vi.mock('../scraper/shopify.js', () => ({
 vi.mock('../scraper/strategies/css-selector.js', () => ({
   extractWithCssSelector: vi.fn(),
 }));
+vi.mock('../ai/client.js', async importOriginal => {
+  const real = await importOriginal<typeof import('../ai/client.js')>();
+  return { ...real, callClaude: vi.fn(), callClaudeJson: vi.fn() };
+});
 vi.mock('../notifications/discord.js', () => ({
   sendDiscordPriceAlert: vi.fn().mockResolvedValue(true),
   sendDiscordErrorAlert: vi.fn().mockResolvedValue(true),
@@ -29,6 +33,8 @@ import { runMigrations } from '../db/migrations.js';
 import { checkTrackerUrl } from './cron.js';
 import { fetchPageContent } from '../scraper/browser.js';
 import { extractWithCssSelector } from '../scraper/strategies/css-selector.js';
+import { callClaudeJson } from '../ai/client.js';
+import { getDailyMinHistoryForTracker } from '../db/queries.js';
 
 /**
  * A product's public page, its history, Deals and the community low count
@@ -73,8 +79,11 @@ function claimingHtml(price: string): string {
     + '<body><h1>Made-up Widget</h1></body></html>';
 }
 
-/** What each URL serves: its HTML and the URL the fetch ends on. */
-const site = new Map<string, { html: string; finalUrl?: string }>();
+/**
+ * What each URL serves: its HTML, the URL the navigation response ends on,
+ * and where the page was when its HTML was read (a script can move it).
+ */
+const site = new Map<string, { html: string; finalUrl?: string; readOnUrl?: string | null }>();
 
 function seedOptedInUser(email: string): number {
   const id = Number(getDb().prepare(
@@ -112,7 +121,8 @@ describe('public prices count only on the page each price was read on', () => {
     vi.mocked(fetchPageContent).mockImplementation(async (url: string) => {
       const page = site.get(url);
       if (!page) throw new Error('no such made-up page');
-      return { html: page.html, finalUrl: page.finalUrl ?? url };
+      const finalUrl = page.finalUrl ?? url;
+      return { html: page.html, finalUrl, readOnUrl: page.readOnUrl === undefined ? finalUrl : page.readOnUrl };
     });
 
     // The popular product: read at 30 on the store's own page.
@@ -132,6 +142,7 @@ describe('public prices count only on the page each price was read on', () => {
   function expectStorePageUntouched(): void {
     expect(getStatsForNormalizedUrl(STORE_KEY)).toMatchObject({ lowest_current_price: 30, lowest_ever_price: 30, sample_count: 1 });
     expect(historyPrices(STORE_KEY)).toEqual([30]);
+    expect(getDailyMinHistoryForNormalizedUrl(STORE_KEY, Date.now() - 86_400_000).map(r => r.price)).toEqual([30]);
     expect(getOverlapForTracker(store, storeUser)!.communityLow).toBe(30);
     expect(dealsOnStorePage()).toEqual([]);
   }
@@ -244,6 +255,105 @@ describe('public prices count only on the page each price was read on', () => {
     expect(getDb().prepare('SELECT page_key FROM price_history WHERE tracker_id = ?').all(t.id)).toEqual([{ page_key: '' }]);
     expect(getDb().prepare('SELECT page_key FROM notifications WHERE tracker_id = ?').all(t.id)).toEqual([{ page_key: '' }]);
     expectStorePageUntouched();
+  });
+
+  it("a primary seller's page a script moved before the read: its price counts nowhere, and the tracker keeps its page and title", async () => {
+    const movedHtml = productHtml('0.50').split('Made-up Widget').join('Another Made-up Thing');
+    site.set(STORE_URL, { html: movedHtml, readOnUrl: null });
+
+    await checkTrackerUrl(primaryOf(store));
+
+    expect(getTrackerUrlById(primaryOf(store))).toMatchObject({ last_price: 0.5, page_key: '' });
+    expect(getTrackerById(store)!.normalized_url).toBe(STORE_KEY);
+    expect(getDb().prepare('SELECT product_title FROM public_product_slugs WHERE normalized_url = ?').get(STORE_KEY))
+      .toEqual({ product_title: 'Made-up Widget' });
+    expect(getStatsForNormalizedUrl(STORE_KEY)).toMatchObject({ lowest_current_price: null, lowest_ever_price: 30, sample_count: 1 });
+    expect(historyPrices(STORE_KEY)).toEqual([30]);
+    expect(dealsOnStorePage()).toEqual([]);
+  });
+
+  it("a page that moved while its HTML was read counts on no page", async () => {
+    const sameUrl = 'https://www.shop.example/products/made-up-widget?ref=made-up';
+    const second = addTrackerUrl(store, sameUrl);
+    site.set(sameUrl, { html: productHtml('0.50'), readOnUrl: null });
+
+    await checkTrackerUrl(second.id);
+
+    expect(getTrackerUrlById(second.id)).toMatchObject({ last_price: 0.5, page_key: '' });
+    expectStorePageUntouched();
+  });
+
+  it("a CSS-selector read on the store page itself counts on no public surface, and stays in its owner's own history", async () => {
+    const other = seedOptedInUser('selector@example.test');
+    const t = createTracker({ name: 'Widget', url: STORE_URL, css_selector: '.price', user_id: other, threshold_price: 100 });
+    vi.mocked(extractWithCssSelector).mockResolvedValue({ price: 1, title: null, readOnUrl: STORE_URL });
+
+    await checkTrackerUrl(primaryOf(t.id));
+
+    expect(getTrackerUrlById(primaryOf(t.id))).toMatchObject({ last_price: 1, page_key: STORE_KEY, last_source: 'css-selector' });
+    expect(getDb().prepare('SELECT page_key, source FROM notifications WHERE tracker_id = ?').all(t.id))
+      .toEqual([{ page_key: STORE_KEY, source: 'css-selector' }]);
+    expectStorePageUntouched();
+    expect(getDailyMinHistoryForTracker(t.id).map(r => r.price)).toEqual([1]);
+  });
+
+  it("a newer CSS-selector alert doesn't hide the tracker's older structured deal on Deals", async () => {
+    const other = seedOptedInUser('switcher@example.test');
+    setSetting('discord_cooldown_hours', '0', other); // so the second, lower read alerts too
+    const t = createTracker({ name: 'Widget', url: `${STORE_URL}?ref=made-up`, user_id: other, threshold_price: 26 });
+    site.set(`${STORE_URL}?ref=made-up`, { html: productHtml('25.00') });
+    await checkTrackerUrl(primaryOf(t.id));
+    expect(dealsOnStorePage()).toEqual([expect.objectContaining({ current_price: 25 })]);
+    // The owner adds a selector, whose next read is lower.
+    getDb().prepare("UPDATE trackers SET css_selector = '.price' WHERE id = ?").run(t.id);
+    vi.mocked(extractWithCssSelector).mockResolvedValue({ price: 24, title: null, readOnUrl: STORE_URL });
+
+    await checkTrackerUrl(primaryOf(t.id));
+
+    expect(getDb().prepare('SELECT price, source FROM notifications WHERE tracker_id = ? ORDER BY id').all(t.id))
+      .toEqual([{ price: 25, source: 'json-ld' }, { price: 24, source: 'css-selector' }]);
+    expect(dealsOnStorePage()).toEqual([expect.objectContaining({ current_price: 25 })]);
+    expect(getStatsForNormalizedUrl(STORE_KEY)).toMatchObject({ lowest_current_price: 30, lowest_ever_price: 25, sample_count: 2 });
+  });
+
+  it('an AI fallback read counts on no public surface, and stays in its owner\'s own history', async () => {
+    const savedEnv = { ...process.env };
+    process.env.AI_ENABLED = 'true';
+    process.env.ANTHROPIC_API_KEY = 'test-key-not-real';
+    try {
+      // Amazon skips the page-wide regex, so a visible price only the model reads is realistic there.
+      const amazonUrl = 'https://www.amazon.com/dp/B0FAKE1234';
+      const fan = seedOptedInUser('amazon-fan@example.test');
+      const reader = seedOptedInUser('ai@example.test');
+      const fanTracker = createTracker({ name: 'Widget', url: amazonUrl, user_id: fan });
+      const t = createTracker({ name: 'Widget', url: amazonUrl, user_id: reader });
+      // Structured reads first: the AI fallback only helps a seller read that way before.
+      site.set(amazonUrl, { html: productHtml('29.00') });
+      await checkTrackerUrl(primaryOf(fanTracker.id));
+      site.set(amazonUrl, { html: productHtml('28.00') });
+      await checkTrackerUrl(primaryOf(t.id));
+      const key = getTrackerUrlById(primaryOf(t.id))!.page_key!;
+      expect(key).not.toBe('');
+      expect(getStatsForNormalizedUrl(key)).toMatchObject({ lowest_current_price: 28, lowest_ever_price: 28, sample_count: 2 });
+      // Then only the model finds a price.
+      site.set(amazonUrl, { html: '<html><body><main><h1>Made-up Widget</h1><b>$27.00 today</b></main></body></html>' });
+      vi.mocked(callClaudeJson).mockResolvedValue({
+        data: { price: '$27.00', currency: 'USD', in_stock: true, page_kind: 'product' },
+        inputTokens: 900, outputTokens: 30, cachedTokens: 0, latencyMs: 400,
+      });
+
+      await checkTrackerUrl(primaryOf(t.id));
+
+      expect(getTrackerUrlById(primaryOf(t.id))).toMatchObject({ last_price: 27, last_source: 'ai_fallback', page_key: key });
+      // The AI read is in no figure; the seller's current price no longer counts either.
+      expect(getStatsForNormalizedUrl(key)).toMatchObject({ lowest_current_price: 29, lowest_ever_price: 28, sample_count: 2 });
+      expect(historyPrices(key)).toEqual([28]);
+      expect(getDailyMinHistoryForNormalizedUrl(key, Date.now() - 86_400_000).map(r => r.price)).toEqual([28]);
+      expect(getOverlapForTracker(fanTracker.id, fan)!.communityLow).toBe(29);
+      expect(getDailyMinHistoryForTracker(t.id).map(r => r.price)).toEqual([27]);
+    } finally {
+      process.env = savedEnv;
+    }
   });
 
   it('a primary link that redirects counts under the key it resolved to', async () => {

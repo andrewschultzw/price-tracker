@@ -201,9 +201,9 @@ describe('getStatsForNormalizedUrl', () => {
     // Set each primary seller's last_price to simulate scrape results.
     getDb().prepare(`UPDATE tracker_urls SET last_price = 250 WHERE id = ?`).run(primarySellerId(tA.id));
     getDb().prepare(`UPDATE tracker_urls SET last_price = 230 WHERE id = ?`).run(primarySellerId(tB.id));
-    addPriceRecord(tA.id, 300, 'USD', primarySellerId(tA.id));
-    addPriceRecord(tA.id, 250, 'USD', primarySellerId(tA.id));
-    addPriceRecord(tB.id, 230, 'USD', primarySellerId(tB.id));
+    addPriceRecord(tA.id, 300, 'USD', primarySellerId(tA.id), 'json-ld');
+    addPriceRecord(tA.id, 250, 'USD', primarySellerId(tA.id), 'json-ld');
+    addPriceRecord(tB.id, 230, 'USD', primarySellerId(tB.id), 'json-ld');
 
     const stats = getStatsForNormalizedUrl(tA.normalized_url!);
     expect(stats.lowest_current_price).toBe(230);

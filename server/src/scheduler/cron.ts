@@ -555,12 +555,15 @@ export async function checkTrackerUrl(
       }
 
       // The key of the page this price was read on: the final URL of the page
-      // the fetch actually loaded (after redirects), never anything the page
-      // says about itself (a canonical link, og:url, JSON-LD url). Public
-      // prices, history and Deals count this price on that page only, so a
-      // seller on another site can't put its prices on a product's page.
-      // '' when the read can't name its page (no public page counts it, and
-      // the start-up fill, which keys only NULLs, leaves it so).
+      // the fetch actually loaded (after redirects; on the CSS-selector path,
+      // where its load landed), never anything the page says about itself (a
+      // canonical link, og:url, JSON-LD url). Public prices, history and
+      // Deals count this price on that page only, so a seller on another
+      // site can't put its prices on a product's page. '' when the read
+      // can't name its page: the page was no longer on that key when its
+      // HTML was read (a script moved it), or the CSS load got an error
+      // answer. No public page counts it, and the start-up fill, which keys
+      // only NULLs, leaves it so.
       const readOn = result.readOnUrl === undefined ? result.finalUrl : result.readOnUrl;
       const pageKey = (readOn === null ? null : normalizeTrackerUrl(readOn)) ?? '';
       addPriceRecord(tracker.id, result.price, result.currency, seller.id, result.strategy, pageKey);
@@ -572,6 +575,8 @@ export async function checkTrackerUrl(
       updateTrackerUrl(seller.id, {
         last_price: result.price,
         page_key: pageKey,
+        // Which strategy read it: only some count publicly (lib/public-sources.ts).
+        last_source: result.strategy,
         last_checked_at: new Date().toISOString().replace('T', ' ').slice(0, 19),
         ...HEALTHY_SELLER_RESET,
         availability: 'in_stock',
@@ -594,8 +599,9 @@ export async function checkTrackerUrl(
       // page's real title once a primary-seller scrape reads one. Never fatal.
       // (Out-of-stock pages return earlier and are skipped on purpose: a name
       // fix can wait for the next priced scrape.) The page is found by the key
-      // of the page just fetched, not the tracker's stored one.
-      if (seller.position === 0 && result.title) {
+      // of the page just fetched, not the tracker's stored one. Not from HTML
+      // that can't name its page (readOnUrl null): it may be another page's.
+      if (seller.position === 0 && result.title && result.readOnUrl !== null) {
         try {
           adoptScrapedTitle(tracker, normalizeTrackerUrl(result.finalUrl), result.title);
         } catch (err) {
@@ -689,7 +695,7 @@ export async function checkTrackerUrl(
           };
           const sentChannels = await firePriceAlerts(restockTracker, result.price, channels, seller, bypassCooldown, restockInfo);
           for (const channel of sentChannels) {
-            addNotification(tracker.id, result.price, tracker.threshold_price ?? 0, channel, seller.id, 'back_in_stock', pageKey);
+            addNotification(tracker.id, result.price, tracker.threshold_price ?? 0, channel, seller.id, 'back_in_stock', pageKey, result.strategy);
           }
         }
       } else if (thresholdHit || low) {
@@ -785,6 +791,7 @@ export async function checkTrackerUrl(
                 seller.id,
                 thresholdHit ? 'threshold' : low!.tier,
                 pageKey,
+                result.strategy,
               );
             }
           } else if (!suspicious && hadPending) {
@@ -813,6 +820,7 @@ export async function checkTrackerUrl(
                 seller.id,
                 thresholdHit ? 'threshold' : low!.tier,
                 pageKey,
+                result.strategy,
               );
             }
           } else {
@@ -832,6 +840,7 @@ export async function checkTrackerUrl(
                 seller.id,
                 thresholdHit ? 'threshold' : low!.tier,
                 pageKey,
+                result.strategy,
               );
             }
           }

@@ -46,7 +46,7 @@ function seedSeller(history: number[] = [249.99]): number {
   ).run().lastInsertRowid);
   const tracker = createTracker({ name: 'Widget', url: 'https://shop.example.com/w', user_id: userId });
   const sellerId = (getDb().prepare('SELECT id FROM tracker_urls WHERE tracker_id = ?').get(tracker.id) as { id: number }).id;
-  for (const p of history) addPriceRecord(tracker.id, p, 'USD', sellerId);
+  for (const p of history) addPriceRecord(tracker.id, p, 'USD', sellerId, 'json-ld');
   return sellerId;
 }
 
