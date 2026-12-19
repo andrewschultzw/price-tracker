@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { ShoppingBag, Settings as SettingsIcon, Shield, LogOut, ChevronDown, CircleUserRound, MessageSquarePlus } from 'lucide-react'
+import { ShoppingBag, Settings as SettingsIcon, Shield, ChevronDown, CircleUserRound, MessageSquarePlus } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
+import LogoutButton from './LogoutButton'
 
 export default function UserMenu() {
-  const { user, logout } = useAuth()
+  const { user } = useAuth()
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -59,7 +60,7 @@ export default function UserMenu() {
             <Link role="menuitem" to="/admin" className={itemClass}><Shield className="w-4 h-4" />Admin</Link>
           )}
           <div className="border-t border-border my-1" />
-          <button role="menuitem" type="button" onClick={logout} className={itemClass}><LogOut className="w-4 h-4" />Logout</button>
+          <LogoutButton role="menuitem" className={itemClass} />
         </div>
       )}
     </div>

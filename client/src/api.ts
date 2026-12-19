@@ -125,8 +125,47 @@ export const register = (data: {
   invite_code?: string; setup_token?: string;
 }) => authRequest<User>('/auth/register', { method: 'POST', body: JSON.stringify(data) });
 
-export const logout = () =>
-  authRequest<{ success: boolean }>('/auth/logout', { method: 'POST' });
+/** How long logging out waits for a session renewal already under way. */
+export const LOGOUT_RENEWAL_WAIT_MS = 4000;
+/** How long the logout request itself may take before it fails. */
+export const LOGOUT_REQUEST_TIMEOUT_MS = 8000;
+
+/**
+ * Wait, for at most `timeoutMs`, for this tab's session renewal if one is
+ * under way. Logging out does this first: a renewal whose reply lands after
+ * the logout request would set fresh cookies for the session just ended.
+ * The server also ends a just-rotated token's replacement at logout, but
+ * the access token in that late reply would still work for up to 15
+ * minutes. Renewals in other tabs aren't covered.
+ */
+export async function settleRenewal(timeoutMs: number): Promise<void> {
+  const pending = renewal;
+  if (!pending) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const gaveUp = new Promise<'gave-up'>(resolve => { timer = setTimeout(() => resolve('gave-up'), timeoutMs); });
+  try {
+    if (await Promise.race([pending, gaveUp]) === 'gave-up') {
+      console.warn(`Logging out without waiting longer for a session renewal (over ${timeoutMs} ms)`);
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Ends this session. Fails after LOGOUT_REQUEST_TIMEOUT_MS; the browser
+ * then keeps its cookies, though the server may still have ended the
+ * session (the next request that needs it sends the user to log in).
+ */
+export async function logout(): Promise<{ success: boolean }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), LOGOUT_REQUEST_TIMEOUT_MS);
+  try {
+    return await authRequest<{ success: boolean }>('/auth/logout', { method: 'POST', signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export const getMe = () => authRequest<User>('/auth/me', undefined, true);
 

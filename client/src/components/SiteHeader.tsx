@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { BarChart3, Plus, Settings as SettingsIcon, Shield, LogOut, Menu, X, Inbox, Package, TrendingUp, ShoppingBag, MessageSquarePlus } from 'lucide-react'
+import { BarChart3, Plus, Settings as SettingsIcon, Shield, Menu, X, Inbox, Package, TrendingUp, ShoppingBag, MessageSquarePlus } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import NotificationBell from './NotificationBell'
 import UserMenu from './UserMenu'
+import LogoutButton from './LogoutButton'
 import useNotificationCount from '../useNotificationCount'
 
 // The one site header. Every page that isn't a bare pre-auth/SEO page renders
@@ -111,7 +112,7 @@ function AnonymousHeader({ loading }: { loading: boolean }) {
 
 export default function SiteHeader() {
   const { pathname } = useLocation()
-  const { user, loading, logout } = useAuth()
+  const { user, loading } = useAuth()
   const [menuOpen, setMenuOpen] = useState(false)
 
   // Auto-close the mobile menu whenever the route changes
@@ -180,13 +181,9 @@ export default function SiteHeader() {
 
             <div className="flex items-center justify-between mt-2 pt-3 border-t border-border">
               <span className="text-sm text-text-muted px-4">{user.display_name}</span>
-              <button
-                onClick={logout}
-                className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm text-text-muted hover:text-text hover:bg-surface-hover transition-colors"
-              >
-                <LogOut className="w-4 h-4" />
-                Logout
-              </button>
+              <div className="flex flex-col items-end">
+                <LogoutButton className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm text-text-muted hover:text-text hover:bg-surface-hover transition-colors" />
+              </div>
             </div>
           </div>
         </div>

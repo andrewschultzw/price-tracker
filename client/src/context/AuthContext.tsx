@@ -1,5 +1,5 @@
-import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
-import { getMe, login as apiLogin, logout as apiLogout, getSetupStatus } from '../api';
+import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
+import { getMe, login as apiLogin, logout as apiLogout, getSetupStatus, settleRenewal, LOGOUT_RENEWAL_WAIT_MS } from '../api';
 import type { User } from '../types';
 import { dropOtherUsersSubscription, unsubscribePush, LOGOUT_DEVICE_DELETE_TIMEOUT_MS } from '../lib/web-push';
 
@@ -9,6 +9,10 @@ interface AuthState {
   needsSetup: boolean;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  /** A logout is under way (any caller's). */
+  loggingOut: boolean;
+  /** The last logout failed and the user is still signed in. */
+  logoutFailed: boolean;
   setUser: (user: User) => void;
 }
 
@@ -55,12 +59,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
   }, [userId, mustChangePassword]);
 
+  // Logging out can take several seconds. Its state lives here, not in a
+  // button, so closing the menu meanwhile loses neither the "logging out"
+  // lock nor a failure; a second call joins the one under way.
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutFailed, setLogoutFailed] = useState(false);
+  const logoutRun = useRef<Promise<void> | null>(null);
+
   const login = async (email: string, password: string) => {
     const loggedIn = await apiLogin(email, password);
+    setLogoutFailed(false);
     setUser(loggedIn);
   };
 
-  const logout = async () => {
+  const runLogout = async () => {
     // Before the session ends (deleting the device needs it): this browser
     // stops getting this user's alerts once they've logged out. Never
     // blocks logging out.
@@ -69,17 +81,41 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       console.warn("Couldn't turn off push on this browser while logging out", err);
     }
+    // A renewal still under way (perhaps started by the device delete above)
+    // must land before the logout request, or its reply would sign this
+    // browser back in.
+    await settleRenewal(LOGOUT_RENEWAL_WAIT_MS);
+    // Fails after a time limit; the user then stays signed in on screen
+    // (logoutFailed is set), since the session may not have ended.
     await apiLogout();
     setUser(null);
   };
 
+  const logout = () => {
+    if (!logoutRun.current) {
+      setLoggingOut(true);
+      setLogoutFailed(false);
+      logoutRun.current = runLogout()
+        .catch((err: unknown) => {
+          setLogoutFailed(true);
+          throw err;
+        })
+        .finally(() => {
+          logoutRun.current = null;
+          setLoggingOut(false);
+        });
+    }
+    return logoutRun.current;
+  };
+
   const handleSetUser = (u: User) => {
+    setLogoutFailed(false);
     setUser(u);
     setNeedsSetup(false);
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, needsSetup, login, logout, setUser: handleSetUser }}>
+    <AuthContext.Provider value={{ user, loading, needsSetup, login, logout, loggingOut, logoutFailed, setUser: handleSetUser }}>
       {children}
     </AuthContext.Provider>
   );

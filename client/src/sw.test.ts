@@ -87,6 +87,21 @@ describe('sw.js notification click', () => {
     expect(opened.startsWith('//') || opened.startsWith('/\\')).toBe(false)
   })
 
+  // Links that start with this app's own address but go to another host: a
+  // check by text prefix would let them through whole. Only the path is kept.
+  it.each([
+    [`${ORIGIN}.evil.test/x`, '/x'],
+    [`${ORIGIN}@evil.test/x`, '/x'],
+    [`${ORIGIN}:443@evil.test/x`, '/x'],
+    [`${ORIGIN}%2F@evil.test/x`, '/x'],
+  ])('a push linking to %j (another host) opens only the path %j here', async (link, path) => {
+    expect(link.startsWith(ORIGIN)).toBe(true)
+    expect(new URL(link).origin).not.toBe(ORIGIN)
+    const sw = loadWorker()
+    await sw.click(link)
+    expect(sw.opened).toEqual([path])
+  })
+
   it("an open app window is focused and sent the same-origin path, not the push's link", async () => {
     const sw = loadWorker([{ url: `${ORIGIN}/` }])
     await sw.click('https://other.example.test/phish')

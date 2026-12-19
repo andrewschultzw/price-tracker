@@ -14,6 +14,8 @@ vi.mock('../api', () => ({
   getMe: vi.fn(),
   login: vi.fn(),
   logout: vi.fn(),
+  settleRenewal: vi.fn(async () => {}),
+  LOGOUT_RENEWAL_WAIT_MS: 4000,
   listWebPushDevices: vi.fn(),
   deleteWebPushDevice: vi.fn(),
   subscribeWebPush: vi.fn(),
@@ -370,6 +372,64 @@ describe('push on a shared browser', () => {
       vi.useRealTimers()
       warn.mockRestore()
     }
+  })
+
+  it('looking up the service worker hangs: logging out goes on after the timeout', async () => {
+    fakeBrowser(true)
+    localStorage.setItem(DEVICE_ID_LS_KEY, '7')
+    await renderSignedIn(A)
+    await settled()
+    vi.mocked(navigator.serviceWorker.getRegistration).mockImplementationOnce(() => new Promise(() => {}))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const loggingOut = act(async () => { await auth!.logout() })
+      await vi.advanceTimersByTimeAsync(LOGOUT_DEVICE_DELETE_TIMEOUT_MS - 1)
+      expect(api.logout).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      await loggingOut
+      expect(api.logout).toHaveBeenCalledTimes(1)
+      expect(auth!.user).toBeNull()
+      expect(warn).toHaveBeenCalledWith("Couldn't turn off push on this browser while logging out", expect.any(Error))
+    } finally {
+      vi.useRealTimers()
+      warn.mockRestore()
+    }
+  })
+
+  it('logging out waits for a renewal under way after turning push off, then sends the logout', async () => {
+    fakeBrowser(true)
+    localStorage.setItem(DEVICE_ID_LS_KEY, '7')
+    await renderSignedIn(A)
+    await settled()
+    await act(async () => { await auth!.logout() })
+
+    expect(api.settleRenewal).toHaveBeenCalledWith(api.LOGOUT_RENEWAL_WAIT_MS)
+    const order = (fn: unknown) => vi.mocked(fn as () => unknown).mock.invocationCallOrder[0]
+    expect(order(api.deleteWebPushDevice)).toBeLessThan(order(api.settleRenewal))
+    expect(order(api.settleRenewal)).toBeLessThan(order(api.logout))
+  })
+
+  it('the logout request is sent only once the renewal wait is over', async () => {
+    await renderSignedIn(A)
+    let finish!: () => void
+    vi.mocked(api.settleRenewal).mockImplementationOnce(() => new Promise<void>(r => { finish = r }))
+    let done = false
+    const loggingOut = act(async () => { await auth!.logout(); done = true })
+    await new Promise(r => setTimeout(r, 20))
+    expect(api.logout).not.toHaveBeenCalled()
+    expect(done).toBe(false)
+    finish()
+    await loggingOut
+    expect(api.logout).toHaveBeenCalledTimes(1)
+    expect(auth!.user).toBeNull()
+  })
+
+  it('a logout request that fails (a time limit included) leaves the user signed in on screen', async () => {
+    await renderSignedIn(A)
+    vi.mocked(api.logout).mockRejectedValueOnce(Object.assign(new Error('made-up abort'), { name: 'AbortError' }))
+    await act(async () => { await expect(auth!.logout()).rejects.toThrow('made-up abort') })
+    expect(auth!.user).toEqual(A)
   })
 
   it('a browser without push support signs in and out without touching push', async () => {
