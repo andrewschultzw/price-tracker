@@ -87,8 +87,12 @@ export function approveIntent(id: number): PurchaseIntent {
   return byId(id);
 }
 
-/** approved -> purchased. Logs a real purchase, links it, disarms the tracker. */
-export function resolveIntentPurchased(id: number): { intent: PurchaseIntent; purchase: Purchase } {
+/**
+ * approved -> purchased. Logs a real purchase, links it, disarms the tracker.
+ * The purchase is at `purchasePrice` (what the owner says they paid, per
+ * unit), else at the price the intent armed at.
+ */
+export function resolveIntentPurchased(id: number, purchasePrice?: number): { intent: PurchaseIntent; purchase: Purchase } {
   const db = getDb();
   const result = db.transaction(() => {
     // Atomic state gate FIRST: flip approved -> purchased. If 0 rows changed
@@ -102,18 +106,19 @@ export function resolveIntentPurchased(id: number): { intent: PurchaseIntent; pu
       throw new Error(`resolveIntentPurchased: intent ${id} is not in 'approved' state`);
     }
     const intent = byId(id);
-    // TODO(debt): this records the price at arm, not what the owner paid;
-    // ask for it at resolve (tasks/todo.md).
     const purchase = createPurchase(
       intent.tracker_id,
-      { purchase_price: intent.price_at_arm, quantity: intent.quantity, tracker_url_id: intent.tracker_url_id },
+      { purchase_price: purchasePrice ?? intent.price_at_arm, quantity: intent.quantity, tracker_url_id: intent.tracker_url_id },
       { keep_watching: false }, // sets tracker.status = 'purchased' (scheduler excludes it)
     );
     db.prepare(`UPDATE trackers SET buy_armed = 0 WHERE id = ?`).run(intent.tracker_id);
     db.prepare(`UPDATE purchase_intents SET purchase_id = ? WHERE id = ?`).run(purchase.id, id);
     return { intent: byId(id), purchase };
   })();
-  logger.info({ intent_id: id, purchase_id: result.purchase.id }, 'purchase_intent_resolved_purchased');
+  logger.info(
+    { intent_id: id, purchase_id: result.purchase.id, price_from: purchasePrice === undefined ? 'arm' : 'owner' },
+    'purchase_intent_resolved_purchased',
+  );
   return result;
 }
 

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { randomBytes } from 'crypto';
 import express from 'express';
@@ -11,6 +11,7 @@ import { authMiddleware } from '../auth/middleware.js';
 import { sessionToken } from '../auth/sessions.test-support.js';
 import { createIntent } from '../db/purchase-intents.js';
 import { buyRouter } from './buy.js';
+import { logger } from '../logger.js';
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -57,6 +58,10 @@ beforeEach(() => {
   initSettingsCrypto(randomBytes(32).toString('base64'));
   _setDbForTesting(new Database(':memory:'));
   initializeSchema();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 // ── helpers for a canonical "armed" intent ────────────────────────────────────
@@ -312,5 +317,112 @@ describe('POST /api/buy/:token/resolve', () => {
       .send({ outcome: 'purchased' });
 
     expect(res.status).toBe(404);
+  });
+});
+
+// ── what the owner paid ───────────────────────────────────────────────────────
+
+describe('POST /api/buy/:token/resolve: the price the owner paid', () => {
+  const purchases = (trackerId: number) => getDb()
+    .prepare('SELECT purchase_price, quantity FROM purchases WHERE tracker_id = ?')
+    .all(trackerId) as { purchase_price: number; quantity: number }[];
+
+  async function approved() {
+    const userId = seedUser('pat@example.test');
+    const trackerId = seedTracker(userId);
+    const intent = seedArmedIntent(trackerId);
+    const app = makeApp();
+    expect((await request(app).post(`/api/buy/${intent.token}/approve`).set('Cookie', authCookie(userId))).status).toBe(200);
+    const resolve = (body: object) => request(app)
+      .post(`/api/buy/${intent.token}/resolve`).set('Cookie', authCookie(userId)).send(body);
+    return { userId, trackerId, intent, resolve };
+  }
+
+  it('records the price given, per unit, with the intent quantity', async () => {
+    const { trackerId, resolve } = await approved();
+    const res = await resolve({ outcome: 'purchased', purchase_price: 52.49 });
+    expect(res.status).toBe(200);
+    expect(res.body.purchase.purchase_price).toBe(52.49);
+    expect(purchases(trackerId)).toEqual([{ purchase_price: 52.49, quantity: 2 }]);
+  });
+
+  it('without a price, records the price the intent armed at (an older client)', async () => {
+    const { trackerId, resolve } = await approved();
+    expect((await resolve({ outcome: 'purchased' })).status).toBe(200);
+    expect(purchases(trackerId)).toEqual([{ purchase_price: 49.99, quantity: 2 }]);
+  });
+
+  it('a price of 0 is recorded (a free item), not taken for "none"', async () => {
+    const { trackerId, resolve } = await approved();
+    expect((await resolve({ outcome: 'purchased', purchase_price: 0 })).status).toBe(200);
+    expect(purchases(trackerId)).toEqual([{ purchase_price: 0, quantity: 2 }]);
+  });
+
+  it.each([
+    ['negative', -1],
+    ['too large', 1_000_001],
+    ['a string', '52.49'],
+    ['null', null],
+  ])('refuses a price that is %s (400), and records nothing', async (_label, price) => {
+    const { trackerId, intent, resolve } = await approved();
+    expect((await resolve({ outcome: 'purchased', purchase_price: price })).status).toBe(400);
+    expect(purchases(trackerId)).toEqual([]);
+    const status = (getDb().prepare('SELECT status FROM purchase_intents WHERE id = ?').get(intent.id) as { status: string }).status;
+    expect(status).toBe('approved');
+  });
+
+  it('rounds the price to the cent', async () => {
+    const { trackerId, resolve } = await approved();
+    expect((await resolve({ outcome: 'purchased', purchase_price: 52.4999 })).status).toBe(200);
+    expect(purchases(trackerId)).toEqual([{ purchase_price: 52.5, quantity: 2 }]);
+  });
+
+  it('refuses an unknown key sent with purchased (400), and records nothing', async () => {
+    const { trackerId, resolve } = await approved();
+    expect((await resolve({ outcome: 'purchased', purchase_price: 1, extra: 1 })).status).toBe(400);
+    expect(purchases(trackerId)).toEqual([]);
+  });
+
+  it('refuses a price sent with not_completed (400), and changes nothing', async () => {
+    const { trackerId, intent, resolve } = await approved();
+    expect((await resolve({ outcome: 'not_completed', purchase_price: 10 })).status).toBe(400);
+    expect(purchases(trackerId)).toEqual([]);
+    const status = (getDb().prepare('SELECT status FROM purchase_intents WHERE id = ?').get(intent.id) as { status: string }).status;
+    expect(status).toBe('approved');
+  });
+
+  it('two resolves at once with an edited price record exactly one purchase, at that price', async () => {
+    const { trackerId, resolve } = await approved();
+    const [a, b] = await Promise.all([
+      resolve({ outcome: 'purchased', purchase_price: 47.25 }),
+      resolve({ outcome: 'purchased', purchase_price: 47.25 }),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    expect(purchases(trackerId)).toEqual([{ purchase_price: 47.25, quantity: 2 }]);
+  });
+
+  // The route answers a resolved intent itself; its catch is for a write
+  // that fails after that check. A trigger makes the database refuse it.
+  const refuseIntentUpdates = () => getDb().exec(
+    "CREATE TRIGGER refuse_intent_update BEFORE UPDATE ON purchase_intents BEGIN SELECT RAISE(ABORT, 'refused for the test'); END",
+  );
+
+  it.each([
+    ['resolve', (r: Awaited<ReturnType<typeof approved>>) => r.resolve({ outcome: 'purchased', purchase_price: 47.25 })],
+    ['approve', (r: Awaited<ReturnType<typeof approved>>) => request(makeApp())
+      .post(`/api/buy/${r.intent.token}/approve`).set('Cookie', authCookie(r.userId))],
+  ])('a failed %s write: a generic 409, logged with the intent and tracker ids, never the token', async (step, send) => {
+    const warn = vi.spyOn(logger, 'warn');
+    const r = await approved();
+    if (step === 'approve') getDb().prepare("UPDATE purchase_intents SET status = 'armed' WHERE id = ?").run(r.intent.id);
+    refuseIntentUpdates();
+
+    const res = await send(r);
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: 'intent state changed; please reload' });
+    expect(purchases(r.trackerId)).toEqual([]);
+    const call = warn.mock.calls.find(c => typeof c[1] === 'string' && c[1].startsWith(`buy: ${step} failed`));
+    expect(call?.[0]).toMatchObject({ intent_id: r.intent.id, tracker_id: r.trackerId });
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(r.intent.token);
   });
 });

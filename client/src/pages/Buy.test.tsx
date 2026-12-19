@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import Buy from './Buy';
 import * as api from '../api';
@@ -8,6 +8,8 @@ vi.mock('../api');
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  // The module mock's call counts too: tests below count calls.
+  vi.clearAllMocks();
 });
 
 /** Render the Buy page with a given token in the URL */
@@ -81,30 +83,171 @@ describe('Buy confirmation page', () => {
     buyUrl: null,
   };
 
-  it('Approve opens an http(s) buy URL in a new tab with no opener or referrer', async () => {
-    vi.mocked(api.getBuyIntent).mockResolvedValue(armed);
+  const approvedView = (buyUrl: string | null = 'https://www.amazon.com/dp/B001234', quantity = 1) => ({
+    ...armed,
+    intent: { ...armed.intent, status: 'approved' as const, quantity },
+    buyUrl,
+  });
+  const httpError = (status: number) => Object.assign(new Error(`failed: ${status}`), { status });
+  const priceField = () => screen.getByLabelText(/price you paid/i) as HTMLInputElement;
+
+  it('Approve opens nothing itself; the approved page offers a real store link (no opener, no referrer)', async () => {
+    vi.mocked(api.getBuyIntent).mockResolvedValueOnce(armed).mockResolvedValueOnce(approvedView());
     vi.mocked(api.approveBuyIntent).mockResolvedValue({ buyUrl: 'https://www.amazon.com/dp/B001234' } as never);
     const open = vi.spyOn(window, 'open').mockReturnValue(null);
 
     renderBuy('secret-token-1');
     fireEvent.click(await screen.findByRole('button', { name: /approve/i }));
 
-    await waitFor(() => expect(open).toHaveBeenCalledWith('https://www.amazon.com/dp/B001234', '_blank', 'noopener,noreferrer'));
+    const link = await screen.findByRole('link', { name: /open on amazon/i });
+    expect(link.getAttribute('href')).toBe('https://www.amazon.com/dp/B001234');
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(open).not.toHaveBeenCalled();
   });
 
-  it('Approve refuses a javascript: buy URL, says so, and keeps the token out of the log', async () => {
-    vi.mocked(api.getBuyIntent).mockResolvedValue(armed);
-    vi.mocked(api.approveBuyIntent).mockResolvedValue({ buyUrl: 'javascript:alert(1)' } as never);
-    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+  it('an approved page with a javascript: store link shows no link, says so, and keeps the token out of the log', async () => {
+    vi.mocked(api.getBuyIntent).mockResolvedValue(approvedView('javascript:alert(1)'));
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     renderBuy('secret-token-2');
-    fireEvent.click(await screen.findByRole('button', { name: /approve/i }));
 
     expect(await screen.findByText(/didn't look safe to open/i)).toBeInTheDocument();
-    expect(open).not.toHaveBeenCalled();
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.queryByText(/open on amazon/i)).toBeNull();
     expect(logged).toHaveBeenCalled();
     expect(JSON.stringify(logged.mock.calls)).not.toContain('secret-token-2');
+  });
+
+  describe('the price paid', () => {
+    it('starts at the price it armed at, and "Yes, bought it" sends it', async () => {
+      vi.mocked(api.getBuyIntent).mockResolvedValue(approvedView());
+      vi.mocked(api.resolveBuyIntent).mockResolvedValue();
+      renderBuy('tok');
+      await screen.findByRole('button', { name: /yes, bought it/i });
+      expect(priceField().value).toBe('49.99');
+
+      fireEvent.click(screen.getByRole('button', { name: /yes, bought it/i }));
+      await waitFor(() => expect(api.resolveBuyIntent).toHaveBeenCalledWith('tok', 'purchased', 49.99));
+    });
+
+    it('sends an edited price, rounded to the cent', async () => {
+      vi.mocked(api.getBuyIntent).mockResolvedValue(approvedView());
+      vi.mocked(api.resolveBuyIntent).mockResolvedValue();
+      renderBuy('tok');
+      await screen.findByRole('button', { name: /yes, bought it/i });
+      fireEvent.change(priceField(), { target: { value: '52.499' } });
+      fireEvent.click(screen.getByRole('button', { name: /yes, bought it/i }));
+      await waitFor(() => expect(api.resolveBuyIntent).toHaveBeenCalledWith('tok', 'purchased', 52.5));
+    });
+
+    it('accepts 0 (a free item)', async () => {
+      vi.mocked(api.getBuyIntent).mockResolvedValue(approvedView());
+      vi.mocked(api.resolveBuyIntent).mockResolvedValue();
+      renderBuy('tok');
+      await screen.findByRole('button', { name: /yes, bought it/i });
+      fireEvent.change(priceField(), { target: { value: '0' } });
+      fireEvent.click(screen.getByRole('button', { name: /yes, bought it/i }));
+      await waitFor(() => expect(api.resolveBuyIntent).toHaveBeenCalledWith('tok', 'purchased', 0));
+    });
+
+    it.each([['empty', ''], ['negative', '-1'], ['too large', '1000001']])(
+      'an %s price disables "Yes, bought it" with a hint; "No" still works and sends no price',
+      async (_label, value) => {
+        vi.mocked(api.getBuyIntent).mockResolvedValue(approvedView());
+        vi.mocked(api.resolveBuyIntent).mockResolvedValue();
+        renderBuy('tok');
+        await screen.findByRole('button', { name: /yes, bought it/i });
+        fireEvent.change(priceField(), { target: { value } });
+
+        expect((screen.getByRole('button', { name: /yes, bought it/i }) as HTMLButtonElement).disabled).toBe(true);
+        expect(screen.getByText(/enter the price you paid/i)).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: /^no$/i }));
+        await waitFor(() => expect(api.resolveBuyIntent).toHaveBeenCalledWith('tok', 'not_completed', undefined));
+      },
+    );
+
+    it('a double click on "Yes, bought it" with an edited price sends one resolve, at that price', async () => {
+      vi.mocked(api.getBuyIntent).mockResolvedValue(approvedView());
+      let finish!: () => void;
+      vi.mocked(api.resolveBuyIntent).mockImplementation(() => new Promise<void>(r => { finish = r; }));
+      renderBuy('tok');
+      await screen.findByRole('button', { name: /yes, bought it/i });
+      fireEvent.change(priceField(), { target: { value: '47.25' } });
+      const yes = screen.getByRole('button', { name: /yes, bought it/i });
+      // Both clicks before React re-renders (and disables the button), as a
+      // fast double tap can land.
+      act(() => {
+        yes.click();
+        yes.click();
+      });
+      finish();
+      await waitFor(() => expect(api.getBuyIntent).toHaveBeenCalledTimes(2));
+      expect(api.resolveBuyIntent).toHaveBeenCalledTimes(1);
+      expect(api.resolveBuyIntent).toHaveBeenCalledWith('tok', 'purchased', 47.25);
+    });
+  });
+
+  describe('a failed Approve or Resolve says so', () => {
+    it.each([
+      ['a rate-limited renewal (429)', () => httpError(429), /too many requests/i],
+      ['no network', () => new TypeError('Failed to fetch'), /couldn't reach the server/i],
+      ['a 500', () => httpError(500), /something went wrong/i],
+    ])('Resolve, on %s: a message, the page kept, the token out of the log', async (_label, failure, message) => {
+      vi.mocked(api.getBuyIntent).mockResolvedValue(approvedView());
+      vi.mocked(api.resolveBuyIntent).mockRejectedValue(failure());
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+      renderBuy('secret-token-3');
+      fireEvent.click(await screen.findByRole('button', { name: /yes, bought it/i }));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(message);
+      expect((screen.getByRole('button', { name: /yes, bought it/i }) as HTMLButtonElement).disabled).toBe(false);
+      expect(api.getBuyIntent).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(logged.mock.calls)).not.toContain('secret-token-3');
+    });
+
+    it('Approve, on a 429: a message, and Approve can be tried again', async () => {
+      vi.mocked(api.getBuyIntent).mockResolvedValue(armed);
+      vi.mocked(api.approveBuyIntent).mockRejectedValue(httpError(429));
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+      renderBuy('secret-token-4');
+      fireEvent.click(await screen.findByRole('button', { name: /approve/i }));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(/too many requests/i);
+      expect((screen.getByRole('button', { name: /approve/i }) as HTMLButtonElement).disabled).toBe(false);
+      expect(logged).toHaveBeenCalledWith('buy: approve failed', { trackerId: 7, status: 429 });
+      expect(JSON.stringify(logged.mock.calls)).not.toContain('secret-token-4');
+    });
+
+    it('a 409 (it changed meanwhile) says so and shows where it stands now', async () => {
+      vi.mocked(api.getBuyIntent)
+        .mockResolvedValueOnce(approvedView())
+        .mockResolvedValueOnce({ ...approvedView(), intent: { ...approvedView().intent, status: 'purchased' } });
+      vi.mocked(api.resolveBuyIntent).mockRejectedValue(httpError(409));
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      renderBuy('tok');
+      fireEvent.click(await screen.findByRole('button', { name: /yes, bought it/i }));
+
+      expect(await screen.findByText(/this purchase is closed \(purchased\)/i)).toBeInTheDocument();
+      expect(screen.getByRole('alert')).toHaveTextContent(/changed meanwhile/i);
+    });
+
+    it('a 409 that leaves it approved keeps the edited price, and the next "Yes" sends it', async () => {
+      vi.mocked(api.getBuyIntent).mockResolvedValue(approvedView());
+      vi.mocked(api.resolveBuyIntent).mockRejectedValueOnce(httpError(409)).mockResolvedValueOnce();
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      renderBuy('tok');
+      await screen.findByRole('button', { name: /yes, bought it/i });
+      fireEvent.change(priceField(), { target: { value: '30' } });
+      fireEvent.click(screen.getByRole('button', { name: /yes, bought it/i }));
+
+      await waitFor(() => expect(api.getBuyIntent).toHaveBeenCalledTimes(2));
+      const yes = await screen.findByRole('button', { name: /yes, bought it/i });
+      expect(priceField().value).toBe('30');
+      fireEvent.click(yes);
+      await waitFor(() => expect(api.resolveBuyIntent).toHaveBeenCalledTimes(2));
+      expect(api.resolveBuyIntent).toHaveBeenLastCalledWith('tok', 'purchased', 30);
+    });
   });
 
   it('renders not-found message when getBuyIntent throws NOT_FOUND', async () => {
