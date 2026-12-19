@@ -165,9 +165,19 @@ describe('jsonLdHasOnlyOtherProducts', () => {
     expect(jsonLdHasOnlyOtherProducts(wrap({ '@type': 'WebPage', isRelatedTo: [{ ...recommended, url: '/p/other' }] }), page)).toBe(true);
   });
 
+  it("a fragment-only id is local to the document: it doesn't name the page", () => {
+    const page = ['https://shop.example/p/made-up-widget'];
+    for (const id of ['#rec-1', '#', ' #product-2']) {
+      const onProduct = wrap({ '@type': 'WebPage', isRelatedTo: [{ ...recommended, '@id': id }] });
+      expect(jsonLdHasOnlyOtherProducts(onProduct, page)).toBe(true);
+      const onEntry = wrap({ '@type': 'ItemList', itemListElement: [{ '@type': 'ListItem', '@id': id, item: recommended }] });
+      expect(jsonLdHasOnlyOtherProducts(onEntry, page)).toBe(true);
+    }
+  });
+
   it('empty offers (null, an empty list) make nothing a product', () => {
     const recs = { '@type': 'WebPage', isRelatedTo: [recommended] };
-    for (const offers of [null, []]) {
+    for (const offers of [null, [], {}]) {
       expect(jsonLdHasOnlyOtherProducts(wrap(recs) + wrap({ '@type': 'Organization', name: 'Made-up Store', offers }))).toBe(true);
     }
     expect(jsonLdHasOnlyOtherProducts(wrap(recs) + wrap({ '@type': 'Organization', offers: [{ price: '1' }] }))).toBe(false);

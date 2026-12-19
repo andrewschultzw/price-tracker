@@ -30,7 +30,9 @@ function typesOf(obj: Record<string, unknown>): string[] {
 /** A product or offer of any kind: a product-like type, or anything that carries offers (a Book, a WebPage). */
 export function isProductLike(obj: Record<string, unknown>): boolean {
   const offers = obj.offers;
-  const hasOffers = offers !== undefined && offers !== null && !(Array.isArray(offers) && offers.length === 0);
+  const hasOffers = typeof offers === 'object' && offers !== null
+    ? Object.keys(offers).length > 0 // not [] or {}
+    : offers !== undefined && offers !== null;
   return typesOf(obj).some(t => PRODUCT_LIKE_TYPES.has(t)) || hasOffers;
 }
 
@@ -51,7 +53,9 @@ export function pageRefOf(urls: ReadonlyArray<string | undefined>): PageRef {
 function refersToPage(obj: Record<string, unknown>, page: PageRef): boolean {
   if (page.keys.size === 0) return false;
   for (const v of [obj.url, obj['@id']]) {
-    if (typeof v !== 'string' || !v.trim()) continue;
+    // A fragment-only id ("#rec-1") is local to this document, not a page:
+    // resolved, it would name this one.
+    if (typeof v !== 'string' || !v.trim() || v.trim().startsWith('#')) continue;
     let abs: string;
     try {
       abs = new URL(v, page.base).href;

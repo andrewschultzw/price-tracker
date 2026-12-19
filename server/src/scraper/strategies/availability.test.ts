@@ -80,6 +80,16 @@ describe('extractAvailability', () => {
       expect(extractAvailability(html, ['https://shop.example/p/another-made-up-thing'])).toBeNull();
     });
 
+    it("a recommendation with a fragment-only id doesn't make a sold-out product in stock", () => {
+      const html = ld({
+        '@graph': [
+          { '@type': 'Product', name: 'Made-up Widget', offers: { '@type': 'Offer', price: '59', availability: 'OutOfStock' } },
+          { '@type': 'ItemList', itemListElement: [{ '@type': 'ListItem', item: { ...other('InStock'), '@id': '#rec-1' } }] },
+        ],
+      });
+      expect(extractAvailability(html, ['https://shop.example/p/made-up-widget'])).toBe('out_of_stock');
+    });
+
     it('also when the list entry names the page, or the URL is relative', () => {
       const item = { '@type': 'Product', name: 'Made-up Widget', offers: { '@type': 'Offer', availability: 'OutOfStock' } };
       const onEntry = ld({ '@type': 'ItemList', itemListElement: [{ '@type': 'ListItem', '@id': '/p/made-up-widget', item }] });
