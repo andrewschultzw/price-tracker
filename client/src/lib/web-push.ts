@@ -118,7 +118,12 @@ export async function dropOtherUsersSubscription(): Promise<boolean> {
     const devices = await listWebPushDevices();
     if (devices.some(d => d.id === id)) return false;
   }
-  await sub.unsubscribe();
+  // Read both again: while the list loaded, this tab or another may have
+  // turned push on for the signed-in user (a new subscription and id).
+  // Then leave it alone.
+  const now = await browserSubscription();
+  if (!now || now.endpoint !== sub.endpoint || storedDeviceId() !== id) return false;
+  await now.unsubscribe();
   try { localStorage.removeItem(DEVICE_ID_LS_KEY); } catch { /* localStorage unavailable: nothing stored */ }
   return true;
 }

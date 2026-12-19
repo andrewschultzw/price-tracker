@@ -37,9 +37,12 @@ const devicesOf = new Map<number, WebPushDevice[]>()
 
 /** A fake browser with a service worker and (optionally) a push subscription. */
 function fakeBrowser(subscribed: boolean) {
-  const state = { subscribed }
-  const sub = { unsubscribe: vi.fn(async () => { state.subscribed = false; return true }) }
-  const reg = { pushManager: { getSubscription: vi.fn(async () => (state.subscribed ? sub : null)) } }
+  const state: { subscribed: boolean; current?: { endpoint: string; unsubscribe: () => Promise<boolean> } } = { subscribed }
+  const sub = {
+    endpoint: 'https://push.example.test/made-up-old',
+    unsubscribe: vi.fn(async () => { state.subscribed = false; return true }),
+  }
+  const reg = { pushManager: { getSubscription: vi.fn(async () => (state.subscribed ? state.current ?? sub : null)) } }
   Object.defineProperty(navigator, 'serviceWorker', {
     configurable: true,
     value: { getRegistration: vi.fn(async () => reg), ready: Promise.resolve(reg) },
@@ -163,6 +166,60 @@ describe('push on a shared browser', () => {
     await act(async () => { auth!.setUser({ ...flagged, must_change_password: false }) })
 
     await waitFor(() => expect(browser.sub.unsubscribe).toHaveBeenCalledTimes(1))
+  })
+
+  it('a check that finishes after the user turned push on (new subscription and id) leaves the new one alone', async () => {
+    const browser = fakeBrowser(true)
+    localStorage.setItem(DEVICE_ID_LS_KEY, '7') // A's
+    const fresh = { endpoint: 'https://push.example.test/made-up-new', unsubscribe: vi.fn(async () => true) }
+    vi.mocked(api.listWebPushDevices).mockImplementationOnce(async () => {
+      // Meanwhile B turns push on in this browser: new subscription, new id.
+      browser.state.current = fresh
+      localStorage.setItem(DEVICE_ID_LS_KEY, '9')
+      return []
+    })
+
+    await renderSignedIn(B)
+    await waitFor(() => expect(api.listWebPushDevices).toHaveBeenCalled())
+    await settled()
+
+    expect(browser.sub.unsubscribe).not.toHaveBeenCalled()
+    expect(fresh.unsubscribe).not.toHaveBeenCalled()
+    expect(localStorage.getItem(DEVICE_ID_LS_KEY)).toBe('9')
+  })
+
+  it('a check that finishes after the same subscription was stored as the user\'s own (new id, same endpoint) leaves it alone', async () => {
+    const browser = fakeBrowser(true)
+    localStorage.setItem(DEVICE_ID_LS_KEY, '7') // A's row, already gone on the server
+    vi.mocked(api.listWebPushDevices).mockImplementationOnce(async () => {
+      // Meanwhile B's Enable sends the same endpoint and stores B's new row.
+      localStorage.setItem(DEVICE_ID_LS_KEY, '9')
+      return []
+    })
+
+    await renderSignedIn(B)
+    await waitFor(() => expect(api.listWebPushDevices).toHaveBeenCalled())
+    await settled()
+
+    expect(browser.sub.unsubscribe).not.toHaveBeenCalled()
+    expect(localStorage.getItem(DEVICE_ID_LS_KEY)).toBe('9')
+  })
+
+  it('a new subscription made in another tab before its id is stored is left alone', async () => {
+    const browser = fakeBrowser(true)
+    localStorage.setItem(DEVICE_ID_LS_KEY, '7') // still A's id: the other tab hasn't stored its own yet
+    const fresh = { endpoint: 'https://push.example.test/made-up-new', unsubscribe: vi.fn(async () => true) }
+    vi.mocked(api.listWebPushDevices).mockImplementationOnce(async () => {
+      browser.state.current = fresh
+      return []
+    })
+
+    await renderSignedIn(B)
+    await waitFor(() => expect(api.listWebPushDevices).toHaveBeenCalled())
+    await settled()
+
+    expect(fresh.unsubscribe).not.toHaveBeenCalled()
+    expect(browser.sub.unsubscribe).not.toHaveBeenCalled()
   })
 
   it("a subscription with no stored device id is treated as not this user's", async () => {
