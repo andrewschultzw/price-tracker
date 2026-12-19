@@ -5,7 +5,7 @@ import { normalizeTrackerUrl, normalizeAmazonUrl, publicProductKey, isShortLinkU
 import { amazonStorefront } from '../lib/affiliate.js';
 import { buildSlug } from '../lib/build-slug.js';
 import { untitledSlug } from '../lib/public-name.js';
-import { createSlugForUrl, movePagesToKey } from './queries.js';
+import { createSlugForUrl, KEY_RULE, movePagesToKey } from './queries.js';
 
 interface Migration {
   version: number;
@@ -1448,6 +1448,29 @@ const migrations: Migration[] = [
       logger.info({ selectorRows, sellers, alerts, selectorRest }, 'Price sources recorded for sellers and alerts');
     },
   },
+  {
+    version: 39,
+    description: 'Price rows and alerts record which key rule wrote their page_key (key_rule)',
+    up: () => {
+      // Regional stores are keyed apart (rekeyRegionalStores). A row this
+      // build keys can carry a regional seller's old US key on purpose (its
+      // read landed on the US store's page), so the every-start pass must
+      // tell this build's rows from an older build's: this build writes
+      // key_rule 2, an older build NULL (no DEFAULT, so its INSERTs leave it
+      // NULL), and the pass moves only NULL rows, then marks them 1. Rows
+      // only; the pass itself runs on every start (runMigrations).
+      const db = getDb();
+      const run = (sql: string): void => { db.prepare(sql).run(); };
+      const cols = (table: string): string[] =>
+        (db.pragma(`table_info(${table})`) as { name: string }[]).map(c => c.name);
+      if (!cols('price_history').includes('key_rule')) run('ALTER TABLE price_history ADD COLUMN key_rule INTEGER');
+      if (!cols('notifications').includes('key_rule')) run('ALTER TABLE notifications ADD COLUMN key_rule INTEGER');
+      // The pass reads a seller's unchecked rows only: once they are all
+      // checked, a start finds none of them.
+      run('CREATE INDEX IF NOT EXISTS idx_price_history_key_unchecked ON price_history(tracker_url_id) WHERE key_rule IS NULL');
+      run('CREATE INDEX IF NOT EXISTS idx_notifications_key_unchecked ON notifications(tracker_url_id) WHERE key_rule IS NULL');
+    },
+  },
 ];
 
 /**
@@ -1524,6 +1547,20 @@ const regionalUrlFilter = (col: string): string =>
  * apart: their seller and tracker move on their next read; their old rows
  * stay where they are.
  *
+ * Only an older build's keys are moved (key_rule, v39). This build can key
+ * a regional seller's read under the old US key on purpose, when the read
+ * landed on the US store's page (an eBay item id is the same on ebay.com),
+ * and moving it would undo the read on every start. So:
+ * - a price row or alert moves only if its key_rule is NULL (an older
+ *   build's); every such row the pass has looked at, moved or not, is
+ *   marked checked (1) and never looked at again, so a later start reads
+ *   only what an older build wrote since (none, outside a rollback);
+ * - a seller's key and its tracker's key move only if the seller's newest
+ *   price row isn't this build's (2). Cron sets both from a read, and writes
+ *   that read's row with them, so a newest row of 2 means this build set
+ *   them. After a rollback the older build's reads are the newest, and
+ *   they move again.
+ *
  * Pages follow #146's rules (movePagesToKey), with one exception: a page
  * whose every tracker moves to one same new key, where no page is, moves
  * with them, slug and title included. They were all on that regional store,
@@ -1532,12 +1569,14 @@ const regionalUrlFilter = (col: string): string =>
  * #146. A tracker left with no page for its key gets one (createSlugForUrl),
  * as after any re-key.
  */
-function rekeyRegionalStores(): { sellers: number; prices: number; alerts: number; trackers: number; pagesMoved: number } {
+function rekeyRegionalStores(): {
+  sellers: number; prices: number; alerts: number; checked: number; trackers: number; pagesMoved: number;
+} {
   const db = getDb();
-  const out = { sellers: 0, prices: 0, alerts: 0, trackers: 0, pagesMoved: 0 };
-  const has = (table: string): boolean =>
-    (db.pragma(`table_info(${table})`) as { name: string }[]).some(c => c.name === 'page_key');
-  if (!has('tracker_urls') || !has('price_history') || !has('notifications')) return out;
+  const out = { sellers: 0, prices: 0, alerts: 0, checked: 0, trackers: 0, pagesMoved: 0 };
+  const has = (table: string, col: string): boolean =>
+    (db.pragma(`table_info(${table})`) as { name: string }[]).some(c => c.name === col);
+  if (!has('tracker_urls', 'page_key') || !has('price_history', 'key_rule') || !has('notifications', 'key_rule')) return out;
 
   // The new key for a row keyed `key` by a seller or tracker on `url`, or
   // null to leave it: the URL's own old key becomes its new key; and a key
@@ -1555,24 +1594,50 @@ function rekeyRegionalStores(): { sellers: number; prices: number; alerts: numbe
     return remade && remade !== key ? remade : null;
   };
 
-  const sellers = db.prepare(`SELECT id, url FROM tracker_urls WHERE ${regionalUrlFilter('url')}`).all() as Array<{ id: number; url: string }>;
-  const rowKeys = db.prepare(
-    `SELECT page_key FROM tracker_urls WHERE id = ?
-     UNION SELECT page_key FROM price_history WHERE tracker_url_id = ?
-     UNION SELECT page_key FROM notifications WHERE tracker_url_id = ?`,
+  // Whether this build set a seller's (and its tracker's) key: its newest
+  // price row is this build's.
+  const keptByThisBuild = (seller: string): string =>
+    `(SELECT ph.key_rule FROM price_history ph WHERE ph.tracker_url_id = ${seller} ORDER BY ph.id DESC LIMIT 1) IS ${KEY_RULE.regional}`;
+  const hasUnchecked = (table: string, seller: string): string =>
+    `EXISTS (SELECT 1 FROM ${table} r WHERE r.tracker_url_id = ${seller} AND r.key_rule IS NULL AND r.page_key IS NOT NULL)`;
+
+  // Sellers with something to look at: unchecked rows, or a key an older
+  // build may have set. Once this build has read a seller, and an older
+  // build hasn't since, a start doesn't read it (all indexed lookups).
+  const sellers = db.prepare(
+    `SELECT tu.id, tu.url, tu.page_key, ${keptByThisBuild('tu.id')} AS kept FROM tracker_urls tu
+      WHERE ${regionalUrlFilter('tu.url')}
+        AND (NOT ${keptByThisBuild('tu.id')} OR ${hasUnchecked('price_history', 'tu.id')} OR ${hasUnchecked('notifications', 'tu.id')})`,
+  ).all() as Array<{ id: number; url: string; page_key: string | null; kept: number }>;
+  // An older build's rows not checked yet (idx_*_key_unchecked). Rows with
+  // no key yet (from a build before v37) wait for fillPageKeys, which runs
+  // after this pass, and are checked on a later start.
+  const uncheckedKeys = db.prepare(
+    `SELECT page_key FROM price_history WHERE tracker_url_id = ? AND key_rule IS NULL AND page_key IS NOT NULL
+     UNION SELECT page_key FROM notifications WHERE tracker_url_id = ? AND key_rule IS NULL AND page_key IS NOT NULL`,
   ).pluck();
+  // Moved rows stay unchecked until markRows, right after, marks them with the rest.
+  const moveRows = (table: 'price_history' | 'notifications') => db.prepare(
+    `UPDATE ${table} SET page_key = ? WHERE tracker_url_id = ? AND page_key = ? AND key_rule IS NULL`,
+  );
+  const markRows = (table: 'price_history' | 'notifications') => db.prepare(
+    `UPDATE ${table} SET key_rule = ${KEY_RULE.checked}
+      WHERE tracker_url_id = ? AND key_rule IS NULL AND page_key IS NOT NULL`,
+  );
+  const [movePrices, moveAlerts, markPrices, markAlerts] =
+    [moveRows('price_history'), moveRows('notifications'), markRows('price_history'), markRows('notifications')];
   const setSeller = db.prepare('UPDATE tracker_urls SET page_key = ? WHERE id = ? AND page_key = ?');
-  const setPrices = db.prepare('UPDATE price_history SET page_key = ? WHERE tracker_url_id = ? AND page_key = ?');
-  const setAlerts = db.prepare('UPDATE notifications SET page_key = ? WHERE tracker_url_id = ? AND page_key = ?');
   for (const s of sellers) {
     if (!onRegionalStore(s.url)) continue;
-    for (const key of rowKeys.all(s.id, s.id, s.id) as Array<string | null>) {
-      const next = key === null ? null : rekey(key, s.url);
+    for (const key of uncheckedKeys.all(s.id, s.id) as string[]) {
+      const next = rekey(key, s.url);
       if (!next) continue;
-      out.sellers += setSeller.run(next, s.id, key).changes;
-      out.prices += setPrices.run(next, s.id, key).changes;
-      out.alerts += setAlerts.run(next, s.id, key).changes;
+      out.prices += movePrices.run(next, s.id, key).changes;
+      out.alerts += moveAlerts.run(next, s.id, key).changes;
     }
+    out.checked += markPrices.run(s.id).changes + markAlerts.run(s.id).changes;
+    const next = s.page_key === null ? null : rekey(s.page_key, s.url);
+    if (next && !s.kept) out.sellers += setSeller.run(next, s.id, s.page_key).changes;
   }
 
   // A tracker's key follows its primary seller (cron re-keys it from that
@@ -1580,7 +1645,7 @@ function rekeyRegionalStores(): { sellers: number; prices: number; alerts: numbe
   const trackers = db.prepare(
     `SELECT t.id, tu.url, t.normalized_url FROM trackers t
        JOIN tracker_urls tu ON tu.tracker_id = t.id AND tu.position = 0
-      WHERE ${regionalUrlFilter('tu.url')}`,
+      WHERE ${regionalUrlFilter('tu.url')} AND NOT ${keptByThisBuild('tu.id')}`,
   ).all() as Array<{ id: number; url: string; normalized_url: string | null }>;
   const setTracker = db.prepare('UPDATE trackers SET normalized_url = ? WHERE id = ?');
   const movers: Array<{ id: number; prev: string; next: string }> = [];
@@ -1727,7 +1792,7 @@ export function runMigrations(): void {
   // an older build keys the old way move again after a rollback. Reads only
   // URLs that can be on a regional store; a no-op once all are moved.
   const regional = db.transaction(rekeyRegionalStores)();
-  if (regional.sellers + regional.prices + regional.alerts + regional.trackers + regional.pagesMoved > 0) {
+  if (regional.sellers + regional.prices + regional.alerts + regional.checked + regional.trackers + regional.pagesMoved > 0) {
     logger.warn(regional, 'Keyed regional-store sellers, prices, alerts and trackers apart from their US store');
   }
 
