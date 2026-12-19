@@ -308,6 +308,102 @@ describe('PATCH /api/trackers/:id/urls/:urlId — condition update', () => {
   });
 });
 
+// A seller id from another user's tracker, passed under the caller's own
+// tracker id, must be refused like any other seller the caller doesn't own.
+describe("a seller under a tracker id: only that tracker's own sellers", () => {
+  beforeEach(() => {
+    resetCrypto();
+    initSettingsCrypto(randomBytes(32).toString('base64'));
+    const db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    _setDbForTesting(db);
+    initializeSchema();
+  });
+
+  type SellerRow = { id: number; tracker_id: number; url: string; position: number; condition: string };
+  const sellers = (): SellerRow[] =>
+    getDb().prepare('SELECT id, tracker_id, url, position, condition FROM tracker_urls ORDER BY id').all() as SellerRow[];
+  const trackerUrl = (id: number): string =>
+    (getDb().prepare('SELECT url FROM trackers WHERE id = ?').get(id) as { url: string }).url;
+
+  /** User A's tracker with a primary and a second seller; user B's tracker with two sellers. */
+  function seedTwoUsers() {
+    const a = seedUser('a@example.test');
+    const b = seedUser('b@example.test');
+    const tA = seedTracker(a, 'A tracker');
+    const aPrimary = seedTrackerUrl(tA, 'https://amazon.com/dp/X', 0);
+    const aSecond = seedTrackerUrl(tA, 'https://store-a.example/p/made-up-item', 1);
+    const tB = seedTracker(b, 'B tracker');
+    seedTrackerUrl(tB, 'https://amazon.com/dp/X', 0);
+    seedTrackerUrl(tB, 'https://store-b.example/p/made-up-item', 1);
+    return { a, b, tA, aPrimary, aSecond, tB };
+  }
+
+  it("DELETE: B can't delete A's seller through B's own tracker id", async () => {
+    const { b, aSecond, tB } = seedTwoUsers();
+    const before = sellers();
+
+    const res = await request(await makeApp())
+      .delete(`/api/trackers/${tB}/urls/${aSecond}`)
+      .set('Cookie', authCookie(b));
+
+    expect(res.status).toBe(404);
+    expect(sellers()).toEqual(before);
+  });
+
+  it("DELETE: B can't delete A's primary seller through B's own tracker id, so A's URL stays", async () => {
+    const { b, tA, aPrimary, tB } = seedTwoUsers();
+    const before = sellers();
+
+    const res = await request(await makeApp())
+      .delete(`/api/trackers/${tB}/urls/${aPrimary}`)
+      .set('Cookie', authCookie(b));
+
+    expect(res.status).toBe(404);
+    expect(sellers()).toEqual(before);
+    expect(trackerUrl(tA)).toBe('https://amazon.com/dp/X');
+  });
+
+  it("DELETE: B can't delete A's seller through A's tracker id either", async () => {
+    const { b, tA, aSecond } = seedTwoUsers();
+    const before = sellers();
+
+    const res = await request(await makeApp())
+      .delete(`/api/trackers/${tA}/urls/${aSecond}`)
+      .set('Cookie', authCookie(b));
+
+    expect(res.status).toBe(404);
+    expect(sellers()).toEqual(before);
+  });
+
+  it('DELETE: the owner still deletes their own seller, and a deleted primary is still replaced', async () => {
+    const { a, tA, aPrimary, aSecond } = seedTwoUsers();
+
+    const res = await request(await makeApp())
+      .delete(`/api/trackers/${tA}/urls/${aPrimary}`)
+      .set('Cookie', authCookie(a));
+
+    expect(res.status).toBe(200);
+    expect(sellers().filter(s => s.tracker_id === tA)).toEqual([
+      { id: aSecond, tracker_id: tA, url: 'https://store-a.example/p/made-up-item', position: 0, condition: 'new' },
+    ]);
+    expect(trackerUrl(tA)).toBe('https://store-a.example/p/made-up-item');
+  });
+
+  it("PATCH condition: B can't change A's seller through B's own tracker id", async () => {
+    const { b, aSecond, tB } = seedTwoUsers();
+    const before = sellers();
+
+    const res = await request(await makeApp())
+      .patch(`/api/trackers/${tB}/urls/${aSecond}`)
+      .set('Cookie', authCookie(b))
+      .send({ condition: 'refurb' });
+
+    expect(res.status).toBe(404);
+    expect(sellers()).toEqual(before);
+  });
+});
+
 async function makeAppWithUser(userId: number): Promise<express.Express> {
   const trackerRoutes = (await import('./trackers.js')).default;
   const app = express();

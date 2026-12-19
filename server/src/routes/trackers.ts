@@ -513,7 +513,13 @@ router.delete('/:id/urls/:urlId', (req: Request, res: Response) => {
     res.status(404).json({ error: 'Tracker not found' });
     return;
   }
-  const result = deleteTrackerUrl(Number(req.params.urlId));
+  const result = deleteTrackerUrl(Number(req.params.urlId), tracker.id);
+  if (result.notFound) {
+    // Not a seller of this tracker: 404, as for a seller that doesn't
+    // exist, so another user's seller ids aren't revealed.
+    res.status(404).json({ error: 'Tracker URL not found' });
+    return;
+  }
   if (!result.deleted) {
     res.status(400).json({ error: result.error || 'Could not delete seller' });
     return;
