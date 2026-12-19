@@ -41,14 +41,7 @@ export function cleanProductTitle(raw: string): string | null {
   return t.length > MAX_TITLE_LENGTH ? t.slice(0, MAX_TITLE_LENGTH).trim() : t;
 }
 
-/**
- * JSON-LD properties that hold OTHER products: a recommendations strip or a
- * category list (ItemList.itemListElement), related, similar and accessory
- * products. A Product found under one of these isn't the page's product, so
- * the walk doesn't go in. @graph and mainEntity (the page's own product) and
- * other containers are still walked.
- */
-const OTHER_PRODUCT_KEYS = new Set(['itemListElement', 'isRelatedTo', 'isSimilarTo', 'isAccessoryOrSparePartFor']);
+import { OTHER_PRODUCT_KEYS } from './jsonld.js';
 
 function findNameInJsonLd(data: unknown): string | null {
   if (!data || typeof data !== 'object') return null;
