@@ -14,3 +14,34 @@ export function safeReturnPath(raw: unknown, fallback = '/'): string {
   if (/[\\\u0000-\u001f\u007f]/.test(raw)) return fallback;
   return raw;
 }
+
+/** The sign-in page itself: never a place to come back to after signing in. */
+function isLoginPage(path: string): boolean {
+  return /^\/login(?:[/?#]|$)/.test(path);
+}
+
+/**
+ * The login page, carrying where to come back to (`/login?next=<path>`):
+ * `here` is the page the user was on, path and query. Only a path
+ * safeReturnPath accepts is carried, and none for the home page or the
+ * login page itself.
+ */
+export function loginUrlReturningTo(here: string): string {
+  const path = safeReturnPath(here, '');
+  if (!path || path === '/' || isLoginPage(path)) return '/login';
+  return `/login?next=${encodeURIComponent(path)}`;
+}
+
+/**
+ * Where to go after signing in: the `from` our own links put in router
+ * state, else the login URL's `?next=` (anyone can craft that link), each
+ * only if safeReturnPath accepts it and it isn't the login page; else home.
+ */
+export function returnPathAfterLogin(stateFrom: unknown, search: string): string {
+  const next = new URLSearchParams(search).get('next');
+  for (const candidate of [stateFrom, next]) {
+    const path = safeReturnPath(candidate, '');
+    if (path && !isLoginPage(path)) return path;
+  }
+  return '/';
+}

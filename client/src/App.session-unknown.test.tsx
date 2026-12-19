@@ -1,0 +1,162 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import ProtectedRoute from './components/ProtectedRoute';
+import Login from './pages/Login';
+import * as api from './api';
+import type { User } from './types';
+
+// The page-load sign-in check, and the way back after signing in. Only the
+// calls these pages make are mocked; isSessionUnknown is the real one.
+vi.mock('./api', async importOriginal => {
+  const actual = await importOriginal<typeof import('./api')>();
+  return { ...actual, getSetupStatus: vi.fn(), getMe: vi.fn(), login: vi.fn(), logout: vi.fn() };
+});
+
+const pat: User = {
+  id: 1, email: 'pat@example.test', display_name: 'Pat', role: 'user', is_active: 1,
+  created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+};
+const httpError = (status: number, message = 'x') => Object.assign(new Error(message), { status });
+
+function Where() {
+  const location = useLocation();
+  return <div data-testid="where">{location.pathname}{location.search}</div>;
+}
+
+function renderAt(entry: string) {
+  return render(
+    <MemoryRouter initialEntries={[entry]}>
+      <AuthProvider>
+        <Routes>
+          <Route path="/login" element={<><Login /><Where /></>} />
+          <Route path="*" element={<><ProtectedRoute><p>Signed-in page</p></ProtectedRoute><Where /></>} />
+        </Routes>
+      </AuthProvider>
+    </MemoryRouter>,
+  );
+}
+
+beforeEach(() => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.mocked(api.getSetupStatus).mockResolvedValue({ needsSetup: false, hasSetupToken: false });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.mocked(api.getMe).mockReset();
+  vi.mocked(api.getSetupStatus).mockReset();
+  vi.mocked(api.login).mockReset();
+});
+
+describe('a page load that cannot tell who is signed in', () => {
+  it.each([
+    ['the network fails', () => new TypeError('Failed to fetch')],
+    ['the renewal could not reach the server', () => new Error("Couldn't reach the server to renew your session.")],
+    ['a 502', () => httpError(502)],
+    ['a rate limit', () => httpError(429)],
+  ])('when %s: offers to try again, not the login page', async (_label, err) => {
+    vi.mocked(api.getMe).mockRejectedValueOnce(err()).mockResolvedValueOnce(pat);
+    renderAt('/buy/made-up-token');
+    expect(await screen.findByText("Couldn't reach the server.")).toBeTruthy();
+    expect(screen.getByTestId('where').textContent).not.toContain('/login');
+
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }));
+    expect(await screen.findByText('Signed-in page')).toBeTruthy();
+    expect(screen.getByTestId('where').textContent).toBe('/buy/made-up-token');
+    expect(api.getMe).toHaveBeenCalledTimes(2);
+  });
+
+  it('also when the setup check itself fails', async () => {
+    vi.mocked(api.getSetupStatus).mockRejectedValueOnce(httpError(503));
+    renderAt('/settings');
+    expect(await screen.findByText("Couldn't reach the server.")).toBeTruthy();
+  });
+
+  it('a retry that finds the session ended goes to the login page', async () => {
+    vi.mocked(api.getMe).mockRejectedValueOnce(new TypeError('Failed to fetch')).mockRejectedValueOnce(httpError(401));
+    renderAt('/settings');
+    fireEvent.click(await screen.findByRole('button', { name: /try again/i }));
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/login'));
+    expect(screen.queryByText("Couldn't reach the server.")).toBeNull();
+  });
+
+  it('signing in after a failed check, then logging out, shows the login page (the flag is cleared)', async () => {
+    vi.mocked(api.getMe).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    vi.mocked(api.login).mockResolvedValueOnce(pat);
+    vi.mocked(api.logout).mockResolvedValueOnce({ success: true });
+    function SignInThenOut() {
+      const auth = useAuth();
+      return (
+        <>
+          <button onClick={() => { void auth.login('pat@example.test', 'made-up-pass-1'); }}>in</button>
+          <button onClick={() => { void auth.logout(); }}>out</button>
+        </>
+      );
+    }
+    render(
+      <MemoryRouter initialEntries={['/settings']}>
+        <AuthProvider>
+          <SignInThenOut />
+          <Routes>
+            <Route path="/login" element={<Where />} />
+            <Route path="*" element={<><ProtectedRoute><p>Signed-in page</p></ProtectedRoute><Where /></>} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByText("Couldn't reach the server.");
+    fireEvent.click(screen.getByRole('button', { name: 'in' }));
+    await screen.findByText('Signed-in page');
+    fireEvent.click(screen.getByRole('button', { name: 'out' }));
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/login'));
+  });
+
+  it('another 4xx (a 404 from /auth/me) is signed out too, so nobody is stuck retrying', async () => {
+    vi.mocked(api.getMe).mockRejectedValueOnce(httpError(404, 'User not found'));
+    renderAt('/settings');
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/login'));
+  });
+
+  it('a 401 (renewal refused) is signed out: the login page', async () => {
+    vi.mocked(api.getMe).mockRejectedValueOnce(httpError(401, 'Unauthorized'));
+    renderAt('/settings');
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/login'));
+    expect(screen.queryByText("Couldn't reach the server.")).toBeNull();
+  });
+});
+
+describe('signing in brings the user back', () => {
+  async function signIn() {
+    vi.mocked(api.login).mockResolvedValueOnce(pat);
+    fireEvent.change(document.querySelector('input[type="email"]')!, { target: { value: 'pat@example.test' } });
+    fireEvent.change(document.querySelector('input[type="password"]')!, { target: { value: 'made-up-pass-1' } });
+    fireEvent.click(screen.getByRole('button', { name: /sign in/i }));
+  }
+
+  it('to ?next= after a full page load to the login page (an expired session)', async () => {
+    vi.mocked(api.getMe).mockRejectedValueOnce(httpError(401));
+    renderAt('/login?next=%2Fbuy%2Fmade-up-token%3Ffrom%3Dpush');
+    await screen.findByRole('button', { name: /sign in/i });
+    await signIn();
+    expect(await screen.findByText('Signed-in page')).toBeTruthy();
+    expect(screen.getByTestId('where').textContent).toBe('/buy/made-up-token?from=push');
+  });
+
+  it('home, for a ?next= that leaves the site', async () => {
+    vi.mocked(api.getMe).mockRejectedValueOnce(httpError(401));
+    renderAt('/login?next=%2F%2Fevil.example%2Fx');
+    await screen.findByRole('button', { name: /sign in/i });
+    await signIn();
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/'));
+  });
+
+  it('to the page ProtectedRoute intercepted (router state), as before', async () => {
+    vi.mocked(api.getMe).mockRejectedValueOnce(httpError(401));
+    renderAt('/share?url=https%3A%2F%2Fexample.com%2Fx');
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/login'));
+    await signIn();
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/share?url=https%3A%2F%2Fexample.com%2Fx'));
+  });
+});

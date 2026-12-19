@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
-import { getMe, login as apiLogin, logout as apiLogout, getSetupStatus, settleSessionChanges, LOGOUT_SETTLE_WAIT_MS } from '../api';
+import { getMe, isSessionUnknown, login as apiLogin, logout as apiLogout, getSetupStatus, settleSessionChanges, LOGOUT_SETTLE_WAIT_MS } from '../api';
 import type { User } from '../types';
 import { dropOtherUsersSubscription, unsubscribePush, LOGOUT_DEVICE_DELETE_TIMEOUT_MS } from '../lib/web-push';
 
@@ -7,6 +7,14 @@ interface AuthState {
   user: User | null;
   loading: boolean;
   needsSetup: boolean;
+  /**
+   * The page-load check couldn't tell whether anyone is signed in (no
+   * network, a 5xx, a rate limit). `user` is null, but the session may be
+   * fine: offer retryAuth rather than the login page.
+   */
+  serverUnreachable: boolean;
+  /** Run the page-load sign-in check again. */
+  retryAuth: () => void;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   /** A logout is under way (any caller's). */
@@ -28,6 +36,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [needsSetup, setNeedsSetup] = useState(false);
+  const [serverUnreachable, setServerUnreachable] = useState(false);
 
   const checkAuth = useCallback(async () => {
     try {
@@ -40,17 +49,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       const me = await getMe();
       setUser(me);
-    } catch {
-      // TODO(debt): a renewal that couldn't reach the server (offline, a 502
-      // or 429) lands here too and shows the login page, though the session
-      // may be fine; a reload recovers. See tasks/todo.md.
+    } catch (err) {
       setUser(null);
+      // No network, a 5xx or a rate limit says nothing about the session:
+      // signed-in pages offer to try again instead of the login page.
+      if (isSessionUnknown(err)) {
+        console.error("Couldn't check who is signed in", err);
+        setServerUnreachable(true);
+      }
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => { checkAuth(); }, [checkAuth]);
+
+  const retryAuth = () => {
+    setServerUnreachable(false);
+    setLoading(true);
+    void checkAuth();
+  };
 
   // A shared browser may still be subscribed for a previous user (they
   // didn't log out, or their session ran out): whenever someone is signed
@@ -78,6 +96,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = async (email: string, password: string) => {
     const loggedIn = await apiLogin(email, password);
     setLogoutFailed(false);
+    setServerUnreachable(false);
     setUser(loggedIn);
   };
 
@@ -119,6 +138,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const handleSetUser = (u: User) => {
     setLogoutFailed(false);
+    setServerUnreachable(false);
     setUser(u);
     setNeedsSetup(false);
   };
@@ -129,7 +149,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider value={{
-      user, loading, needsSetup, login, logout, loggingOut, logoutFailed, setUser: handleSetUser, clearMustChangePassword,
+      user, loading, needsSetup, serverUnreachable, retryAuth, login, logout, loggingOut, logoutFailed, setUser: handleSetUser, clearMustChangePassword,
     }}>
       {children}
     </AuthContext.Provider>

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { getMe, getTrackers, getSettings } from './api';
+import { getMe, getTrackers, getSettings, isSessionUnknown } from './api';
 
 // A fake server: every call is answered by `route`, and each path's calls are counted.
 let calls: string[];
@@ -77,13 +77,31 @@ describe('session renewal', () => {
     expect(window.location.href).toBe('/login');
   });
 
-  it('a network error during renewal counts as a failed renewal, and is logged', async () => {
+  it('a network error during renewal is logged, and getMe reports it as unknown, not signed out', async () => {
     route = async path => {
       if (path === '/auth/refresh') throw new TypeError('Failed to fetch');
       return json(401, { error: 'Unauthorized' });
     };
-    await expect(getMe()).rejects.toThrow('Unauthorized');
+    const err = await getMe().then(() => { throw new Error('expected a rejection'); }, e => e);
+    expect(String(err)).toContain("Couldn't reach the server to renew your session");
+    expect(isSessionUnknown(err)).toBe(true);
     expect(consoleError).toHaveBeenCalledWith('Session renewal failed', expect.any(TypeError));
+  });
+
+  it('a refused renewal: getMe throws the 401, which means signed out', async () => {
+    route = async path => json(401, { error: path === '/auth/refresh' ? 'No refresh token' : 'Unauthorized' });
+    const err = await getMe().then(() => { throw new Error('expected a rejection'); }, e => e);
+    expect(err).toMatchObject({ status: 401, message: 'Unauthorized' });
+    expect(isSessionUnknown(err)).toBe(false);
+  });
+
+  it.each([
+    ['a 502 from the renewal', 502],
+    ['a 429 from the renewal', 429],
+  ])('%s: getMe reports it as unknown', async (_label, status) => {
+    route = async path => path === '/auth/refresh' ? json(status, { error: 'x' }) : json(401, { error: 'Unauthorized' });
+    const err = await getMe().then(() => { throw new Error('expected a rejection'); }, e => e);
+    expect(isSessionUnknown(err)).toBe(true);
   });
 
   it('a rate-limited renewal (429) does not send the user to the login page', async () => {

@@ -4,6 +4,7 @@ import { BarChart3 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { ChangePasswordForm } from '../components/ChangePasswordForm';
 import LogoutButton from '../components/LogoutButton';
+import ServerUnreachable from '../components/ServerUnreachable';
 import useTitle from '../useTitle';
 
 /**
@@ -14,12 +15,13 @@ import useTitle from '../useTitle';
  */
 export default function ChangePassword() {
   useTitle('Choose a new password');
-  const { user, loading, clearMustChangePassword } = useAuth();
+  const { user, loading, serverUnreachable, clearMustChangePassword } = useAuth();
   const [changed, setChanged] = useState(false);
 
   if (loading) {
     return <div className="flex items-center justify-center h-64 text-text-muted">Loading...</div>;
   }
+  if (!user && serverUnreachable) return <ServerUnreachable />;
   if (!user) return <Navigate to="/login" replace />;
   if (changed) return <Navigate to="/" replace />;
   // Nothing to do here; the Settings card is where a signed-in user changes it.
