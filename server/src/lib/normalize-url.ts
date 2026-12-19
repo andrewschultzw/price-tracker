@@ -124,13 +124,18 @@ export function normalizeAmazonUrl(url: string): string | null {
   return `https://www.${bare}/dp/${asin}`;
 }
 
-/** Store short-link hosts: a link on one names a product only once a fetch follows it. */
-const SHORT_LINK_HOSTS = new Set(['a.co', 'amzn.to']);
+/**
+ * Store short-link hosts: a link on one names a product only once a fetch
+ * follows it. amzn.eu (a European Amazon store's links) has no domain alias,
+ * so its key keeps its own host (amzn.eu/d/x): aliased to amazon.com it would
+ * share a key with a.co/d/x, another link's code.
+ */
+const SHORT_LINK_HOSTS = new Set(['a.co', 'amzn.to', 'amzn.eu']);
 
 /**
- * True for a store short link (a.co, amzn.to). Its key (normalizeTrackerUrl)
- * keeps the store's domain, not the short host (a.co/d/x keys as
- * amazon.com/d/x), so test the URL, not the key.
+ * True for a store short link (a.co, amzn.to, amzn.eu). Its key
+ * (normalizeTrackerUrl) can keep the store's domain, not the short host
+ * (a.co/d/x keys as amazon.com/d/x), so test the URL, not the key.
  */
 export function isShortLinkUrl(url: string): boolean {
   return SHORT_LINK_HOSTS.has(safeHost(url).toLowerCase().replace(/^www\./, ''));

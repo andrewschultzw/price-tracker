@@ -1509,7 +1509,7 @@ const migrations: Migration[] = [
  * Give every seller, price row and alert with no page_key one (v37). Rows
  * only; idempotent (rows that have one are skipped).
  * - A seller: its own URL's key. A primary on a store short link (a.co,
- *   amzn.to) gets its tracker's key instead: the full URL its scrapes
+ *   amzn.to, amzn.eu) gets its tracker's key instead: the full URL its scrapes
  *   resolved it to. Any other primary whose last scrape landed elsewhere
  *   (its link redirects) keeps its own key, so its earlier prices, which may
  *   have been read on its own site, never land on the page it now reaches;
@@ -1575,7 +1575,7 @@ const regionalUrlFilter = (col: string): string =>
  * amazon.in/<title>/dp/<asin>, becomes amazon.in/dp/<asin>). Any other row
  * read on another page (a redirect) keeps its key. A tracker moves the same
  * way, by its primary seller's URL (what cron re-keys it from), when that
- * is on a regional store. Short links (a.co, amzn.to) can't be told
+ * is on a regional store. Short links (a.co, amzn.to, amzn.eu) can't be told
  * apart: their seller and tracker move on their next read; their old rows
  * stay where they are.
  *
@@ -1687,7 +1687,8 @@ function rekeyRegionalStores(): {
   const setTracker = db.prepare('UPDATE trackers SET normalized_url = ? WHERE id = ?');
   const movers: Array<{ id: number; prev: string; next: string }> = [];
   for (const t of trackers) {
-    // A short link (a.co, amzn.to) is never on a regional store: rekey leaves it.
+    // A short link's URL (a.co, amzn.to, amzn.eu) is never on a regional
+    // store, even when it resolves to one: rekey leaves it.
     const next = t.normalized_url === null ? null : rekey(t.normalized_url, t.url);
     if (!next) continue;
     setTracker.run(next, t.id);

@@ -793,7 +793,7 @@ type BoundPage = { slug: string; normalized_url: string; product_title: string |
 /**
  * Move the public page(s) bound to a tracker onto the tracker's new key.
  * - The page's key is the key of the tracker's own store short link (a.co,
- *   amzn.to) and a page owns the new key: the new key is what that link
+ *   amzn.to, amzn.eu) and a page owns the new key: the new key is what that link
  *   resolves to, one product. The page folds into the page that owns it
  *   (foldPageInto). While another tracker is still on the short key, the
  *   fold waits: the page is bound to the oldest such tracker, and folds

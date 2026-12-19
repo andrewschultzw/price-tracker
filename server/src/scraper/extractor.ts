@@ -86,6 +86,7 @@ export function isOutOfStock(r: ScrapeOutcome): r is OutOfStockResult {
  *   - amazon.com / amazon.co.uk / amazon.de / smile.amazon.com / etc.
  *   - a.co (short-link host before redirect resolves)
  *   - amzn.to (short-link host before redirect resolves)
+ *   - amzn.eu (short-link host before redirect resolves)
  *   - homedepot.com: its store-card promo ("Pay $X after $25 OFF ...")
  *     sits on every product page and the regex reads it as the price.
  *     Home Depot ships JSON-LD, so the structured strategies cover it.
@@ -95,7 +96,7 @@ export function isPageWideRegexUnsafeHost(host: string): boolean {
 }
 
 function isAmazonHost(host: string): boolean {
-  return /(?:^|\.)amazon\.[a-z.]+$|^a\.co$|^amzn\.to$/i.test(host);
+  return /(?:^|\.)amazon\.[a-z.]+$|^a\.co$|^amzn\.to$|^amzn\.eu$/i.test(host);
 }
 
 function safeHostname(url: string): string {

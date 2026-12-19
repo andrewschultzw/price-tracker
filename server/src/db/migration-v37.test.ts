@@ -114,6 +114,25 @@ describe('migration v37: prices keyed by the page they were read on', () => {
     expect(getStatsForNormalizedUrl(STORE_KEY)).toMatchObject({ lowest_ever_price: null, sample_count: 0 });
   });
 
+  it("an amzn.eu primary is a short link too: it gets its tracker's resolved key", () => {
+    const db = getDb();
+    const userId = Number(db.prepare(
+      `INSERT INTO users (email, password_hash, display_name, role, is_active) VALUES ('kim@example.test', 'h', 'Kim', 'user', 1)`,
+    ).run().lastInsertRowid);
+    const deKey = 'amazon.de/dp/b0madeupde';
+    const t = createTracker({ name: 'Widget', url: 'https://amzn.eu/d/MadeUpEuWidget1', user_id: userId }).id;
+    const seller = (db.prepare('SELECT id FROM tracker_urls WHERE tracker_id = ?').get(t) as { id: number }).id;
+    db.prepare('INSERT INTO price_history (tracker_id, tracker_url_id, price) VALUES (?, ?, 20)').run(t, seller);
+    // Its scrapes resolved the short link to the store's page.
+    db.prepare('UPDATE trackers SET normalized_url = ? WHERE id = ?').run(deKey, t);
+    dropPageKeyColumns();
+
+    runMigrations();
+
+    expect(sellerKeys()).toEqual([{ id: seller, page_key: deKey }]);
+    expect(priceKeys()).toEqual([{ price: 20, page_key: deKey }]);
+  });
+
   it('running it again changes nothing', () => {
     seed();
     dropPageKeyColumns();
