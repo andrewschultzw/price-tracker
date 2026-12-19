@@ -32,6 +32,8 @@ function mockAuth(overrides: { user: User; logout: () => Promise<void> }): Retur
     logoutFailed: false,
     loading: false,
     needsSetup: false,
+    serverUnreachable: false,
+    retryAuth: vi.fn(),
     login: vi.fn(),
     setUser: vi.fn(),
     clearMustChangePassword: vi.fn(),

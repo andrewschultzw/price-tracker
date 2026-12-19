@@ -107,6 +107,15 @@ describe('signed-in helpers renew an expired session', () => {
     expect(count(path)).toBe(2); // retried once, not again
   });
 
+  it('the login page it sends the user to brings them back to this page (?next=)', async () => {
+    Object.defineProperty(window, 'location', {
+      configurable: true, writable: true, value: { href: START, pathname: '/buy/made-up-token', search: '?from=push' },
+    });
+    expiredSession(401);
+    await expect(getBuyIntent('made-up-token')).rejects.toThrow('Session expired');
+    expect(window.location.href).toBe('/login?next=%2Fbuy%2Fmade-up-token%3Ffrom%3Dpush');
+  });
+
   it('a refused renewal sends the user to the login page without a retry', async () => {
     expiredSession(401);
     await expect(createApiToken('laptop')).rejects.toThrow('Session expired');
