@@ -152,6 +152,27 @@ describe('jsonLdHasOnlyOtherProducts', () => {
     expect(jsonLdHasOnlyOtherProducts(html, ['https://shop.example/p/another-made-up-thing'])).toBe(true);
   });
 
+  it('the page may be named on the list entry, or by a URL relative to the page', () => {
+    const page = ['https://shop.example/p/made-up-widget'];
+    const onEntry = wrap({
+      '@type': 'ItemList',
+      itemListElement: [{ '@type': 'ListItem', url: 'https://shop.example/p/made-up-widget', item: { '@type': 'Product', name: 'Made-up Widget' } }],
+    });
+    expect(jsonLdHasOnlyOtherProducts(onEntry, page)).toBe(false);
+    const relative = wrap({ '@type': 'WebPage', isRelatedTo: [{ ...recommended, url: '/p/made-up-widget' }] });
+    expect(jsonLdHasOnlyOtherProducts(relative, page)).toBe(false);
+    // A relative URL of another page stays other.
+    expect(jsonLdHasOnlyOtherProducts(wrap({ '@type': 'WebPage', isRelatedTo: [{ ...recommended, url: '/p/other' }] }), page)).toBe(true);
+  });
+
+  it('empty offers (null, an empty list) make nothing a product', () => {
+    const recs = { '@type': 'WebPage', isRelatedTo: [recommended] };
+    for (const offers of [null, []]) {
+      expect(jsonLdHasOnlyOtherProducts(wrap(recs) + wrap({ '@type': 'Organization', name: 'Made-up Store', offers }))).toBe(true);
+    }
+    expect(jsonLdHasOnlyOtherProducts(wrap(recs) + wrap({ '@type': 'Organization', offers: [{ price: '1' }] }))).toBe(false);
+  });
+
   it("a breadcrumb list is neither the page's product nor another one", () => {
     const crumbs = {
       '@type': 'BreadcrumbList',

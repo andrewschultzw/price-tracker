@@ -27,30 +27,51 @@ function typesOf(obj: Record<string, unknown>): string[] {
     .map(t => t.replace(/^(?:https?:\/\/schema\.org\/|schema:)/i, ''));
 }
 
-/** A product or offer of any kind: a product-like type, or anything that carries `offers` (a Book, a WebPage). */
+/** A product or offer of any kind: a product-like type, or anything that carries offers (a Book, a WebPage). */
 export function isProductLike(obj: Record<string, unknown>): boolean {
-  return typesOf(obj).some(t => PRODUCT_LIKE_TYPES.has(t)) || 'offers' in obj;
+  const offers = obj.offers;
+  const hasOffers = offers !== undefined && offers !== null && !(Array.isArray(offers) && offers.length === 0);
+  return typesOf(obj).some(t => PRODUCT_LIKE_TYPES.has(t)) || hasOffers;
 }
 
-/** The page keys (normalizeTrackerUrl) of the page's URLs, for refersToPage. */
-export function pageKeysOf(urls: ReadonlyArray<string | undefined>): Set<string> {
+/** The page, for namesPage: its keys (normalizeTrackerUrl) and the URL relative references resolve against. */
+export interface PageRef { keys: ReadonlySet<string>; base: string | undefined }
+
+/** The page's URLs (final first, then requested) as a PageRef. */
+export function pageRefOf(urls: ReadonlyArray<string | undefined>): PageRef {
   const keys = new Set<string>();
   for (const u of urls) {
     const k = u ? normalizeTrackerUrl(u) : null;
     if (k) keys.add(k);
   }
-  return keys;
+  return { keys, base: urls.find(u => !!u) };
 }
 
-/** Whether the object's `url` or `@id` is this page: then it is the page's own, wherever it sits. */
-export function refersToPage(obj: Record<string, unknown>, pageKeys: ReadonlySet<string>): boolean {
-  if (pageKeys.size === 0) return false;
+/** Whether the object's `url` or `@id` (absolute, or relative to the page) is this page. */
+function refersToPage(obj: Record<string, unknown>, page: PageRef): boolean {
+  if (page.keys.size === 0) return false;
   for (const v of [obj.url, obj['@id']]) {
-    if (typeof v !== 'string' || !/^https?:\/\//i.test(v)) continue;
-    const k = normalizeTrackerUrl(v);
-    if (k && pageKeys.has(k)) return true;
+    if (typeof v !== 'string' || !v.trim()) continue;
+    let abs: string;
+    try {
+      abs = new URL(v, page.base).href;
+    } catch {
+      continue;
+    }
+    if (!/^https?:\/\//i.test(abs)) continue;
+    const k = normalizeTrackerUrl(abs);
+    if (k && page.keys.has(k)) return true;
   }
   return false;
+}
+
+/**
+ * Whether this object, though under OTHER_PRODUCT_KEYS, is the page's own:
+ * a product, or a list entry (ListItem), that names this page. Its subtree
+ * then counts as the page's own again.
+ */
+export function namesPage(obj: Record<string, unknown>, page: PageRef): boolean {
+  return (isProductLike(obj) || typesOf(obj).includes('ListItem')) && refersToPage(obj, page);
 }
 
 /**
@@ -61,13 +82,14 @@ export function refersToPage(obj: Record<string, unknown>, pageKeys: ReadonlySet
  * those products' prices, so the extractor doesn't run them.
  *
  * Errs towards "has its own": a page stays unflagged when any product or
- * offer (isProductLike) sits outside those keys, when one under them names
- * this page (`url` or `@id`, given pageUrls), or when any JSON-LD script
+ * offer (isProductLike) sits outside those keys, when one under them (or
+ * its list entry) names this page (`url` or `@id`, given pageUrls; relative
+ * ones resolve against the first), or when any JSON-LD script
  * doesn't parse (it may hold the page's own product). A BreadcrumbList is
  * neither the page's product nor another one.
  */
 export function jsonLdHasOnlyOtherProducts(html: string, pageUrls: ReadonlyArray<string | undefined> = []): boolean {
-  const pageKeys = pageKeysOf(pageUrls);
+  const page = pageRefOf(pageUrls);
   const found = { own: false, other: false };
   const scan = (data: unknown, underOther: boolean): void => {
     if (!data || typeof data !== 'object') return;
@@ -77,12 +99,13 @@ export function jsonLdHasOnlyOtherProducts(html: string, pageUrls: ReadonlyArray
     }
     const obj = data as Record<string, unknown>;
     if (typesOf(obj).includes('BreadcrumbList')) return;
+    const other = underOther && !namesPage(obj, page);
     if (isProductLike(obj)) {
-      if (underOther && !refersToPage(obj, pageKeys)) found.other = true;
+      if (other) found.other = true;
       else found.own = true;
     }
     for (const [key, value] of Object.entries(obj)) {
-      scan(value, underOther || OTHER_PRODUCT_KEYS.has(key));
+      scan(value, other || OTHER_PRODUCT_KEYS.has(key));
     }
   };
   const scriptRegex = /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;

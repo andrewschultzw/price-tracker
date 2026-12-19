@@ -80,6 +80,13 @@ describe('extractAvailability', () => {
       expect(extractAvailability(html, ['https://shop.example/p/another-made-up-thing'])).toBeNull();
     });
 
+    it('also when the list entry names the page, or the URL is relative', () => {
+      const item = { '@type': 'Product', name: 'Made-up Widget', offers: { '@type': 'Offer', availability: 'OutOfStock' } };
+      const onEntry = ld({ '@type': 'ItemList', itemListElement: [{ '@type': 'ListItem', '@id': '/p/made-up-widget', item }] });
+      expect(extractAvailability(onEntry, ['https://shop.example/p/made-up-widget'])).toBe('out_of_stock');
+      expect(extractAvailability(onEntry, ['https://shop.example/p/another-made-up-thing'])).toBeNull();
+    });
+
     it("an in-stock offer isn't sold out because its add-on is", () => {
       const html = ld({
         '@type': 'Product', name: 'Made-up Widget',
