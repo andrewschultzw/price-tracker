@@ -55,9 +55,14 @@ export function scrubValue(value: unknown, depth = 0): unknown {
   if (value instanceof Set) return scrubValue([...value], depth + 1);
   if (Array.isArray(value)) return value.map((v) => scrubValue(v, depth + 1));
   const out: Record<string, unknown> = {};
-  for (const [key, v] of Object.entries(value)) {
+  for (const key of Object.keys(value)) {
     if (DROPPED_FIELDS.includes(key)) continue;
-    out[key] = scrubValue(v, depth + 1);
+    try {
+      out[key] = scrubValue((value as Record<string, unknown>)[key], depth + 1);
+    } catch {
+      // A getter that throws loses only its own field, not the rest.
+      out[key] = '[unreadable]';
+    }
   }
   return out;
 }

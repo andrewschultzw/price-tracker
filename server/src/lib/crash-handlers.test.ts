@@ -104,6 +104,16 @@ describe('crashHandler', () => {
     expect(json).not.toContain('4111made-up');
   });
 
+  it('a field whose getter throws is marked unreadable; the rest of the reason is kept', () => {
+    const { logger, fatal } = fakeLogger();
+    const reason = { code: 'E_MADE_UP' };
+    Object.defineProperty(reason, 'broken', { enumerable: true, get: () => { throw new Error('getter blew up'); } });
+    crashHandler(logger, vi.fn())('unhandledRejection')(reason);
+    const text = fatal.mock.calls[0][0].reason as string;
+    expect(text).toContain('E_MADE_UP');
+    expect(text).toContain('[unreadable]');
+  });
+
   it('the crash logger has written its line by the time the call returns', () => {
     const dir = mkdtempSync(join(tmpdir(), 'crash-logger-'));
     const file = join(dir, 'out.log');
