@@ -1518,7 +1518,7 @@ const REGIONAL_URL_FILTER =
  * seller's keys on that store are re-made too (a read's final URL,
  * amazon.in/<title>/dp/<asin>, becomes amazon.in/dp/<asin>). Any other row
  * read on another page (a redirect) keeps its key. A tracker moves the same
- * way, when its own URL is on a regional store and isn't a short link. Short links (a.co, amzn.to) can't be told
+ * way, when its own URL is on a regional store. Short links (a.co, amzn.to) can't be told
  * apart: their seller and tracker move on their next read; their old rows
  * stay where they are.
  *
@@ -1578,7 +1578,8 @@ function rekeyRegionalStores(): { sellers: number; prices: number; alerts: numbe
   const setTracker = db.prepare('UPDATE trackers SET normalized_url = ? WHERE id = ?');
   const movers: Array<{ id: number; prev: string; next: string }> = [];
   for (const t of trackers) {
-    const next = t.normalized_url === null || isShortLinkUrl(t.url) ? null : rekey(t.normalized_url, t.url);
+    // A short link (a.co, amzn.to) is never on a regional store: rekey leaves it.
+    const next = t.normalized_url === null ? null : rekey(t.normalized_url, t.url);
     if (!next) continue;
     setTracker.run(next, t.id);
     movers.push({ id: t.id, prev: t.normalized_url!, next });
