@@ -8,6 +8,8 @@
  * the noisiest source, so retailer boilerplate is stripped before returning.
  */
 
+import { OTHER_PRODUCT_KEYS } from './jsonld.js';
+
 const MAX_TITLE_LENGTH = 200; // trackers.name route-layer max
 
 /** Minimal HTML entity decode for the handful that appear in real titles. */
@@ -40,15 +42,6 @@ export function cleanProductTitle(raw: string): string | null {
   if (!t) return null;
   return t.length > MAX_TITLE_LENGTH ? t.slice(0, MAX_TITLE_LENGTH).trim() : t;
 }
-
-/**
- * JSON-LD properties that hold OTHER products: a recommendations strip or a
- * category list (ItemList.itemListElement), related, similar and accessory
- * products. A Product found under one of these isn't the page's product, so
- * the walk doesn't go in. @graph and mainEntity (the page's own product) and
- * other containers are still walked.
- */
-const OTHER_PRODUCT_KEYS = new Set(['itemListElement', 'isRelatedTo', 'isSimilarTo', 'isAccessoryOrSparePartFor']);
 
 function findNameInJsonLd(data: unknown): string | null {
   if (!data || typeof data !== 'object') return null;
