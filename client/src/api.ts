@@ -3,42 +3,41 @@ import type { Tracker, PriceRecord, ScrapeResult, User, InviteCode, SetupStatus,
 const BASE = '/api';
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
+  const res = await authedFetch(`${BASE}${path}`, {
     headers: { 'Content-Type': 'application/json' },
-    credentials: 'include',
     ...options,
   });
-
-  if (res.status === 401 && !path.startsWith('/auth/')) {
-    const renewed = await refreshSession();
-    if (renewed === 'busy') {
-      // Rate limited: the session is fine, so don't send the user to log in.
-      throw httpError('Too many requests, please try again shortly', 429);
-    }
-    if (renewed === 'renewed') {
-      const retryRes = await fetch(`${BASE}${path}`, {
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        ...options,
-      });
-      if (!retryRes.ok) {
-        if (retryRes.status === 401) {
-          window.location.href = '/login';
-          throw new Error('Session expired');
-        }
-        throw await failure(retryRes);
-      }
-      if (retryRes.status === 204) return undefined as T;
-      return retryRes.json();
-    } else {
-      window.location.href = '/login';
-      throw new Error('Session expired');
-    }
-  }
 
   if (!res.ok) throw await failure(res);
   if (res.status === 204) return undefined as T;
   return res.json();
+}
+
+/**
+ * fetch() for a signed-in call. A 401 renews the session (one renewal per
+ * tab, shared with every other call) and retries once. A refused renewal or
+ * a second 401 sends the user to the login page; a rate-limited renewal
+ * throws a 429 HttpError, since the session may be fine. Any other reply is
+ * returned as it is, so callers keep their own status handling (a 404, the
+ * invite quota).
+ *
+ * Retrying a write is safe: every signed-in route checks the session before
+ * it does anything, so a 401 means nothing was written.
+ */
+async function authedFetch(url: string, init?: RequestInit): Promise<Response> {
+  const send = () => fetch(url, { credentials: 'include', ...init });
+  const res = await send();
+  if (res.status !== 401) return res;
+  const renewed = await refreshSession();
+  if (renewed === 'busy') {
+    throw httpError('Too many requests, please try again shortly', 429);
+  }
+  if (renewed === 'renewed') {
+    const retry = await send();
+    if (retry.status !== 401) return retry;
+  }
+  window.location.href = '/login';
+  throw new Error('Session expired');
 }
 
 /** Where a user who must change their password is sent (a bare page). */
@@ -231,6 +230,16 @@ export const completePasswordReset = (token: string, new_password: string) =>
 
 // Trackers
 export const getTrackers = () => request<Tracker[]>('/trackers');
+
+/** A tracker's public-page slug, or null when it has no public page (404). */
+export async function getTrackerPublicSlug(id: number): Promise<string | null> {
+  const r = await authedFetch(`${BASE}/trackers/${id}/public-slug`);
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`getTrackerPublicSlug failed: ${r.status}`);
+  const data = await r.json() as { slug?: string | null };
+  return data.slug ?? null;
+}
+
 export const getTracker = (id: number) => request<Tracker>(`/trackers/${id}`);
 export const createTracker = (data: {
   name: string; url: string;
@@ -492,14 +501,14 @@ export interface CreatedApiToken extends ApiTokenSummary {
 }
 
 export async function listApiTokens(): Promise<ApiTokenSummary[]> {
-  const r = await fetch('/api/settings/api-tokens', { credentials: 'include' });
+  const r = await authedFetch('/api/settings/api-tokens');
   if (!r.ok) throw new Error(`listApiTokens failed: ${r.status}`);
   return r.json();
 }
 
 export async function createApiToken(name: string): Promise<CreatedApiToken> {
-  const r = await fetch('/api/settings/api-tokens', {
-    method: 'POST', credentials: 'include',
+  const r = await authedFetch('/api/settings/api-tokens', {
+    method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name }),
   });
@@ -508,8 +517,8 @@ export async function createApiToken(name: string): Promise<CreatedApiToken> {
 }
 
 export async function revokeApiToken(id: number): Promise<void> {
-  const r = await fetch(`/api/settings/api-tokens/${id}`, {
-    method: 'DELETE', credentials: 'include',
+  const r = await authedFetch(`/api/settings/api-tokens/${id}`, {
+    method: 'DELETE',
   });
   if (!r.ok) throw new Error(`revokeApiToken failed: ${r.status}`);
 }
@@ -524,21 +533,20 @@ export interface InviteQuota {
 }
 
 export async function getMyInvites(): Promise<InviteCode[]> {
-  const r = await fetch('/api/invites', { credentials: 'include' });
+  const r = await authedFetch('/api/invites');
   if (!r.ok) throw new Error(`getMyInvites failed: ${r.status}`);
   return r.json();
 }
 
 export async function getMyInviteQuota(): Promise<InviteQuota> {
-  const r = await fetch('/api/invites/quota', { credentials: 'include' });
+  const r = await authedFetch('/api/invites/quota');
   if (!r.ok) throw new Error(`getMyInviteQuota failed: ${r.status}`);
   return r.json();
 }
 
 export async function createMyInvite(expires_at?: string): Promise<InviteCode> {
-  const r = await fetch('/api/invites', {
+  const r = await authedFetch('/api/invites', {
     method: 'POST',
-    credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ expires_at }),
   });
@@ -548,9 +556,8 @@ export async function createMyInvite(expires_at?: string): Promise<InviteCode> {
 }
 
 export async function deleteMyInvite(id: number): Promise<void> {
-  const r = await fetch(`/api/invites/${id}`, {
+  const r = await authedFetch(`/api/invites/${id}`, {
     method: 'DELETE',
-    credentials: 'include',
   });
   if (!r.ok) throw new Error(`deleteMyInvite failed: ${r.status}`);
 }
@@ -607,15 +614,14 @@ export interface PublicWishlist {
 }
 
 export async function getMyWishlist(): Promise<OwnerWishlist> {
-  const r = await fetch('/api/wishlist/me', { credentials: 'include' });
+  const r = await authedFetch('/api/wishlist/me');
   if (!r.ok) throw new Error(`getMyWishlist failed: ${r.status}`);
   return r.json();
 }
 
 export async function getWishlistShareToken(): Promise<{ token: string; share_url: string }> {
-  const r = await fetch('/api/wishlist/share-token', {
+  const r = await authedFetch('/api/wishlist/share-token', {
     method: 'POST',
-    credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({}),
   });
@@ -624,9 +630,8 @@ export async function getWishlistShareToken(): Promise<{ token: string; share_ur
 }
 
 export async function rotateWishlistShareTokenApi(): Promise<{ token: string; share_url: string }> {
-  const r = await fetch('/api/wishlist/share-token', {
+  const r = await authedFetch('/api/wishlist/share-token', {
     method: 'POST',
-    credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ rotate: true }),
   });
@@ -635,9 +640,8 @@ export async function rotateWishlistShareTokenApi(): Promise<{ token: string; sh
 }
 
 export async function setTrackerWishlist(trackerId: number, isWishlisted: boolean): Promise<void> {
-  const r = await fetch(`/api/wishlist/items/${trackerId}`, {
+  const r = await authedFetch(`/api/wishlist/items/${trackerId}`, {
     method: 'PATCH',
-    credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ is_wishlisted: isWishlisted }),
   });
@@ -768,31 +772,27 @@ export interface BuyIntentView {
 
 /**
  * Fetch a buy-intent confirmation page payload by token.
- * Like the other buy/* helpers, this is an authenticated route so we
- * include credentials; we use raw fetch (like listApiTokens) rather than
- * request() because we need a distinct 404-specific throw vs the generic
- * error path.
+ * A signed-in route: authedFetch renews an expired session, and the
+ * helper keeps its own 404 throw (request() would give the generic error).
  */
 export async function getBuyIntent(token: string): Promise<BuyIntentView> {
-  const r = await fetch(`/api/buy/${encodeURIComponent(token)}`, { credentials: 'include' });
+  const r = await authedFetch(`/api/buy/${encodeURIComponent(token)}`);
   if (r.status === 404) throw new Error('NOT_FOUND');
   if (!r.ok) throw new Error(`getBuyIntent failed: ${r.status}`);
   return r.json();
 }
 
 export async function approveBuyIntent(token: string): Promise<{ buyUrl: string }> {
-  const r = await fetch(`/api/buy/${encodeURIComponent(token)}/approve`, {
+  const r = await authedFetch(`/api/buy/${encodeURIComponent(token)}/approve`, {
     method: 'POST',
-    credentials: 'include',
   });
   if (!r.ok) throw new Error(`approve failed: ${r.status}`);
   return r.json();
 }
 
 export async function resolveBuyIntent(token: string, outcome: 'purchased' | 'not_completed'): Promise<void> {
-  const r = await fetch(`/api/buy/${encodeURIComponent(token)}/resolve`, {
+  const r = await authedFetch(`/api/buy/${encodeURIComponent(token)}/resolve`, {
     method: 'POST',
-    credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ outcome }),
   });
@@ -841,7 +841,12 @@ export async function listMyFeedback(): Promise<FeedbackItem[]> {
   return r.feedback;
 }
 
-/** Same-origin and cookie-checked: only the owner (or the admin) gets the image. */
+/**
+ * Same-origin and cookie-checked: only the owner (or the admin) gets the image.
+ * TODO(debt): an <img> can't renew an expired session, so an image that is the
+ * first request after the access token expired shows broken until a reload
+ * (see tasks/todo.md).
+ */
 export const feedbackAttachmentUrl = (fileId: string) => `${BASE}/feedback/attachments/${encodeURIComponent(fileId)}`;
 
 // Feedback inbox (admin only, session cookie only)

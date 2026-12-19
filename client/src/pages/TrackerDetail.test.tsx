@@ -35,6 +35,7 @@ beforeEach(() => {
   vi.mocked(api.getTrackerUrls).mockResolvedValue([])
   vi.mocked(api.getOverlap).mockResolvedValue(null as never)
   vi.mocked(api.listPurchases).mockResolvedValue({ purchases: [], total: 0 })
+  vi.mocked(api.getTrackerPublicSlug).mockResolvedValue(null)
   // Optional context card: renders nothing without stats.
   vi.mocked(api.getTrackerPriceStats).mockRejectedValue(new Error('not needed here'))
 })
@@ -77,5 +78,24 @@ describe('TrackerDetail: Check Now', () => {
     fireEvent.click(button)
     await waitFor(() => expect(vi.mocked(api.getTracker).mock.calls.length).toBeGreaterThan(loadsBefore))
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+})
+
+describe('TrackerDetail: public page link', () => {
+  it('links to the public page once the slug loads', async () => {
+    vi.mocked(api.getTrackerPublicSlug).mockResolvedValue('made-up-widget')
+    renderPage()
+    const link = await screen.findByRole('link', { name: /view public page/i })
+    expect(link.getAttribute('href')).toBe('/p/made-up-widget')
+    expect(api.getTrackerPublicSlug).toHaveBeenCalledWith(7)
+  })
+
+  it('shows no link, and logs why, when the slug fails to load', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.mocked(api.getTrackerPublicSlug).mockRejectedValue(new Error('getTrackerPublicSlug failed: 500'))
+    renderPage()
+    await screen.findByRole('button', { name: /check now/i })
+    await waitFor(() => expect(logged).toHaveBeenCalledWith('Could not load the public page link', expect.any(Error)))
+    expect(screen.queryByRole('link', { name: /view public page/i })).toBeNull()
   })
 })

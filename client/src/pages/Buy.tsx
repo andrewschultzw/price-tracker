@@ -33,6 +33,8 @@ export default function Buy() {
   const { intent, tracker, buyUrl } = state.data;
   const isOpen = intent.status === 'armed' || intent.status === 'approved';
 
+  // TODO(debt): a failed approve or resolve has no catch, so the user sees
+  // nothing (see tasks/todo.md).
   const onApprove = async () => {
     if (!token) return;
     setBusy(true);

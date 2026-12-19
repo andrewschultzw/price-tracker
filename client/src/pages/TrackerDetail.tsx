@@ -7,7 +7,7 @@ import {
   getTrackerUrls, addTrackerUrl, deleteTrackerUrl, updateTrackerUrlCondition, getOverlap,
   setTrackerWishlist,
   listPurchases, createPurchase,
-  setTrackerArm,
+  setTrackerArm, getTrackerPublicSlug,
 } from '../api'
 import type { NotificationHistoryRow } from '../api'
 import type { Tracker, TrackerUrl, TrackerUrlCondition, PriceRecord, Overlap, Purchase } from '../types'
@@ -222,10 +222,12 @@ export default function TrackerDetail() {
   // missing (404) for trackers with un-normalizable URLs.
   useEffect(() => {
     if (!Number.isFinite(trackerId)) return
-    fetch(`/api/trackers/${trackerId}/public-slug`, { credentials: 'include' })
-      .then(r => r.ok ? r.json() : null)
-      .then(data => setPublicSlug(data?.slug ?? null))
-      .catch(() => setPublicSlug(null))
+    getTrackerPublicSlug(trackerId)
+      .then(setPublicSlug)
+      .catch(err => {
+        console.error('Could not load the public page link', err)
+        setPublicSlug(null)
+      })
   }, [trackerId])
 
   const handleCheck = async () => {
@@ -858,6 +860,7 @@ export default function TrackerDetail() {
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <h2 className="text-lg font-semibold">Price History</h2>
           <div className="flex flex-wrap items-center gap-2">
+            {/* TODO(debt): plain links can't renew an expired session (see tasks/todo.md). */}
             <a
               href={`/api/trackers/${trackerId}/export?format=csv`}
               className="flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium bg-surface-hover text-text-muted hover:text-text transition-colors no-underline"
