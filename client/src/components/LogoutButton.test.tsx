@@ -14,8 +14,8 @@ vi.mock('../api', () => ({
   getMe: vi.fn(),
   login: vi.fn(),
   logout: vi.fn(),
-  settleRenewal: vi.fn(async () => {}),
-  LOGOUT_RENEWAL_WAIT_MS: 4000,
+  settleSessionChanges: vi.fn(async () => {}),
+  LOGOUT_SETTLE_WAIT_MS: 4000,
 }))
 vi.mock('../lib/web-push', () => ({
   dropOtherUsersSubscription: vi.fn(async () => false),

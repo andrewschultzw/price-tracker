@@ -100,9 +100,26 @@ async function authRequest<T>(path: string, options?: RequestInit, renew = false
 type Renewal = 'renewed' | 'refused' | 'busy';
 let renewal: Promise<Renewal> | null = null;
 
+/**
+ * Requests in this tab whose replies set this session's cookies (a renewal,
+ * a password change). Logging out waits for them: see settleSessionChanges.
+ */
+const sessionChanges = new Set<Promise<unknown>>();
+function trackSessionChange<T>(request: Promise<T>): Promise<T> {
+  sessionChanges.add(request);
+  const done = () => { sessionChanges.delete(request); };
+  request.then(done, done);
+  return request;
+}
+
+/** How many are under way (tests: a finished one must not stay listed). */
+export function _sessionChangesUnderWayForTests(): number {
+  return sessionChanges.size;
+}
+
 function refreshSession(): Promise<Renewal> {
   if (!renewal) {
-    renewal = (async (): Promise<Renewal> => {
+    renewal = trackSessionChange((async (): Promise<Renewal> => {
       try {
         const res = await fetch(`${BASE}/auth/refresh`, { method: 'POST', credentials: 'include' });
         if (res.ok) return 'renewed';
@@ -111,7 +128,7 @@ function refreshSession(): Promise<Renewal> {
         console.error('Session renewal failed', err);
         return 'refused';
       }
-    })().finally(() => { renewal = null; });
+    })()).finally(() => { renewal = null; });
   }
   return renewal;
 }
@@ -125,27 +142,29 @@ export const register = (data: {
   invite_code?: string; setup_token?: string;
 }) => authRequest<User>('/auth/register', { method: 'POST', body: JSON.stringify(data) });
 
-/** How long logging out waits for a session renewal already under way. */
-export const LOGOUT_RENEWAL_WAIT_MS = 4000;
+/** How long logging out waits for session changes already under way. */
+export const LOGOUT_SETTLE_WAIT_MS = 4000;
 /** How long the logout request itself may take before it fails. */
 export const LOGOUT_REQUEST_TIMEOUT_MS = 8000;
 
 /**
- * Wait, for at most `timeoutMs`, for this tab's session renewal if one is
- * under way. Logging out does this first: a renewal whose reply lands after
- * the logout request would set fresh cookies for the session just ended.
- * The server also ends a just-rotated token's replacement at logout, but
- * the access token in that late reply would still work for up to 15
- * minutes. Renewals in other tabs aren't covered.
+ * Wait, for at most `timeoutMs`, for this tab's requests that set session
+ * cookies (a renewal, a password change) if any are under way. Logging out
+ * does this first: such a reply landing after the logout request would set
+ * fresh cookies for the session just ended. The logout then carries the
+ * newest cookie and ends that session. The server also refuses a password
+ * change whose session a logout ended, and ends a just-rotated token's
+ * replacement, but the access token in a late renewal reply would still
+ * work for up to 15 minutes. Other tabs' requests aren't covered.
  */
-export async function settleRenewal(timeoutMs: number): Promise<void> {
-  const pending = renewal;
-  if (!pending) return;
+export async function settleSessionChanges(timeoutMs: number): Promise<void> {
+  if (sessionChanges.size === 0) return;
+  const pending = Promise.allSettled([...sessionChanges]);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const gaveUp = new Promise<'gave-up'>(resolve => { timer = setTimeout(() => resolve('gave-up'), timeoutMs); });
   try {
     if (await Promise.race([pending, gaveUp]) === 'gave-up') {
-      console.warn(`Logging out without waiting longer for a session renewal (over ${timeoutMs} ms)`);
+      console.warn(`Logging out without waiting longer for a session renewal or password change (over ${timeoutMs} ms)`);
     }
   } finally {
     clearTimeout(timer);
@@ -174,13 +193,14 @@ export const getMe = () => authRequest<User>('/auth/me', undefined, true);
  * cookies and stays signed in. `revokeApiTokens` also revokes your API keys
  * (the browser extension's). A 401 (the 15-minute access cookie ran out while
  * the form was open) renews the session and retries once: the server writes
- * nothing before it has a valid session.
+ * nothing before it has a valid session. Its reply sets new cookies, so
+ * logging out waits for it (trackSessionChange).
  */
 export const changePassword = (current_password: string, new_password: string, revokeApiTokens = false) =>
-  authRequest<{ success: true; revoked_api_tokens: number }>('/auth/change-password', {
+  trackSessionChange(authRequest<{ success: true; revoked_api_tokens: number }>('/auth/change-password', {
     method: 'POST',
     body: JSON.stringify({ current_password, new_password, revoke_api_tokens: revokeApiTokens }),
-  }, true);
+  }, true));
 
 export const getSetupStatus = () => authRequest<SetupStatus>('/auth/setup-status');
 
