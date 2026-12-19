@@ -430,7 +430,7 @@ describe('POST /api/buy/:token/resolve: the price the owner paid', () => {
 
 describe('the token never reaches a log line through the path', () => {
   function wiredApp(): express.Express {
-    // As index.ts wires it: body parsing for every route, the error handler last.
+    // As app.ts wires it: body parsing for every route, the error handler last.
     const app = makeApp();
     app.use(appErrorHandler);
     return app;

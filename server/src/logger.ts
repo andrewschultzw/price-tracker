@@ -36,6 +36,37 @@ function scrub(value: unknown, depth = 0): unknown {
   return out;
 }
 
+/**
+ * Any value, made safe to log as errors are: for what isn't an Error (an
+ * object a promise was rejected with, say). An Error anywhere inside goes
+ * through errSerializer, so its message and stack survive (they aren't
+ * enumerable, so a plain copy would lose them). A value with its own
+ * toJSON is logged as what toJSON returns, scrubbed in turn. A Map or Set
+ * logs as its entries. DROPPED_FIELDS are dropped and URLs reduced, at
+ * every level.
+ */
+export function scrubValue(value: unknown, depth = 0): unknown {
+  if (value instanceof Error) return errSerializer(value);
+  if (typeof value === 'string' || value instanceof URL || !value || typeof value !== 'object') return scrub(value);
+  if (depth > MAX_DEPTH) return '[too deep to log]';
+  const toJSON = (value as { toJSON?: unknown }).toJSON;
+  if (typeof toJSON === 'function') return scrubValue(toJSON.call(value), depth + 1);
+  if (value instanceof Map) return scrubValue(Object.fromEntries(value), depth + 1);
+  if (value instanceof Set) return scrubValue([...value], depth + 1);
+  if (Array.isArray(value)) return value.map((v) => scrubValue(v, depth + 1));
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(value)) {
+    if (DROPPED_FIELDS.includes(key)) continue;
+    try {
+      out[key] = scrubValue((value as Record<string, unknown>)[key], depth + 1);
+    } catch {
+      // A getter that throws loses only its own field, not the rest.
+      out[key] = '[unreadable]';
+    }
+  }
+  return out;
+}
+
 /** True if the error, or any cause or aggregated error under it, is a body-parser parse failure. */
 function hasParseFailure(err: unknown, depth = 0): boolean {
   if (!err || typeof err !== 'object' || depth > MAX_DEPTH) return false;

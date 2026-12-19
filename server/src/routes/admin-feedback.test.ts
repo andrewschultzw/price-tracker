@@ -45,7 +45,7 @@ function cookie(userId: number, role: 'user' | 'admin' = 'user'): string {
   return `access_token=${sessionToken({ userId, email: 'someone@example.test', role })}`;
 }
 
-/** The same order as index.ts: user feedback, the app-wide parsers, the cookie-only inbox, then the general admin mount (API keys allowed), then the app's error handler last. */
+/** The same order as app.ts: user feedback, the app-wide parsers, the cookie-only inbox, then the general admin mount (API keys allowed), then the app's error handler last. */
 function makeApp(): express.Express {
   const app = express();
   mountFeedback(app);

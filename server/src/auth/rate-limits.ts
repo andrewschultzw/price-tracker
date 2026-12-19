@@ -31,7 +31,7 @@ let lastLimitLog = 0;
 let limitedSinceLog = 0;
 
 /**
- * Rate limits on the auth endpoints, keyed on req.ip (index.ts sets
+ * Rate limits on the auth endpoints, keyed on req.ip (app.ts sets
  * `trust proxy` to 1, so that is the real client behind the one proxy hop).
  * Mount before the auth routes.
  *

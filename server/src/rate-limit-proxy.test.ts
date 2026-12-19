@@ -11,13 +11,13 @@ import request from 'supertest';
  * limited request, and all external clients shared one login bucket
  * (one visitor's failed logins could lock everyone out; conversely a
  * brute-forcer rotating XFF... couldn't, but neither could the limiter see
- * real IPs). These tests replicate index.ts's exact limiter + trust-proxy
+ * real IPs). These tests replicate app.ts's exact limiter + trust-proxy
  * configuration and pin the per-client-IP keying behavior.
  */
 
 function makeApp(trustProxy: boolean): express.Express {
   const app = express();
-  if (trustProxy) app.set('trust proxy', 1); // must match index.ts
+  if (trustProxy) app.set('trust proxy', 1); // must match app.ts
   const limiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 5,

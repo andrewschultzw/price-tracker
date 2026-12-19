@@ -36,7 +36,7 @@ function cookie(userId: number, role: 'user' | 'admin' = 'user'): string {
   return `access_token=${sessionToken({ userId, email: 'someone@example.test', role })}`;
 }
 
-/** The same order as index.ts. */
+/** The same order as app.ts. */
 function makeApp(): express.Express {
   const app = express();
   mountFeedback(app);

@@ -14,7 +14,7 @@
 import http from 'http';
 import net from 'net';
 import { randomBytes } from 'crypto';
-import { pipeline } from 'stream';
+import { finished, pipeline } from 'stream';
 import { logger } from '../logger.js';
 import { EgressBlockedError, PUBLIC_ONLY, checkLiteralHost, checkedLookup } from './egress.js';
 
@@ -61,6 +61,34 @@ const CONNECT_TIMEOUT_MS = 15_000;
 /** A status res.writeHead accepts: it throws on anything outside 100–999. */
 function isForwardableStatus(status: number | undefined): status is number {
   return Number.isInteger(status) && (status as number) >= 100 && (status as number) <= 999;
+}
+
+/**
+ * Hop-by-hop headers (RFC 9110 §7.6.1): they describe one connection, so a
+ * proxy drops them instead of passing them on, in both directions. Also any
+ * proxy-* header, and any header the Connection header names.
+ */
+const HOP_BY_HOP = new Set(['connection', 'keep-alive', 'te', 'trailer', 'transfer-encoding', 'upgrade']);
+
+function isHopByHop(name: string, connection: string | string[] | undefined): boolean {
+  const lower = name.toLowerCase();
+  if (HOP_BY_HOP.has(lower) || lower.startsWith('proxy-')) return true;
+  const listed = (Array.isArray(connection) ? connection.join(',') : connection ?? '').toLowerCase();
+  return listed.split(',').some(token => token.trim() === lower);
+}
+
+/** The request headers to send on: the hop-by-hop ones dropped. */
+function endToEndHeaders(headers: http.IncomingHttpHeaders): http.OutgoingHttpHeaders {
+  return Object.fromEntries(Object.entries(headers).filter(([name]) => !isHopByHop(name, headers.connection)));
+}
+
+/** A reply's raw headers (name, value pairs) to send back: the hop-by-hop ones dropped. */
+function endToEndRawHeaders(raw: string[], connection: string | string[] | undefined): string[] {
+  const out: string[] = [];
+  for (let i = 0; i + 1 < raw.length; i += 2) {
+    if (!isHopByHop(raw[i], connection)) out.push(raw[i], raw[i + 1]);
+  }
+  return out;
 }
 
 /** An error's message, or the thrown value as text. */
@@ -128,7 +156,12 @@ export async function startEgressProxy(): Promise<EgressProxy> {
    */
   const failExchange = (res: http.ServerResponse, where: string | null, err: unknown) => {
     const answer = res.headersSent ? 'closing it' : 'answering 502';
-    logger.warn({ target: where, err: errorText(err) }, `egress proxy: request failed; ${answer}`);
+    // Node's parse errors carry an HPE_* code ("upstream sent bad HTTP").
+    const code = (err as { code?: unknown } | null)?.code;
+    logger.warn(
+      { target: where, err: errorText(err), ...(typeof code === 'string' ? { code } : {}) },
+      `egress proxy: request failed; ${answer}`,
+    );
     try {
       if (res.headersSent) {
         res.destroy();
@@ -179,13 +212,31 @@ export async function startEgressProxy(): Promise<EgressProxy> {
       upstream.destroy();
       return;
     }
-    res.on('close', () => upstream.destroy());
-    const headers = { ...req.headers };
-    delete headers['proxy-authorization'];
-    delete headers['proxy-connection'];
+    // An exchange fails once: several sides can report the same failure.
+    // If the browser left first, its going is the cause, not a fault.
+    let failed = false;
+    let browserGone = false;
+    res.on('close', () => {
+      upstream.destroy();
+      if (!failed && !res.writableFinished) browserGone = true;
+    });
+    const fail = (err: unknown) => {
+      if (failed) return;
+      failed = true;
+      if (browserGone) {
+        logger.debug({ target: target.host, err: errorText(err) }, 'egress proxy: the browser gave up; upstream closed');
+        return;
+      }
+      failExchange(res, target.host, err);
+    };
+    const headers = endToEndHeaders(req.headers);
+    // Transfer-Encoding is per hop, but a body that came chunked must go on
+    // chunked: for a GET or DELETE Node wouldn't frame it otherwise.
+    if (req.headers['transfer-encoding']) headers['transfer-encoding'] = 'chunked';
     const out = http.request({
       method: req.method,
       path: `${target.pathname}${target.search}`,
+      // Proxy-Authorization (this proxy's own credentials) is among those dropped.
       headers,
       createConnection: () => upstream,
     }, upstreamRes => {
@@ -196,31 +247,34 @@ export async function startEgressProxy(): Promise<EgressProxy> {
           // Node's parser accepts 000–099, but writeHead throws on them.
           upstreamRes.resume();
           upstream.destroy();
-          failExchange(res, target.host, new Error(`upstream status ${String(status)} is not 100–999`));
+          fail(new Error(`upstream status ${String(status)} is not 100–999`));
           return;
         }
-        res.writeHead(status, upstreamRes.rawHeaders);
-        pipeline(upstreamRes, res, () => upstream.destroy());
+        res.writeHead(status, endToEndRawHeaders(upstreamRes.rawHeaders, upstreamRes.headers.connection));
+        // A body cut short (a reset, or the upstream closing mid-body) is a
+        // failure too, and fail cuts the browser's reply. Not pipeline: it
+        // would destroy the reply itself first, which reads as the browser
+        // leaving. If the browser does leave, its 'close' ends the upstream.
+        upstreamRes.pipe(res);
+        finished(upstreamRes, err => {
+          if (err) fail(err);
+        });
       } catch (err) {
         upstream.destroy();
-        failExchange(res, target.host, err);
+        fail(err);
       }
     });
-    out.on('error', err => {
-      refuse(session, target.host, err);
-      try {
-        if (!res.headersSent) res.writeHead(502);
-        res.end();
-      } catch {
-        res.destroy();
-      }
-    });
+    // The upstream failed after the connection was made: it reset, or sent
+    // something the parser refused (a bad chunk, a bad header). If the reply
+    // had started, failExchange cuts it, so the browser sees an aborted
+    // response rather than a complete page with its end missing.
+    out.on('error', fail);
     // A 101 reply: with no 'upgrade' listener Node drops the socket without an
     // 'error' or a response, which would leave the browser waiting forever.
     out.on('upgrade', (_upgradeRes, sock) => {
       sock.destroy();
       upstream.destroy();
-      failExchange(res, target.host, new Error('upstream switched protocols'));
+      fail(new Error('upstream switched protocols'));
     });
     req.pipe(out);
   }

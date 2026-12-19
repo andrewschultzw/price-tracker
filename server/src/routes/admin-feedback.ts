@@ -165,7 +165,7 @@ export function cookieOnly(req: Request, res: Response, next: NextFunction): voi
 
 /**
  * Mount the admin inbox. Bodies and cookies are parsed by the app-wide
- * express.json() (100kb) and cookieParser(), which run first in index.ts, and
+ * express.json() (100kb) and cookieParser(), which run first in app.ts, and
  * errors go to the app's appErrorHandler; the note's 1000-character cap is
  * zod's. Mounting it elsewhere can't let a key in (cookieOnly refuses), but
  * it must stay before the general /api/admin mount: that mount's

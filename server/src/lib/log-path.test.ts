@@ -20,11 +20,15 @@ describe('loggablePath', () => {
     ['/API/Buy/Int3ntT0k3n/approve', '/API/Buy/[redacted]/approve'],
     ['/api/public/wishlist/W1shT0k3n/claim/7', '/api/public/wishlist/[redacted]/claim/7'],
     ['/api/auth/invite-info/Inv1teC0de', '/api/auth/invite-info/[redacted]'],
+    // The client's page paths, which the server answers with index.html.
+    ['/buy/Int3ntT0k3n', '/buy/[redacted]'],
+    ['//wishlist/W1shT0k3n', '/wishlist/[redacted]'],
+    ['/Wishlist/W1shT0k3n/', '/Wishlist/[redacted]/'],
   ])('redacts the capability in %s', (path, logged) => {
     expect(at(path)).toBe(logged);
   });
 
-  it.each(['/api/trackers/42', '/api/buy', '/api/public/products/made-up-slug', '/api/auth/login', '/sync'])(
+  it.each(['/api/trackers/42', '/api/buy', '/api/public/products/made-up-slug', '/api/auth/login', '/sync', '/buy', '/wishlistings/x', '/p/made-up-slug'])(
     'leaves %s as it is', (path) => {
       expect(at(path)).toBe(path);
     },

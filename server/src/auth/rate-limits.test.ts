@@ -14,7 +14,7 @@ import authRoutes from '../routes/auth.js';
 
 // Made-up users and documentation IPs only: this repo is public.
 
-/** The same order as index.ts: trust one proxy hop, limits, then the routes. */
+/** The same order as app.ts: trust one proxy hop, limits, then the routes. */
 function makeApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);

@@ -32,7 +32,7 @@ function makeApp(): express.Express {
   app.use('/api/auth', authRoutes);
   mountResetPassword(app);
   app.use('/api/admin', apiKeyMiddleware, authMiddleware, adminMiddleware, adminRoutes);
-  // A protected route, mounted twice as /api/trackers is in index.ts.
+  // A protected route, mounted twice as /api/trackers is in app.ts.
   const whoami = (req: Request, res: Response) => res.json({ userId: req.user!.userId, role: req.user!.role });
   const first = express.Router();
   first.get('/other', whoami);

@@ -13,7 +13,7 @@ import releaseRoutes from './releases.js';
 
 // Made-up users and notes only: this repo is public.
 
-/** The same chain as index.ts. */
+/** The same chain as app.ts. */
 function makeApp(): express.Express {
   const app = express();
   app.use(express.json());
