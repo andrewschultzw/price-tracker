@@ -6,11 +6,11 @@ vi.mock('../logger.js', () => ({
 
 // One fake Chromium (browser.ts keeps the launched browser for reuse); each
 // test sets what its page's goto answers.
-let answer = { status: 200, headers: {} as Record<string, string> };
+let answer: { status: number; headers: Record<string, string>; url?: string } = { status: 200, headers: {} };
 const goto = vi.fn(async () => ({
   status: () => answer.status,
   headers: () => answer.headers,
-  url: () => 'https://x.example/',
+  url: () => answer.url ?? 'https://x.example/',
 }));
 const page = {
   setDefaultTimeout: vi.fn(),
@@ -117,6 +117,25 @@ describe('fetchPageContent reports where it read the HTML', () => {
     page.url.mockReturnValueOnce('https://made-up-elsewhere.example/landing').mockReturnValue('https://x.example/');
     const r = await fetchPageContent('https://plain.example/item');
     expect(r).toMatchObject({ finalUrl: 'https://x.example/', readOnUrl: null });
+  });
+
+  // A store product page: long enough not to read as a bot check.
+  const productPage = `<html><head><title>Made-up Widget</title></head><body>${'<p>Made-up details.</p>'.repeat(200)}</body></html>`;
+
+  it("a product page that moves to the same product on another of the store's countries names no page", async () => {
+    page.content.mockResolvedValueOnce(productPage);
+    answer = { status: 200, headers: {}, url: 'https://www.amazon.com/dp/B0MADEUP77' };
+    page.url.mockReturnValue('https://www.amazon.co.uk/dp/B0MADEUP77');
+    const r = await fetchPageContent('https://www.amazon.com/dp/B0MADEUP77');
+    expect(r).toMatchObject({ finalUrl: 'https://www.amazon.com/dp/B0MADEUP77', readOnUrl: null });
+  });
+
+  it('a product page that only gains its title path in the same store is still read on it', async () => {
+    page.content.mockResolvedValueOnce(productPage);
+    answer = { status: 200, headers: {}, url: 'https://www.amazon.co.uk/dp/B0MADEUP77' };
+    page.url.mockReturnValue('https://www.amazon.co.uk/Made-Up-Widget/dp/B0MADEUP77?th=1');
+    const r = await fetchPageContent('https://www.amazon.co.uk/dp/B0MADEUP77');
+    expect(r).toMatchObject({ readOnUrl: 'https://www.amazon.co.uk/dp/B0MADEUP77' });
   });
 
   it('a page that moves while it is read names no page', async () => {
