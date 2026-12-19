@@ -3,7 +3,7 @@ import { tryShopifyProduct } from './shopify.js';
 import { extractFromJsonLd, jsonLdHasOnlyOtherProducts } from './strategies/jsonld.js';
 import { extractFromMicrodata } from './strategies/microdata.js';
 import { extractFromOpenGraph } from './strategies/opengraph.js';
-import { extractFromCssPatterns, extractFromStorePriceBlocks, isAmazonCurrentlyUnavailable } from './strategies/css-patterns.js';
+import { extractFromCssPatterns, extractFromAmazonPriceBlock, isAmazonCurrentlyUnavailable } from './strategies/css-patterns.js';
 import { extractFromRegex } from './strategies/regex.js';
 import { extractWithCssSelector } from './strategies/css-selector.js';
 import { extractProductMarkupTitle, extractProductTitle } from './strategies/product-title.js';
@@ -273,10 +273,11 @@ export async function extractFromHtml(
     { name: 'opengraph', fn: () => extractFromOpenGraph(html) },
   ];
   if (noOwnProduct) {
-    // Only the store-specific readers of the store's own price block (an
-    // Amazon buy box, Best Buy's and Target's price blocks): they can't
-    // land on a recommendation card. The generic selectors and regex can.
-    strategies.push({ name: 'css-patterns', fn: () => extractFromStorePriceBlocks(html, [safeHostname(finalUrl), safeHostname(url)]) });
+    // On Amazon only its own price block (single-instance ids), which can't
+    // be a recommendation card. Elsewhere nothing page-wide: the generic
+    // selectors, other stores' class patterns and the regex can all land
+    // on a card.
+    if (onAmazonHost) strategies.push({ name: 'css-patterns', fn: () => extractFromAmazonPriceBlock(html) });
   } else {
     strategies.push({ name: 'css-patterns', fn: () => extractFromCssPatterns(html) });
     // Page-wide regex fallback runs only where it is safe. See

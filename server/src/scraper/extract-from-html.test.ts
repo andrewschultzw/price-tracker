@@ -152,7 +152,7 @@ describe('extractFromHtml: a page of its own next to a JSON-LD recommendations l
     ['a Car with no offers', { '@type': 'Car', name: 'Made-up Car' }],
     ['a Vehicle', { '@type': 'Vehicle', name: 'Made-up Van' }],
     ['a lowercase "product"', { '@type': 'product', name: 'Made-up Widget' }],
-    ['a prefixed, lowercase type', { '@type': 'http://schema.org/softwareapplication', name: 'Made-up App' }],
+    ['a prefixed, lowercase type', { '@type': 'http://schema.org/videogame', name: 'Made-up Game' }],
   ])('%s is the page\'s own: its visible price reads', async (_label, entity) => {
     const out = await extractFromHtml(ownPage(ld(entity) + ld(recList)), URL);
     expect(out).toMatchObject({ price: 24.99, strategy: 'css-patterns', title: 'Made-up Widget' });
@@ -164,6 +164,11 @@ describe('extractFromHtml: a page of its own next to a JSON-LD recommendations l
     // Another product's page is still another product, query or not.
     const other = { '@type': 'ItemList', itemListElement: [{ '@type': 'ListItem', item: { '@type': 'Product', url: 'https://shop.example/p/made-up-accessory?variant=1', offers: offer('3.33') } }] };
     await expect(extractFromHtml(sorryPage(ld(other)), URL)).rejects.toMatchObject({ kind: 'no_price' });
+  });
+
+  it("a store's app-promo block (SoftwareApplication) doesn't stop a soft-404 being flagged", async () => {
+    const app = { '@type': 'SoftwareApplication', name: 'Made-up Store App', operatingSystem: 'iOS' };
+    await expect(extractFromHtml(sorryPage(ld(app) + ld(recList)), URL)).rejects.toMatchObject({ kind: 'no_price' });
   });
 
   it('a Book or a Car under the recommendation keys is another product: a soft-404 of them is caught', async () => {
@@ -187,41 +192,54 @@ describe('extractFromHtml: a page of its own next to a JSON-LD recommendations l
     await expect(extractFromHtml(sorryPage(ld(recByFragment)), URL)).rejects.toMatchObject({ kind: 'no_price' });
   });
 
-  describe("a store's own price block still reads on a flagged page", () => {
-    it('Amazon: the main-price container', async () => {
-      const html = page('Amazon.com: Made-up Widget', ld(recList),
-        '<span id="productTitle">Made-up Widget</span><div id="corePrice_feature_div"><span class="a-price"><span class="a-offscreen">$19.99</span></span></div>'
-        + '<div class="carousel"><span class="a-offscreen">$3.33</span></div>');
-      expect(await extractFromHtml(html, 'https://www.amazon.com/dp/B000000001')).toMatchObject({ price: 19.99, strategy: 'css-patterns' });
+  describe("on a flagged page, only Amazon's own price block reads, on Amazon", () => {
+    const amazonUrl = 'https://www.amazon.com/dp/B000000001';
+    const container = '<div id="corePrice_feature_div"><span class="a-price"><span class="a-offscreen">$19.99</span></span></div>';
+    const carousel = '<div class="carousel"><span class="a-offscreen">$3.33</span></div>';
+
+    it('the main-price container, even after a carousel price', async () => {
+      const html = page('Amazon.com: Made-up Widget', ld(recList), '<span id="productTitle">Made-up Widget</span>' + carousel + container);
+      expect(await extractFromHtml(html, amazonUrl)).toMatchObject({ price: 19.99, strategy: 'css-patterns' });
     });
 
-    it('Amazon: the "price to pay" label', async () => {
+    it('the "price to pay" label', async () => {
       const html = page('Amazon.com: Made-up Widget', ld(recList),
         '<span id="apex-pricetopay-accessibility-label" class="aok-offscreen"> $21.50 </span><span class="a-offscreen">$3.33</span>');
-      expect(await extractFromHtml(html, 'https://www.amazon.com/dp/B000000001')).toMatchObject({ price: 21.5, strategy: 'css-patterns' });
+      expect(await extractFromHtml(html, amazonUrl)).toMatchObject({ price: 21.5, strategy: 'css-patterns' });
     });
 
-    it("Amazon: no container, so the page-wide .a-offscreen (a carousel's) is not read", async () => {
-      const html = page('Amazon.com: Made-up Widget', ld(recList), '<div class="carousel"><span class="a-offscreen">$3.33</span></div>');
-      await expect(extractFromHtml(html, 'https://www.amazon.com/dp/B000000001')).rejects.toMatchObject({ kind: 'no_price' });
+    it('on an Amazon link that redirected off Amazon (the host only on the requested URL)', async () => {
+      const html = page('Amazon.com: Made-up Widget', ld(recList), carousel + container);
+      expect(await extractFromHtml(html, 'https://made-up-redirect.example/x', { requestedUrl: amazonUrl }))
+        .toMatchObject({ price: 19.99, strategy: 'css-patterns' });
     });
 
-    it("Best Buy: the hero price block", async () => {
-      const html = page('Made-up Widget - Best Buy', ld(recList),
-        '<div class="priceView-hero-price priceView-customer-price"><span aria-hidden="true">$24.99</span></div>' + recStrip);
-      expect(await extractFromHtml(html, 'https://www.bestbuy.com/site/made-up-widget/0000001.p')).toMatchObject({ price: 24.99, strategy: 'css-patterns' });
+    it('on a link that redirected to Amazon (the host only on the final URL)', async () => {
+      const html = page('Amazon.com: Made-up Widget', ld(recList), carousel + container);
+      expect(await extractFromHtml(html, amazonUrl, { requestedUrl: 'https://made-up-redirect.example/x' }))
+        .toMatchObject({ price: 19.99, strategy: 'css-patterns' });
     });
 
-    it("Target: the product price", async () => {
-      const html = page('Made-up Widget : Target', ld(recList),
-        '<h1>Made-up Widget</h1><span data-test="product-price">$24.99</span>' + recStrip);
-      expect(await extractFromHtml(html, 'https://www.target.com/p/made-up-widget/-/A-00000001')).toMatchObject({ price: 24.99, strategy: 'css-patterns' });
+    it("no container: the page-wide .a-offscreen (a carousel's) is not read", async () => {
+      const html = page('Amazon.com: Made-up Widget', ld(recList), carousel);
+      await expect(extractFromHtml(html, amazonUrl)).rejects.toMatchObject({ kind: 'no_price' });
     });
 
-    it("a store's block on another store's host is not read", async () => {
-      const html = page('Sorry', ld(recList),
-        '<span data-test="product-price">$3.33</span><div class="priceView-hero-price"><span>$3.33</span></div>' + recStrip);
+    it("Amazon's markup on another store's page is not read", async () => {
+      const html = page('Sorry', ld(recList), container + recStrip);
       await expect(extractFromHtml(html, URL)).rejects.toMatchObject({ kind: 'no_price' });
+    });
+
+    it("a Best Buy soft-404's recommendation card, with the hero price's classes, is not read", async () => {
+      const card = '<li class="sku-item"><div class="priceView-hero-price priceView-customer-price"><span aria-hidden="true">$3.33</span></div></li>';
+      const html = page('Sorry - Best Buy', ld(recList), '<h1>Sorry</h1>' + card);
+      await expect(extractFromHtml(html, 'https://www.bestbuy.com/site/made-up-widget/0000001.p')).rejects.toMatchObject({ kind: 'no_price' });
+    });
+
+    it("a Target soft-404's recommendation card, with the product price's data-test, is not read", async () => {
+      const card = '<div data-test="product-card"><span data-test="product-price">$3.33</span></div>';
+      const html = page('Sorry : Target', ld(recList), '<h1>Sorry</h1>' + card);
+      await expect(extractFromHtml(html, 'https://www.target.com/p/made-up-widget/-/A-00000001')).rejects.toMatchObject({ kind: 'no_price' });
     });
   });
 

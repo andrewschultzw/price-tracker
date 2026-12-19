@@ -18,12 +18,13 @@ export const OTHER_PRODUCT_KEYS: ReadonlySet<string> = new Set([
  * Types that stand for a product or its offer, for jsonLdHasOnlyOtherProducts,
  * lowercase: Product and its schema.org subtypes (vehicles, drugs and
  * supplements, product groups, models and collections), the things stores
- * sell under their own types (a Book, software, a video game), and offers.
+ * sell under their own types (a Book, a video game), and offers. Not
+ * SoftwareApplication: an app-promo block on a soft-404 would un-flag it.
  */
 const PRODUCT_LIKE_TYPES: ReadonlySet<string> = new Set([
   'product', 'productgroup', 'productmodel', 'individualproduct', 'productcollection', 'someproducts',
   'vehicle', 'car', 'motorcycle', 'busorcoach', 'motorizedbicycle', 'dietarysupplement', 'drug',
-  'book', 'softwareapplication', 'videogame',
+  'book', 'videogame',
   'offer', 'aggregateoffer',
 ]);
 
