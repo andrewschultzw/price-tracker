@@ -22,9 +22,8 @@ const COMMON_SELECTORS = [
   // only the dollar portion of a split-price (e.g. "53" for "$53.99"),
   // silently truncating the real price. The direct `a-offscreen` regex
   // in extractFromCssPatterns() covers Amazon correctly.
-  // Walmart
-  '.price-characteristic',
   // Generic
+  '.price-characteristic',
   '.price',
   '#price',
 ];
