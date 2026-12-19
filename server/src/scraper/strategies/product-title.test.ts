@@ -34,9 +34,19 @@ describe('extractProductTitle', () => {
       expect(extractProductTitle(html)).toBe('No longer available');
     });
 
-    it.each(['itemListElement', 'isRelatedTo', 'isSimilarTo', 'isAccessoryOrSparePartFor'])('skips %s', (key) => {
-      const html = ld(`{"@type":"WebPage","${key}":[{"@type":"Product","name":"Made-up Other Product"}]}`);
-      expect(extractProductMarkupTitle(html)).toBeNull();
+    it.each(['itemListElement', 'isRelatedTo', 'isSimilarTo', 'isAccessoryOrSparePartFor', 'isConsumableFor', 'addOn'])(
+      'skips %s',
+      (key) => {
+        const html = ld(`{"@type":"WebPage","${key}":[{"@type":"Product","name":"Made-up Other Product"}]}`);
+        expect(extractProductMarkupTitle(html)).toBeNull();
+      },
+    );
+
+    it("a top-level Offer's title is the product it offers, not an add-on listed before it", () => {
+      const html = ld(`{"@type":"Offer","price":"20",
+        "addOn":{"@type":"Offer","itemOffered":{"@type":"Product","name":"Made-up Warranty"}},
+        "itemOffered":{"@type":"Product","name":"Made-up Main Item"}}`);
+      expect(extractProductMarkupTitle(html)).toBe('Made-up Main Item');
     });
 
     it("still finds the page's own Product next to them, in @graph or mainEntity", () => {

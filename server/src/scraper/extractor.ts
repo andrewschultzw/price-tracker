@@ -1,12 +1,12 @@
 import { fetchPageContent } from './browser.js';
 import { tryShopifyProduct } from './shopify.js';
-import { extractFromJsonLd } from './strategies/jsonld.js';
+import { extractFromJsonLd, jsonLdHasOnlyOtherProducts } from './strategies/jsonld.js';
 import { extractFromMicrodata } from './strategies/microdata.js';
 import { extractFromOpenGraph } from './strategies/opengraph.js';
-import { extractFromCssPatterns, isAmazonCurrentlyUnavailable } from './strategies/css-patterns.js';
+import { extractFromCssPatterns, extractFromAmazonPriceBlock, isAmazonCurrentlyUnavailable } from './strategies/css-patterns.js';
 import { extractFromRegex } from './strategies/regex.js';
 import { extractWithCssSelector } from './strategies/css-selector.js';
-import { extractProductTitle } from './strategies/product-title.js';
+import { extractProductMarkupTitle, extractProductTitle } from './strategies/product-title.js';
 import { extractAvailability } from './strategies/availability.js';
 import { withRetry, ScrapeError } from './retry.js';
 import { aiFallbackExtract, failureKindForPageKind, AI_FALLBACK_SOURCE } from './ai-fallback.js';
@@ -246,9 +246,17 @@ export async function extractFromHtml(
   // structured-data retailers. Previously the Amazon case THREW, which sent
   // OOS products down the consecutive-failures path to auto-pause — killing
   // exactly the tracker you want alive for the restock.
-  if (isAmazonCurrentlyUnavailable(html) || extractAvailability(html) === 'out_of_stock') {
+  // A page whose JSON-LD lists only other products (a "no longer available"
+  // page showing recommendations) has no product of its own: the page-wide
+  // strategies would read a recommendation's price, and its <title> names
+  // the error, not a product.
+  const pageUrls = [finalUrl, url];
+  const noOwnProduct = jsonLdHasOnlyOtherProducts(html, pageUrls);
+  const titleOf = noOwnProduct ? extractProductMarkupTitle : extractProductTitle;
+
+  if (isAmazonCurrentlyUnavailable(html) || extractAvailability(html, pageUrls) === 'out_of_stock') {
     logger.info({ url }, 'Product is out of stock (affirmative page signal)');
-    return { outOfStock: true, finalUrl, title: extractProductTitle(html) };
+    return { outOfStock: true, finalUrl, title: titleOf(html) };
   }
 
   const regexUnsafe =
@@ -258,14 +266,25 @@ export async function extractFromHtml(
 
   const strategies: { name: string; fn: () => number | null }[] = [
     { name: 'json-ld', fn: () => extractFromJsonLd(html) },
+    // TODO(debt): on a noOwnProduct page microdata still runs, and it reads
+    // the first itemprop="price" anywhere, a recommendation card's too
+    // (tasks/todo.md).
     { name: 'microdata', fn: () => extractFromMicrodata(html) },
     { name: 'opengraph', fn: () => extractFromOpenGraph(html) },
-    { name: 'css-patterns', fn: () => extractFromCssPatterns(html) },
   ];
-  // Page-wide regex fallback runs only where it is safe. See
-  // isPageWideRegexUnsafeHost above for the rationale.
-  if (!regexUnsafe) {
-    strategies.push({ name: 'regex', fn: () => extractFromRegex(html) });
+  if (noOwnProduct) {
+    // On Amazon only its own price block (single-instance ids), which can't
+    // be a recommendation card. Elsewhere nothing page-wide: the generic
+    // selectors, other stores' class patterns and the regex can all land
+    // on a card.
+    if (onAmazonHost) strategies.push({ name: 'css-patterns', fn: () => extractFromAmazonPriceBlock(html) });
+  } else {
+    strategies.push({ name: 'css-patterns', fn: () => extractFromCssPatterns(html) });
+    // Page-wide regex fallback runs only where it is safe. See
+    // isPageWideRegexUnsafeHost above for the rationale.
+    if (!regexUnsafe) {
+      strategies.push({ name: 'regex', fn: () => extractFromRegex(html) });
+    }
   }
 
   for (const { name, fn } of strategies) {
@@ -278,13 +297,16 @@ export async function extractFromHtml(
         logger.warn({ url, strategy: name, price }, 'Price outside sanity range, skipping');
         continue;
       }
-      return { price, currency: 'USD', strategy: name, finalUrl, ...readOn, title: extractProductTitle(html) };
+      return { price, currency: 'USD', strategy: name, finalUrl, ...readOn, title: titleOf(html) };
     }
   }
 
   // Every deterministic strategy failed. Last resort: the model reads the
   // visible text (ai-fallback.ts). Null means it didn't run (AI off, no
-  // seller, cap spent, call failed) and we fail exactly as before.
+  // seller, cap spent, call failed) and we fail exactly as before. It runs
+  // on a noOwnProduct page too: it is told to ignore recommendations, needs
+  // an in-stock product page and a plausible price, and on a real "no
+  // longer available" page it reports the listing gone.
   const ai = await aiFallbackExtract(html, finalUrl, opts.sellerId);
   if (ai?.accepted) {
     return {
@@ -293,10 +315,15 @@ export async function extractFromHtml(
       strategy: AI_FALLBACK_SOURCE,
       finalUrl,
       ...readOn,
-      title: extractProductTitle(html),
+      title: titleOf(html),
     };
   }
   const kind = ai ? failureKindForPageKind(ai.pageKind) : 'no_price';
+
+  if (noOwnProduct) {
+    logger.info({ url, trackerUrlId: opts.sellerId }, 'page_has_no_own_product');
+    throw new ScrapeError(`This page shows only other products, not this one (${url})`, false, undefined, false, kind);
+  }
 
   if (onAmazonHost) {
     throw new ScrapeError(
