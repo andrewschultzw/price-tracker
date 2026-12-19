@@ -229,7 +229,9 @@ router.post('/login', async (req: Request, res: Response) => {
 // - the refresh cookie's stored row;
 // - the row that replaced the refresh cookie's token (rotated_from), when a
 //   renewal rotated it and the reply never reached the browser. Stored, so
-//   it holds after a restart and past 30 seconds. One hop only;
+//   it holds after a restart and past 30 seconds. One hop only. So the
+//   holder of a token one rotation old can end that session (only end it:
+//   never renew), until the session renews again;
 // - the in-memory rotation record, when a renewal rotated that token in the
 //   last 30 seconds (rotationSuccessors), which follows a chain of several
 //   quick rotations; its replacements are ended too;
