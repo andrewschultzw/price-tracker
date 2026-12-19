@@ -17,6 +17,7 @@ vi.mock('../ai/client.js', async importOriginal => {
 vi.mock('../notifications/discord.js', () => ({
   sendDiscordPriceAlert: vi.fn().mockResolvedValue(true),
   sendDiscordErrorAlert: vi.fn().mockResolvedValue(true),
+  sendDiscordPurchaseArm: vi.fn().mockResolvedValue(true),
 }));
 
 import { _setDbForTesting, getDb } from '../db/connection.js';
@@ -157,6 +158,100 @@ describe('a page-wide read far from the seller\'s structured price is held off p
       expect(fields).toEqual({ trackerId: tracker, trackerUrlId: seller, strategy: 'css-patterns', ratio: 0.167, priceCents: 500, baselineCents: 3000, baselineAt: expect.any(String) });
       expect(JSON.stringify(fields)).not.toContain('example');
     }
+  });
+
+  it('an alert the plausibility guard confirms on a second suspicious read is recorded as held, and stays off Deals', async () => {
+    // Enough history at 30 for the guard's median, then a stable soft-404 at 5:
+    // the first read is held for confirmation, the second fires the alert.
+    for (let i = 0; i < 4; i++) await readAt(productHtml('30.00'));
+    expect(pageTitle()).toBe('Made-up Widget'); // titled, so Deals could list it
+
+    await readAt(goneHtml('5.00'));
+    await readAt(goneHtml('5.00'));
+
+    const guardLogs = vi.mocked(logger.info).mock.calls.map(c => c[1])
+      .filter((m): m is string => typeof m === 'string' && (m.startsWith('Suspicious price') || m.startsWith('Confirmation matched')));
+    expect(guardLogs).toEqual(['Suspicious price detected, awaiting confirmation', 'Confirmation matched, firing alert']);
+    expect(alertSources()).toEqual(['css-patterns-held']);
+    expect(dealPrices()).toEqual([]);
+  });
+
+  describe('buy-on-trigger', () => {
+    const AMAZON_URL = 'https://www.amazon.com/dp/B0FAKE0001';
+    /** An Amazon page whose buy box shows this price, read by css-patterns. */
+    const buyBoxHtml = (price: string) =>
+      '<html><head><title>Amazon.com: Made-up Widget</title></head><body>'
+      + `<span id="apex-pricetopay-accessibility-label" class="aok-offscreen"> $${price} </span></body></html>`;
+    const intents = () => getDb().prepare('SELECT status, price_at_arm FROM purchase_intents').all();
+    const armLogs = () => vi.mocked(logger.info).mock.calls.filter(c => c[1] === 'purchase_armed');
+
+    /** An armed Amazon tracker with this buy limit, returned as its seller id. */
+    function armedAmazonSeller(limit = 20): number {
+      const t = createTracker({ name: 'Widget', url: AMAZON_URL, user_id: owner, threshold_price: limit }).id;
+      getDb().prepare('UPDATE trackers SET buy_armed = 1 WHERE id = ?').run(t);
+      return (getDb().prepare('SELECT id FROM tracker_urls WHERE tracker_id = ?').get(t) as { id: number }).id;
+    }
+
+    it("a held read at or below the buy limit doesn't arm a purchase; its owner is still alerted", async () => {
+      seller = armedAmazonSeller();
+      for (let i = 0; i < 4; i++) await readAt(productHtml('30.00'));
+
+      await readAt(buyBoxHtml('5.00'));
+      await readAt(buyBoxHtml('5.00'));
+
+      expect(sources().slice(-2)).toEqual(['css-patterns-held', 'css-patterns-held']);
+      expect(intents()).toEqual([]);
+      expect(armLogs()).toEqual([]);
+      expect(alertSources()).toEqual(['css-patterns-held']);
+    });
+
+    // The same on each of the guard's other alert paths, and on a restock.
+    it("doesn't arm on a held read the plausibility guard finds ordinary", async () => {
+      seller = armedAmazonSeller(15);
+      await readAt(productHtml('30.00'));
+      for (let i = 0; i < 4; i++) await readAt(buyBoxHtml('16.00')); // in the band, above the limit
+
+      await readAt(buyBoxHtml('14.00')); // held (below 15), but close to the recent median
+
+      expect(sources().at(-1)).toBe('css-patterns-held');
+      expect(intents()).toEqual([]);
+      expect(alertSources()).toEqual(['css-patterns-held']);
+    });
+
+    it("doesn't arm on a held read that ends the guard's pending confirmation", async () => {
+      seller = armedAmazonSeller();
+      for (let i = 0; i < 4; i++) await readAt(productHtml('30.00'));
+      await readAt(productHtml('10.00')); // a structured drop: pending, and the new baseline
+
+      await readAt(buyBoxHtml('15.50')); // held (above 1.5x 10), not suspicious against the median of 30s
+
+      expect(sources().at(-1)).toBe('css-patterns-held');
+      expect(intents()).toEqual([]);
+      expect(alertSources()).toEqual(['css-patterns-held']);
+    });
+
+    it("doesn't arm on a held read that restocks the seller", async () => {
+      seller = armedAmazonSeller();
+      await readAt(productHtml('30.00'));
+      getDb().prepare("UPDATE tracker_urls SET availability = 'out_of_stock' WHERE id = ?").run(seller);
+
+      await readAt(buyBoxHtml('5.00'));
+
+      expect(intents()).toEqual([]);
+      expect(getDb().prepare('SELECT alert_type, source FROM notifications WHERE tracker_url_id = ?').all(seller))
+        .toEqual([{ alert_type: 'back_in_stock', source: 'css-patterns-held' }]);
+    });
+
+    it('a plain read at or below the buy limit arms one (control)', async () => {
+      seller = armedAmazonSeller();
+
+      await readAt(buyBoxHtml('15.00'));
+
+      expect(sources()).toEqual(['css-patterns']);
+      expect(intents()).toEqual([{ status: 'armed', price_at_arm: 15 }]);
+      expect(armLogs()).toHaveLength(1);
+      expect(alertSources()).toEqual([]);
+    });
   });
 
   it('a back-in-stock alert from a held read is recorded as held', async () => {

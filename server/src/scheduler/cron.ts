@@ -279,9 +279,12 @@ function firePriceAlerts(
   seller: TrackerUrl,
   bypassCooldown: boolean,
   low: LowAlert | null = null,
+  // A held read (page-wide-hold.ts): its owner is alerted, but it never arms a purchase.
+  // TODO(debt): the alert doesn't tell the owner the read was held (tasks/todo.md).
+  held = false,
 ): Promise<string[]> {
   return withEgressPolicy(policyForUser(alertTracker.user_id), () =>
-    firePriceAlertsForOwner(alertTracker, currentPrice, channels, seller, bypassCooldown, low));
+    firePriceAlertsForOwner(alertTracker, currentPrice, channels, seller, bypassCooldown, low, held));
 }
 
 async function firePriceAlertsForOwner(
@@ -291,14 +294,17 @@ async function firePriceAlertsForOwner(
   seller: TrackerUrl,
   bypassCooldown: boolean,
   low: LowAlert | null,
+  held: boolean,
 ): Promise<string[]> {
   // Buy-on-trigger: an eligible armed tracker arms a purchase instead of a
   // price alert. Returning [] means the caller's addNotification loop records
-  // nothing — the purchase_intents row is this event's record.
+  // nothing — the purchase_intents row is this event's record. Not on a held
+  // read: it may be another product's price on a page that no longer shows
+  // this one, and an arm would use up the one open intent and its cooldown.
   // Cheap gate first: skip the arm-decision DB read entirely for the common
   // unarmed case. maybeArmPurchase re-fetches the tracker for the fields it
   // needs only when we actually might arm.
-  if (alertTracker.buy_armed === 1 &&
+  if (alertTracker.buy_armed === 1 && !held &&
       await maybeArmPurchase(alertTracker.id, currentPrice, seller, channels)) {
     return [];
   }
@@ -572,6 +578,7 @@ export async function checkTrackerUrl(
       // and any alert from this read all carry it, so no public surface
       // counts a held read; the owner's own views and alerts are unchanged.
       const source = sourceToRecord({ trackerId: tracker.id, trackerUrlId: seller.id }, result.strategy, result.price);
+      const held = source !== result.strategy;
       addPriceRecord(tracker.id, result.price, result.currency, seller.id, source, pageKey);
 
       // A successfully priced page is an in-stock signal (phase 4). The
@@ -612,7 +619,7 @@ export async function checkTrackerUrl(
       // other page's. Nor from a held read: it may be a page that no longer
       // shows the product, whose <title> says so.
       const titleKey = normalizeTrackerUrl(result.finalUrl);
-      if (seller.position === 0 && result.title && pageKey !== '' && pageKey === titleKey && source === result.strategy) {
+      if (seller.position === 0 && result.title && pageKey !== '' && pageKey === titleKey && !held) {
         try {
           adoptScrapedTitle(tracker, titleKey, result.title);
         } catch (err) {
@@ -704,7 +711,7 @@ export async function checkTrackerUrl(
             tier: 'back_in_stock',
             context: `Back in stock at $${result.price.toFixed(2)}${targetNote}`,
           };
-          const sentChannels = await firePriceAlerts(restockTracker, result.price, channels, seller, bypassCooldown, restockInfo);
+          const sentChannels = await firePriceAlerts(restockTracker, result.price, channels, seller, bypassCooldown, restockInfo, held);
           for (const channel of sentChannels) {
             addNotification(tracker.id, result.price, tracker.threshold_price ?? 0, channel, seller.id, 'back_in_stock', pageKey, source);
           }
@@ -788,7 +795,7 @@ export async function checkTrackerUrl(
               'Confirmation matched, firing alert',
             );
             const alertTracker = buildAlertTracker(tracker, seller, result.price);
-            const sentChannels = await firePriceAlerts(alertTracker, result.price, channels, seller, bypassCooldown, low);
+            const sentChannels = await firePriceAlerts(alertTracker, result.price, channels, seller, bypassCooldown, low, held);
             for (const channel of sentChannels) {
               // threshold_price 0 = "no threshold" (column is NOT NULL);
               // alert_type records why this alert fired. A hit that is ALSO
@@ -817,7 +824,7 @@ export async function checkTrackerUrl(
               pending_confirmation_at: null,
             });
             const alertTracker = buildAlertTracker(tracker, seller, result.price);
-            const sentChannels = await firePriceAlerts(alertTracker, result.price, channels, seller, bypassCooldown, low);
+            const sentChannels = await firePriceAlerts(alertTracker, result.price, channels, seller, bypassCooldown, low, held);
             for (const channel of sentChannels) {
               // threshold_price 0 = "no threshold" (column is NOT NULL);
               // alert_type records why this alert fired. A hit that is ALSO
@@ -837,7 +844,7 @@ export async function checkTrackerUrl(
           } else {
             // Not suspicious, no pending — normal alert path.
             const alertTracker = buildAlertTracker(tracker, seller, result.price);
-            const sentChannels = await firePriceAlerts(alertTracker, result.price, channels, seller, bypassCooldown, low);
+            const sentChannels = await firePriceAlerts(alertTracker, result.price, channels, seller, bypassCooldown, low, held);
             for (const channel of sentChannels) {
               // threshold_price 0 = "no threshold" (column is NOT NULL);
               // alert_type records why this alert fired. A hit that is ALSO
