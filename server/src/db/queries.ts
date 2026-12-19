@@ -337,13 +337,16 @@ export function createTracker(data: {
     // Known-blocked retailer host? Mark the seller (and via aggregation,
     // the tracker) as 'blocked' on insert so the UI shows the right state
     // immediately rather than failing through 3 cron ticks first.
+    // page_key: the seller's own URL's key until a scrape reads a price
+    // from the page it actually loads (cron).
     if (isBlockedRetailerHost(url)) {
       db.prepare(
-        `INSERT INTO tracker_urls (tracker_id, url, position, condition, status, last_error)
-         VALUES (?, ?, 0, ?, 'blocked', ?)`,
-      ).run(trackerId, url, condition, RETAILER_BLOCKED_ERROR_MESSAGE);
+        `INSERT INTO tracker_urls (tracker_id, url, position, condition, status, last_error, page_key)
+         VALUES (?, ?, 0, ?, 'blocked', ?, ?)`,
+      ).run(trackerId, url, condition, RETAILER_BLOCKED_ERROR_MESSAGE, normalizedUrl);
     } else {
-      db.prepare(`INSERT INTO tracker_urls (tracker_id, url, position, condition) VALUES (?, ?, 0, ?)`).run(trackerId, url, condition);
+      db.prepare(`INSERT INTO tracker_urls (tracker_id, url, position, condition, page_key) VALUES (?, ?, 0, ?, ?)`)
+        .run(trackerId, url, condition, normalizedUrl);
     }
     return getTrackerById(trackerId, data.user_id)!;
   })();
@@ -615,8 +618,8 @@ export function addTrackerUrl(
   // parent tracker's status rolls up.
   const blocked = isBlockedRetailerHost(url);
   const result = db.prepare(
-    `INSERT INTO tracker_urls (tracker_id, url, position, condition, status, last_error)
-     VALUES (?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO tracker_urls (tracker_id, url, position, condition, status, last_error, page_key)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     trackerId,
     url,
@@ -624,6 +627,8 @@ export function addTrackerUrl(
     condition,
     blocked ? 'blocked' : 'active',
     blocked ? RETAILER_BLOCKED_ERROR_MESSAGE : null,
+    // Its own URL's key until a scrape reads a price from the page it loads.
+    normalizeTrackerUrl(url),
   );
   return getTrackerUrlById(Number(result.lastInsertRowid))!;
 }
@@ -691,10 +696,11 @@ export function deleteTrackerUrl(
         .run(next.url, newKey, row.tracker_id);
       // The new primary may be another product: the tracker lets go of its
       // page, and gets one for the new key. Best-effort, as at tracker
-      // creation: a page failure never blocks deleting a seller.
+      // creation: a page failure never blocks deleting a seller. Its own
+      // savepoint, so a failure part-way leaves none of its writes behind.
       if (releasePagesOffKey(row.tracker_id, next.url) > 0) {
         try {
-          createSlugForUrl(newKey, row.tracker_id);
+          db.transaction(() => { createSlugForUrl(newKey, row.tracker_id); })();
         } catch (err) {
           logger.warn({ err, trackerId: row.tracker_id }, 'Failed to create public_product_slug after a primary seller change');
         }
@@ -724,6 +730,8 @@ export function updateTrackerUrl(id: number, data: Partial<{
   next_retry_at: string | null;
   failure_kind: FailureKind | null;
   fetch_via: 'server' | 'browser_box';
+  // Set with last_price: the key of the page that price was read on.
+  page_key: string | null;
 }>): TrackerUrl | undefined {
   const fields: string[] = [];
   const values: Record<string, unknown> = { id };
@@ -967,12 +975,16 @@ export function addPriceRecord(
   // Extraction strategy that produced the price ('ai_fallback' for a
   // model-read price). Null for callers that don't know (manual entries).
   source: string | null = null,
+  // The key of the page the price was read on (normalizeTrackerUrl of the
+  // loaded page's final URL). Omitted: the seller's own page_key. No seller:
+  // none, and no public surface counts the row.
+  pageKey?: string | null,
 ): PriceRecord {
   const stmt = getDb().prepare(`
-    INSERT INTO price_history (tracker_id, tracker_url_id, price, currency, source)
-    VALUES (?, ?, ?, ?, ?)
+    INSERT INTO price_history (tracker_id, tracker_url_id, price, currency, source, page_key)
+    VALUES (?, ?, ?, ?, ?, ${pageKey === undefined ? '(SELECT page_key FROM tracker_urls WHERE id = ?)' : '?'})
   `);
-  const result = stmt.run(trackerId, trackerUrlId, price, currency, source);
+  const result = stmt.run(trackerId, trackerUrlId, price, currency, source, pageKey === undefined ? trackerUrlId : pageKey);
   return getDb().prepare('SELECT * FROM price_history WHERE id = ?').get(Number(result.lastInsertRowid)) as PriceRecord;
 }
 
@@ -1141,12 +1153,15 @@ export function addNotification(
   channel: string | null = null,
   trackerUrlId: number | null = null,
   alertType: string = 'threshold',
+  // The key of the page the alert's price was read on; as addPriceRecord.
+  pageKey?: string | null,
 ): NotificationRecord {
   const stmt = getDb().prepare(`
-    INSERT INTO notifications (tracker_id, tracker_url_id, price, threshold_price, channel, alert_type)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO notifications (tracker_id, tracker_url_id, price, threshold_price, channel, alert_type, page_key)
+    VALUES (?, ?, ?, ?, ?, ?, ${pageKey === undefined ? '(SELECT page_key FROM tracker_urls WHERE id = ?)' : '?'})
   `);
-  const result = stmt.run(trackerId, trackerUrlId, price, thresholdPrice, channel, alertType);
+  const result = stmt.run(trackerId, trackerUrlId, price, thresholdPrice, channel, alertType,
+    pageKey === undefined ? trackerUrlId : pageKey);
   return getDb().prepare('SELECT * FROM notifications WHERE id = ?').get(Number(result.lastInsertRowid)) as NotificationRecord;
 }
 
@@ -1309,8 +1324,9 @@ export interface OverlapResult {
  *   (dedupes across a user who tracks the same product twice)
  * - names: display names of those OTHER users who have
  *   share_display_name = 'true'
- * - communityLow: MIN(last_price) across ALL users' trackers with this
- *   normalized_url (self INCLUDED), null if no prices yet
+ * - communityLow: the lowest current price of ALL users' sellers (self
+ *   INCLUDED) whose last price was read on this product's own page
+ *   (page_key), null if none
  *
  * Returns null when the tracker isn't owned by `userId` so the route
  * layer can 404 without leaking other users' tracker IDs.
@@ -1348,13 +1364,8 @@ export function getOverlapForTracker(trackerId: number, userId: number): Overlap
   const optedIn = new Set(shareRows.filter(r => r.value === 'true').map(r => r.user_id));
   const names = uniquePeers.filter(p => optedIn.has(p.user_id)).map(p => p.display_name);
 
-  const low = db.prepare(`
-    SELECT MIN(last_price) AS low
-    FROM trackers
-    WHERE normalized_url = ? AND last_price IS NOT NULL
-  `).get(tracker.normalized_url) as { low: number | null };
-
-  return { count: uniquePeers.length, names, communityLow: low.low ?? null };
+  // Only prices read on this product's own page, not a tracker's other sellers.
+  return { count: uniquePeers.length, names, communityLow: lowestCurrentPriceOnPage(tracker.normalized_url) };
 }
 
 /**
@@ -1919,9 +1930,12 @@ export function listAllSlugs(): Array<{ slug: string; created_at: number }> {
 // === Public product aggregates (cross-user, daily-MIN) ===
 
 /**
- * Daily-MIN price history for a normalized URL across ALL trackers (every
- * user). Aggregated by date so a user can't infer per-scrape timing of any
- * other user. Empty array when the normalized_url has no recorded prices.
+ * Daily-MIN price history for a normalized URL across ALL users. Aggregated
+ * by date so a user can't infer per-scrape timing of any other user. Counts
+ * only prices read on that product's own page (page_key, migration v37), so
+ * a tracker's other sellers (another site, another product) never show
+ * here, and only from sellers that still exist. Empty array when there are
+ * none.
  */
 export function getDailyMinHistoryForNormalizedUrl(
   normalized_url: string,
@@ -1933,8 +1947,7 @@ export function getDailyMinHistoryForNormalizedUrl(
     return db.prepare(`
       SELECT DATE(ph.scraped_at) AS date, MIN(ph.price) AS price
       FROM price_history ph
-      INNER JOIN trackers t ON t.id = ph.tracker_id
-      WHERE t.normalized_url = ? AND ph.scraped_at >= ?
+      WHERE ph.page_key = ? AND ph.tracker_url_id IS NOT NULL AND ph.scraped_at >= ?
       GROUP BY DATE(ph.scraped_at)
       ORDER BY DATE(ph.scraped_at) ASC
     `).all(normalized_url, startIso) as Array<{ date: string; price: number }>;
@@ -1942,11 +1955,23 @@ export function getDailyMinHistoryForNormalizedUrl(
   return db.prepare(`
     SELECT DATE(ph.scraped_at) AS date, MIN(ph.price) AS price
     FROM price_history ph
-    INNER JOIN trackers t ON t.id = ph.tracker_id
-    WHERE t.normalized_url = ?
+    WHERE ph.page_key = ? AND ph.tracker_url_id IS NOT NULL
     GROUP BY DATE(ph.scraped_at)
     ORDER BY DATE(ph.scraped_at) ASC
   `).all(normalized_url) as Array<{ date: string; price: number }>;
+}
+
+/**
+ * The lowest current price of any seller, any user, whose last price was
+ * read on this product's own page (page_key), or null. Public pages and the
+ * signed-in "community low" use it.
+ * TODO(debt): every condition counts (used, refurbished...); tasks/todo.md.
+ */
+function lowestCurrentPriceOnPage(normalized_url: string): number | null {
+  const row = getDb().prepare(
+    'SELECT MIN(last_price) AS low FROM tracker_urls WHERE page_key = ? AND last_price IS NOT NULL',
+  ).get(normalized_url) as { low: number | null };
+  return row.low ?? null;
 }
 
 /**
@@ -2001,12 +2026,13 @@ export function getDailyMinHistoryForTracker(
   `).all(trackerId) as Array<{ date: string; price: number }>;
 }
 
+/** Every figure counts only prices read on this product's own page (page_key). */
 export interface PublicProductStats {
-  /** MIN(last_price) across all trackers sharing this normalized_url, or null. */
+  /** MIN(last_price) across sellers whose last price was read on this page, or null. */
   lowest_current_price: number | null;
-  /** MIN(price) across all price_history rows for this normalized_url, or null. */
+  /** MIN(price) across the price rows read on this page, or null. */
   lowest_ever_price: number | null;
-  /** Total price_history rows recorded for this normalized_url. */
+  /** Price rows read on this page. */
   sample_count: number;
   /** ISO date (YYYY-MM-DD) of the first observation, or null if no history. */
   first_observed: string | null;
@@ -2014,23 +2040,17 @@ export interface PublicProductStats {
 
 export function getStatsForNormalizedUrl(normalized_url: string): PublicProductStats {
   const db = getDb();
-  const current = db.prepare(`
-    SELECT MIN(last_price) AS low FROM trackers
-    WHERE normalized_url = ? AND last_price IS NOT NULL
-  `).get(normalized_url) as { low: number | null };
-
   const history = db.prepare(`
     SELECT
       MIN(ph.price) AS lowest_ever,
       COUNT(*) AS sample_count,
       MIN(DATE(ph.scraped_at)) AS first_observed
     FROM price_history ph
-    INNER JOIN trackers t ON t.id = ph.tracker_id
-    WHERE t.normalized_url = ?
+    WHERE ph.page_key = ? AND ph.tracker_url_id IS NOT NULL
   `).get(normalized_url) as { lowest_ever: number | null; sample_count: number; first_observed: string | null };
 
   return {
-    lowest_current_price: current.low ?? null,
+    lowest_current_price: lowestCurrentPriceOnPage(normalized_url),
     lowest_ever_price: history.lowest_ever ?? null,
     sample_count: history.sample_count ?? 0,
     first_observed: history.first_observed ?? null,
@@ -2081,7 +2101,10 @@ export function getCommunityDealFeed(limit: number = 50): DealFeedEntry[] {
            CAST((julianday('now') - julianday(n.sent_at)) * 24 AS INTEGER) AS hours_ago
       FROM notifications n
       JOIN trackers t ON t.id = n.tracker_id
-      JOIN public_product_slugs pps ON pps.normalized_url = t.normalized_url
+      -- The page the alert's price was read on (page_key, v37), not the
+      -- tracker's key: a tracker's seller on another site alerts only on
+      -- that site's page.
+      JOIN public_product_slugs pps ON pps.normalized_url = n.page_key
       JOIN settings s ON s.user_id = t.user_id
                      AND s.key = 'share_in_deal_feed'
                      AND s.value = 'true'
@@ -2095,14 +2118,17 @@ export function getCommunityDealFeed(limit: number = 50): DealFeedEntry[] {
      -- lets it read only the last week through idx_notifications_sent_at.
      -- The + in "+tracker_id" keeps the planner off idx_notifications_tracker_id,
      -- which it otherwise picks (no ANALYZE stats) to scan every alert.
+     -- Latest deal per tracker and page. An alert whose seller was deleted
+     -- (tracker_url_id NULL) or that has no page key isn't counted.
      WHERE n.id IN (SELECT MAX(id) FROM notifications
                      WHERE threshold_price > 0
                        AND price > 0
                        AND price <= threshold_price
                        AND sent_at >= datetime('now', '-7 days')
-                     GROUP BY +tracker_id)
+                       AND tracker_url_id IS NOT NULL
+                       AND page_key IS NOT NULL
+                     GROUP BY +tracker_id, page_key)
        AND n.sent_at >= datetime('now', '-7 days')
-       AND t.normalized_url IS NOT NULL
        -- Named only by a scraped title: no title yet, not listed.
        AND pps.product_title IS NOT NULL
      GROUP BY pps.slug

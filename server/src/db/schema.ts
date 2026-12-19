@@ -89,6 +89,12 @@ export function initializeSchema(): void {
       -- Which path checks this seller (migration v26): the server's own
       -- Chromium, or the patient browser box (scheduler/browser-box.ts).
       fetch_via TEXT NOT NULL DEFAULT 'server' CHECK(fetch_via IN ('server','browser_box')),
+      -- The product key of the page last_price was read on (migration v37):
+      -- the normalized final URL of the loaded page, never anything the page
+      -- says about itself. Public prices count a seller's current price only
+      -- on the page for this key. '' = read on no page a public surface
+      -- counts (scheduler/cron.ts); NULL = not keyed yet (the start-up fill).
+      page_key TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
@@ -109,6 +115,9 @@ export function initializeSchema(): void {
       -- Extraction strategy that produced the reading (migration v23);
       -- 'ai_fallback' marks a price read by the model.
       source TEXT,
+      -- The product key of the page this price was read on (migration v37),
+      -- stamped when it is written. Public history counts it only there.
+      page_key TEXT,
       scraped_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -132,7 +141,10 @@ export function initializeSchema(): void {
       sent_at TEXT NOT NULL DEFAULT (datetime('now')),
       -- Read-state (migration v22). NULL = unread; the badge counts these.
       -- Set in bulk by POST /api/notifications/mark-read.
-      read_at TEXT
+      read_at TEXT,
+      -- The product key of the page the alert's price was read on (migration
+      -- v37), stamped when it is written. Deals lists it only on that page.
+      page_key TEXT
     );
 
     CREATE INDEX IF NOT EXISTS idx_notifications_tracker_id ON notifications(tracker_id);

@@ -1,7 +1,7 @@
 import { getDb } from './connection.js';
 import { logger } from '../logger.js';
 import { encrypt, isEncrypted, slugRedirectKey, SLUG_REDIRECT_KEY_PREFIX } from '../crypto/settings-crypto.js';
-import { normalizeTrackerUrl, normalizeAmazonUrl, publicProductKey } from '../lib/normalize-url.js';
+import { normalizeTrackerUrl, normalizeAmazonUrl, publicProductKey, isShortLinkUrl } from '../lib/normalize-url.js';
 import { buildSlug } from '../lib/build-slug.js';
 import { untitledSlug } from '../lib/public-name.js';
 import { movePagesToKey } from './queries.js';
@@ -1372,7 +1372,69 @@ const migrations: Migration[] = [
       logger.info(foldStalePages(), 'Duplicate public pages folded into one');
     },
   },
+  {
+    version: 37,
+    description: 'Public prices counted only on the page each price was read on (page_key)',
+    up: () => {
+      // Public prices, history, Deals and the community low used to count
+      // every price of every tracker on a product's key, so a second seller
+      // on another site put its prices on the first product's page. From
+      // here each price row, alert and seller's current price carries the
+      // key of the page it was read on, and only that page counts it.
+      const db = getDb();
+      const run = (sql: string): void => { db.prepare(sql).run(); };
+      const cols = (table: string): string[] =>
+        (db.pragma(`table_info(${table})`) as { name: string }[]).map(c => c.name);
+      if (!cols('tracker_urls').includes('page_key')) run('ALTER TABLE tracker_urls ADD COLUMN page_key TEXT');
+      if (!cols('price_history').includes('page_key')) run('ALTER TABLE price_history ADD COLUMN page_key TEXT');
+      if (!cols('notifications').includes('page_key')) run('ALTER TABLE notifications ADD COLUMN page_key TEXT');
+      run('CREATE INDEX IF NOT EXISTS idx_tracker_urls_page_key ON tracker_urls(page_key)');
+      run('CREATE INDEX IF NOT EXISTS idx_price_history_page_key ON price_history(page_key)');
+      run('CREATE INDEX IF NOT EXISTS idx_notifications_page_key ON notifications(page_key)');
+      // runMigrations repeats this fill on every start (see there).
+      logger.info(fillPageKeys(), 'Price rows given the key of the page they were read on');
+    },
+  },
 ];
+
+/**
+ * Give every seller, price row and alert with no page_key one (v37). Rows
+ * only; idempotent (rows that have one are skipped).
+ * - A seller: its own URL's key. A primary on a store short link (a.co,
+ *   amzn.to) gets its tracker's key instead: the full URL its scrapes
+ *   resolved it to. Any other primary whose last scrape landed elsewhere
+ *   (its link redirects) keeps its own key, so its earlier prices, which may
+ *   have been read on its own site, never land on the page it now reaches;
+ *   its next scrape keys its new prices by the page they are read on.
+ *   The page's own markup never counts, only the URL.
+ * - A price row or alert: its seller's key. One whose seller was deleted
+ *   (tracker_url_id NULL) gets none, and no public surface counts it.
+ * Rows written before v37 had no key; after a rollback an older build
+ * writes rows without one too, hence the pass on every start.
+ */
+function fillPageKeys(): { sellers: number; prices: number; alerts: number } {
+  const d = getDb();
+  const has = (table: string): boolean =>
+    (d.pragma(`table_info(${table})`) as { name: string }[]).some(c => c.name === 'page_key');
+  if (!has('tracker_urls') || !has('price_history') || !has('notifications')) return { sellers: 0, prices: 0, alerts: 0 };
+  const sellers = d.prepare(
+    `SELECT tu.id, tu.url, tu.position, t.normalized_url AS tracker_key
+       FROM tracker_urls tu JOIN trackers t ON t.id = tu.tracker_id
+      WHERE tu.page_key IS NULL`,
+  ).all() as Array<{ id: number; url: string; position: number; tracker_key: string | null }>;
+  const setSeller = d.prepare('UPDATE tracker_urls SET page_key = ? WHERE id = ?');
+  let filled = 0;
+  for (const s of sellers) {
+    const key = s.position === 0 && isShortLinkUrl(s.url) ? s.tracker_key : normalizeTrackerUrl(s.url);
+    if (key) filled += setSeller.run(key, s.id).changes;
+  }
+  const fromSeller = (table: 'price_history' | 'notifications'): number => d.prepare(
+    `UPDATE ${table} SET page_key = (SELECT tu.page_key FROM tracker_urls tu WHERE tu.id = ${table}.tracker_url_id)
+      WHERE page_key IS NULL AND tracker_url_id IS NOT NULL
+        AND EXISTS (SELECT 1 FROM tracker_urls tu WHERE tu.id = ${table}.tracker_url_id AND tu.page_key IS NOT NULL)`,
+  ).run().changes;
+  return { sellers: filled, prices: fromSeller('price_history'), alerts: fromSeller('notifications') };
+}
 
 /**
  * Run movePagesToKey for every tracker whose bound page is on another key
@@ -1478,5 +1540,13 @@ export function runMigrations(): void {
   const stale = db.transaction(foldStalePages)();
   if (stale.folded + stale.deferred + stale.moved + stale.released > 0) {
     logger.warn(stale, 'Fixed public pages an older build left off their trackers\' keys');
+  }
+
+  // A build without v37 writes sellers, prices and alerts with no page_key,
+  // which no public surface counts; v37's fill runs on every start too. It
+  // reads only rows with no key (indexed), so it is a no-op once all have one.
+  const keyed = db.transaction(fillPageKeys)();
+  if (keyed.sellers + keyed.prices + keyed.alerts > 0) {
+    logger.warn(keyed, 'Gave page keys to sellers and prices an older build wrote without one');
   }
 }
