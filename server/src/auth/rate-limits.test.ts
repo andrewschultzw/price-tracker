@@ -6,7 +6,7 @@ import request from 'supertest';
 import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import { storeRefreshToken } from '../db/user-queries.js';
-import { generateRefreshToken } from './tokens.js';
+import { generateRefreshToken, newSessionId } from './tokens.js';
 import { _resetRefreshGraceForTests } from './refresh-grace.js';
 import { mountAuthRateLimits, REFRESH_LIMIT_PER_MINUTE, _resetRateLimitLogForTests } from './rate-limits.js';
 import { logger } from '../logger.js';
@@ -52,7 +52,7 @@ describe('renewal rate limit', () => {
       `INSERT INTO users (email, password_hash, display_name, role, is_active) VALUES ('pat@example.test', 'h', 'Pat', 'user', 1)`,
     ).run().lastInsertRowid);
     const token = generateRefreshToken();
-    storeRefreshToken(userId, token, new Date(Date.now() + 86_400_000).toISOString());
+    storeRefreshToken(userId, token, new Date(Date.now() + 86_400_000).toISOString(), newSessionId());
     // Worst case without the client's single-flight: six requests in each of two tabs.
     const all = await Promise.all(Array.from({ length: 12 }, () => renew(A, token)));
     expect(all.map(r => r.status)).toEqual(Array(12).fill(200));

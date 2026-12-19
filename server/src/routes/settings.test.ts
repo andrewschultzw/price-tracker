@@ -9,7 +9,7 @@ import { initializeSchema } from '../db/schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
 import { apiKeyMiddleware } from '../auth/apiKey.js';
 import { authMiddleware } from '../auth/middleware.js';
-import { signAccessToken } from '../auth/tokens.js';
+import { sessionToken } from '../auth/sessions.test-support.js';
 import { getSetting } from '../db/queries.js';
 import settingsRoutes from './settings.js';
 
@@ -33,7 +33,7 @@ beforeEach(() => {
   userId = Number(getDb().prepare(
     `INSERT INTO users (email, password_hash, display_name, role, is_active) VALUES ('setter@example.test', 'h', 'S', 'user', 1)`,
   ).run().lastInsertRowid);
-  cookie = `access_token=${signAccessToken({ userId, email: 'setter@example.test', role: 'user' })}`;
+  cookie = `access_token=${sessionToken({ userId, email: 'setter@example.test', role: 'user' })}`;
 });
 
 const put = (body: Record<string, unknown>) =>

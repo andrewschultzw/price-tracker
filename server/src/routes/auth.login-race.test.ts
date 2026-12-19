@@ -21,7 +21,7 @@ vi.mock('../auth/passwords.js', () => ({
 }));
 
 const { setUserPassword, getUserById } = await import('../db/user-queries.js');
-const { signAccessToken, accessPayloadFor } = await import('../auth/tokens.js');
+const { sessionTokenForUser } = await import('../auth/sessions.test-support.js');
 const { default: authRoutes } = await import('./auth.js');
 
 function makeApp(): express.Express {
@@ -79,7 +79,7 @@ describe('POST /api/auth/login racing a password reset', () => {
 
 describe('POST /api/auth/change-password racing an admin reset', () => {
   it("lets the reset win: the user's change is refused and writes nothing", async () => {
-    const access = `access_token=${signAccessToken(accessPayloadFor(getUserById(userId)!))}`;
+    const access = `access_token=${sessionTokenForUser(getUserById(userId)!)}`;
     hooks.duringVerify = () => {
       hooks.duringVerify = null;
       setUserPassword(userId, 'hash:Temp-pass-1234', { revokeApiTokens: true, mustChange: true });

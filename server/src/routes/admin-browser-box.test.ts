@@ -8,7 +8,7 @@ import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
 import { authMiddleware, adminMiddleware } from '../auth/middleware.js';
-import { signAccessToken } from '../auth/tokens.js';
+import { sessionToken } from '../auth/sessions.test-support.js';
 import adminRoutes from './admin.js';
 
 // All values are made up.
@@ -27,7 +27,7 @@ function makeApp(): express.Express {
 function cookie(role: 'admin' | 'user'): string {
   const email = role === 'admin' ? 'a@example.com' : 'u@example.com';
   const { id } = getDb().prepare('SELECT id FROM users WHERE email = ?').get(email) as { id: number };
-  return `access_token=${signAccessToken({ userId: id, email, role })}`;
+  return `access_token=${sessionToken({ userId: id, email, role })}`;
 }
 
 function pause(host: string, untilMs: number, step: number): void {

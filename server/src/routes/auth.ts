@@ -3,10 +3,10 @@ import { randomBytes } from 'crypto';
 import { z } from 'zod';
 import { hashPassword, verifyPassword } from '../auth/passwords.js';
 import {
-  signAccessToken, accessPayloadFor, generateRefreshToken, hashToken,
+  signAccessToken, verifyAccessToken, accessPayloadFor, generateRefreshToken, hashToken, newSessionId,
   setAuthCookies, setAccessCookie, clearAuthCookies,
 } from '../auth/tokens.js';
-import { graceUserFor, recordRotation, rotationSuccessors } from '../auth/refresh-grace.js';
+import { graceSessionFor, recordRotation, rotationSuccessors } from '../auth/refresh-grace.js';
 import rateLimit, { MemoryStore } from 'express-rate-limit';
 import { authAllowingPasswordChange } from '../auth/middleware.js';
 import { CHANGE_PASSWORD_LIMIT } from '../auth/rate-limits.js';
@@ -16,8 +16,8 @@ import { utcTimePassed } from '../lib/utc-time.js';
 import {
   getUserByEmail, getUserById, createUser, getUserCount,
   getInviteByCode, markInviteUsed,
-  storeRefreshToken, getRefreshTokenByHash,
-  deleteRefreshToken, deleteAllRefreshTokensForUser,
+  storeRefreshToken, getRefreshTokenByHash, rotateRefreshToken,
+  deleteRefreshToken, deleteAllRefreshTokensForUser, deleteSession,
   assignOrphanedTrackersToUser, assignOrphanedSettingsToUser,
   setUserPassword, endAllSessions,
 } from '../db/user-queries.js';
@@ -49,6 +49,21 @@ export function getSetupToken(): string | null {
 export function generateSetupToken(): string {
   setupToken = randomBytes(32).toString('hex');
   return setupToken;
+}
+
+function refreshExpiry(): string {
+  return new Date(Date.now() + config.jwtRefreshExpiryDays * 24 * 60 * 60 * 1000).toISOString();
+}
+
+/**
+ * Sign this browser in to a new session (login, register, a password
+ * change): a new session id, its first refresh token, and both cookies.
+ */
+function startSession(res: Response, user: { id: number; email: string; role: string; token_version: number }): void {
+  const sessionId = newSessionId();
+  const refreshToken = generateRefreshToken();
+  storeRefreshToken(user.id, refreshToken, refreshExpiry(), sessionId);
+  setAuthCookies(res, signAccessToken(accessPayloadFor(user, sessionId)), refreshToken);
 }
 
 // GET /api/auth/invite-info/:code
@@ -152,12 +167,7 @@ router.post('/register', async (req: Request, res: Response) => {
     setupToken = null;
   }
 
-  const accessToken = signAccessToken(accessPayloadFor(user));
-  const refreshToken = generateRefreshToken();
-  const expiresAt = new Date(Date.now() + config.jwtRefreshExpiryDays * 24 * 60 * 60 * 1000).toISOString();
-  storeRefreshToken(user.id, refreshToken, expiresAt);
-
-  setAuthCookies(res, accessToken, refreshToken);
+  startSession(res, user);
   res.status(201).json({
     id: user.id,
     email: user.email,
@@ -194,12 +204,7 @@ router.post('/login', async (req: Request, res: Response) => {
     return;
   }
 
-  const accessToken = signAccessToken(accessPayloadFor(current));
-  const refreshToken = generateRefreshToken();
-  const expiresAt = new Date(Date.now() + config.jwtRefreshExpiryDays * 24 * 60 * 60 * 1000).toISOString();
-  storeRefreshToken(user.id, refreshToken, expiresAt);
-
-  setAuthCookies(res, accessToken, refreshToken);
+  startSession(res, current);
   res.json({
     id: user.id,
     email: user.email,
@@ -216,23 +221,31 @@ router.post('/login', async (req: Request, res: Response) => {
 // Cookies are cleared only when the request carried one: both are
 // SameSite=Strict, so a forged cross-site POST carries neither and cannot
 // sign the user out. (Sibling subdomains count as the same site.)
-// A renewal that rotated this token in the last 30 seconds may not have
-// reached the browser yet; its refresh token is ended too (see
-// rotationSuccessors). The access token in that late reply still works
-// until it expires (at most 15 minutes): access tokens aren't tied to a
-// session. The rotation record is in memory, so a restart, a logout more
-// than 30 seconds after the rotation, or the record being pushed out (1000
-// rotations in 30 seconds) leaves the replacement refresh token alive.
+//
+// Logout ends the whole session: every refresh token with its session id,
+// so every access token of the session is refused at once, in every tab
+// (authenticateAccessToken), including one in a renewal reply that reaches
+// the browser after the logout. The session is found from, in turn:
+// - the refresh cookie's stored row;
+// - the in-memory rotation record, when a renewal rotated that token in the
+//   last 30 seconds (rotationSuccessors); its replacements are ended too;
+// - the access cookie's `sid`, once its signature and expiry verify, and
+//   only a session of the user it was signed for (deleteSession matches
+//   both). This covers a logout after a restart or more than 30 seconds
+//   after a rotation, when the refresh cookie is an old, rotated one.
 router.post('/logout', (req: Request, res: Response) => {
+  const sessions: { userId: number; sessionId: string }[] = [];
   const refreshToken = req.cookies?.refresh_token;
-  if (refreshToken) {
+  if (typeof refreshToken === 'string' && refreshToken) {
     const tokenHash = hashToken(refreshToken);
     const stored = getRefreshTokenByHash(tokenHash);
     if (stored) {
       deleteRefreshToken(stored.id);
+      if (stored.session_id) sessions.push({ userId: stored.user_id, sessionId: stored.session_id });
     }
     const rotation = rotationSuccessors(tokenHash);
     if (rotation) {
+      sessions.push({ userId: rotation.userId, sessionId: rotation.sessionId });
       let replacements = 0;
       for (const hash of rotation.hashes) {
         const next = getRefreshTokenByHash(hash);
@@ -246,7 +259,23 @@ router.post('/logout', (req: Request, res: Response) => {
       }
     }
   }
-  if (refreshToken || req.cookies?.access_token) clearAuthCookies(res);
+  const accessToken = req.cookies?.access_token;
+  if (typeof accessToken === 'string' && accessToken) {
+    try {
+      const claims = verifyAccessToken(accessToken);
+      if (typeof claims.sid === 'string' && Number.isInteger(claims.userId)) {
+        sessions.push({ userId: claims.userId, sessionId: claims.sid });
+      }
+    } catch {
+      // Expired or not ours: it names no session to end. The refresh
+      // cookie, if any, was handled above.
+    }
+  }
+  for (const s of sessions) {
+    const ended = deleteSession(s.sessionId, s.userId);
+    if (ended > 0) logger.info({ userId: s.userId, ended }, 'auth: logout ended the rest of the session');
+  }
+  if (refreshToken || accessToken) clearAuthCookies(res);
   res.json({ success: true });
 });
 
@@ -265,11 +294,11 @@ router.post('/refresh', (req: Request, res: Response) => {
     // A token rotated moments ago by a parallel renewal (another request in
     // this tab, or another tab): a new access token for the same user, and
     // nothing else, since the browser already holds the new refresh token.
-    const graceUserId = graceUserFor(tokenHash, hash => getRefreshTokenByHash(hash) !== undefined);
-    if (graceUserId !== null) {
-      const graceUser = getUserById(graceUserId);
+    const grace = graceSessionFor(tokenHash, hash => getRefreshTokenByHash(hash) !== undefined);
+    if (grace !== null) {
+      const graceUser = getUserById(grace.userId);
       if (graceUser && graceUser.is_active) {
-        setAccessCookie(res, signAccessToken(accessPayloadFor(graceUser)));
+        setAccessCookie(res, signAccessToken(accessPayloadFor(graceUser, grace.sessionId)));
         logger.info({ userId: graceUser.id }, 'auth: renewed inside the rotation grace window');
         res.json({ success: true });
         return;
@@ -296,12 +325,13 @@ router.post('/refresh', (req: Request, res: Response) => {
     return;
   }
 
-  deleteRefreshToken(stored.id);
-  const newAccessToken = signAccessToken(accessPayloadFor(user));
+  // The session keeps its id for life. Every start gives each row an id
+  // (fillSessionIds); a row somehow without one starts its own session.
+  const sessionId = stored.session_id ?? newSessionId();
+  const newAccessToken = signAccessToken(accessPayloadFor(user, sessionId));
   const newRefreshToken = generateRefreshToken();
-  const expiresAt = new Date(Date.now() + config.jwtRefreshExpiryDays * 24 * 60 * 60 * 1000).toISOString();
-  storeRefreshToken(user.id, newRefreshToken, expiresAt);
-  recordRotation(tokenHash, user.id, hashToken(newRefreshToken));
+  rotateRefreshToken(stored.id, user.id, newRefreshToken, refreshExpiry(), sessionId);
+  recordRotation(tokenHash, user.id, sessionId, hashToken(newRefreshToken));
 
   setAuthCookies(res, newAccessToken, newRefreshToken);
   res.json({ success: true });
@@ -402,7 +432,7 @@ router.post(
     const presentedHash = typeof presented === 'string' && presented ? hashToken(presented) : null;
     const sessionLive = presentedHash !== null && (
       getRefreshTokenByHash(presentedHash)?.user_id === userId
-      || graceUserFor(presentedHash, hash => getRefreshTokenByHash(hash) !== undefined) === userId
+      || graceSessionFor(presentedHash, hash => getRefreshTokenByHash(hash) !== undefined)?.userId === userId
     );
     if (!sessionLive) {
       logger.info({ userId }, 'auth: password change refused, this session ended while it was saving');
@@ -423,12 +453,9 @@ router.post(
       return;
     }
 
-    // This browser stays signed in: fresh cookies carrying the new version.
-    const fresh = getUserById(userId)!;
-    const refreshToken = generateRefreshToken();
-    const expiresAt = new Date(Date.now() + config.jwtRefreshExpiryDays * 24 * 60 * 60 * 1000).toISOString();
-    storeRefreshToken(userId, refreshToken, expiresAt);
-    setAuthCookies(res, signAccessToken(accessPayloadFor(fresh)), refreshToken);
+    // This browser stays signed in: a new session, whose cookies carry the
+    // new version.
+    startSession(res, getUserById(userId)!);
 
     logger.info({ userId, revokedApiTokens }, 'User changed their password');
     res.json({ success: true, revoked_api_tokens: revokedApiTokens });

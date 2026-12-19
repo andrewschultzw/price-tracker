@@ -8,7 +8,7 @@ import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
 import { authMiddleware } from '../auth/middleware.js';
-import { signAccessToken } from '../auth/tokens.js';
+import { sessionToken } from '../auth/sessions.test-support.js';
 import { trackerPurchasesRouter, purchasesRouter } from './purchases.js';
 
 function seedUser(email: string): number {
@@ -36,7 +36,7 @@ function seedPriceHistory(trackerId: number, entries: Array<{ price: number; at:
 }
 
 function authCookie(userId: number, role: 'user' | 'admin' = 'user'): string {
-  const token = signAccessToken({ userId, email: 'x@x.com', role });
+  const token = sessionToken({ userId, email: 'x@x.com', role });
   return `access_token=${token}`;
 }
 

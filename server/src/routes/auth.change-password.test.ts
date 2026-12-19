@@ -11,10 +11,11 @@ import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/set
 import { authMiddleware, adminMiddleware, bearerUser } from '../auth/middleware.js';
 import { apiKeyMiddleware } from '../auth/apiKey.js';
 import { mountAuthRateLimits, CHANGE_PASSWORD_LIMIT } from '../auth/rate-limits.js';
-import { signAccessToken, accessPayloadFor } from '../auth/tokens.js';
+import { sessionTokenForUser } from '../auth/sessions.test-support.js';
 import { hashPassword, verifyPassword } from '../auth/passwords.js';
 import { _resetRefreshGraceForTests } from '../auth/refresh-grace.js';
 import { createUser, getUserById, storeRefreshToken } from '../db/user-queries.js';
+import { newSessionId, signAccessToken, accessPayloadFor } from '../auth/tokens.js';
 import { createUserApiToken } from '../db/queries.js';
 import authRoutes, { _resetChangePasswordLimitForTests } from './auth.js';
 import adminRoutes, { mountResetPassword } from './admin.js';
@@ -52,14 +53,18 @@ function makeApp(): express.Express {
   return app;
 }
 
-const cookieFor = (id: number) => `access_token=${signAccessToken(accessPayloadFor(getUserById(id)!))}`;
+const cookieFor = (id: number) => `access_token=${sessionTokenForUser(getUserById(id)!)}`;
 const cookieFrom = (res: { headers: Record<string, unknown> }, name: string) =>
   (res.headers['set-cookie'] as string[] | undefined)?.find(c => c.startsWith(`${name}=`))?.split(';')[0];
-/** A browser's whole session, as it sends it: the access cookie and a stored refresh token. */
+/**
+ * A browser's whole session, as it sends it: an access cookie and a stored
+ * refresh token, in one session. (cookieFor alone starts a session of its own.)
+ */
 function sessionFor(id: number): string {
   const refresh = randomBytes(16).toString('hex');
-  storeRefreshToken(id, refresh, new Date(Date.now() + 86_400_000).toISOString());
-  return `${cookieFor(id)}; refresh_token=${refresh}`;
+  const sessionId = newSessionId();
+  storeRefreshToken(id, refresh, new Date(Date.now() + 86_400_000).toISOString(), sessionId);
+  return `access_token=${signAccessToken(accessPayloadFor(getUserById(id)!, sessionId))}; refresh_token=${refresh}`;
 }
 /** The session a login (or other sign-in) reply set. */
 const sessionFrom = (res: { headers: Record<string, unknown> }) =>
@@ -95,7 +100,7 @@ const login = (email: string, password: string) =>
 describe('POST /api/auth/change-password', () => {
   it('changes the password, ends every other session, and keeps this browser signed in', async () => {
     const otherBrowser = cookieFor(userId);
-    storeRefreshToken(userId, 'other-browser-refresh', new Date(Date.now() + 86_400_000).toISOString());
+    storeRefreshToken(userId, 'other-browser-refresh', new Date(Date.now() + 86_400_000).toISOString(), newSessionId());
     const key = createUserApiToken(userId, 'extension');
 
     const res = await change(sessionFor(userId), { current_password: 'old-pass-123', new_password: 'new-pass-456' });
@@ -171,8 +176,8 @@ describe('POST /api/auth/change-password', () => {
 
   it(`limits attempts per user (${CHANGE_PASSWORD_LIMIT} per 15 minutes), from any address, and then ends every session`, async () => {
     // The guesser sends no refresh cookie, so it can't pick what gets ended.
-    storeRefreshToken(userId, 'guessing-refresh', new Date(Date.now() + 86_400_000).toISOString());
-    storeRefreshToken(userId, 'real-user-refresh', new Date(Date.now() + 86_400_000).toISOString());
+    storeRefreshToken(userId, 'guessing-refresh', new Date(Date.now() + 86_400_000).toISOString(), newSessionId());
+    storeRefreshToken(userId, 'real-user-refresh', new Date(Date.now() + 86_400_000).toISOString(), newSessionId());
     const session = cookieFor(userId);
     for (let i = 0; i < CHANGE_PASSWORD_LIMIT; i++) {
       const r = await change(session, { current_password: `guess-${i}-xx`, new_password: 'new-pass-456' }, `203.0.113.${20 + i}`);
@@ -216,17 +221,17 @@ describe('POST /api/auth/change-password: the session must still be live', () =>
     (getDb().prepare('SELECT COUNT(*) AS n FROM refresh_tokens WHERE user_id = ?').get(userId) as { n: number }).n;
   const body = { current_password: 'old-pass-123', new_password: 'new-pass-456' };
 
-  // A logout that ran while the password was hashing ended this session:
-  // the change must not sign the browser back in, nor change anything.
-  it('after a logout, refuses (409) and changes nothing: old password works, no new token, no cookies', async () => {
+  // After a logout the session's access token is refused outright (it is
+  // bound to the session): the change must not sign the browser back in,
+  // nor change anything.
+  it('after a logout, refuses (401) and changes nothing: old password works, no new token, no cookies', async () => {
     const session = sessionFor(userId);
     const out = await request(app).post('/api/auth/logout').set('Cookie', session);
     expect(out.status).toBe(200);
     const before = getUserById(userId)!;
 
     const res = await change(session, body);
-    expect(res.status).toBe(409);
-    expect(res.body.code).toBe('session_ended');
+    expect(res.status).toBe(401);
     expect(res.headers['set-cookie']).toBeUndefined();
     expect(refreshRows()).toBe(0);
     const after = getUserById(userId)!;
@@ -266,10 +271,12 @@ describe('POST /api/auth/change-password: the session must still be live', () =>
   });
 
   // A grace record whose replacement a logout ended (#144) doesn't count.
+  // The session's own access token is refused first (401); with a live
+  // access token from another session, the refresh check refuses (409).
   it.each([
     ['the new token', (renewed: string, _old: string) => renewed],
     ['the old token (logout follows the rotation)', (_renewed: string, old: string) => old],
-  ])('after a renewal and a logout with %s, a change carrying the old token is refused (409)', async (_label, logoutWith) => {
+  ])('after a renewal and a logout with %s, a change carrying the old token is refused', async (_label, logoutWith) => {
     const session = sessionFor(userId);
     const old = session.split('; ')[1];
     const renewed = await request(app).post('/api/auth/refresh').set('Cookie', old);
@@ -278,7 +285,8 @@ describe('POST /api/auth/change-password: the session must still be live', () =>
     expect(out.status).toBe(200);
     const before = getUserById(userId)!.password_hash;
 
-    const res = await change(session, body);
+    expect((await change(session, body)).status).toBe(401);
+    const res = await change(`${cookieFor(userId)}; ${old}`, body);
     expect(res.status).toBe(409);
     expect(res.body.code).toBe('session_ended');
     expect(getUserById(userId)!.password_hash).toBe(before);
@@ -329,7 +337,8 @@ describe('POST /api/auth/change-password: the session must still be live', () =>
     onTestFinished(() => info.mockRestore());
     const session = sessionFor(userId);
     await request(app).post('/api/auth/logout').set('Cookie', session);
-    await change(session, body);
+    // A live access token (another session) with the ended refresh cookie.
+    await change(`${cookieFor(userId)}; ${session.split('; ')[1]}`, body);
     expect(info).toHaveBeenCalledWith({ userId }, 'auth: password change refused, this session ended while it was saving');
     expect(JSON.stringify(info.mock.calls)).not.toContain(session.split('; ')[1].split('=')[1]);
   });
@@ -385,7 +394,7 @@ describe('must_change_password after an admin reset', () => {
     expect(res.body.code).toBe('password_change_required');
 
     getDb().prepare('UPDATE users SET must_change_password = 1 WHERE id = ?').run(adminId);
-    const adminToken = signAccessToken(accessPayloadFor(getUserById(adminId)!));
+    const adminToken = sessionTokenForUser(getUserById(adminId)!);
     expect(bearerUser(`Bearer ${adminToken}`)).toBeNull();
   });
 

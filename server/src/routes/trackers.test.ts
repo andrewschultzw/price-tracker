@@ -8,7 +8,7 @@ import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
 import { authMiddleware } from '../auth/middleware.js';
-import { signAccessToken } from '../auth/tokens.js';
+import { sessionToken } from '../auth/sessions.test-support.js';
 import { getTrackerById } from '../db/queries.js';
 import { extractPrice } from '../scraper/extractor.js';
 import { ScrapeError } from '../scraper/retry.js';
@@ -55,7 +55,7 @@ function seedTrackerUrl(trackerId: number, url = 'https://amazon.com/dp/Y', posi
 }
 
 function authCookie(userId: number, role: 'user' | 'admin' = 'user'): string {
-  const token = signAccessToken({ userId, email: 'x@x.com', role });
+  const token = sessionToken({ userId, email: 'x@x.com', role });
   return `access_token=${token}`;
 }
 

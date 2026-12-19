@@ -6,7 +6,7 @@ import request from 'supertest';
 import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import { storeRefreshToken, deleteAllRefreshTokensForUser } from '../db/user-queries.js';
-import { generateRefreshToken, hashToken, verifyAccessToken } from '../auth/tokens.js';
+import { generateRefreshToken, hashToken, verifyAccessToken, newSessionId } from '../auth/tokens.js';
 import { REFRESH_GRACE_MS, _resetRefreshGraceForTests } from '../auth/refresh-grace.js';
 import { logger } from '../logger.js';
 import { authenticateAccessToken } from '../auth/middleware.js';
@@ -31,7 +31,7 @@ function seedUser(email = 'pat@example.test'): number {
 /** A refresh token as login stores it. */
 function signedIn(userId: number): string {
   const token = generateRefreshToken();
-  storeRefreshToken(userId, token, new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString());
+  storeRefreshToken(userId, token, new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString(), newSessionId());
   return token;
 }
 
@@ -68,7 +68,7 @@ afterEach(() => {
 describe('POST /api/auth/refresh: the 30-day expiry', () => {
   const stored = (expiresAt: string) => {
     const token = generateRefreshToken();
-    storeRefreshToken(userId, token, expiresAt);
+    storeRefreshToken(userId, token, expiresAt, newSessionId());
     return token;
   };
 
@@ -276,15 +276,16 @@ describe('POST /api/auth/refresh: the grace window is narrow', () => {
     expect((await renew(app, replacement)).status).toBe(200);
   });
 
-  // Documented, not fixed here: access tokens aren't tied to a session, so
-  // the access token in a reply that lands after logout works until it
-  // expires (15 minutes). It can't renew. See tasks/todo.md.
-  it('known gap: a late reply\'s access token still works until it expires, and cannot renew', async () => {
+  // The gap (a) left: the access token in a renewal reply that lands after
+  // the logout. It belongs to the logged-out session, so it is refused at
+  // once, and it cannot renew.
+  it("a late reply's access token is refused at once, and cannot renew", async () => {
     const old = signedIn(userId);
     const late = await renew(app, old);
-    await logoutWith(old);
     const access = cookieValue(late, 'access_token')!;
     expect(authenticateAccessToken(access)?.user.userId).toBe(userId);
+    await logoutWith(old);
+    expect(authenticateAccessToken(access)).toBeNull();
     const res = await request(app).post('/api/auth/refresh')
       .set('Cookie', `access_token=${access}; refresh_token=${cookieValue(late, 'refresh_token')}`);
     expect(res.status).toBe(401);

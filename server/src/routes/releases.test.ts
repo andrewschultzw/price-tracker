@@ -7,7 +7,7 @@ import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import { apiKeyMiddleware } from '../auth/apiKey.js';
 import { authMiddleware } from '../auth/middleware.js';
-import { signAccessToken } from '../auth/tokens.js';
+import { sessionToken } from '../auth/sessions.test-support.js';
 import { recordRelease, _setCurrentReleaseForTests } from '../release/releases.js';
 import releaseRoutes from './releases.js';
 
@@ -29,7 +29,7 @@ beforeEach(() => {
   const userId = Number(getDb().prepare(
     `INSERT INTO users (email, password_hash, display_name, role, is_active) VALUES ('reader@example.test', 'h', 'R', 'user', 1)`,
   ).run().lastInsertRowid);
-  cookie = `access_token=${signAccessToken({ userId, email: 'reader@example.test', role: 'user' })}`;
+  cookie = `access_token=${sessionToken({ userId, email: 'reader@example.test', role: 'user' })}`;
   _setCurrentReleaseForTests({ version: 'dev', sha: null });
 });
 

@@ -22,9 +22,10 @@ const { initSettingsCrypto, _resetForTests: resetCrypto } = await import('../cry
 const { authMiddleware, adminMiddleware } = await import('../auth/middleware.js');
 const { apiKeyMiddleware } = await import('../auth/apiKey.js');
 const { mountAuthRateLimits, RESET_REQUESTS_PER_HOUR, RESET_LINK_ATTEMPTS } = await import('../auth/rate-limits.js');
-const { signAccessToken, accessPayloadFor } = await import('../auth/tokens.js');
+const { sessionTokenForUser } = await import('../auth/sessions.test-support.js');
 const { hashPassword, verifyPassword } = await import('../auth/passwords.js');
 const { createUser, getUserById, storeRefreshToken, deleteUser } = await import('../db/user-queries.js');
+const { newSessionId } = await import('../auth/tokens.js');
 const { createUserApiToken, setSetting } = await import('../db/queries.js');
 const { sendEmail } = await import('../notifications/email.js');
 const { sendNtfyDigest } = await import('../notifications/ntfy.js');
@@ -56,7 +57,7 @@ function makeApp(): express.Express {
 
 const email = vi.mocked(sendEmail);
 const push = vi.mocked(sendNtfyDigest);
-const cookieFor = (id: number) => `access_token=${signAccessToken(accessPayloadFor(getUserById(id)!))}`;
+const cookieFor = (id: number) => `access_token=${sessionTokenForUser(getUserById(id)!)}`;
 const rows = () => getDb().prepare('SELECT * FROM password_reset_requests ORDER BY id').all() as Record<string, unknown>[];
 
 let app: express.Express;
@@ -354,7 +355,7 @@ describe('approving', () => {
 
 describe('using the link', () => {
   it('sets the new password, ends every session and API key, and marks the email verified', async () => {
-    storeRefreshToken(patId, 'pats-refresh', new Date(Date.now() + 86_400_000).toISOString());
+    storeRefreshToken(patId, 'pats-refresh', new Date(Date.now() + 86_400_000).toISOString(), newSessionId());
     const key = createUserApiToken(patId, 'extension');
     const oldSession = cookieFor(patId);
     const { token } = await requestAndApprove();
