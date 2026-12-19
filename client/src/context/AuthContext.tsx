@@ -1,7 +1,7 @@
 import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
 import { getMe, login as apiLogin, logout as apiLogout, getSetupStatus } from '../api';
 import type { User } from '../types';
-import { dropOtherUsersSubscription, unsubscribePush } from '../lib/web-push';
+import { dropOtherUsersSubscription, unsubscribePush, LOGOUT_DEVICE_DELETE_TIMEOUT_MS } from '../lib/web-push';
 
 interface AuthState {
   user: User | null;
@@ -65,7 +65,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // stops getting this user's alerts once they've logged out. Never
     // blocks logging out.
     try {
-      await unsubscribePush();
+      await unsubscribePush({ timeoutMs: LOGOUT_DEVICE_DELETE_TIMEOUT_MS });
     } catch (err) {
       console.warn("Couldn't turn off push on this browser while logging out", err);
     }

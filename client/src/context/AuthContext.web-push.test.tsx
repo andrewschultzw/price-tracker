@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, waitFor, act } from '@testing-library/react'
 import { AuthProvider, useAuth } from './AuthContext'
 import * as api from '../api'
+import { LOGOUT_DEVICE_DELETE_TIMEOUT_MS } from '../lib/web-push'
 import type { User, WebPushDevice } from '../types'
 
 // A shared browser: user A turned on push here, then user B signs in (or
@@ -104,7 +105,7 @@ describe('push on a shared browser', () => {
     await act(async () => { await auth!.logout() })
 
     expect(browser.sub.unsubscribe).toHaveBeenCalledTimes(1)
-    expect(api.deleteWebPushDevice).toHaveBeenCalledWith(7)
+    expect(api.deleteWebPushDevice).toHaveBeenCalledWith(7, expect.any(AbortSignal))
     expect(vi.mocked(api.deleteWebPushDevice).mock.invocationCallOrder[0])
       .toBeLessThan(vi.mocked(api.logout).mock.invocationCallOrder[0])
     expect(localStorage.getItem(DEVICE_ID_LS_KEY)).toBeNull()
@@ -297,6 +298,78 @@ describe('push on a shared browser', () => {
     if (logged) expect(warn).toHaveBeenCalledWith("Couldn't delete this browser's push device", expect.any(Error))
     else expect(warn).not.toHaveBeenCalled()
     warn.mockRestore()
+  })
+
+  it('a device delete that hangs is abandoned after the timeout, and logging out goes on', async () => {
+    const browser = fakeBrowser(true)
+    localStorage.setItem(DEVICE_ID_LS_KEY, '7')
+    await renderSignedIn(A)
+    await settled()
+    // Hangs until aborted, like a stalled request.
+    let sent: AbortSignal | undefined
+    vi.mocked(api.deleteWebPushDevice).mockImplementationOnce((_id, signal) => new Promise((_resolve, reject) => {
+      sent = signal
+      signal?.addEventListener('abort', () => reject(Object.assign(new Error('made-up abort'), { name: 'AbortError' })))
+    }))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      let done = false
+      const loggingOut = act(async () => { await auth!.logout(); done = true })
+
+      await vi.advanceTimersByTimeAsync(LOGOUT_DEVICE_DELETE_TIMEOUT_MS - 1)
+      expect(browser.sub.unsubscribe).toHaveBeenCalledTimes(1) // push is off already
+      expect(api.logout).not.toHaveBeenCalled()
+      expect(done).toBe(false)
+      expect(sent?.aborted).toBe(false)
+
+      await vi.advanceTimersByTimeAsync(1)
+      await loggingOut
+
+      expect(sent?.aborted).toBe(true) // the request itself is cancelled
+      expect(api.logout).toHaveBeenCalledTimes(1)
+      expect(auth!.user).toBeNull()
+      expect(warn).toHaveBeenCalledWith("Couldn't delete this browser's push device", expect.any(Error))
+    } finally {
+      vi.useRealTimers()
+      warn.mockRestore()
+    }
+  })
+
+  // A delete that waits on a session renewal doesn't see the abort; a
+  // browser's unsubscribe can stall too. Logging out still goes on.
+  it.each([
+    ['a device delete that ignores the abort', 'delete'],
+    ["the browser's own unsubscribe", 'browser'],
+  ] as const)('%s hangs: logging out goes on after the timeout', async (_name, hangs) => {
+    const browser = fakeBrowser(true)
+    localStorage.setItem(DEVICE_ID_LS_KEY, '7')
+    await renderSignedIn(A)
+    await settled()
+    const never = () => new Promise<never>(() => {})
+    if (hangs === 'delete') vi.mocked(api.deleteWebPushDevice).mockImplementationOnce(never)
+    else browser.sub.unsubscribe.mockImplementationOnce(never)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const loggingOut = act(async () => { await auth!.logout() })
+
+      await vi.advanceTimersByTimeAsync(LOGOUT_DEVICE_DELETE_TIMEOUT_MS - 1)
+      expect(api.logout).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(1)
+      await loggingOut
+
+      expect(api.logout).toHaveBeenCalledTimes(1)
+      expect(auth!.user).toBeNull()
+      expect(warn).toHaveBeenCalledWith(
+        hangs === 'delete' ? "Couldn't delete this browser's push device" : "Couldn't turn off push on this browser while logging out",
+        expect.any(Error),
+      )
+    } finally {
+      vi.useRealTimers()
+      warn.mockRestore()
+    }
   })
 
   it('a browser without push support signs in and out without touching push', async () => {

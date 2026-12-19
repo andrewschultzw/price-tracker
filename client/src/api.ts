@@ -413,8 +413,8 @@ export function listWebPushDevices(): Promise<WebPushDevice[]> {
   return request<WebPushDevice[]>('/web-push/devices');
 }
 
-export function deleteWebPushDevice(id: number): Promise<void> {
-  return request<void>(`/web-push/subscriptions/${id}`, { method: 'DELETE' });
+export function deleteWebPushDevice(id: number, signal?: AbortSignal): Promise<void> {
+  return request<void>(`/web-push/subscriptions/${id}`, { method: 'DELETE', signal });
 }
 
 // === API Tokens (Connected Apps) ===
