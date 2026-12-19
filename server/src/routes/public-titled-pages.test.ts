@@ -62,6 +62,10 @@ function swapPrimaryTo(trackerId: number, url: string): void {
   expect(deleteTrackerUrl(primary.id, trackerId)).toEqual({ deleted: true });
 }
 
+/** The tracker's primary seller, which its prices and alerts are read on. */
+const primaryId = (trackerId: number): number =>
+  getTrackerUrlsForTracker(trackerId).find(u => u.position === 0)!.id;
+
 const ONE_KEY = normalizeTrackerUrl(ONE_URL)!;
 const TWO_KEY = normalizeTrackerUrl(TWO_URL)!;
 
@@ -119,7 +123,7 @@ describe('a titled page stays with its product when its tracker moves to another
     // The swap alone already lets go of the page.
     expect(pageBySlug(slug)?.tracker_id).toBeNull();
     scrape(trackerId, TWO_KEY, TWO_TITLE);
-    addPriceRecord(trackerId, 42.5);
+    addPriceRecord(trackerId, 42.5, 'USD', primaryId(trackerId));
 
     await expectPageUnchanged(slug, false);
     expect(pageBySlug(slug)?.tracker_id).toBeNull();
@@ -139,7 +143,7 @@ describe('a titled page stays with its product when its tracker moves to another
 
     swapPrimaryTo(t.id, TWO_URL);
     scrape(t.id, TWO_KEY, TWO_TITLE);
-    addPriceRecord(t.id, 42.5);
+    addPriceRecord(t.id, 42.5, 'USD', primaryId(t.id));
 
     await expectPageUnchanged(slug, false);
     expect(pageBySlug(slug)?.tracker_id).toBeNull();
@@ -248,7 +252,7 @@ describe('a titled page stays with its product when its tracker moves to another
     const { trackerId, slug } = titledPage(userId);
     swapPrimaryTo(trackerId, TWO_URL);
     scrape(trackerId, TWO_KEY, TWO_TITLE);
-    addNotification(trackerId, 80, 100);
+    addNotification(trackerId, 80, 100, null, primaryId(trackerId));
 
     const deals = (await request(makeApp()).get('/api/public/deals')).body.entries as Array<{ slug: string }>;
 
