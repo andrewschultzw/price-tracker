@@ -293,8 +293,9 @@ export function deleteInviteCode(id: number): boolean {
 // expires_at is always written by toISOString() ("2027-01-18T03:04:05.000Z"),
 // a fixed-width UTC string, so comparing it as text with another
 // toISOString() value orders it by time. SQLite's datetime('now') is
-// "2027-01-18 03:04:05": a different shape that sorts after every ISO value
-// of the same day, so comparisons with it were off by up to a day.
+// "2027-01-18 03:04:05": a different shape whose space sorts before the
+// ISO "T", so it sorted before every ISO value of the same day, and
+// `expires_at <= datetime('now')` kept tokens up to a day past expiry.
 
 /** The ISO form expires_at is stored in, for comparing like with like. */
 function isoAt(now: number): string {

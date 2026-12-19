@@ -231,8 +231,11 @@ router.post('/login', async (req: Request, res: Response) => {
 //   last 30 seconds (rotationSuccessors); its replacements are ended too;
 // - the access cookie's `sid`, once its signature and expiry verify, and
 //   only a session of the user it was signed for (deleteSession matches
-//   both). This covers a logout after a restart or more than 30 seconds
-//   after a rotation, when the refresh cookie is an old, rotated one.
+//   both). A further safeguard: a renewal usually follows an expired access
+//   token, so a logout racing one rarely carries a live access cookie.
+// Known gap (tasks/todo.md): a logout carrying only a refresh token that
+// was rotated before a restart, or whose rotation record was pushed out,
+// names no session, so the session lives on in the late reply's tokens.
 router.post('/logout', (req: Request, res: Response) => {
   const sessions: { userId: number; sessionId: string }[] = [];
   const refreshToken = req.cookies?.refresh_token;
@@ -282,7 +285,9 @@ router.post('/logout', (req: Request, res: Response) => {
 // POST /api/auth/refresh
 router.post('/refresh', (req: Request, res: Response) => {
   const refreshToken = req.cookies?.refresh_token;
-  if (!refreshToken) {
+  // A string only: cookie-parser turns a "j:{...}" cookie into an object,
+  // which hashing would throw on (a 500 the client doesn't treat as signed out).
+  if (typeof refreshToken !== 'string' || !refreshToken) {
     res.status(401).json({ error: 'No refresh token' });
     return;
   }
@@ -292,7 +297,7 @@ router.post('/refresh', (req: Request, res: Response) => {
 
   if (!stored) {
     // A token rotated moments ago by a parallel renewal (another request in
-    // this tab, or another tab): a new access token for the same user, and
+    // this tab, or another tab): a new access token in the same session, and
     // nothing else, since the browser already holds the new refresh token.
     const grace = graceSessionFor(tokenHash, hash => getRefreshTokenByHash(hash) !== undefined);
     if (grace !== null) {

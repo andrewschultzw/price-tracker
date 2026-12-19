@@ -122,6 +122,12 @@ describe('a session id, kept for the life of a session', () => {
     expect((await thing(first.access)).status).toBe(200);
   });
 
+  it('a refresh cookie that cookie-parser reads as an object (j:...) is a 401, not a 500', async () => {
+    const res = await request(app).post('/api/auth/refresh')
+      .set('Cookie', `refresh_token=${encodeURIComponent('j:{"a":1}')}`);
+    expect(res.status).toBe(401);
+  });
+
   it('a grace renewal (the old refresh token, just rotated) signs in the same session', async () => {
     const first = await login();
     await renew(first);
@@ -158,7 +164,7 @@ describe('logout ends the whole session at once', () => {
     expect((await request(app).post('/api/auth/refresh').set('Cookie', `refresh_token=${b.refresh}`)).status).toBe(401);
   });
 
-  it('after a restart (no rotation record): an old refresh cookie and the new access cookie end the new session', async () => {
+  it('after a restart (no rotation record), a live access cookie still names the session to end', async () => {
     const old = await login();
     const current = await renew(old);
     _resetRefreshGraceForTests();
@@ -184,6 +190,19 @@ describe('logout ends the whole session at once', () => {
     expect(sessionRows(sid)).toBe(2);
     expect((await logout({ refresh: b.refresh })).status).toBe(200);
     expect(sessionRows(sid)).toBe(0);
+  });
+
+  // Documented, not fixed here (tasks/todo.md): with only the old, rotated
+  // refresh cookie and no rotation record (a restart between the rotation
+  // and the logout), nothing names the session, so the late reply's tokens
+  // keep it alive.
+  it('known gap: a restart between a rotation and a logout carrying only the old refresh cookie', async () => {
+    const old = await login();
+    const late = await renew(old);
+    _resetRefreshGraceForTests();
+    expect((await logout({ refresh: old.refresh })).status).toBe(200);
+    expect((await thing(late.access)).status).toBe(200);
+    expect(sessionRows(sidOf(old.access)!)).toBe(1);
   });
 
   it("leaves the user's other sessions working", async () => {

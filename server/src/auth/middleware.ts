@@ -25,9 +25,11 @@ declare global {
  * (signed before sessions had ids, or by an older build after a rollback)
  * is refused; the client renews and gets one.
  *
- * Every place that accepts an access token goes through here
+ * Every place that accepts an access token as sign-in goes through here
  * (authMiddleware, authAllowingPasswordChange, which /auth/me uses, and
- * /api/health's optional admin fields), so all refuse the same tokens. It also says
+ * /api/health's optional admin fields), so all refuse the same tokens.
+ * (Logout only reads a verified token's `sid`, to know which session to
+ * end; it signs no one in.) It also says
  * whether the user must change their password; each caller decides what
  * that allows.
  */
