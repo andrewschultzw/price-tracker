@@ -18,7 +18,7 @@ export default function ProtectedRoute({ children }: { children: React.ReactNode
     return <Navigate to="/setup" replace />;
   }
 
-  // The check couldn't reach the server: the session may be fine, so no
+  // The check got no answer about the session: it may be fine, so no
   // login page (that would look like being signed out).
   if (!user && serverUnreachable) return <ServerUnreachable />;
 

@@ -26,10 +26,12 @@ function isLoginPage(path: string): boolean {
   try {
     pathname = decodeURIComponent(new URL(path, 'http://app.invalid').pathname);
   } catch {
-    // A malformed escape ("/%E0"): no page to come back to, so don't.
-    return true;
+    // A malformed escape ("/p/50%-off"): the router keeps such a segment as
+    // written and still routes it, so it is a page, and not the login page.
+    return false;
   }
-  return /^\/login\/?$/i.test(pathname);
+  // As the router matches /login: any number of trailing slashes.
+  return /^\/login\/*$/i.test(pathname);
 }
 
 /**

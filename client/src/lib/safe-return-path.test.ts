@@ -103,11 +103,16 @@ describe('returnPathAfterLogin', () => {
     ['upper case', '/LOGIN'],
     ['an escaped letter', '/%6Cogin'],
     ['a trailing slash and query', '/login/?next=%2Fsettings'],
-    ['a malformed escape, no page at all', '/%E0'],
-  ])('does not come back to the login page written another way, or to no page (%s)', (_label, path) => {
+    ['several trailing slashes', '/login//'],
+  ])('does not come back to the login page written another way (%s)', (_label, path) => {
     expect(returnPathAfterLogin(path, '')).toBe('/');
     expect(returnPathAfterLogin(undefined, `?next=${encodeURIComponent(path)}`)).toBe('/');
     expect(loginUrlReturningTo(path)).toBe('/login');
+  });
+
+  it('comes back to a page whose path has a malformed escape (the router still routes it)', () => {
+    expect(returnPathAfterLogin(undefined, `?next=${encodeURIComponent('/p/50%-off')}`)).toBe('/p/50%-off');
+    expect(loginUrlReturningTo('/p/50%-off')).toBe(`/login?next=${encodeURIComponent('/p/50%-off')}`);
   });
 
   it('does not take /login-like pages for the login page', () => {
