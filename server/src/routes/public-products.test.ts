@@ -73,8 +73,8 @@ describe('GET /api/public/products/:slug', () => {
     });
     const sellerId = primarySellerId(t.id);
     getDb().prepare(`UPDATE tracker_urls SET last_price = 99 WHERE id = ?`).run(sellerId);
-    addPriceRecord(t.id, 100, 'USD', sellerId);
-    addPriceRecord(t.id, 99, 'USD', sellerId);
+    addPriceRecord(t.id, 100, 'USD', sellerId, 'json-ld');
+    addPriceRecord(t.id, 99, 'USD', sellerId, 'json-ld');
 
     const created = createSlugForUrl(t.normalized_url);
     getDb().prepare(`UPDATE public_product_slugs SET product_title = 'Made-up Sample Product' WHERE slug = ?`).run(created!.slug);
@@ -183,7 +183,7 @@ describe('GET /api/public/products/:slug', () => {
     const sellerId = primarySellerId(t.id);
     getDb().prepare(`UPDATE trackers SET normalized_url = 'shop.example.com/new', last_price = 42 WHERE id = ?`).run(t.id);
     getDb().prepare(`UPDATE tracker_urls SET page_key = 'shop.example.com/new', last_price = 42 WHERE id = ?`).run(sellerId);
-    addPriceRecord(t.id, 42, 'USD', sellerId);
+    addPriceRecord(t.id, 42, 'USD', sellerId, 'json-ld');
 
     const res = await request(makeApp()).get(`/api/public/products/${created!.slug}`);
     expect(res.status).toBe(200);

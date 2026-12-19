@@ -118,6 +118,42 @@ describe('migration v38: public prices only from structured reads', () => {
     expect(alertSources()).toEqual([{ price: 7, source: null }]);
   });
 
+  it("a seller with price rows but no current price keeps no source", () => {
+    const user = seedUser('pat@example.test');
+    const t = createTracker({ name: 'Widget', url: STORE_URL, user_id: user }).id;
+    priceAndAlert(t, primaryOf(t), 7, 'json-ld', '2026-12-10 10:00:00');
+    getDb().prepare('UPDATE tracker_urls SET last_price = NULL').run();
+    dropSourceColumns();
+
+    runMigrations();
+
+    expect(sellerSources()).toEqual([{ id: primaryOf(t), last_source: null }]);
+  });
+
+  it("a selector tracker's seller and alert with no price row to go by are taken as the selector's", () => {
+    const user = seedUser('pat@example.test');
+    const selector = createTracker({ name: 'Widget', url: STORE_URL, css_selector: '.price', user_id: user }).id;
+    const plain = createTracker({ name: 'Widget', url: `${STORE_URL}?ref=made-up`, user_id: user }).id;
+    const db = getDb();
+    for (const t of [selector, plain]) {
+      // A current price copied from before sellers had rows, and an alert older than any row.
+      db.prepare('UPDATE tracker_urls SET last_price = 9, page_key = ? WHERE id = ?').run(STORE_KEY, primaryOf(t));
+      db.prepare(
+        "INSERT INTO notifications (tracker_id, tracker_url_id, price, threshold_price, page_key, sent_at) VALUES (?, ?, 9, 100, ?, '2026-10-01 10:00:00')",
+      ).run(t, primaryOf(t), STORE_KEY);
+    }
+    dropSourceColumns();
+
+    runMigrations();
+
+    expect(sellerSources().map(s => s.last_source)).toEqual(['css-selector', null]);
+    expect(alertSources().map(a => a.source)).toEqual(['css-selector', null]);
+    // Only the plain tracker's seller counts.
+    expect(getStatsForNormalizedUrl(STORE_KEY).lowest_current_price).toBe(9);
+    db.prepare('UPDATE tracker_urls SET last_price = 10 WHERE id = ?').run(primaryOf(plain));
+    expect(getStatsForNormalizedUrl(STORE_KEY).lowest_current_price).toBe(10);
+  });
+
   it('running it again changes nothing', () => {
     const user = seedUser('pat@example.test');
     const t = createTracker({ name: 'Widget', url: STORE_URL, css_selector: '.price', user_id: user }).id;

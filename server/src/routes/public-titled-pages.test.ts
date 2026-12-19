@@ -123,7 +123,7 @@ describe('a titled page stays with its product when its tracker moves to another
     // The swap alone already lets go of the page.
     expect(pageBySlug(slug)?.tracker_id).toBeNull();
     scrape(trackerId, TWO_KEY, TWO_TITLE);
-    addPriceRecord(trackerId, 42.5, 'USD', primaryId(trackerId));
+    addPriceRecord(trackerId, 42.5, 'USD', primaryId(trackerId), 'json-ld');
 
     await expectPageUnchanged(slug, false);
     expect(pageBySlug(slug)?.tracker_id).toBeNull();
@@ -143,7 +143,7 @@ describe('a titled page stays with its product when its tracker moves to another
 
     swapPrimaryTo(t.id, TWO_URL);
     scrape(t.id, TWO_KEY, TWO_TITLE);
-    addPriceRecord(t.id, 42.5, 'USD', primaryId(t.id));
+    addPriceRecord(t.id, 42.5, 'USD', primaryId(t.id), 'json-ld');
 
     await expectPageUnchanged(slug, false);
     expect(pageBySlug(slug)?.tracker_id).toBeNull();
@@ -328,7 +328,7 @@ describe('seller delete edge cases', () => {
 
     swapPrimaryTo(trackerId, TWO_URL);
 
-    expect(() => addPriceRecord(trackerId, 10, 'USD', oldPrimary.id)).toThrow(/FOREIGN KEY/);
+    expect(() => addPriceRecord(trackerId, 10, 'USD', oldPrimary.id, 'json-ld')).toThrow(/FOREIGN KEY/);
   });
 });
 

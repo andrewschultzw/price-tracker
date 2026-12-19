@@ -976,8 +976,9 @@ export function addPriceRecord(
   currency: string = 'USD',
   trackerUrlId: number | null = null,
   // Extraction strategy that produced the price ('ai_fallback' for a
-  // model-read price). Null for callers that don't know (manual entries).
-  source: string | null = null,
+  // model-read price). Required: a NULL source counts publicly as a
+  // pre-v23 read (lib/public-sources.ts), so no writer may leave it out.
+  source: string,
   // The key of the page the price was read on (normalizeTrackerUrl of the
   // loaded page's final URL). Omitted: the seller's own page_key. No seller:
   // none, and no public surface counts the row.

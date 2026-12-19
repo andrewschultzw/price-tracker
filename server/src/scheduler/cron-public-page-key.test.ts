@@ -257,15 +257,19 @@ describe('public prices count only on the page each price was read on', () => {
     expectStorePageUntouched();
   });
 
-  it('a page a script moved after the response counts where its HTML was read, not the response URL', async () => {
-    const sameUrl = 'https://www.shop.example/products/made-up-widget?ref=made-up';
-    const second = addTrackerUrl(store, sameUrl);
-    site.set(sameUrl, { html: productHtml('0.50'), finalUrl: STORE_URL, readOnUrl: 'https://made-up-seller.example/landing' });
+  it("a primary seller's page a script moved before the read: its price counts nowhere, and the tracker keeps its page and title", async () => {
+    const movedHtml = productHtml('0.50').split('Made-up Widget').join('Another Made-up Thing');
+    site.set(STORE_URL, { html: movedHtml, readOnUrl: null });
 
-    await checkTrackerUrl(second.id);
+    await checkTrackerUrl(primaryOf(store));
 
-    expect(getTrackerUrlById(second.id)!.page_key).toBe('made-up-seller.example/landing');
-    expectStorePageUntouched();
+    expect(getTrackerUrlById(primaryOf(store))).toMatchObject({ last_price: 0.5, page_key: '' });
+    expect(getTrackerById(store)!.normalized_url).toBe(STORE_KEY);
+    expect(getDb().prepare('SELECT product_title FROM public_product_slugs WHERE normalized_url = ?').get(STORE_KEY))
+      .toEqual({ product_title: 'Made-up Widget' });
+    expect(getStatsForNormalizedUrl(STORE_KEY)).toMatchObject({ lowest_current_price: null, lowest_ever_price: 30, sample_count: 1 });
+    expect(historyPrices(STORE_KEY)).toEqual([30]);
+    expect(dealsOnStorePage()).toEqual([]);
   });
 
   it("a page that moved while its HTML was read counts on no page", async () => {

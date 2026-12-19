@@ -1416,10 +1416,11 @@ const migrations: Migration[] = [
       // approximation: a selector that missed fell back to the pipeline, and
       // a tracker whose selector was cleared since isn't caught). The rest
       // stay without a source and count, as before.
+      const selectorTrackers =
+        `SELECT id FROM trackers WHERE css_selector IS NOT NULL AND TRIM(css_selector) <> ''`;
       const selectorRows = run(
         `UPDATE price_history SET source = 'css-selector'
-          WHERE source IS NULL
-            AND tracker_id IN (SELECT id FROM trackers WHERE css_selector IS NOT NULL AND TRIM(css_selector) <> '')`,
+          WHERE source IS NULL AND tracker_id IN (${selectorTrackers})`,
       );
       // A seller's current price is its latest price row's; an alert's, the
       // seller's latest price row at or before it (written in the same check).
@@ -1435,7 +1436,15 @@ const migrations: Migration[] = [
              ORDER BY ph.id DESC LIMIT 1)
           WHERE source IS NULL AND tracker_url_id IS NOT NULL`,
       );
-      logger.info({ selectorRows, sellers, alerts }, 'Price sources recorded for sellers and alerts');
+      // A selector tracker's seller or alert with no price row to go by
+      // (a current price copied from before sellers had rows, an alert older
+      // than every row) is taken as the selector's too, like its rows.
+      const selectorRest =
+        run(`UPDATE tracker_urls SET last_source = 'css-selector'
+              WHERE last_source IS NULL AND last_price IS NOT NULL AND tracker_id IN (${selectorTrackers})`)
+        + run(`UPDATE notifications SET source = 'css-selector'
+              WHERE source IS NULL AND tracker_url_id IS NOT NULL AND tracker_id IN (${selectorTrackers})`);
+      logger.info({ selectorRows, sellers, alerts, selectorRest }, 'Price sources recorded for sellers and alerts');
     },
   },
 ];

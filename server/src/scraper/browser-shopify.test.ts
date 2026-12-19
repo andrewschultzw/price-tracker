@@ -79,10 +79,28 @@ describe('fetchPageContent reports where it read the HTML', () => {
     page.url.mockReset();
   });
 
-  it('a page a script moved after the response: the HTML is read from where it is now', async () => {
+  it('a page still on the response URL is read on it', async () => {
+    page.url.mockReturnValue('https://x.example/');
+    const r = await fetchPageContent('https://plain.example/item');
+    expect(r).toMatchObject({ finalUrl: 'https://x.example/', readOnUrl: 'https://x.example/' });
+  });
+
+  it("a page whose script only adds tracking parameters is still on the response URL's page", async () => {
+    page.url.mockReturnValue('https://x.example/?utm_source=made-up');
+    const r = await fetchPageContent('https://plain.example/item');
+    expect(r).toMatchObject({ finalUrl: 'https://x.example/', readOnUrl: 'https://x.example/' });
+  });
+
+  it('a page a script moved after the response names no page', async () => {
     page.url.mockReturnValue('https://made-up-elsewhere.example/landing');
     const r = await fetchPageContent('https://plain.example/item');
-    expect(r).toMatchObject({ finalUrl: 'https://x.example/', readOnUrl: 'https://made-up-elsewhere.example/landing' });
+    expect(r).toMatchObject({ finalUrl: 'https://x.example/', readOnUrl: null });
+  });
+
+  it('a page that comes back to the response URL while it is read names no page', async () => {
+    page.url.mockReturnValueOnce('https://made-up-elsewhere.example/landing').mockReturnValue('https://x.example/');
+    const r = await fetchPageContent('https://plain.example/item');
+    expect(r).toMatchObject({ finalUrl: 'https://x.example/', readOnUrl: null });
   });
 
   it('a page that moves while it is read names no page', async () => {
