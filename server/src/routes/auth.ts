@@ -6,7 +6,7 @@ import {
   signAccessToken, accessPayloadFor, generateRefreshToken, hashToken,
   setAuthCookies, setAccessCookie, clearAuthCookies,
 } from '../auth/tokens.js';
-import { graceUserFor, recordRotation } from '../auth/refresh-grace.js';
+import { graceUserFor, recordRotation, rotationSuccessors } from '../auth/refresh-grace.js';
 import rateLimit, { MemoryStore } from 'express-rate-limit';
 import { authAllowingPasswordChange } from '../auth/middleware.js';
 import { CHANGE_PASSWORD_LIMIT } from '../auth/rate-limits.js';
@@ -216,6 +216,13 @@ router.post('/login', async (req: Request, res: Response) => {
 // Cookies are cleared only when the request carried one: both are
 // SameSite=Strict, so a forged cross-site POST carries neither and cannot
 // sign the user out. (Sibling subdomains count as the same site.)
+// A renewal that rotated this token in the last 30 seconds may not have
+// reached the browser yet; its refresh token is ended too (see
+// rotationSuccessors). The access token in that late reply still works
+// until it expires (at most 15 minutes): access tokens aren't tied to a
+// session. The rotation record is in memory, so a restart, a logout more
+// than 30 seconds after the rotation, or the record being pushed out (1000
+// rotations in 30 seconds) leaves the replacement refresh token alive.
 router.post('/logout', (req: Request, res: Response) => {
   const refreshToken = req.cookies?.refresh_token;
   if (refreshToken) {
@@ -223,6 +230,20 @@ router.post('/logout', (req: Request, res: Response) => {
     const stored = getRefreshTokenByHash(tokenHash);
     if (stored) {
       deleteRefreshToken(stored.id);
+    }
+    const rotation = rotationSuccessors(tokenHash);
+    if (rotation) {
+      let replacements = 0;
+      for (const hash of rotation.hashes) {
+        const next = getRefreshTokenByHash(hash);
+        if (next) {
+          deleteRefreshToken(next.id);
+          replacements++;
+        }
+      }
+      if (replacements > 0) {
+        logger.info({ userId: rotation.userId, replacements }, 'auth: logout also ended a just-rotated refresh token');
+      }
     }
   }
   if (refreshToken || req.cookies?.access_token) clearAuthCookies(res);

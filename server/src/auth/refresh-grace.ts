@@ -64,6 +64,25 @@ export function graceUserFor(hash: string, successorExists: (hash: string) => bo
   return null;
 }
 
+/**
+ * The tokens that replaced `hash` (old -> new -> newer, same user only),
+ * for logout. A renewal rotates the token, but its reply can reach the
+ * browser after a logout that was sent with the old token; logout ends
+ * these too, or that reply's refresh token would keep the session alive.
+ * Null unless `hash` was rotated within the window.
+ */
+export function rotationSuccessors(hash: string, now: number = Date.now()): { userId: number; hashes: string[] } | null {
+  const first = rotated.get(hash);
+  if (!first || now - first.at > REFRESH_GRACE_MS || now < first.at) return null;
+  const hashes = [first.successorHash];
+  for (let hop = 1; hop < MAX_HOPS; hop++) {
+    const r = rotated.get(hashes[hashes.length - 1]);
+    if (!r || r.userId !== first.userId) break;
+    hashes.push(r.successorHash);
+  }
+  return { userId: first.userId, hashes };
+}
+
 export function _resetRefreshGraceForTests(): void {
   rotated.clear();
 }

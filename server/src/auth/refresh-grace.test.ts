@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
-  REFRESH_GRACE_MS, recordRotation, graceUserFor, _resetRefreshGraceForTests, _refreshGraceSizeForTests,
+  REFRESH_GRACE_MS, recordRotation, graceUserFor, rotationSuccessors, _resetRefreshGraceForTests, _refreshGraceSizeForTests,
 } from './refresh-grace.js';
 
 const exists = (live: string[]) => (h: string) => live.includes(h);
@@ -39,5 +39,27 @@ describe('refresh grace window', () => {
   it('a clock that went backwards does not open the window', () => {
     recordRotation('old', 7, 'new', 10_000);
     expect(graceUserFor('old', exists(['new']), 9_000)).toBeNull();
+  });
+});
+
+describe('rotationSuccessors (logout)', () => {
+  it('lists the chain of replacements, inside the window only', () => {
+    recordRotation('a', 7, 'b', 1_000);
+    recordRotation('b', 7, 'c', 2_000);
+    expect(rotationSuccessors('a', 1_000 + REFRESH_GRACE_MS)).toEqual({ userId: 7, hashes: ['b', 'c'] });
+    expect(rotationSuccessors('a', 1_000 + REFRESH_GRACE_MS + 1)).toBeNull();
+    expect(rotationSuccessors('a', 500)).toBeNull();
+    expect(rotationSuccessors('never-rotated', 1_000)).toBeNull();
+  });
+
+  it("stops at another user's rotation, and is bounded", () => {
+    recordRotation('a', 7, 'b', 1_000);
+    recordRotation('b', 8, 'c', 1_000);
+    expect(rotationSuccessors('a', 1_000)).toEqual({ userId: 7, hashes: ['b'] });
+    _resetRefreshGraceForTests();
+    // A cycle can't loop forever.
+    recordRotation('x', 7, 'y', 1_000);
+    recordRotation('y', 7, 'x', 1_000);
+    expect(rotationSuccessors('x', 1_000)?.hashes.length).toBeLessThanOrEqual(5);
   });
 });
