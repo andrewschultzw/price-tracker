@@ -59,7 +59,7 @@ describe('a page load that cannot tell who is signed in', () => {
   ])('when %s: offers to try again, not the login page', async (_label, err) => {
     vi.mocked(api.getMe).mockRejectedValueOnce(err()).mockResolvedValueOnce(pat);
     renderAt('/buy/made-up-token');
-    expect(await screen.findByText("Couldn't reach the server.")).toBeTruthy();
+    expect(await screen.findByText("Couldn't check whether you're signed in.")).toBeTruthy();
     expect(screen.getByTestId('where').textContent).not.toContain('/login');
 
     fireEvent.click(screen.getByRole('button', { name: /try again/i }));
@@ -68,10 +68,43 @@ describe('a page load that cannot tell who is signed in', () => {
     expect(api.getMe).toHaveBeenCalledTimes(2);
   });
 
+  it('announces the text only, and keeps focus on Try again through a failed retry', async () => {
+    let fail!: (e: Error) => void;
+    vi.mocked(api.getMe)
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+    renderAt('/settings');
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain("Couldn't check whether you're signed in.");
+    expect(alert.querySelector('button')).toBeNull();
+    const first = screen.getByRole('button', { name: /try again/i });
+    expect(document.activeElement).toBe(first);
+
+    fireEvent.click(first);
+    await waitFor(() => expect(screen.queryByRole('button', { name: /try again/i })).toBeNull());
+    fail(new TypeError('Failed to fetch'));
+    const again = await screen.findByRole('button', { name: /try again/i });
+    await waitFor(() => expect(document.activeElement).toBe(again));
+  });
+
+  it('takes no focus from anything that has it', async () => {
+    vi.mocked(api.getMe).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const elsewhere = document.createElement('input');
+    document.body.appendChild(elsewhere);
+    try {
+      elsewhere.focus();
+      renderAt('/settings');
+      await screen.findByRole('button', { name: /try again/i });
+      expect(document.activeElement).toBe(elsewhere);
+    } finally {
+      elsewhere.remove();
+    }
+  });
+
   it('also when the setup check itself fails', async () => {
     vi.mocked(api.getSetupStatus).mockRejectedValueOnce(httpError(503));
     renderAt('/settings');
-    expect(await screen.findByText("Couldn't reach the server.")).toBeTruthy();
+    expect(await screen.findByText("Couldn't check whether you're signed in.")).toBeTruthy();
   });
 
   it('a retry that finds the session ended goes to the login page', async () => {
@@ -79,7 +112,7 @@ describe('a page load that cannot tell who is signed in', () => {
     renderAt('/settings');
     fireEvent.click(await screen.findByRole('button', { name: /try again/i }));
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/login'));
-    expect(screen.queryByText("Couldn't reach the server.")).toBeNull();
+    expect(screen.queryByText("Couldn't check whether you're signed in.")).toBeNull();
   });
 
   it('signing in after a failed check, then logging out, shows the login page (the flag is cleared)', async () => {
@@ -106,7 +139,7 @@ describe('a page load that cannot tell who is signed in', () => {
         </AuthProvider>
       </MemoryRouter>,
     );
-    await screen.findByText("Couldn't reach the server.");
+    await screen.findByText("Couldn't check whether you're signed in.");
     fireEvent.click(screen.getByRole('button', { name: 'in' }));
     await screen.findByText('Signed-in page');
     fireEvent.click(screen.getByRole('button', { name: 'out' }));
@@ -123,7 +156,7 @@ describe('a page load that cannot tell who is signed in', () => {
     vi.mocked(api.getMe).mockRejectedValueOnce(httpError(401, 'Unauthorized'));
     renderAt('/settings');
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/login'));
-    expect(screen.queryByText("Couldn't reach the server.")).toBeNull();
+    expect(screen.queryByText("Couldn't check whether you're signed in.")).toBeNull();
   });
 });
 

@@ -15,9 +15,21 @@ export function safeReturnPath(raw: unknown, fallback = '/'): string {
   return raw;
 }
 
-/** The sign-in page itself: never a place to come back to after signing in. */
+/**
+ * The sign-in page itself: never a place to come back to after signing in.
+ * Compared as the router sees it: dot segments resolved ("/x/../login"),
+ * percent-escapes decoded ("/%6Cogin") and in any case ("/LOGIN"; routes
+ * match case-insensitively).
+ */
 function isLoginPage(path: string): boolean {
-  return /^\/login(?:[/?#]|$)/.test(path);
+  let pathname: string;
+  try {
+    pathname = decodeURIComponent(new URL(path, 'http://app.invalid').pathname);
+  } catch {
+    // A malformed escape ("/%E0"): no page to come back to, so don't.
+    return true;
+  }
+  return /^\/login\/?$/i.test(pathname);
 }
 
 /**

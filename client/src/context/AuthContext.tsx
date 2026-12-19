@@ -50,6 +50,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const me = await getMe();
       setUser(me);
     } catch (err) {
+      // TODO(debt): a check that ends after a sign-in on /login overrides it (tasks/todo.md).
       setUser(null);
       // No network, a 5xx or a rate limit says nothing about the session:
       // signed-in pages offer to try again instead of the login page.

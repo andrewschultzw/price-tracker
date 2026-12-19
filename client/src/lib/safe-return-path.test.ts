@@ -96,6 +96,20 @@ describe('returnPathAfterLogin', () => {
     expect(returnPathAfterLogin(undefined, search)).toBe('/');
   });
 
+  it.each([
+    ['dot segments', '/./login'],
+    ['a parent segment', '/x/../login'],
+    ['an escaped dot segment', '/x/%2E%2E/login'],
+    ['upper case', '/LOGIN'],
+    ['an escaped letter', '/%6Cogin'],
+    ['a trailing slash and query', '/login/?next=%2Fsettings'],
+    ['a malformed escape, no page at all', '/%E0'],
+  ])('does not come back to the login page written another way, or to no page (%s)', (_label, path) => {
+    expect(returnPathAfterLogin(path, '')).toBe('/');
+    expect(returnPathAfterLogin(undefined, `?next=${encodeURIComponent(path)}`)).toBe('/');
+    expect(loginUrlReturningTo(path)).toBe('/login');
+  });
+
   it('does not take /login-like pages for the login page', () => {
     expect(returnPathAfterLogin(undefined, '?next=%2Flogins-help')).toBe('/logins-help');
   });
