@@ -79,4 +79,16 @@ describe('extractPrice() and the AI fallback', () => {
     // No seller id (test-scrape): passed through as undefined.
     expect(vi.mocked(aiFallbackExtract)).toHaveBeenCalledWith(expect.any(String), 'https://shop.example.com/p', undefined);
   });
+
+  it("never asks the model on a page whose JSON-LD lists only other products: it would read one of theirs", async () => {
+    const recs = '{"@type":"ItemList","itemListElement":[{"@type":"ListItem","item":{"@type":"Product","name":"Made-up Accessory","offers":{"@type":"Offer","price":"3.33"}}}]}';
+    vi.mocked(fetchPageContent).mockResolvedValue({
+      html: `<html><head><script type="application/ld+json">${recs}</script></head><body>Sorry, gone. Made-up Accessory, now 3.33</body></html>`,
+      finalUrl: 'https://shop.example.com/p',
+    });
+    vi.mocked(aiFallbackExtract).mockResolvedValue({ accepted: true, price: 3.33, currency: 'USD' });
+    const err = await rejection(extractPrice('https://shop.example.com/p', null, { sellerId: 7 }));
+    expect(err.kind).toBe('no_price');
+    expect(vi.mocked(aiFallbackExtract)).not.toHaveBeenCalled();
+  });
 });

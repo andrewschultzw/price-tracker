@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { extractFromJsonLd } from './jsonld.js';
+import { extractFromJsonLd, jsonLdHasOnlyOtherProducts } from './jsonld.js';
 
 function wrap(ld: object | object[]): string {
   return `<html><head><script type="application/ld+json">${JSON.stringify(ld)}</script></head></html>`;
@@ -113,7 +113,64 @@ describe('extractFromJsonLd', () => {
       });
       expect(extractFromJsonLd(html)).toBe(64.5);
     });
+
+    it('keeps walking after a skipped key: the own Product under a later mainEntity is still read', () => {
+      const html = wrap({
+        '@type': 'WebPage',
+        isRelatedTo: [recommended],
+        mainEntity: { '@type': 'Product', offers: { '@type': 'Offer', price: '64.50' } },
+      });
+      expect(extractFromJsonLd(html)).toBe(64.5);
+    });
   });
+});
+
+describe('jsonLdHasOnlyOtherProducts', () => {
+  const recommended = { '@type': 'Product', name: 'Made-up Accessory', offers: { '@type': 'Offer', price: '9.99' } };
+
+  it('a page whose JSON-LD lists only other products has none of its own', () => {
+    expect(jsonLdHasOnlyOtherProducts(wrap({
+      '@type': 'ItemList', itemListElement: [{ '@type': 'ListItem', position: 1, item: recommended }],
+    }))).toBe(true);
+    expect(jsonLdHasOnlyOtherProducts(wrap({ '@type': 'WebPage', isRelatedTo: [recommended] }))).toBe(true);
+    // A broken script before it is skipped, not the end of the read.
+    expect(jsonLdHasOnlyOtherProducts(
+      '<script type="application/ld+json">{broken</script>' + wrap({ '@type': 'WebPage', isRelatedTo: [recommended] }),
+    )).toBe(true);
+  });
+
+  it("any product or offer outside those keys is the page's own, whatever product type it has", () => {
+    const list = { '@type': 'ItemList', itemListElement: [{ '@type': 'ListItem', item: recommended }] };
+    for (const own of [
+      { '@type': 'Product', name: 'Made-up Widget' },
+      { '@type': ['Product', 'Thing'], name: 'Made-up Widget' },
+      { '@type': 'ProductGroup', name: 'Made-up Widget Family' },
+      { '@type': 'Offer', price: '20' },
+      { '@type': 'AggregateOffer', lowPrice: '20' },
+    ]) {
+      expect(jsonLdHasOnlyOtherProducts(wrap({ '@graph': [list, own] }))).toBe(false);
+      // Also in a separate script.
+      expect(jsonLdHasOnlyOtherProducts(wrap(list) + wrap(own))).toBe(false);
+    }
+  });
+
+  it('a Product with its own related products is the page\'s own', () => {
+    expect(jsonLdHasOnlyOtherProducts(wrap({ '@type': 'Product', name: 'Made-up Widget', isRelatedTo: [recommended] }))).toBe(false);
+  });
+
+  it('JSON-LD without products (a breadcrumb list, an organization), none at all, or broken: not flagged', () => {
+    const breadcrumbs = wrap({
+      '@type': 'BreadcrumbList',
+      itemListElement: [{ '@type': 'ListItem', position: 1, item: { '@id': 'https://shop.example/c', name: 'Made-up Rods' } }],
+    });
+    expect(jsonLdHasOnlyOtherProducts(breadcrumbs)).toBe(false);
+    expect(jsonLdHasOnlyOtherProducts(wrap({ '@type': 'Organization', name: 'Made-up Store' }))).toBe(false);
+    expect(jsonLdHasOnlyOtherProducts('<html><body>no structured data</body></html>')).toBe(false);
+    expect(jsonLdHasOnlyOtherProducts('<script type="application/ld+json">{broken</script>')).toBe(false);
+  });
+});
+
+describe('extractFromJsonLd (more)', () => {
 
   it('handles a top-level array of objects', () => {
     const html = wrap([

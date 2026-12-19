@@ -9,6 +9,8 @@
  * (variants sell out independently — one live variant means buyable).
  */
 
+import { OTHER_PRODUCT_KEYS } from './jsonld.js';
+
 export type AvailabilitySignal = 'in_stock' | 'out_of_stock';
 
 const IN_STOCK = new Set(['instock', 'limitedavailability', 'instoreonly', 'onlineonly']);
@@ -32,7 +34,10 @@ function collectSignals(data: unknown, out: AvailabilitySignal[]): void {
   const obj = data as Record<string, unknown>;
   const sig = classify(obj.availability);
   if (sig) out.push(sig);
-  for (const value of Object.values(obj)) {
+  // Other products on the page (recommendations, related items, add-ons)
+  // don't decide this product's stock (jsonld.ts).
+  for (const [key, value] of Object.entries(obj)) {
+    if (OTHER_PRODUCT_KEYS.has(key)) continue;
     if (value && typeof value === 'object') collectSignals(value, out);
   }
 }

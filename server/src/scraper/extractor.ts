@@ -1,12 +1,12 @@
 import { fetchPageContent } from './browser.js';
 import { tryShopifyProduct } from './shopify.js';
-import { extractFromJsonLd } from './strategies/jsonld.js';
+import { extractFromJsonLd, jsonLdHasOnlyOtherProducts } from './strategies/jsonld.js';
 import { extractFromMicrodata } from './strategies/microdata.js';
 import { extractFromOpenGraph } from './strategies/opengraph.js';
 import { extractFromCssPatterns, isAmazonCurrentlyUnavailable } from './strategies/css-patterns.js';
 import { extractFromRegex } from './strategies/regex.js';
 import { extractWithCssSelector } from './strategies/css-selector.js';
-import { extractProductTitle } from './strategies/product-title.js';
+import { extractProductMarkupTitle, extractProductTitle } from './strategies/product-title.js';
 import { extractAvailability } from './strategies/availability.js';
 import { withRetry, ScrapeError } from './retry.js';
 import { aiFallbackExtract, failureKindForPageKind, AI_FALLBACK_SOURCE } from './ai-fallback.js';
@@ -246,17 +246,25 @@ export async function extractFromHtml(
     isPageWideRegexUnsafeHost(safeHostname(finalUrl)) ||
     isPageWideRegexUnsafeHost(safeHostname(url));
   const onAmazonHost = isAmazonHost(safeHostname(finalUrl)) || isAmazonHost(safeHostname(url));
+  // A page whose JSON-LD lists only other products (a "no longer available"
+  // page showing recommendations) has no product of its own: the page-wide
+  // strategies and the model would read a recommendation's price, and its
+  // <title> names the error, not a product.
+  const noOwnProduct = jsonLdHasOnlyOtherProducts(html);
+  const titleOf = noOwnProduct ? extractProductMarkupTitle : extractProductTitle;
 
   const strategies: { name: string; fn: () => number | null }[] = [
     { name: 'json-ld', fn: () => extractFromJsonLd(html) },
     { name: 'microdata', fn: () => extractFromMicrodata(html) },
     { name: 'opengraph', fn: () => extractFromOpenGraph(html) },
-    { name: 'css-patterns', fn: () => extractFromCssPatterns(html) },
   ];
-  // Page-wide regex fallback runs only where it is safe. See
-  // isPageWideRegexUnsafeHost above for the rationale.
-  if (!regexUnsafe) {
-    strategies.push({ name: 'regex', fn: () => extractFromRegex(html) });
+  if (!noOwnProduct) {
+    strategies.push({ name: 'css-patterns', fn: () => extractFromCssPatterns(html) });
+    // Page-wide regex fallback runs only where it is safe. See
+    // isPageWideRegexUnsafeHost above for the rationale.
+    if (!regexUnsafe) {
+      strategies.push({ name: 'regex', fn: () => extractFromRegex(html) });
+    }
   }
 
   for (const { name, fn } of strategies) {
@@ -269,8 +277,19 @@ export async function extractFromHtml(
         logger.warn({ url, strategy: name, price }, 'Price outside sanity range, skipping');
         continue;
       }
-      return { price, currency: 'USD', strategy: name, finalUrl, title: extractProductTitle(html) };
+      return { price, currency: 'USD', strategy: name, finalUrl, title: titleOf(html) };
     }
+  }
+
+  if (noOwnProduct) {
+    logger.info({ url }, 'page_has_no_own_product');
+    throw new ScrapeError(
+      `No product of the page's own at ${url}: its JSON-LD lists only other products`,
+      false,
+      undefined,
+      false,
+      'no_price',
+    );
   }
 
   // Every deterministic strategy failed. Last resort: the model reads the

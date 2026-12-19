@@ -39,3 +39,50 @@ describe('extractFromHtml', () => {
     ).rejects.toMatchObject({ kind: 'no_price' });
   });
 });
+
+describe('extractFromHtml on a "no longer available" page that shows other products', () => {
+  const URL = 'https://shop.example/p/made-up-widget';
+  const recommendations = {
+    '@type': 'ItemList',
+    itemListElement: [{
+      '@type': 'ListItem', position: 1,
+      item: { '@type': 'Product', name: 'Made-up Accessory', offers: { '@type': 'Offer', price: '3.33', availability: 'https://schema.org/OutOfStock' } },
+    }],
+  };
+  const ld = (obj: unknown) => `<script type="application/ld+json">${JSON.stringify(obj)}</script>`;
+  const page = (head: string, strip: string) =>
+    `<html><head><title>Sorry, this item is no longer available | Made-up Store</title>${head}</head>`
+    + `<body><h1>Sorry, this item is no longer available</h1><section class="recs">${strip}</section></body></html>`;
+  const priceSpan = '<div class="card"><a href="/p/made-up-accessory">Made-up Accessory</a><span class="price">$3.33</span></div>';
+  const plainText = '<div class="card"><a href="/p/made-up-accessory">Made-up Accessory</a> now $3.33</div>';
+
+  it.each([['a .price span', priceSpan], ['a plain-text price', plainText]])(
+    "reads no price from the recommendations' %s, and fails as no_price",
+    async (_label, strip) => {
+      const html = page(ld(recommendations), strip);
+      await expect(extractFromHtml(html, URL)).rejects.toMatchObject({ kind: 'no_price' });
+    },
+  );
+
+  it('without the recommendations list in JSON-LD, the page-wide strategies still run (control)', async () => {
+    const out = await extractFromHtml(page('', priceSpan), URL);
+    expect(out).toMatchObject({ price: 3.33, strategy: 'css-patterns' });
+  });
+
+  it("with a product of the page's own, the page reads as before", async () => {
+    const own = { '@type': 'Product', name: 'Made-up Widget', offers: { '@type': 'Offer', price: '59.00', availability: 'https://schema.org/InStock' } };
+    const out = await extractFromHtml(page(ld({ '@graph': [recommendations, own] }), priceSpan), URL);
+    expect(out).toMatchObject({ price: 59, strategy: 'json-ld', title: 'Made-up Widget' });
+  });
+
+  it("the recommendations' stock doesn't make the page out of stock", async () => {
+    const html = page(ld(recommendations), priceSpan);
+    await expect(extractFromHtml(html, URL)).rejects.toMatchObject({ kind: 'no_price' });
+  });
+
+  it("a page-level og price still counts, but the error page's <title> is never its name", async () => {
+    const html = page(`<meta property="og:price:amount" content="42.00">${ld(recommendations)}`, priceSpan);
+    const out = await extractFromHtml(html, URL);
+    expect(out).toMatchObject({ price: 42, strategy: 'opengraph', title: null });
+  });
+});
