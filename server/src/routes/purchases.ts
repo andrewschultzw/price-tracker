@@ -7,6 +7,7 @@ import {
   getPurchase,
   updatePurchase,
   deletePurchase,
+  getTrackerUrlById,
 } from '../db/queries.js';
 
 // Two routers in one file — the tracker-scoped POST lives at
@@ -15,6 +16,16 @@ import {
 
 export const trackerPurchasesRouter = Router();
 export const purchasesRouter = Router();
+
+/**
+ * A purchase may name only a seller of its own tracker (or none). The
+ * purchase list shows that seller's URL, so any other seller id is treated
+ * as not found, the same as one that doesn't exist.
+ */
+function sellerAllowed(sellerId: number | null | undefined, trackerId: number): boolean {
+  if (sellerId === null || sellerId === undefined) return true;
+  return getTrackerUrlById(sellerId)?.tracker_id === trackerId;
+}
 
 const createSchema = z.object({
   purchase_price: z.number().nonnegative().optional(),
@@ -39,6 +50,10 @@ trackerPurchasesRouter.post('/:id/purchases', (req: Request, res: Response) => {
   const parsed = createSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: 'invalid body', details: parsed.error.format() });
+  }
+
+  if (!sellerAllowed(parsed.data.tracker_url_id, trackerId)) {
+    return res.status(404).json({ error: 'seller not found' });
   }
 
   const purchasePrice = parsed.data.purchase_price ?? tracker.last_price;
@@ -98,6 +113,9 @@ purchasesRouter.patch('/:id', (req: Request, res: Response) => {
   const parsed = patchSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: 'invalid body', details: parsed.error.format() });
+  }
+  if (!sellerAllowed(parsed.data.tracker_url_id, existing.tracker_id)) {
+    return res.status(404).json({ error: 'seller not found' });
   }
   const updated = updatePurchase(id, parsed.data);
   res.json({ purchase: updated });

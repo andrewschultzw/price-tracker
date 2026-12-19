@@ -318,3 +318,106 @@ describe('DELETE /api/purchases/:id', () => {
     expect(res.status).toBe(404);
   });
 });
+
+// A purchase may name the seller it was bought from (tracker_url_id). Only
+// a seller of the purchase's own tracker counts: the purchase list shows
+// that seller's URL, so another user's seller id would show their URL.
+describe("a purchase's seller: only one of its own tracker's sellers", () => {
+  function seedSeller(trackerId: number, url: string, position: number): number {
+    return Number(getDb().prepare(
+      'INSERT INTO tracker_urls (tracker_id, url, position) VALUES (?, ?, ?)',
+    ).run(trackerId, url, position).lastInsertRowid);
+  }
+  const A_SELLER_URL = 'https://store-a.example/p/made-up-private-item';
+
+  function seedTwoUsers() {
+    const a = seedUser('a@example.test');
+    const b = seedUser('b@example.test');
+    const tA = seedTracker(a, { last_price: 50 });
+    const aSeller = seedSeller(tA, A_SELLER_URL, 0);
+    const tB = seedTracker(b, { last_price: 50 });
+    const bSeller = seedSeller(tB, 'https://store-b.example/p/made-up-item', 0);
+    return { a, b, tA, aSeller, tB, bSeller };
+  }
+  const purchaseCount = (): number =>
+    (getDb().prepare('SELECT COUNT(*) AS c FROM purchases').get() as { c: number }).c;
+
+  it("POST: B can't log a purchase naming A's seller, and nothing is saved", async () => {
+    const { b, aSeller, tB } = seedTwoUsers();
+
+    const res = await request(makeApp())
+      .post(`/api/trackers/${tB}/purchases`)
+      .set('Cookie', authCookie(b))
+      .send({ purchase_price: 40, tracker_url_id: aSeller });
+
+    expect(res.status).toBe(404);
+    expect(purchaseCount()).toBe(0);
+    expect(getDb().prepare('SELECT status FROM trackers WHERE id = ?').get(tB)).toEqual({ status: 'active' });
+    const list = await request(makeApp()).get('/api/purchases').set('Cookie', authCookie(b));
+    expect(JSON.stringify(list.body)).not.toContain('store-a.example');
+  });
+
+  it("PATCH: B can't point their purchase at A's seller", async () => {
+    const { b, aSeller, tB, bSeller } = seedTwoUsers();
+    const created = await request(makeApp())
+      .post(`/api/trackers/${tB}/purchases`)
+      .set('Cookie', authCookie(b))
+      .send({ purchase_price: 40, tracker_url_id: bSeller });
+    expect(created.status).toBe(201);
+
+    const res = await request(makeApp())
+      .patch(`/api/purchases/${created.body.purchase.id}`)
+      .set('Cookie', authCookie(b))
+      .send({ tracker_url_id: aSeller });
+
+    expect(res.status).toBe(404);
+    expect(getDb().prepare('SELECT tracker_url_id FROM purchases WHERE id = ?').get(created.body.purchase.id))
+      .toEqual({ tracker_url_id: bSeller });
+    const list = await request(makeApp()).get('/api/purchases').set('Cookie', authCookie(b));
+    expect(JSON.stringify(list.body)).not.toContain('store-a.example');
+  });
+
+  it("the owner's own seller, or none, is still accepted, and the list shows the owner's seller", async () => {
+    const { b, tB, bSeller } = seedTwoUsers();
+    const named = await request(makeApp())
+      .post(`/api/trackers/${tB}/purchases`)
+      .set('Cookie', authCookie(b))
+      .send({ purchase_price: 40, tracker_url_id: bSeller, keep_watching: true });
+    expect(named.status).toBe(201);
+    const unnamed = await request(makeApp())
+      .post(`/api/trackers/${tB}/purchases`)
+      .set('Cookie', authCookie(b))
+      .send({ purchase_price: 41, tracker_url_id: null });
+    expect(unnamed.status).toBe(201);
+    const cleared = await request(makeApp())
+      .patch(`/api/purchases/${named.body.purchase.id}`)
+      .set('Cookie', authCookie(b))
+      .send({ tracker_url_id: null });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.purchase.tracker_url_id).toBeNull();
+    const renamed = await request(makeApp())
+      .patch(`/api/purchases/${named.body.purchase.id}`)
+      .set('Cookie', authCookie(b))
+      .send({ tracker_url_id: bSeller });
+    expect(renamed.status).toBe(200);
+
+    const list = await request(makeApp()).get('/api/purchases').set('Cookie', authCookie(b));
+    const labels = list.body.purchases.map((p: { seller_label: string | null }) => p.seller_label);
+    expect(labels).toContain('https://store-b.example/p/made-up-item');
+    expect(labels).toContain(null);
+  });
+
+  it("a purchase already saved with another tracker's seller lists no seller URL", async () => {
+    const { b, aSeller, tB } = seedTwoUsers();
+    getDb().prepare(
+      `INSERT INTO purchases (tracker_id, tracker_url_id, purchase_price, quantity, first_price, purchased_at)
+       VALUES (?, ?, 40, 1, 50, '2026-01-01T00:00:00Z')`,
+    ).run(tB, aSeller);
+
+    const list = await request(makeApp()).get('/api/purchases').set('Cookie', authCookie(b));
+
+    expect(list.body.purchases).toHaveLength(1);
+    expect(list.body.purchases[0].seller_label).toBeNull();
+    expect(JSON.stringify(list.body)).not.toContain('store-a.example');
+  });
+});

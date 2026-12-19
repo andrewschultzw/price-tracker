@@ -2305,7 +2305,9 @@ export function listPurchases(args: {
     `SELECT p.*, t.name AS tracker_name, t.url AS tracker_url, tu.url AS seller_label
      FROM purchases p
      JOIN trackers t ON t.id = p.tracker_id
-     LEFT JOIN tracker_urls tu ON tu.id = p.tracker_url_id
+     -- Only a seller of the purchase's own tracker is shown; a row saved
+     -- before the routes checked this never shows another tracker's URL.
+     LEFT JOIN tracker_urls tu ON tu.id = p.tracker_url_id AND tu.tracker_id = p.tracker_id
      WHERE t.user_id = ?
      ORDER BY p.purchased_at DESC, p.id DESC
      LIMIT ? OFFSET ?`,
