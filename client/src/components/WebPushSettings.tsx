@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import {
   getSubscriptionState,
+  dropOtherUsersSubscription,
   subscribePush,
   unsubscribePush,
   getDevices,
@@ -31,6 +32,9 @@ export function WebPushSettings() {
 
   const refresh = useCallback(async () => {
     try {
+      // A subscription left by another user on this browser isn't shown as
+      // "enabled" for this one: it is unsubscribed and "Enable" is offered.
+      await dropOtherUsersSubscription();
       setState(await getSubscriptionState());
       setDevices(await getDevices());
       const settings = await getSettings();

@@ -78,24 +78,99 @@ export async function subscribePush(): Promise<WebPushDevice> {
   return device;
 }
 
-export async function unsubscribePush(): Promise<void> {
-  const reg = await navigator.serviceWorker.ready;
-  const sub = await reg.pushManager.getSubscription();
-  if (sub) await sub.unsubscribe();
-  // Eagerly delete the server-side row using the cached device id from
-  // subscribePush(). If localStorage was cleared (private browsing,
-  // manual clear, fresh install), we fall back to natural 410 cleanup
-  // on the next push attempt — eventually consistent.
+/**
+ * This browser's push subscription, if it has one. Uses getRegistration
+ * (not `ready`, which never settles without a service worker) so sign-in
+ * and logout never wait on it.
+ */
+async function browserSubscription(): Promise<PushSubscription | null> {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return null;
+  const reg = await navigator.serviceWorker.getRegistration();
+  return reg ? reg.pushManager.getSubscription() : null;
+}
+
+function storedDeviceId(): number | null {
   try {
     const cached = localStorage.getItem(DEVICE_ID_LS_KEY);
-    if (cached) {
-      const id = Number(cached);
-      if (Number.isFinite(id)) {
-        try { await deleteWebPushDevice(id); } catch { /* row may already be gone */ }
+    const id = cached === null ? NaN : Number(cached);
+    return Number.isInteger(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A browser is shared: whoever turned on push here may not be who is
+ * signed in now. If this browser's subscription isn't one of the signed-in
+ * user's devices (its stored device id isn't in their list, or no id is
+ * stored), unsubscribe it in the browser, so the previous user's alerts
+ * stop arriving here and the settings page offers "Enable". The previous
+ * user's row is removed by the server when their next push finds the
+ * endpoint gone. Nobody is subscribed without turning push on themselves.
+ * Call after sign-in and before showing push settings. Returns true if it
+ * unsubscribed. Throws if the device list can't be read (nothing changed).
+ */
+export async function dropOtherUsersSubscription(): Promise<boolean> {
+  const sub = await browserSubscription();
+  if (!sub) return false;
+  const id = storedDeviceId();
+  if (id !== null) {
+    const devices = await listWebPushDevices();
+    if (devices.some(d => d.id === id)) return false;
+  }
+  // Read both again: while the list loaded, this tab or another may have
+  // turned push on for the signed-in user (a new subscription and id).
+  // Then leave it alone.
+  const now = await browserSubscription();
+  if (!now || now.endpoint !== sub.endpoint || storedDeviceId() !== id) return false;
+  await now.unsubscribe();
+  try { localStorage.removeItem(DEVICE_ID_LS_KEY); } catch { /* localStorage unavailable: nothing stored */ }
+  return true;
+}
+
+/** How long logging out waits for turning push off before going on. */
+export const LOGOUT_DEVICE_DELETE_TIMEOUT_MS = 4000;
+
+/**
+ * Turn off push on this browser and delete its device row. With a timeout
+ * (logging out), every step gives up once that many ms have passed in
+ * total, so nothing that hangs (the browser's unsubscribe, the delete, or a
+ * session renewal the delete waits on) can keep the user from logging out.
+ */
+export async function unsubscribePush(opts: { timeoutMs?: number } = {}): Promise<void> {
+  const { timeoutMs } = opts;
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const gaveUp = timeoutMs === undefined ? null : new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error(`Gave up turning push off after ${timeoutMs} ms`));
+    }, timeoutMs);
+  });
+  // Promise.race also handles a step that fails after the deadline.
+  const bounded = <T,>(step: Promise<T>): Promise<T> => (gaveUp ? Promise.race([step, gaveUp]) : step);
+  try {
+    const sub = await bounded(browserSubscription());
+    if (sub) await bounded(sub.unsubscribe());
+    // Eagerly delete the server-side row using the cached device id from
+    // subscribePush(). If localStorage was cleared (private browsing,
+    // manual clear, fresh install), we fall back to natural 410 cleanup
+    // on the next push attempt — eventually consistent.
+    const id = storedDeviceId();
+    if (id !== null) {
+      try {
+        await bounded(deleteWebPushDevice(id, controller.signal));
+      } catch (err) {
+        // 404: already gone, or another user's. Anything else (giving up
+        // included) is logged; the server still deletes the row when the
+        // next push to it fails.
+        if ((err as { status?: number }).status !== 404) console.warn("Couldn't delete this browser's push device", err);
       }
-      localStorage.removeItem(DEVICE_ID_LS_KEY);
     }
-  } catch { /* localStorage unavailable — server row will be cleaned via 410 */ }
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+  try { localStorage.removeItem(DEVICE_ID_LS_KEY); } catch { /* localStorage unavailable — server row will be cleaned via 410 */ }
 }
 
 export async function getDevices(): Promise<WebPushDevice[]> {

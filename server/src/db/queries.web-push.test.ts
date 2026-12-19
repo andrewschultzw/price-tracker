@@ -101,13 +101,28 @@ describe('web push subscription queries', () => {
     expect(sub?.last_used_at).toBeTruthy();
   });
 
-  it('UPSERT does not transfer ownership when a different user uses the same endpoint', () => {
+  it("another user's endpoint is refused (null) and their row is left exactly as it was: owner, keys, label", () => {
     const u1 = seedUser('a@x.com');
     const u2 = seedUser('b@x.com');
-    upsertWebPushSubscription({ user_id: u1, endpoint: 'SAME', p256dh_key: 'P', auth_key: 'A', device_label: null, user_agent: null });
-    // ON CONFLICT only updates keys + label + UA, NOT user_id.
-    upsertWebPushSubscription({ user_id: u2, endpoint: 'SAME', p256dh_key: 'P', auth_key: 'A', device_label: null, user_agent: null });
-    expect(getActiveWebPushSubscriptionsForUser(u1)).toHaveLength(1);
-    expect(getActiveWebPushSubscriptionsForUser(u2)).toHaveLength(0);
+    const id = upsertWebPushSubscription({ user_id: u1, endpoint: 'SAME', p256dh_key: 'P1', auth_key: 'A1', device_label: 'A laptop', user_agent: 'UA1' });
+    updateWebPushLastUsedAt(id!);
+    const before = getWebPushSubscriptionById(id!);
+
+    const result = upsertWebPushSubscription({ user_id: u2, endpoint: 'SAME', p256dh_key: 'P2', auth_key: 'A2', device_label: 'B laptop', user_agent: 'UA2' });
+
+    expect(result).toBeNull();
+    expect(getWebPushSubscriptionById(id!)).toEqual(before);
+    expect(getActiveWebPushSubscriptionsForUser(u2)).toEqual([]);
+    expect((getDb().prepare('SELECT COUNT(*) AS c FROM web_push_subscriptions').get() as { c: number }).c).toBe(1);
+  });
+
+  it('the same user subscribing again keeps the row (same id) and refreshes its keys and label', () => {
+    const u1 = seedUser('a@x.com');
+    const id = upsertWebPushSubscription({ user_id: u1, endpoint: 'SAME', p256dh_key: 'P1', auth_key: 'A1', device_label: 'old', user_agent: null });
+
+    const again = upsertWebPushSubscription({ user_id: u1, endpoint: 'SAME', p256dh_key: 'P9', auth_key: 'A9', device_label: 'new', user_agent: 'UA9' });
+
+    expect(again).toBe(id);
+    expect(getWebPushSubscriptionById(id!)).toMatchObject({ user_id: u1, p256dh_key: 'P9', auth_key: 'A9', device_label: 'new', user_agent: 'UA9' });
   });
 });

@@ -63,6 +63,15 @@ router.post('/subscribe', asyncRoute(async (req: Request, res: Response) => {
     device_label: label,
     user_agent: ua || null,
   });
+  if (id === null) {
+    // The endpoint is stored for another user: refused, and their row is
+    // left as it was. Ids and host only, never the endpoint (a secret URL).
+    logger.warn(
+      { user_id: userId, endpoint_host: endpointHost(parsed.data.endpoint) },
+      'web_push_subscribe_refused_other_user',
+    );
+    return res.status(409).json({ error: 'Push is set up on this browser for another account. Reload the page, then turn it on again.' });
+  }
   const sub = getWebPushSubscriptionById(id);
   logger.info({
     user_id: userId,

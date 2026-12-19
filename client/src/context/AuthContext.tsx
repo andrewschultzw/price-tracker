@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
 import { getMe, login as apiLogin, logout as apiLogout, getSetupStatus } from '../api';
 import type { User } from '../types';
+import { dropOtherUsersSubscription, unsubscribePush, LOGOUT_DEVICE_DELETE_TIMEOUT_MS } from '../lib/web-push';
 
 interface AuthState {
   user: User | null;
@@ -38,12 +39,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => { checkAuth(); }, [checkAuth]);
 
+  // A shared browser may still be subscribed for a previous user (they
+  // didn't log out, or their session ran out): whenever someone is signed
+  // in here (sign-in, registration, setup, a page load with a session),
+  // turn off a subscription that isn't theirs, so its alerts stop arriving.
+  // Skipped while they must change their password (the device list is
+  // refused until then); it runs once they have. A failure is logged and
+  // tried again on the next page load. Never blocks anything.
+  const userId = user?.id;
+  const mustChangePassword = user?.must_change_password === true;
+  useEffect(() => {
+    if (userId === undefined || mustChangePassword) return;
+    dropOtherUsersSubscription().catch(err => {
+      console.warn("Couldn't check this browser's push subscription for the signed-in user", err);
+    });
+  }, [userId, mustChangePassword]);
+
   const login = async (email: string, password: string) => {
     const loggedIn = await apiLogin(email, password);
     setUser(loggedIn);
   };
 
   const logout = async () => {
+    // Before the session ends (deleting the device needs it): this browser
+    // stops getting this user's alerts once they've logged out. Never
+    // blocks logging out.
+    try {
+      await unsubscribePush({ timeoutMs: LOGOUT_DEVICE_DELETE_TIMEOUT_MS });
+    } catch (err) {
+      console.warn("Couldn't turn off push on this browser while logging out", err);
+    }
     await apiLogout();
     setUser(null);
   };
