@@ -1646,11 +1646,18 @@ export interface WebPushSubscriptionRecord {
 }
 
 /**
- * UPSERT semantics: re-subscribing on the same browser+device returns the
- * same endpoint, so we ON CONFLICT update the keys + device_label rather
- * than creating a duplicate row. user_id is NOT updated on conflict —
- * the original owner keeps the row (defense-in-depth against cross-user
- * endpoint claims).
+ * Subscribe a browser's push endpoint for a user. Re-subscribing on the
+ * same browser returns the same endpoint, so the same user's row is kept
+ * (same id) and its keys, label and user agent are refreshed.
+ *
+ * An endpoint already stored for a DIFFERENT user is refused: nothing
+ * changes (not the owner, keys or label) and null is returned. The client
+ * never sends another user's endpoint (on sign-in it unsubscribes a browser
+ * subscription that isn't the signed-in user's), so this only refuses a
+ * hand-made request. Moving or re-keying the row would let whoever has the
+ * endpoint take over another user's device or silence it.
+ *
+ * Returns the subscription's id, or null when the endpoint is another user's.
  */
 export function upsertWebPushSubscription(args: {
   user_id: number;
@@ -1659,8 +1666,10 @@ export function upsertWebPushSubscription(args: {
   auth_key: string;
   device_label: string | null;
   user_agent: string | null;
-}): number {
-  getDb().prepare(
+}): number | null {
+  // The WHERE makes the conflict update a no-op for another user's row,
+  // so the check and the write are one statement.
+  const row = getDb().prepare(
     `INSERT INTO web_push_subscriptions
        (user_id, endpoint, p256dh_key, auth_key, device_label, user_agent)
      VALUES (?, ?, ?, ?, ?, ?)
@@ -1668,12 +1677,11 @@ export function upsertWebPushSubscription(args: {
        p256dh_key = excluded.p256dh_key,
        auth_key = excluded.auth_key,
        device_label = excluded.device_label,
-       user_agent = excluded.user_agent`
-  ).run(args.user_id, args.endpoint, args.p256dh_key, args.auth_key, args.device_label, args.user_agent);
-  // For UPSERTs, lastInsertRowid is 0 on UPDATE — re-fetch by endpoint.
-  const row = getDb().prepare(`SELECT id FROM web_push_subscriptions WHERE endpoint = ?`)
-    .get(args.endpoint) as { id: number };
-  return row.id;
+       user_agent = excluded.user_agent
+     WHERE web_push_subscriptions.user_id = excluded.user_id
+     RETURNING id`
+  ).get(args.user_id, args.endpoint, args.p256dh_key, args.auth_key, args.device_label, args.user_agent) as { id: number } | undefined;
+  return row?.id ?? null;
 }
 
 export function getActiveWebPushSubscriptionsForUser(userId: number): WebPushSubscriptionRecord[] {

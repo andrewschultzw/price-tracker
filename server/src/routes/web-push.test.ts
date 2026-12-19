@@ -118,6 +118,28 @@ describe('web push routes', () => {
     expect(list.body).toEqual([]);
   });
 
+  it("POST /subscribe with an endpoint stored for another user is 409, and A's device stays A's, unchanged", async () => {
+    const a = seedUser('a@x.com');
+    const b = seedUser('b@x.com');
+    const first = await request(makeApp(a)).post('/api/web-push/subscribe').send({ ...validBody, device_label: 'A phone' });
+    expect(first.status).toBe(201);
+    const rowBefore = getDb().prepare('SELECT * FROM web_push_subscriptions').all();
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined as never);
+
+    const second = await request(makeApp(b)).post('/api/web-push/subscribe')
+      .send({ ...validBody, keys: { p256dh: 'OTHER-P', auth: 'OTHER-A' }, device_label: 'B phone' });
+
+    expect(second.status).toBe(409);
+    expect(second.body).not.toHaveProperty('id');
+    expect(getDb().prepare('SELECT * FROM web_push_subscriptions').all()).toEqual(rowBefore);
+    expect((await request(makeApp(a)).get('/api/web-push/devices')).body)
+      .toEqual([expect.objectContaining({ id: first.body.id, device_label: 'A phone' })]);
+    expect((await request(makeApp(b)).get('/api/web-push/devices')).body).toEqual([]);
+    expect(warn).toHaveBeenCalledWith({ user_id: b, endpoint_host: 'fcm.googleapis.com' }, 'web_push_subscribe_refused_other_user');
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('abc123');
+    warn.mockRestore();
+  });
+
   it('DELETE /subscriptions/:id of another user returns 404 (no existence leak)', async () => {
     const u1 = seedUser('a@x.com');
     const u2 = seedUser('b@x.com');
