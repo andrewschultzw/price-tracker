@@ -165,6 +165,16 @@ describe('public prices count only on the page each price was read on', () => {
     expectStorePageUntouched();
   });
 
+  it("a read's price row and alert record this build's key rule, so the start-up pass never moves them", async () => {
+    const t = createTracker({ name: 'Widget', url: SELLER_URL, user_id: seedOptedInUser('rule@example.test'), threshold_price: 100 });
+    site.set(SELLER_URL, { html: productHtml('1.00') });
+
+    await checkTrackerUrl(primaryOf(t.id));
+
+    expect(getDb().prepare('SELECT key_rule FROM price_history WHERE tracker_id = ?').all(t.id)).toEqual([{ key_rule: 2 }]);
+    expect(getDb().prepare('SELECT key_rule FROM notifications WHERE tracker_id = ?').all(t.id)).toEqual([{ key_rule: 2 }]);
+  });
+
   it("a tracker's second seller on another site stays off the store page, its history, Deals and the community low", async () => {
     const second = addTrackerUrl(store, SELLER_URL);
     site.set(SELLER_URL, { html: productHtml('0.50') });

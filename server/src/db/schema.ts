@@ -122,7 +122,13 @@ export function initializeSchema(): void {
       -- The product key of the page this price was read on (migration v37),
       -- stamped when it is written. Public history counts it only there.
       page_key TEXT,
-      scraped_at TEXT NOT NULL DEFAULT (datetime('now'))
+      scraped_at TEXT NOT NULL DEFAULT (datetime('now')),
+      -- Which key rule wrote page_key (migration v39; KEY_RULE in
+      -- queries.ts): 2 = this build's (regional stores keyed apart), 1 = an
+      -- older build's row the start-up pass has checked, NULL = an older
+      -- build's row not checked yet. No DEFAULT: an older build's INSERTs
+      -- don't name the column and must leave it NULL.
+      key_rule INTEGER
     );
 
     CREATE INDEX IF NOT EXISTS idx_price_history_tracker_id ON price_history(tracker_id);
@@ -152,7 +158,9 @@ export function initializeSchema(): void {
       -- The extraction strategy that read the alert's price (migration v38),
       -- as price_history.source. Deals lists only some
       -- (lib/public-sources.ts).
-      source TEXT
+      source TEXT,
+      -- As price_history.key_rule (migration v39).
+      key_rule INTEGER
     );
 
     CREATE INDEX IF NOT EXISTS idx_notifications_tracker_id ON notifications(tracker_id);

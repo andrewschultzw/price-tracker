@@ -1,5 +1,5 @@
 import { canonicalDomain } from './domains.js';
-import { extractAmazonAsin, isAmazonStorefrontUrl } from './affiliate.js';
+import { amazonStorefront, extractAmazonAsin, isAmazonStorefrontUrl } from './affiliate.js';
 
 /**
  * Tracking / affiliate query parameters to strip during normalization, on
@@ -153,22 +153,64 @@ export function canonicalSellerUrl(url: string): string {
 }
 
 /**
+ * Regional stores: canonicalDomain (lib/domains.ts) groups them under their
+ * brand's US domain, but each is its own store, with its own prices and
+ * currency, so a key keeps their own domain. Hosts that are the same store
+ * as their alias (smile.amazon.com, amzn.com, bh.com, aliexpress.us,
+ * newegg.io) or a short link to it (a.co, amzn.to, ebay.to, etsy.me) are
+ * not here: they still key under the brand. Amazon stores outside the
+ * alias table (amazon.in, amazon.nl, ...) already keep their own domain.
+ */
+const REGIONAL_STORES = [
+  'amazon.ca', 'amazon.co.uk', 'amazon.de', 'amazon.fr', 'amazon.it', 'amazon.es', 'amazon.co.jp',
+  'amazon.com.mx', 'amazon.com.au',
+  'ebay.co.uk', 'ebay.ca', 'ebay.de',
+  'newegg.ca', 'bestbuy.ca', 'walmart.ca', 'costco.ca', 'homedepot.ca', 'lowes.ca',
+];
+
+/** The regional store a URL is on (its bare domain, subdomains included), or null. */
+export function regionalStore(url: string): string | null {
+  let host: string;
+  try {
+    host = new URL(url).hostname.toLowerCase().replace(/\.+$/, '');
+  } catch {
+    return null;
+  }
+  return REGIONAL_STORES.find(store => host === store || host.endsWith('.' + store)) ?? null;
+}
+
+/**
  * Produce a canonical key for a tracker URL so two users adding the
  * "same product" via different URL variants land on the same string.
  * Pure; deterministic; returns null on malformed input so callers can
  * store null and skip overlap matching safely.
  *
- * Amazon product links key on the ASIN alone (`amazon.com/dp/<asin>`), so
- * every link form, slug and share parameter set for one product collapses
- * to one key. Everything else: parse → canonical domain → lowercase path →
- * drop tracking params → sort remaining params → strip trailing slash and
- * fragment.
+ * Amazon product links key on their store and the ASIN alone
+ * (`amazon.com/dp/<asin>`, `amazon.co.uk/dp/<asin>`), so every link form,
+ * slug and share parameter set for one product in one store collapses to
+ * one key. Everything else: parse → canonical domain (a regional store's
+ * own) → lowercase path → drop tracking params → sort remaining params →
+ * strip trailing slash and fragment.
  *
  * Short-link resolution (a.co → amazon.com/dp/...) happens at scrape
  * time in the scheduler, not here. This helper operates on whatever
  * URL it's given.
  */
 export function normalizeTrackerUrl(url: string): string | null {
+  return trackerKey(url, true);
+}
+
+/**
+ * The key before regional stores were keyed apart: a regional store under
+ * its brand's US domain, and the ASIN key for the stores aliased to
+ * amazon.com only. For the start-up pass that re-keys their rows
+ * (rekeyRegionalStores, db/migrations.ts) only; nothing writes it.
+ */
+export function legacyTrackerKey(url: string): string | null {
+  return trackerKey(url, false);
+}
+
+function trackerKey(url: string, regional: boolean): string | null {
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -177,17 +219,19 @@ export function normalizeTrackerUrl(url: string): string | null {
   }
   if (!parsed.hostname) return null;
 
-  const domain = canonicalDomain(url);
-  if (!domain) return null;
+  const brand = canonicalDomain(url);
+  if (!brand) return null;
+  const domain = (regional ? regionalStore(url) : null) ?? brand;
 
   // Any Amazon storefront (amazon.in, amazon.nl, ... too, which aren't in
-  // the domain alias table) gets the Amazon params stripped; the ASIN key
-  // applies to the stores that canonicalize to amazon.com.
-  const amazon = domain === 'amazon.com' || isAmazonStorefrontUrl(url);
+  // the domain alias table) gets the Amazon params stripped.
+  const amazon = brand === 'amazon.com' || isAmazonStorefrontUrl(url);
   const ebay = isEbayHost(parsed.hostname);
-  if (domain === 'amazon.com') {
+  const asinStore = regional ? (amazonStorefront(url) ?? (brand === 'amazon.com' ? brand : null))
+    : (brand === 'amazon.com' ? brand : null);
+  if (asinStore) {
     const asin = extractAmazonAsin(url);
-    if (asin) return `amazon.com/dp/${asin.toLowerCase()}`;
+    if (asin) return `${asinStore}/dp/${asin.toLowerCase()}`;
   }
 
   let path = parsed.pathname.toLowerCase();
@@ -232,11 +276,15 @@ export function publicProductKey(key: string): string {
  * Amazon is stricter: only ever a canonical /dp/<ASIN> product link. Its
  * other URLs can be private (a wishlist or registry path), so an Amazon URL
  * with no ASIN gives null rather than a cleaned copy. An Amazon key gives
- * its product link with no tracker URL. Null is shown as text, not a link.
+ * its store's product link with no tracker URL. Null is shown as text, not
+ * a link.
  */
 export function publicProductUrl(trackerUrl: string | null, key: string): string | null {
-  const asin = /^amazon\.com\/dp\/([a-z0-9]{10})$/i.exec(key)?.[1];
-  if (asin) return `https://www.amazon.com/dp/${asin.toUpperCase()}`;
+  const amazonKey = /^(amazon\.[a-z.]+)\/dp\/([a-z0-9]{10})$/i.exec(key);
+  if (amazonKey) {
+    const link = `https://www.${amazonKey[1].toLowerCase()}/dp/${amazonKey[2].toUpperCase()}`;
+    if (amazonStorefront(link) === amazonKey[1].toLowerCase()) return link;
+  }
   const cleaned = trackerUrl ? cleanPublicUrl(trackerUrl) : null;
   if (!cleaned) return null;
   return normalizeTrackerUrl(cleaned) === publicProductKey(key) ? cleaned : null;

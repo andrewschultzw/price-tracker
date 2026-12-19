@@ -53,7 +53,7 @@ import { enqueueEmailAlert, flushEmailOutbox, recoverEmailOutbox } from '../noti
 import { sendWebPushPriceAlert } from '../notifications/web-push.js';
 import { config } from '../config.js';
 import { logger } from '../logger.js';
-import { isAmazonStorefrontUrl, extractAmazonAsin } from '../lib/affiliate.js';
+import { amazonStorefront, extractAmazonAsin } from '../lib/affiliate.js';
 import { getOpenIntentForTracker, getMostRecentTerminalIntent, createIntent } from '../db/purchase-intents.js';
 import { firePurchaseArm } from '../notifications/purchase-arm.js';
 import { generateVerdictForTracker, generateAlertCopy, computeSignalsAndVerdictForTracker } from '../ai/generators.js';
@@ -217,7 +217,10 @@ export async function maybeArmPurchase(
   // Alerts can now fire without a threshold hit (record lows, phase 1) —
   // never arm a purchase at a price the user's threshold doesn't cover.
   if (currentPrice > tracker.threshold_price) return false;
-  if (!isAmazonStorefrontUrl(seller.url)) return false;
+  // amazon.com only: a regional store's price is pounds, euros or another
+  // currency, not the dollars of the buy limit, and the buy link (lib/buy-arm.ts)
+  // is amazon.com's. Such a seller gets the ordinary price alert.
+  if (amazonStorefront(seller.url) !== 'amazon.com') return false;
 
   const asin =
     extractAmazonAsin(seller.url) ??

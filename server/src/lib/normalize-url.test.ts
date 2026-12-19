@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { normalizeTrackerUrl, normalizeAmazonUrl, canonicalSellerUrl, publicProductKey, publicProductUrl, stripPersonalIds, isShortLinkUrl } from './normalize-url.js';
+import { normalizeTrackerUrl, legacyTrackerKey, normalizeAmazonUrl, canonicalSellerUrl, publicProductKey, publicProductUrl, stripPersonalIds, isShortLinkUrl } from './normalize-url.js';
 
 describe('normalizeTrackerUrl', () => {
   it('returns null on malformed input', () => {
@@ -174,9 +174,65 @@ describe('normalizeTrackerUrl keys Amazon on the ASIN', () => {
       `https://www.amazon.com/gp/product/${ASIN}?psc=1`,
       `https://www.amazon.com/Fake-Widget-3000/dp/${ASIN}/ref=sr_1_1?qid=1&sr=8-1`,
       `https://smile.amazon.com/gp/aw/d/${ASIN}`,
-      `https://www.amazon.co.uk/dp/${ASIN}`,
+      `https://amzn.com/dp/${ASIN}`,
     ];
     for (const f of forms) expect(normalizeTrackerUrl(f)).toBe(KEY);
+  });
+
+  it.each([
+    'amazon.co.uk', 'amazon.de', 'amazon.fr', 'amazon.it', 'amazon.es', 'amazon.ca', 'amazon.co.jp',
+    'amazon.com.mx', 'amazon.com.au',
+    // Outside the alias table: these always kept their domain, now keyed on the ASIN too.
+    'amazon.in', 'amazon.nl', 'amazon.se', 'amazon.pl', 'amazon.com.br',
+  ])("keys %s apart from amazon.com, on the ASIN", (store) => {
+    const key = `${store}/dp/${ASIN.toLowerCase()}`;
+    expect(normalizeTrackerUrl(`https://www.${store}/dp/${ASIN}`)).toBe(key);
+    expect(normalizeTrackerUrl(`https://${store}/Fake-Widget/dp/${ASIN}/ref=sr_1_1?qid=1&th=1`)).toBe(key);
+    expect(normalizeTrackerUrl(`https://smile.${store}/gp/product/${ASIN}`)).toBe(key);
+    expect(publicProductUrl(null, key)).toBe(`https://www.${store}/dp/${ASIN}`);
+  });
+
+  it.each([
+    ['https://www.ebay.co.uk/itm/100000000001?mkcid=1', 'ebay.co.uk/itm/100000000001'],
+    ['https://www.ebay.de/itm/100000000001', 'ebay.de/itm/100000000001'],
+    ['https://www.ebay.ca/itm/100000000001', 'ebay.ca/itm/100000000001'],
+    ['https://www.newegg.ca/p/N82E00000001', 'newegg.ca/p/n82e00000001'],
+    ['https://www.bestbuy.ca/en-ca/product/made-up/00000001', 'bestbuy.ca/en-ca/product/made-up/00000001'],
+    ['https://www.walmart.ca/en/ip/made-up/0000001', 'walmart.ca/en/ip/made-up/0000001'],
+    ['https://www.costco.ca/made-up.product.100000001.html', 'costco.ca/made-up.product.100000001.html'],
+    ['https://www.homedepot.ca/product/made-up/1000000001', 'homedepot.ca/product/made-up/1000000001'],
+    ['https://www.lowes.ca/product/made-up/1000000001', 'lowes.ca/product/made-up/1000000001'],
+    ['https://m.ebay.co.uk/itm/100000000001', 'ebay.co.uk/itm/100000000001'],
+  ])('keys the regional store %s under its own domain', (url, key) => {
+    expect(normalizeTrackerUrl(url)).toBe(key);
+  });
+
+  it.each([
+    ['https://amzn.to/3FakeLnk', 'amazon.com/3fakelnk'],
+    ['https://a.co/d/fAkEcOdE', 'amazon.com/d/fakecode'],
+    ['https://ebay.to/3FakeLnk', 'ebay.com/3fakelnk'],
+    ['https://www.newegg.io/FakeLnk', 'newegg.com/fakelnk'],
+    ['https://www.aliexpress.us/item/1000000001.html', 'aliexpress.com/item/1000000001.html'],
+    ['https://www.bh.com/c/product/1000001-REG', 'bhphotovideo.com/c/product/1000001-reg'],
+    ['https://etsy.me/3FakeLnk', 'etsy.com/3fakelnk'],
+    ['https://www.ebay.com/itm/100000000001', 'ebay.com/itm/100000000001'],
+    ['https://www.bestbuy.com/site/made-up/0000001.p', 'bestbuy.com/site/made-up/0000001.p'],
+  ])('still keys %s under its brand', (url, key) => {
+    expect(normalizeTrackerUrl(url)).toBe(key);
+  });
+
+  it("doesn't take a lookalike host for a regional store", () => {
+    expect(normalizeTrackerUrl('https://amazon.co.uk.example/dp/B0FAKE1234')).toBe('amazon.co.uk.example/dp/b0fake1234');
+    expect(normalizeTrackerUrl('https://notamazon.co.uk/dp/B0FAKE1234')).toBe('notamazon.co.uk/dp/b0fake1234');
+    expect(publicProductUrl(null, 'amazon.evil.example/dp/b0fake1234')).toBeNull();
+  });
+
+  it('the legacy key (for the re-key pass) is the pre-split rule', () => {
+    expect(legacyTrackerKey(`https://www.amazon.co.uk/Fake/dp/${ASIN}`)).toBe(KEY);
+    expect(legacyTrackerKey(`https://www.amazon.in/Fake-Widget/dp/${ASIN}`)).toBe(`amazon.in/fake-widget/dp/${ASIN.toLowerCase()}`);
+    expect(legacyTrackerKey('https://www.ebay.de/itm/100000000001')).toBe('ebay.com/itm/100000000001');
+    expect(legacyTrackerKey(`https://www.amazon.com/dp/${ASIN}`)).toBe(KEY);
+    expect(legacyTrackerKey('https://www.shop.example/p/1')).toBe(normalizeTrackerUrl('https://www.shop.example/p/1'));
   });
 
   it('strips list ids and affiliate link ids from ASIN-less Amazon links too', () => {
