@@ -28,6 +28,14 @@ Small follow-ups from these reviews (Lows, not built):
 - #165: nothing tests a user who is both flagged (must change password) and deactivated; the shared key should get the deactivated answer.
 - Audit log: a rate-limited sign-in (429) is not recorded; only attempts that reach the login route are.
 - Audit log: deleting a user who signed up with an invite fails with a 500 (pre-existing: `invite_codes.used_by` and `created_by` have no ON DELETE, and foreign keys are on). Found by the audit test, which deletes a user without an invite. Needs a migration (SET NULL) and a test.
+- Audit log review (round 1, Lows):
+  - `GET /api/admin/audit?offset=1e20` gives a 500 (SQLite refuses the number); cap `offset` in the zod schema.
+  - The route is on the general admin mount, so an admin's API key (or the shared key mapped to an admin) can read it, IPs included. Same as the other `/api/admin` reads today; mount it behind `cookieOnly` if keys shouldn't.
+  - Logout writes `auth.logout` when the access cookie names a session that already ended (a replay); record it only when something ended.
+  - A deactivated account signing in with the right password is recorded as "account changed during sign-in (deactivated or password reset)"; say "deactivated" when it is.
+  - Pre-existing: `PATCH /api/admin/users/:id` accepts `is_active: 0.5` (no `.int()`), stores it, and now also records `user.reactivated`.
+  - The page keeps the previous rows on screen while a new page loads, and after a failed load (with the new range in the footer); a prune under the current offset shows "101–100 of 100".
+  - The User filter lists current users only; a deleted user's rows show as "user N" and can't be filtered.
 - Audit log: the original debt line also asked for deletes and changes to users' own rows (trackers, sellers, purchases, push subscriptions). Andy's scope for #96 left those out; they are not recorded.
 
 ## Current Status
