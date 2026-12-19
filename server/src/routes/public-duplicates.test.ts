@@ -115,6 +115,26 @@ describe('a short link and its full URL share one public page', () => {
     expect(getSlugForTracker(tLong.id, getTrackerById(tLong.id)!.normalized_url)).toBe(winner.slug);
   });
 
+  it('an amzn.eu link folds the same way: its untitled page folds into the European store page on its first read', async () => {
+    const userId = seedOptedInUser();
+    const EU_URL = 'https://amzn.eu/d/MadeUpEuNet1';
+    const DE_URL = 'https://www.amazon.de/dp/B0MADEUPDE';
+    const DE_KEY = 'amazon.de/dp/b0madeupde';
+    const tDe = createTracker({ name: 'Net (de label)', url: DE_URL, user_id: userId, threshold_price: 100 });
+    scrape(tDe.id, DE_KEY, 'Made-up Netz');
+    const tEu = createTracker({ name: 'Net (eu label)', url: EU_URL, user_id: userId, threshold_price: 100 });
+    const euSlug = slugFor('amzn.eu/d/madeupeunet1');
+    expect(pages()).toHaveLength(2);
+
+    scrape(tEu.id, DE_KEY, 'Made-up Netz');
+
+    const all = pages();
+    expect(all).toHaveLength(1);
+    expect(all[0]).toMatchObject({ normalized_url: DE_KEY, product_title: 'Made-up Netz', tracker_id: tDe.id });
+    await expect301(makeApp(), euSlug, all[0].slug);
+    expect(getSlugForTracker(tEu.id, getTrackerById(tEu.id)!.normalized_url)).toBe(all[0].slug);
+  });
+
   it('the full URL page added second still wins (it holds the resolved key), and the page the short link made redirects to it', async () => {
     const userId = seedOptedInUser();
     const tLong = createTracker({ name: 'Net', url: LONG_URL, user_id: userId });

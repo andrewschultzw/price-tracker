@@ -104,6 +104,11 @@ describe('isShortLinkUrl', () => {
     expect(isShortLinkUrl('https://a.co/d/MadeUp1')).toBe(true);
     expect(isShortLinkUrl('https://www.amzn.to/MadeUp2')).toBe(true);
     expect(isShortLinkUrl('https://AMZN.TO/MadeUp3')).toBe(true);
+    expect(isShortLinkUrl('https://amzn.eu/d/MadeUp4')).toBe(true);
+    expect(isShortLinkUrl('https://www.amzn.eu/d/MadeUp4')).toBe(true);
+    // amzn.eu keeps its own host in the key: not a.co's amazon.com/d/x.
+    expect(normalizeTrackerUrl('https://amzn.eu/d/MadeUp4')).toBe('amzn.eu/d/madeup4');
+    expect(normalizeTrackerUrl('https://amzn.eu/d/MadeUp4')).not.toBe(normalizeTrackerUrl('https://a.co/d/MadeUp4'));
     // Its key can't tell: a.co/d/x keys like an amazon.com/d/x page would.
     expect(normalizeTrackerUrl('https://a.co/d/MadeUp1')).toBe(normalizeTrackerUrl('https://www.amazon.com/d/MadeUp1'));
     expect(isShortLinkUrl('https://www.amazon.com/d/MadeUp1')).toBe(false);

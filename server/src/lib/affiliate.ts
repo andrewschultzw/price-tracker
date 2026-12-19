@@ -8,7 +8,7 @@
  *
  * Only applies to URLs whose hostname matches a recognized Amazon
  * storefront (amazon.com plus regional TLDs and smile.amazon.com).
- * Short links (amzn.to, a.co) pass through unchanged: those redirect
+ * Short links (amzn.to, a.co, amzn.eu) pass through unchanged: those redirect
  * server-side and strip query params, so adding `tag` to the short
  * URL doesn't reach the destination. The scrape pipeline already
  * resolves short links to canonical product URLs in `normalized_url`,

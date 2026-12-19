@@ -17,6 +17,7 @@ const ALIASES: Record<string, string> = {
   'amazon.com': 'amazon.com',
   'a.co': 'amazon.com',
   'amzn.to': 'amazon.com',
+  // TODO(debt): amzn.eu has no alias, as it would change its key (tasks/todo.md).
   'amzn.com': 'amazon.com',
   'smile.amazon.com': 'amazon.com',
   'amazon.ca': 'amazon.com',
