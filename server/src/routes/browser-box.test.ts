@@ -179,7 +179,7 @@ describe('patient browser API jobs', () => {
     expect((await request(app).post('/api/browser-box/jobs/abc/heartbeat').set('Authorization', `Bearer ${TOKEN}`)).status).toBe(400);
   });
 
-  it('a result whose recording rejects (a database fault) is a 500, not a crash', async () => {
+  it("a result whose recording rejects (a database fault) is a 500 from the route's own catch", async () => {
     enable();
     seedDueJob();
     const app = makeApp();

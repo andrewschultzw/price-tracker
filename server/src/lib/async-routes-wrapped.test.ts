@@ -11,9 +11,15 @@ const files = [
   'index.ts',
 ];
 
-/** The line of each `async (req…` handler in the text that isn't the argument of asyncRoute(. */
+/**
+ * The line of each anonymous async function in the text (an arrow or
+ * `async function (`, whatever its first parameter is called, destructured
+ * or not) that isn't the argument of asyncRoute(. Route files have no other
+ * anonymous async functions, so any match is a handler to wrap. A named
+ * handler passed by reference (`router.get('/x', handleX)`) isn't caught.
+ */
 function unwrappedLines(text: string): number[] {
-  return [...text.matchAll(/async\s*\(\s*_?req\b/g)]
+  return [...text.matchAll(/async\s*(?:function\s*)?\(\s*(?:\{|\w+\s*[:,)])/g)]
     .filter(m => text.slice(Math.max(0, m.index - 'asyncRoute('.length), m.index) !== 'asyncRoute(')
     .map(m => text.slice(0, m.index).split('\n').length);
 }
@@ -26,7 +32,13 @@ describe('async route handlers', () => {
   });
 
   it('the check finds an unwrapped one (it is not vacuous)', () => {
-    const text = "router.get('/y', asyncRoute(async (req, res) => {}));\nrouter.post('/x', async (req, res) => { await f(); });";
-    expect(unwrappedLines(text)).toEqual([2]);
+    const text = [
+      "router.get('/y', asyncRoute(async (req: Request, res: Response) => {}));",
+      "router.post('/x', async (req, res) => { await f(); });",
+      "router.post('/x', async function (request, res) { await f(); });",
+      "router.post('/x', async ({ body }, res) => { await f(); });",
+      "router.use(async (r: Request, _res, next) => { await f(); next(); });",
+    ].join('\n');
+    expect(unwrappedLines(text)).toEqual([2, 3, 4, 5]);
   });
 });

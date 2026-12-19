@@ -34,6 +34,50 @@ describe('crashHandler', () => {
     expect(exit).toHaveBeenCalledWith(1);
   });
 
+  it('after the response has closed, names no route (a timer or queue job the request started is not that request)', async () => {
+    const { logger, fatal } = fakeLogger();
+    const exit = vi.fn();
+    const crash = crashHandler(logger, exit);
+    let later: Promise<void> = Promise.resolve();
+    const app = express();
+    app.use(rememberRequest);
+    app.post('/api/trackers/:id/check', (_req, res) => {
+      later = new Promise(done => setTimeout(() => {
+        crash('uncaughtException')(new Error('made-up fault'));
+        done();
+      }, 50));
+      res.end();
+    });
+    await request(app).post('/api/trackers/7/check');
+    await later;
+    expect(fatal).toHaveBeenCalledWith(
+      expect.objectContaining({ method: null, path: null }), expect.any(String),
+    );
+    expect(exit).toHaveBeenCalledWith(1);
+  });
+
+  it('a rejection with no Error still says what it was, and an escalated rejection gives its origin', () => {
+    const { logger, fatal } = fakeLogger();
+    const crash = crashHandler(logger, vi.fn());
+    crash('unhandledRejection')(undefined);
+    crash('uncaughtException')(new Error('top-level'), 'unhandledRejection');
+    expect(fatal.mock.calls[0][0]).toMatchObject({ reason: 'undefined', kind: 'unhandledRejection' });
+    expect(fatal.mock.calls[0][0]).not.toHaveProperty('origin');
+    expect(fatal.mock.calls[1][0]).toMatchObject({ kind: 'uncaughtException', origin: 'unhandledRejection' });
+  });
+
+  it('if the error breaks the logger, prints the original cause plainly and still exits 1', () => {
+    const { logger, fatal } = fakeLogger();
+    fatal.mockImplementation(() => { throw new Error('getter blew up'); });
+    const printed = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const exit = vi.fn();
+    crashHandler(logger, exit)('uncaughtException')(new Error('the real fault'));
+    expect(printed.mock.calls.flat().join(' ')).toContain('the real fault');
+    expect(printed.mock.calls.flat().join(' ')).toContain('getter blew up');
+    expect(exit).toHaveBeenCalledWith(1);
+    printed.mockRestore();
+  });
+
   it('outside a request: no method or path, and still exits 1', () => {
     const { logger, fatal } = fakeLogger();
     const exit = vi.fn();
