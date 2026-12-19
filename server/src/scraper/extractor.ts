@@ -28,10 +28,12 @@ export interface ExtractionResult {
   strategy: string;
   finalUrl: string;
   /**
-   * The page the price was read on, when it isn't finalUrl: the user-CSS-
-   * selector path reports the requested URL as finalUrl (see its debt line)
-   * and this as where the load landed, or null when it can't say. Public
-   * prices count the price only on this page. Absent: finalUrl.
+   * The page the price was read on, as the fetcher saw it: the server's
+   * page load reports where the page was when its HTML was read (a script
+   * can move it after the navigation response, finalUrl), and the user-CSS-
+   * selector path where its load landed (its finalUrl is the requested URL;
+   * see its debt line). Null when it can't say. Public prices count the
+   * price only on this page. Absent (the patient browser, Shopify): finalUrl.
    */
   readOnUrl?: string | null;
   /**
@@ -206,13 +208,16 @@ export async function extractPrice(
       },
     },
   );
-  return extractFromHtml(fetched.html, fetched.finalUrl, { ...opts, requestedUrl: url });
+  return extractFromHtml(fetched.html, fetched.finalUrl, { ...opts, requestedUrl: url, readOnUrl: fetched.readOnUrl });
 }
 
 export interface ExtractFromHtmlOptions extends ExtractOptions {
   /** The URL that was asked for, when it differs from finalUrl (redirects).
    *  Host rules (the regex guard) check both. */
   requestedUrl?: string;
+  /** Where the HTML was read, when the fetcher reports it (FetchResult);
+   *  passed on as the price's readOnUrl. */
+  readOnUrl?: string | null;
 }
 
 /**
@@ -228,6 +233,10 @@ export async function extractFromHtml(
 ): Promise<ScrapeOutcome> {
   finalUrl = canonicalHref(finalUrl);
   const url = canonicalHref(opts.requestedUrl ?? finalUrl);
+  // Attached to a price only when the fetcher reported where it read.
+  const readOn = opts.readOnUrl === undefined
+    ? {}
+    : { readOnUrl: opts.readOnUrl === null ? null : canonicalHref(opts.readOnUrl) };
 
   // Affirmative out-of-stock (phase 4) — a HEALTHY outcome, not an error.
   // Amazon "Currently unavailable" short-circuits before the price pipeline
@@ -269,7 +278,7 @@ export async function extractFromHtml(
         logger.warn({ url, strategy: name, price }, 'Price outside sanity range, skipping');
         continue;
       }
-      return { price, currency: 'USD', strategy: name, finalUrl, title: extractProductTitle(html) };
+      return { price, currency: 'USD', strategy: name, finalUrl, ...readOn, title: extractProductTitle(html) };
     }
   }
 
@@ -283,6 +292,7 @@ export async function extractFromHtml(
       currency: ai.currency,
       strategy: AI_FALLBACK_SOURCE,
       finalUrl,
+      ...readOn,
       title: extractProductTitle(html),
     };
   }

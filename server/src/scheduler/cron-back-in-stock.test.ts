@@ -179,6 +179,19 @@ describe('back-in-stock transitions', () => {
     expect(getTrackerUrlById(sellerId)!.availability).toBe('in_stock');
   });
 
+  it('a restock alert records the strategy that read its price', async () => {
+    mockOos();
+    await checkTrackerUrl(sellerId);
+    vi.mocked(extractPrice).mockResolvedValue({
+      price: 49.99, currency: 'USD', strategy: 'css-selector', finalUrl: 'https://amazon.com/dp/W', title: null,
+    });
+
+    await checkTrackerUrl(sellerId);
+
+    expect(getDb().prepare('SELECT alert_type, source FROM notifications WHERE tracker_id = ?').all(trackerId))
+      .toEqual([{ alert_type: 'back_in_stock', source: 'css-selector' }]);
+  });
+
   it('restock replaces the threshold alert on the same tick and notes the target', async () => {
     getDb().prepare('UPDATE trackers SET threshold_price = 60 WHERE id = ?').run(trackerId);
     mockOos();

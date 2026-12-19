@@ -95,6 +95,10 @@ export function initializeSchema(): void {
       -- on the page for this key. '' = read on no page a public surface
       -- counts (scheduler/cron.ts); NULL = not keyed yet (the start-up fill).
       page_key TEXT,
+      -- The extraction strategy that read last_price (migration v38), as
+      -- price_history.source. Public prices count only some
+      -- (lib/public-sources.ts).
+      last_source TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
@@ -144,7 +148,11 @@ export function initializeSchema(): void {
       read_at TEXT,
       -- The product key of the page the alert's price was read on (migration
       -- v37), stamped when it is written. Deals lists it only on that page.
-      page_key TEXT
+      page_key TEXT,
+      -- The extraction strategy that read the alert's price (migration v38),
+      -- as price_history.source. Deals lists only some
+      -- (lib/public-sources.ts).
+      source TEXT
     );
 
     CREATE INDEX IF NOT EXISTS idx_notifications_tracker_id ON notifications(tracker_id);
