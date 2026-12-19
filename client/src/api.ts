@@ -17,7 +17,9 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
  * fetch() for a signed-in call. A 401 renews the session (one renewal per
  * tab, shared with every other call) and retries once. A refused renewal or
  * a second 401 sends the user to the login page; a rate-limited renewal
- * throws a 429 HttpError, since the session may be fine. Any other reply is
+ * throws a 429 HttpError, and one that couldn't reach the server (offline,
+ * a 5xx during a deploy) throws an error, since the session may be fine.
+ * Any other reply is
  * returned as it is, so callers keep their own status handling (a 404, the
  * invite quota).
  *
@@ -31,6 +33,9 @@ async function authedFetch(url: string, init?: RequestInit): Promise<Response> {
   const renewed = await refreshSession();
   if (renewed === 'busy') {
     throw httpError('Too many requests, please try again shortly', 429);
+  }
+  if (renewed === 'unavailable') {
+    throw new Error("Couldn't reach the server to renew your session. Check your connection and try again.");
   }
   if (renewed === 'renewed') {
     const retry = await send();
@@ -93,10 +98,13 @@ async function authRequest<T>(path: string, options?: RequestInit, renew = false
  * starting its own with the same refresh token (which the first renewal
  * rotates). Other tabs are covered by the server's short grace window.
  *
- * 'busy' is the server's rate limit (429): the session may be fine, so
- * callers must not treat it as signed out.
+ * Only 'refused' (the server's 401: no live refresh token) means signed
+ * out. 'busy' is the server's rate limit (429), and 'unavailable' a renewal
+ * that never got an answer from the app (no network, or any other status,
+ * such as a proxy's 502 during a deploy): the session may be fine, so
+ * callers must not treat either as signed out.
  */
-type Renewal = 'renewed' | 'refused' | 'busy';
+type Renewal = 'renewed' | 'refused' | 'busy' | 'unavailable';
 let renewal: Promise<Renewal> | null = null;
 
 /**
@@ -122,10 +130,13 @@ function refreshSession(): Promise<Renewal> {
       try {
         const res = await fetch(`${BASE}/auth/refresh`, { method: 'POST', credentials: 'include' });
         if (res.ok) return 'renewed';
-        return res.status === 429 ? 'busy' : 'refused';
+        if (res.status === 401) return 'refused';
+        if (res.status === 429) return 'busy';
+        console.error('Session renewal failed', { status: res.status });
+        return 'unavailable';
       } catch (err) {
         console.error('Session renewal failed', err);
-        return 'refused';
+        return 'unavailable';
       }
     })()).finally(() => { renewal = null; });
   }
