@@ -19,6 +19,13 @@ import { createUserApiToken } from '../db/queries.js';
 import authRoutes, { _resetChangePasswordLimitForTests } from './auth.js';
 import adminRoutes, { mountResetPassword } from './admin.js';
 
+// The real hashing, but a test can hold one hash open (a logout landing
+// during it) and release it, instead of relying on timing.
+vi.mock('../auth/passwords.js', async importOriginal => {
+  const actual = await importOriginal<typeof import('../auth/passwords.js')>();
+  return { ...actual, hashPassword: vi.fn(actual.hashPassword) };
+});
+
 // Self-service password change, and must_change_password after an admin
 // reset. Made-up users and documentation IPs only: this repo is public.
 
@@ -227,6 +234,65 @@ describe('POST /api/auth/change-password: the session must still be live', () =>
     expect(after.token_version).toBe(before.token_version);
     expect((await login('pat@example.test', 'old-pass-123')).status).toBe(200);
     expect((await login('pat@example.test', 'new-pass-456')).status).toBe(401);
+  });
+
+  // The race itself: the logout lands while the new password is hashing.
+  it('a logout that lands during the new-password hash makes the change refuse (409), password unchanged', async () => {
+    const realHash = (await vi.importActual<typeof import('../auth/passwords.js')>('../auth/passwords.js')).hashPassword;
+    let hashing!: () => void;
+    const hashStarted = new Promise<void>(resolve => { hashing = resolve; });
+    let release!: () => void;
+    const released = new Promise<void>(resolve => { release = resolve; });
+    vi.mocked(hashPassword).mockImplementationOnce(async password => {
+      hashing();
+      await released;
+      return realHash(password);
+    });
+    const session = sessionFor(userId);
+    const before = getUserById(userId)!;
+
+    const changing = change(session, body).then(r => r);
+    await hashStarted;
+    expect((await request(app).post('/api/auth/logout').set('Cookie', session)).status).toBe(200);
+    release();
+    const res = await changing;
+
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('session_ended');
+    expect(res.headers['set-cookie']).toBeUndefined();
+    expect(refreshRows()).toBe(0);
+    expect(getUserById(userId)!.password_hash).toBe(before.password_hash);
+    expect((await login('pat@example.test', 'old-pass-123')).status).toBe(200);
+  });
+
+  // A grace record whose replacement a logout ended (#144) doesn't count.
+  it.each([
+    ['the new token', (renewed: string, _old: string) => renewed],
+    ['the old token (logout follows the rotation)', (_renewed: string, old: string) => old],
+  ])('after a renewal and a logout with %s, a change carrying the old token is refused (409)', async (_label, logoutWith) => {
+    const session = sessionFor(userId);
+    const old = session.split('; ')[1];
+    const renewed = await request(app).post('/api/auth/refresh').set('Cookie', old);
+    expect(renewed.status).toBe(200);
+    const out = await request(app).post('/api/auth/logout').set('Cookie', logoutWith(cookieFrom(renewed, 'refresh_token')!, old));
+    expect(out.status).toBe(200);
+    const before = getUserById(userId)!.password_hash;
+
+    const res = await change(session, body);
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('session_ended');
+    expect(getUserById(userId)!.password_hash).toBe(before);
+  });
+
+  it("a change carrying another user's just-renewed token (a live grace record, theirs) is refused (409)", async () => {
+    const theirs = sessionFor(adminId).split('; ')[1];
+    expect((await request(app).post('/api/auth/refresh').set('Cookie', theirs)).status).toBe(200);
+    const before = getUserById(userId)!.password_hash;
+
+    const res = await change(`${cookieFor(userId)}; ${theirs}`, body);
+    expect(res.status).toBe(409);
+    expect(getUserById(userId)!.password_hash).toBe(before);
+    expect((await login('admin@example.test', 'admin-pass-1')).status).toBe(200);
   });
 
   it.each([
