@@ -325,7 +325,7 @@ export interface StoredRefreshToken {
   id: number;
   user_id: number;
   expires_at: string;
-  /** Null only for a row an older build wrote since this one started. */
+  /** Null only for a row an older build wrote; every start fills those (fillSessionIds). */
   session_id: string | null;
 }
 
