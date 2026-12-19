@@ -4,7 +4,7 @@ import { ScrapeError } from './retry.js';
 import { failureKindForHttpStatus } from './failure-kind.js';
 import { acquireShopifySlot, isShopifyUrl, noteShopifyPageResponse } from './shopify-pool.js';
 import { logger } from '../logger.js';
-import { canonicalHref } from '../lib/log-url.js';
+import { canonicalHref, logUrl } from '../lib/log-url.js';
 import { normalizeTrackerUrl } from '../lib/normalize-url.js';
 import { EgressBlockedError, PUBLIC_ONLY, type EgressPolicy } from '../net/egress.js';
 import { getEgressProxy, REFUSED_HEADER, type EgressProxySession } from '../net/egress-proxy.js';
@@ -227,7 +227,9 @@ async function loadPage(context: BrowserContext, url: string): Promise<FetchResu
   const after = page.url();
   const stayed = after === before && normalizeTrackerUrl(after) === normalizeTrackerUrl(finalUrl);
   if (!stayed) {
-    logger.info({ url: canonicalHref(finalUrl), readOn: canonicalHref(after) }, 'page_moved_before_read');
+    // `url` is cut to scheme, host and path by the logger; `readOn` isn't
+    // one of its URL fields, so it is cut here.
+    logger.info({ url: finalUrl, readOn: logUrl(after) }, 'page_moved_before_read');
   }
   const readOnUrl = stayed ? finalUrl : null;
 
