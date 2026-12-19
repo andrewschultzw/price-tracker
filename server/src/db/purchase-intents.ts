@@ -102,6 +102,8 @@ export function resolveIntentPurchased(id: number): { intent: PurchaseIntent; pu
       throw new Error(`resolveIntentPurchased: intent ${id} is not in 'approved' state`);
     }
     const intent = byId(id);
+    // TODO(debt): this records the price at arm, not what the owner paid;
+    // ask for it at resolve (tasks/todo.md).
     const purchase = createPurchase(
       intent.tracker_id,
       { purchase_price: intent.price_at_arm, quantity: intent.quantity, tracker_url_id: intent.tracker_url_id },
