@@ -14,12 +14,12 @@ const CAPABILITY_PREFIXES = ['/api/buy/', '/api/public/wishlist/', '/api/auth/in
  * routes case-insensitively, so the prefixes match in any case.
  */
 export function loggablePath(req: Pick<Request, 'baseUrl' | 'path'>): string {
-  const path = `${req.baseUrl}${req.path}`;
+  // Repeated slashes collapsed first: Express also routes /api/auth//invite-info/x.
+  const path = `${req.baseUrl}${req.path}`.replace(/\/{2,}/g, '/');
   const lower = path.toLowerCase();
   for (const prefix of CAPABILITY_PREFIXES) {
     if (!lower.startsWith(prefix)) continue;
-    // The first non-empty segment, past any extra slashes (/api/buy//x).
-    const rest = path.slice(prefix.length).replace(/^\/*[^/]*/, '[redacted]');
+    const rest = path.slice(prefix.length).replace(/^[^/]*/, '[redacted]');
     return `${path.slice(0, prefix.length)}${rest}`;
   }
   return path;
