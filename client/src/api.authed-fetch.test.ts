@@ -139,6 +139,8 @@ describe('signed-in helpers renew an expired session', () => {
   it.each([
     ['the network fails', () => Promise.reject(new TypeError('Failed to fetch'))],
     ['a proxy answers 502 (a deploy)', () => Promise.resolve(json(502, { error: 'Bad gateway' }))],
+    // Only a 401 from /auth/refresh means signed out; any other refusal is not one.
+    ['something in front of the app answers 403', () => Promise.resolve(json(403, { error: 'Forbidden' }))],
   ])('when %s during a renewal: an error, no sign-out, no retry; the next call renews', async (_label, failure) => {
     let down = true;
     expiredSession();

@@ -9,7 +9,7 @@ import { initializeSchema } from '../db/schema.js';
 import { runMigrations } from '../db/migrations.js';
 import {
   createUser, getUserById, setUserPassword, endAllSessions, storeRefreshToken,
-  sessionIsLive, deleteExpiredRefreshTokens, fillSessionIds,
+  sessionIsLive, deleteSession, deleteExpiredRefreshTokens, fillSessionIds,
 } from '../db/user-queries.js';
 import { authMiddleware, authenticateAccessToken, bearerUser } from './middleware.js';
 import { signAccessToken, accessPayloadFor, verifyAccessToken, generateRefreshToken, hashToken, newSessionId } from './tokens.js';
@@ -302,6 +302,37 @@ describe('tokens refused', () => {
     expect(authenticateAccessToken(signAccessToken({ ...claimsFor(patId), sid }))).toBeNull();
   });
 
+  describe('a token signed any way but HS256 with the server key', () => {
+    const otherAlgorithms = (sid: string) => {
+      const claims = { ...claimsFor(patId), sid };
+      const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
+      return {
+        // The right key, another HMAC: only the pinned algorithm list refuses it.
+        HS512: jwt.sign(claims, config.jwtSecret, { algorithm: 'HS512', expiresIn: 600 }),
+        none: `${b64({ alg: 'none', typ: 'JWT' })}.${b64({ ...claims, exp: Math.floor(Date.now() / 1000) + 600 })}.`,
+      };
+    };
+
+    it('is refused on every route', () => {
+      const sid = startTestSession(patId);
+      for (const [alg, token] of Object.entries(otherAlgorithms(sid))) {
+        expect(authenticateAccessToken(token), alg).toBeNull();
+        expect(bearerUser(`Bearer ${token}`), alg).toBeNull();
+      }
+      expect(authenticateAccessToken(signAccessToken({ ...claimsFor(patId), sid }))).not.toBeNull();
+    });
+
+    it('names no session at logout', async () => {
+      const b = await login();
+      const sid = sidOf(b.access)!;
+      for (const access of Object.values(otherAlgorithms(sid))) {
+        expect((await logout({ access })).status).toBe(200);
+        expect(sessionRows(sid)).toBe(1);
+      }
+      expect((await thing(b.access)).status).toBe(200);
+    });
+  });
+
   it('/auth/me refuses a sid-less cookie exactly as any other route does', async () => {
     startTestSession(patId);
     const legacy = signAccessToken(claimsFor(patId));
@@ -318,6 +349,32 @@ describe('tokens refused', () => {
     expect(bearerUser(`Bearer ${b.access}`)?.userId).toBe(patId);
     await logout(b);
     expect(bearerUser(`Bearer ${b.access}`)).toBeNull();
+  });
+});
+
+describe('the session lookups use the (session_id, user_id) index', () => {
+  // The SQL each function really runs, planned as SQLite plans it here: no
+  // ANALYZE stats, as in the app. With an index on session_id alone the
+  // planner chose idx_refresh_tokens_user_id and walked all the user's rows.
+  const planOf = (call: () => void): string => {
+    const db = getDb();
+    const prepare = vi.spyOn(db, 'prepare');
+    call();
+    const sql = String(prepare.mock.calls[0][0]);
+    prepare.mockRestore();
+    const params = ['s', 1, 'x'].slice(0, sql.split('?').length - 1);
+    const rows = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as { detail: string }[];
+    return rows.map(r => r.detail).join('\n');
+  };
+
+  const BY_SESSION_AND_USER = /USING (COVERING )?INDEX idx_refresh_tokens_session_user \(session_id=\? AND user_id=\?\)/;
+
+  it("sessionIsLive (every request's check)", () => {
+    expect(planOf(() => sessionIsLive('s', patId))).toMatch(BY_SESSION_AND_USER);
+  });
+
+  it("deleteSession (logout's delete)", () => {
+    expect(planOf(() => deleteSession('s', patId))).toMatch(BY_SESSION_AND_USER);
   });
 });
 
@@ -364,7 +421,7 @@ describe('session ids for existing rows (v40, and every start)', () => {
 
   it('v40 adds the column and index and gives each existing row its own id', () => {
     const db = getDb();
-    db.exec('DROP INDEX idx_refresh_tokens_session_id');
+    db.exec('DROP INDEX idx_refresh_tokens_session_user');
     db.exec('ALTER TABLE refresh_tokens DROP COLUMN session_id');
     db.prepare('DELETE FROM schema_migrations WHERE version = 40').run();
     const insert = db.prepare('INSERT INTO refresh_tokens (user_id, token_hash, expires_at) VALUES (?, ?, ?)');
@@ -376,7 +433,7 @@ describe('session ids for existing rows (v40, and every start)', () => {
     expect(filled).toHaveLength(6);
     for (const id of filled) expect(id).toMatch(/^[0-9a-f]{32}$/);
     expect(new Set(filled).size).toBe(6);
-    expect(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_refresh_tokens_session_id'").get()).toBeTruthy();
+    expect(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_refresh_tokens_session_user'").get()).toBeTruthy();
   });
 
   it('every start fills rows an older build wrote after a rollback, each with its own id; a second start changes nothing', () => {

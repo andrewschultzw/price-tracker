@@ -1481,7 +1481,10 @@ const migrations: Migration[] = [
       // No table: a migration test's partial schema (v1 makes it).
       if (cols.length === 0) return;
       if (!cols.includes('session_id')) db.exec('ALTER TABLE refresh_tokens ADD COLUMN session_id TEXT');
-      db.exec('CREATE INDEX IF NOT EXISTS idx_refresh_tokens_session_id ON refresh_tokens(session_id)');
+      // Both columns: sessionIsLive and deleteSession match on both, and
+      // with session_id alone the planner (no ANALYZE stats) picks
+      // idx_refresh_tokens_user_id and walks all of the user's rows.
+      db.exec('CREATE INDEX IF NOT EXISTS idx_refresh_tokens_session_user ON refresh_tokens(session_id, user_id)');
       logger.info({ sessions: fillSessionIds() }, 'Refresh tokens given session ids');
     },
   },
