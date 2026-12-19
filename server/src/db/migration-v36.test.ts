@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { logger } from '../logger.js';
 import Database from 'better-sqlite3';
 import { randomBytes } from 'crypto';
 import express from 'express';
@@ -144,7 +145,7 @@ describe('migration v36: duplicate public pages folded into one', () => {
     expect(pages()).toEqual(before);
   });
 
-  it("leaves a stale page alone when its tracker's link isn't a store short link", () => {
+  it("never folds a stale page when its tracker's link isn't a store short link; the tracker lets go of it", () => {
     const db = getDb();
     const userId = Number(db.prepare(
       `INSERT INTO users (email, password_hash, display_name, role, is_active) VALUES ('pat@example.test', 'h', 'Pat', 'user', 1)`,
@@ -158,7 +159,34 @@ describe('migration v36: duplicate public pages folded into one', () => {
 
     runMigrations();
 
-    expect(pages()).toEqual(before);
+    expect(pages()).toEqual(before.map(p => (p.tracker_id === one.id ? { ...p, tracker_id: null } : p)));
+    expect(db.prepare('SELECT COUNT(*) AS n FROM public_product_slug_redirects').get()).toEqual({ n: 0 });
+  });
+
+  it("a titled page an older build left bound to a tracker on another product is let go of on the next start, and the tracker gets its own page", () => {
+    const db = getDb();
+    const userId = Number(db.prepare(
+      `INSERT INTO users (email, password_hash, display_name, role, is_active) VALUES ('pat@example.test', 'h', 'Pat', 'user', 1)`,
+    ).run().lastInsertRowid);
+    const one = createTracker({ name: 'Widget', url: 'https://store-one.example/products/made-up-widget', user_id: userId });
+    const oneKey = 'store-one.example/products/made-up-widget';
+    db.prepare('UPDATE public_product_slugs SET product_title = ? WHERE normalized_url = ?').run('Made-up Widget', oneKey);
+    // As an older build left it: a seller swap re-keyed the tracker; the titled page stayed bound.
+    db.prepare('UPDATE trackers SET normalized_url = ? WHERE id = ?').run('store-two.example/products/made-up-other', one.id);
+    expect(db.prepare('SELECT 1 FROM schema_migrations WHERE version = 36').get()).toBeTruthy();
+    const warn = vi.spyOn(logger, 'warn');
+
+    runMigrations();
+
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ released: 1, folded: 0, moved: 0 }), expect.any(String));
+    warn.mockRestore();
+    expect(pages()).toEqual([
+      expect.objectContaining({ normalized_url: oneKey, product_title: 'Made-up Widget', tracker_id: null }),
+      expect.objectContaining({ normalized_url: 'store-two.example/products/made-up-other', product_title: null, tracker_id: one.id }),
+    ]);
+    const once = pages();
+    runMigrations();
+    expect(pages()).toEqual(once);
   });
 
   it('a duplicate an older build left after v36 ran is folded on the next start, with row 36 still recorded', async () => {

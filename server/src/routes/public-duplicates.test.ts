@@ -256,10 +256,11 @@ describe("a key change that isn't the same product (the primary seller swapped t
     // A's store-one primary is deleted; store two's seller is promoted and scraped.
     updateTrackerNormalizedUrl(tA.id, TWO_KEY);
 
-    // Still bound to A, as on main; which data a titled page shows after a
-    // swap is item C's question.
+    // A lets go of the titled page; it goes to C, still on store one, so it
+    // keeps showing store one's product.
     expect(pages().find(p => p.slug === oneSlug)).toEqual(
-      { slug: oneSlug, normalized_url: ONE_KEY, product_title: 'Made-up Widget at Store One', tracker_id: tA.id });
+      { slug: oneSlug, normalized_url: ONE_KEY, product_title: 'Made-up Widget at Store One', tracker_id: tC.id });
+    expect(getSlugForTracker(tA.id, TWO_KEY)).toBe(twoSlug);
     const app = makeApp();
     const page = await request(app).get(`/api/public/products/${oneSlug}`);
     expect(page.status).toBe(200);
@@ -290,8 +291,9 @@ describe("a key change that isn't the same product (the primary seller swapped t
     const oneSlug = slugFor(ONE_KEY);
 
     updateTrackerNormalizedUrl(tA.id, TWO_KEY); // a transient store redirect onto product B
-    expect(pages()).toEqual(before);
-    updateTrackerNormalizedUrl(tA.id, ONE_KEY); // and back
+    // Nothing folds or moves; A lets go of its titled page meanwhile.
+    expect(pages()).toEqual(before.map(p => (p.slug === oneSlug ? { ...p, tracker_id: null } : p)));
+    updateTrackerNormalizedUrl(tA.id, ONE_KEY); // and back: A takes its page back
 
     expect(pages()).toEqual(before);
     const app = makeApp();
@@ -309,8 +311,10 @@ describe("a key change that isn't the same product (the primary seller swapped t
 
     updateTrackerNormalizedUrl(tA.id, LONG_KEY);
 
-    expect(pages()).toEqual(before);
+    // Not folded: the page keeps its key and slug, and A lets go of it (item C).
+    expect(pages()).toEqual(before.map(p => (p.tracker_id === tA.id ? { ...p, tracker_id: null } : p)));
     expect(pages().find(p => p.normalized_url === LONG_KEY)?.tracker_id).toBe(tLong.id);
+    expect(getSlugForTracker(tA.id, LONG_KEY)).toBe(slugFor(LONG_KEY));
   });
 });
 
@@ -320,15 +324,15 @@ describe('which link counts as the short link', () => {
     const tLong = createTracker({ name: 'Net', url: LONG_URL, user_id: userId });
     const t = createTracker({ name: 'Net', url: SHORT_URL, user_id: userId });
     const shortSlug = slugFor(SHORT_KEY);
-    // The user swaps the link for another product's short link; the page
-    // still has the first link's key until a scrape re-keys the tracker.
+    // The user swaps the link for another product's short link. The tracker
+    // lets go of the first link's page at once (item C); the page keeps its key.
     updateTracker(t.id, { url: 'https://a.co/d/MadeUpOther9' }, userId);
+    expect(pages().find(p => p.slug === shortSlug)?.tracker_id).toBeNull();
     const before = pages();
 
     updateTrackerNormalizedUrl(t.id, LONG_KEY);
 
     expect(pages()).toEqual(before);
-    expect(pages().find(p => p.slug === shortSlug)?.tracker_id).toBe(t.id);
     expect(pages().find(p => p.normalized_url === LONG_KEY)?.tracker_id).toBe(tLong.id);
     expect((await request(makeApp()).get(`/api/public/products/${shortSlug}`)).status).toBe(200);
   });
