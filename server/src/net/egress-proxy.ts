@@ -58,6 +58,25 @@ export async function _stopEgressProxyForTests(): Promise<void> {
 
 const CONNECT_TIMEOUT_MS = 15_000;
 
+/** A status res.writeHead accepts: it throws on anything outside 100–999. */
+function isForwardableStatus(status: number | undefined): status is number {
+  return Number.isInteger(status) && (status as number) >= 100 && (status as number) <= 999;
+}
+
+/** An error's message, or the thrown value as text. */
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** The host (and port) of a request target, for logs: never its path or query. */
+function hostOf(url: string | undefined): string | null {
+  try {
+    return new URL(url ?? '').host || null;
+  } catch {
+    return null;
+  }
+}
+
 function splitHostPort(target: string, defaultPort: number): { host: string; port: number } | null {
   const m = /^\[([^\]]+)\]:(\d+)$/.exec(target) ?? /^([^:]+):(\d+)$/.exec(target);
   if (m) return { host: m[1], port: Number(m[2]) };
@@ -98,15 +117,37 @@ export async function startEgressProxy(): Promise<EgressProxy> {
     if (err instanceof EgressBlockedError) {
       session.refused ??= err;
     } else {
-      logger.info({ target: where, err: (err as Error).message }, 'egress proxy: could not connect');
+      logger.info({ target: where, err: errorText(err) }, 'egress proxy: could not connect');
     }
   };
 
-  // TODO(debt): this handler and the 'connect' one below are async and not
-  // Express routes, so asyncRoute doesn't cover them; a throw after an await
-  // is an unhandled rejection, and the crash handler exits. See tasks/todo.md.
-  const server = http.createServer(async (req, res) => {
-    // Plain http, absolute-form: GET http://host/path
+  /**
+   * A plain-http exchange that failed in the proxy itself: log it, then
+   * answer 502, or cut the connection if the reply had already started.
+   * Never throws, so a bad page can't take the process down.
+   */
+  const failExchange = (res: http.ServerResponse, where: string | null, err: unknown) => {
+    logger.warn({ target: where, err: errorText(err) }, 'egress proxy: request failed; answering 502');
+    try {
+      if (res.headersSent) {
+        res.destroy();
+      } else {
+        res.writeHead(502);
+        res.end();
+      }
+    } catch {
+      res.destroy();
+    }
+  };
+
+  // The handlers are async, and nothing awaits them: each catches its own
+  // errors, so none can become an unhandled rejection (which exits the process).
+  const server = http.createServer((req, res) => {
+    forwardPlainHttp(req, res).catch(err => failExchange(res, hostOf(req.url), err));
+  });
+
+  /** Plain http, absolute-form: GET http://host/path */
+  async function forwardPlainHttp(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const session = sessionOf(req);
     if (!session) {
       res.writeHead(407, { 'Proxy-Authenticate': 'Basic realm="scrape"' });
@@ -147,19 +188,44 @@ export async function startEgressProxy(): Promise<EgressProxy> {
       headers,
       createConnection: () => upstream,
     }, upstreamRes => {
-      res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.rawHeaders);
-      pipeline(upstreamRes, res, () => upstream.destroy());
+      // Runs outside the handler's promise, so it guards itself.
+      try {
+        const status = upstreamRes.statusCode;
+        if (!isForwardableStatus(status)) {
+          // Node's parser accepts 000–099, but writeHead throws on them.
+          upstreamRes.resume();
+          upstream.destroy();
+          failExchange(res, target.host, new Error(`upstream status ${String(status)} is not 100–999`));
+          return;
+        }
+        res.writeHead(status, upstreamRes.rawHeaders);
+        pipeline(upstreamRes, res, () => upstream.destroy());
+      } catch (err) {
+        upstream.destroy();
+        failExchange(res, target.host, err);
+      }
     });
     out.on('error', err => {
       refuse(session, target.host, err);
-      if (!res.headersSent) res.writeHead(502);
-      res.end();
+      try {
+        if (!res.headersSent) res.writeHead(502);
+        res.end();
+      } catch {
+        res.destroy();
+      }
     });
     req.pipe(out);
-  });
+  }
 
   // https and websockets: CONNECT host:port, then a raw tunnel.
-  server.on('connect', async (req: http.IncomingMessage, client: net.Socket, head: Buffer) => {
+  server.on('connect', (req: http.IncomingMessage, client: net.Socket, head: Buffer) => {
+    tunnel(req, client, head).catch(err => {
+      logger.warn({ target: hostOf(`http://${req.url ?? ''}`), err: errorText(err) }, 'egress proxy: tunnel failed; closing it');
+      client.destroy();
+    });
+  });
+
+  async function tunnel(req: http.IncomingMessage, client: net.Socket, head: Buffer): Promise<void> {
     client.on('error', () => client.destroy());
     const session = sessionOf(req);
     if (!session) {
@@ -179,19 +245,24 @@ export async function startEgressProxy(): Promise<EgressProxy> {
       client.end(`HTTP/1.1 ${err instanceof EgressBlockedError ? '403 Forbidden' : '502 Bad Gateway'}\r\n\r\n`);
       return;
     }
-    // The browser may have given up while we connected.
-    if (client.destroyed) {
+    try {
+      // The browser may have given up while we connected.
+      if (client.destroyed) {
+        upstream.destroy();
+        return;
+      }
+      client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+      if (head.length) upstream.write(head);
+      // Either side closing or failing tears down both.
+      pipeline(client, upstream, client, () => {
+        client.destroy();
+        upstream.destroy();
+      });
+    } catch (err) {
       upstream.destroy();
-      return;
+      throw err;
     }
-    client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-    if (head.length) upstream.write(head);
-    // Either side closing or failing tears down both.
-    pipeline(client, upstream, client, () => {
-      client.destroy();
-      upstream.destroy();
-    });
-  });
+  }
 
   server.on('clientError', (_err, sock) => sock.destroy());
   await new Promise<void>((resolve, reject) => {

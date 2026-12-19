@@ -10,6 +10,7 @@ vi.mock('../logger.js', () => ({
 
 import { startEgressProxy, REFUSED_HEADER, type EgressProxy, type EgressProxySession } from './egress-proxy.js';
 import { EgressBlockedError } from './egress.js';
+import { logger } from '../logger.js';
 
 /**
  * The proxy every non-admin browser scrape goes through. Chromium speaks to
@@ -208,6 +209,88 @@ describe('egress proxy', () => {
       sock.resetAndDestroy();
       const closed = await Promise.race([upstreamClosed.then(() => true), new Promise(r => setTimeout(() => r(false), 2000))]);
       expect(closed).toBe(true);
+    } finally {
+      s.end();
+    }
+  });
+
+  it.each(['000', '099', '1000'])(
+    'answers 502, not a crash, when a plain-http store replies with status %s, and keeps serving',
+    async code => {
+      // A raw upstream: Node's parser takes 000–099, and writeHead would throw on them.
+      const bad = net.createServer(sock => {
+        sock.once('data', () => sock.end(`HTTP/1.1 ${code} X\r\nContent-Length: 0\r\n\r\n`));
+      });
+      await new Promise<void>(r => bad.listen(0, '127.0.0.1', () => r()));
+      const badPort = (bad.address() as AddressInfo).port;
+      fakePublicHost('odd.example.test');
+      const s = proxy.session();
+      try {
+        const res = await viaProxy(`http://odd.example.test:${badPort}/item`, auth(s));
+        expect(res.status).toBe(502);
+        if (code !== '1000') {
+          // Caught by the status check (1000 is a parse error, a plain upstream failure).
+          expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(
+            { target: `odd.example.test:${badPort}`, err: `upstream status ${Number(code)} is not 100–999` },
+            'egress proxy: request failed; answering 502',
+          );
+        }
+        // The proxy is still up for the next request (the same name, the good store's port).
+        expect((await viaProxy(`http://odd.example.test:${targetPort}/`, auth(s))).status).toBe(200);
+      } finally {
+        s.end();
+        await new Promise<void>(r => bad.close(() => r()));
+      }
+    },
+  );
+
+  it('answers 502 when the plain-http handler fails after connecting', async () => {
+    fakePublicHost('store.example.test');
+    // Only the proxy's own upstream request (it passes createConnection) fails.
+    const request = http.request;
+    vi.spyOn(http, 'request').mockImplementation(((...args: unknown[]) => {
+      if ((args[0] as { createConnection?: unknown }).createConnection) throw new Error('made-up request failure');
+      return (request as (...a: unknown[]) => http.ClientRequest)(...args);
+    }) as typeof http.request);
+    const s = proxy.session();
+    try {
+      const res = await viaProxy(`http://store.example.test:${targetPort}/item?q=1`, auth(s));
+      expect(res.status).toBe(502);
+      expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(
+        { target: `store.example.test:${targetPort}`, err: 'made-up request failure' },
+        'egress proxy: request failed; answering 502',
+      );
+    } finally {
+      s.end();
+    }
+  });
+
+  it('closes a tunnel, not the process, when the CONNECT handler fails after connecting', async () => {
+    fakePublicHost('store.example.test');
+    const upstreamClosed = new Promise<void>(resolve => {
+      target.once('connection', sock => sock.once('close', () => resolve()));
+    });
+    const write = net.Socket.prototype.write;
+    vi.spyOn(net.Socket.prototype, 'write').mockImplementation(function (this: net.Socket, ...args: unknown[]) {
+      if (String(args[0]).startsWith('HTTP/1.1 200 Connection Established')) throw new Error('made-up write failure');
+      return (write as (...a: unknown[]) => boolean).apply(this, args);
+    } as typeof write);
+    const s = proxy.session();
+    try {
+      const sock = net.connect(proxyPort, '127.0.0.1');
+      await new Promise<void>(r => sock.once('connect', () => r()));
+      const closed = new Promise<string>(resolve => {
+        let got = '';
+        sock.on('data', d => { got += d; });
+        sock.on('close', () => resolve(got));
+      });
+      sock.write(`CONNECT store.example.test:${targetPort} HTTP/1.1\r\nHost: store.example.test\r\nProxy-Authorization: ${auth(s)}\r\n\r\n`);
+      expect(await closed).toBe('');
+      await upstreamClosed;
+      expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(
+        { target: `store.example.test:${targetPort}`, err: 'made-up write failure' },
+        'egress proxy: tunnel failed; closing it',
+      );
     } finally {
       s.end();
     }
