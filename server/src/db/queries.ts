@@ -1,6 +1,6 @@
 import { getDb } from './connection.js';
 import { normalizeTrackerUrl, canonicalSellerUrl, publicProductKey, isShortLinkUrl } from '../lib/normalize-url.js';
-import { publicSourceSql } from '../lib/public-sources.js';
+import { publicSourceSql, STRUCTURED_PRICE_SOURCES } from '../lib/public-sources.js';
 import { untitledSlug } from '../lib/public-name.js';
 import { slugRedirectKey } from '../crypto/settings-crypto.js';
 import { randomBytes, createHash } from 'crypto';
@@ -561,6 +561,23 @@ export function hasDeterministicPriceForSeller(sellerId: number): boolean {
       WHERE tracker_url_id = ? AND price > 0 AND (source IS NULL OR source <> 'ai_fallback')
       LIMIT 1`,
   ).get(sellerId);
+}
+
+/**
+ * The seller's newest positive price read from the product's own structured
+ * data (STRUCTURED_PRICE_SOURCES), or undefined if it never had one. A row
+ * with no source (pre-v23) never counts: it could be any strategy. Newest
+ * by scraped_at, then by id (scraped_at is second-precision). Held reads
+ * have their own source names, so they never become the baseline.
+ */
+export function getStructuredBaselineForSeller(sellerId: number): { price: number; scraped_at: string } | undefined {
+  return getDb().prepare(
+    `SELECT price, scraped_at FROM price_history
+      WHERE tracker_url_id = ? AND price > 0
+        AND source IN (${STRUCTURED_PRICE_SOURCES.map(() => '?').join(', ')})
+      ORDER BY scraped_at DESC, id DESC
+      LIMIT 1`,
+  ).get(sellerId, ...STRUCTURED_PRICE_SOURCES) as { price: number; scraped_at: string } | undefined;
 }
 
 export function getRecentSuccessfulPricesForSeller(

@@ -1,0 +1,335 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import Database from 'better-sqlite3';
+import { randomBytes } from 'crypto';
+
+// The real extractor and scheduler run; only the page fetch and the alert
+// sender are mocked.
+vi.mock('../scraper/browser.js', () => ({
+  fetchPageContent: vi.fn(),
+}));
+vi.mock('../scraper/shopify.js', () => ({
+  tryShopifyProduct: vi.fn().mockResolvedValue(null),
+}));
+vi.mock('../ai/client.js', async importOriginal => {
+  const real = await importOriginal<typeof import('../ai/client.js')>();
+  return { ...real, callClaude: vi.fn(), callClaudeJson: vi.fn() };
+});
+vi.mock('../notifications/discord.js', () => ({
+  sendDiscordPriceAlert: vi.fn().mockResolvedValue(true),
+  sendDiscordErrorAlert: vi.fn().mockResolvedValue(true),
+}));
+
+import { _setDbForTesting, getDb } from '../db/connection.js';
+import { initializeSchema } from '../db/schema.js';
+import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
+import {
+  createTracker, setSetting, getTrackerUrlById, getStatsForNormalizedUrl, getDailyMinHistoryForNormalizedUrl,
+  getCommunityDealFeed, getDailyMinHistoryForTracker, hasDeterministicPriceForSeller,
+} from '../db/queries.js';
+import { checkTrackerUrl } from './cron.js';
+import { fetchPageContent } from '../scraper/browser.js';
+import { callClaudeJson } from '../ai/client.js';
+import { logger } from '../logger.js';
+
+/**
+ * A page-wide read (css-patterns, regex) that moves a seller more than 50%
+ * either way from its newest structured price is held off public surfaces:
+ * the store page that no longer shows the product, with no JSON-LD to say
+ * so. Made-up users, stores and products only: this repo is public.
+ */
+
+const STORE_URL = 'https://shop.example/products/made-up-widget';
+const STORE_KEY = 'shop.example/products/made-up-widget';
+
+/** The product page: its JSON-LD offer has this price. */
+function productHtml(price: string): string {
+  const ld = {
+    '@context': 'https://schema.org',
+    '@type': 'Product',
+    name: 'Made-up Widget',
+    offers: { '@type': 'Offer', price, priceCurrency: 'USD', availability: 'https://schema.org/InStock' },
+  };
+  return `<html><head><title>Made-up Widget</title><script type="application/ld+json">${JSON.stringify(ld)}</script></head>`
+    + '<body><h1>Made-up Widget</h1></body></html>';
+}
+
+/** A "no longer available" page with no structured data: css-patterns reads another product's price. */
+function goneHtml(price: string): string {
+  return '<html><head><title>Sorry, this item is no longer available</title></head><body>'
+    + '<h1>Sorry, this item is no longer available</h1>'
+    + `<p>You may also like</p><div class="product-price">$${price}</div></body></html>`;
+}
+
+/** The same kind of page, where only the page-wide regex finds a price. */
+function goneTextHtml(price: string): string {
+  return '<html><head><title>Sorry, this item is no longer available</title></head><body>'
+    + `<h1>Sorry, this item is no longer available</h1><p>Customers also bought a gadget for $${price} today</p></body></html>`;
+}
+
+let pageHtml = '';
+let owner: number;
+let tracker: number;
+let seller: number;
+
+function seedOptedInUser(email: string): number {
+  const id = Number(getDb().prepare(
+    `INSERT INTO users (email, password_hash, display_name, role, is_active) VALUES (?, 'h', 'Pat', 'user', 1)`,
+  ).run(email).lastInsertRowid);
+  setSetting('share_in_deal_feed', 'true', id);
+  setSetting('discord_webhook_url', 'https://discord.com/api/webhooks/fake', id);
+  setSetting('discord_cooldown_hours', '0', id);
+  return id;
+}
+
+async function readAt(html: string): Promise<void> {
+  pageHtml = html;
+  await checkTrackerUrl(seller);
+}
+
+const sources = (): (string | null)[] =>
+  (getDb().prepare('SELECT source FROM price_history WHERE tracker_url_id = ? ORDER BY id').all(seller) as { source: string | null }[])
+    .map(r => r.source);
+const alertSources = (): (string | null)[] =>
+  (getDb().prepare('SELECT source FROM notifications WHERE tracker_url_id = ? ORDER BY id').all(seller) as { source: string | null }[])
+    .map(r => r.source);
+const publicHistory = (): number[] => getDailyMinHistoryForNormalizedUrl(STORE_KEY).map(r => r.price);
+const dealPrices = (): number[] => getCommunityDealFeed().filter(d => d.normalized_url === STORE_KEY).map(d => d.current_price);
+const pageTitle = (): string | null =>
+  (getDb().prepare('SELECT product_title FROM public_product_slugs WHERE normalized_url = ?').get(STORE_KEY) as { product_title: string | null }).product_title;
+const holdLogs = () => vi.mocked(logger.info).mock.calls.filter(c => typeof c[1] === 'string' && c[1].startsWith('page_wide_read_held'));
+
+describe('a page-wide read far from the seller\'s structured price is held off public surfaces', () => {
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    vi.spyOn(logger, 'info');
+    resetCrypto();
+    initSettingsCrypto(randomBytes(32).toString('base64'));
+    const db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    _setDbForTesting(db);
+    initializeSchema();
+    vi.mocked(fetchPageContent).mockImplementation(async (url: string) => ({ html: pageHtml, finalUrl: url, readOnUrl: url }));
+
+    owner = seedOptedInUser('widget-fan@example.test');
+    tracker = createTracker({ name: 'Widget', url: STORE_URL, user_id: owner, threshold_price: 20 }).id;
+    seller = (getDb().prepare('SELECT id FROM tracker_urls WHERE tracker_id = ? AND position = 0').get(tracker) as { id: number }).id;
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    _setDbForTesting(null);
+    resetCrypto();
+  });
+
+  /** The usual start: the store page read at 30 from its own JSON-LD, titled by it. */
+  async function structuredAt30(): Promise<void> {
+    await readAt(productHtml('30.00'));
+    expect(sources()).toEqual(['json-ld']);
+    expect(pageTitle()).toBe('Made-up Widget');
+  }
+
+  /** The public page shows only the structured read at 30. */
+  function expectPublicAt30(): void {
+    expect(getStatsForNormalizedUrl(STORE_KEY)).toMatchObject({ lowest_ever_price: 30, sample_count: 1 });
+    expect(getStatsForNormalizedUrl(STORE_KEY).lowest_current_price).not.toBe(5);
+    expect(publicHistory()).toEqual([30]);
+    expect(dealPrices()).toEqual([]);
+    expect(pageTitle()).toBe('Made-up Widget');
+  }
+
+  it('a stable soft-404 stays private across three checks, and its owner still sees and is alerted on it', async () => {
+    await structuredAt30();
+
+    for (let i = 0; i < 3; i++) await readAt(goneHtml('5.00'));
+
+    expect(sources()).toEqual(['json-ld', 'css-patterns-held', 'css-patterns-held', 'css-patterns-held']);
+    expect(getTrackerUrlById(seller)).toMatchObject({ last_price: 5, last_source: 'css-patterns-held' });
+    expectPublicAt30();
+    // The owner's own history has every read, and the alert (held once by
+    // the plausibility guard, then confirmed) went out, recorded as held.
+    expect(getDailyMinHistoryForTracker(tracker).map(r => r.price)).toEqual([5]);
+    expect(alertSources().length).toBeGreaterThan(0);
+    expect(new Set(alertSources())).toEqual(new Set(['css-patterns-held']));
+    // Each hold is logged with the seller, strategy and ratio, and no URL.
+    expect(holdLogs()).toHaveLength(3);
+    for (const [fields] of holdLogs()) {
+      expect(fields).toEqual({ trackerId: tracker, trackerUrlId: seller, strategy: 'css-patterns', ratio: 0.167, baselineAt: expect.any(String) });
+      expect(JSON.stringify(fields)).not.toContain('example');
+    }
+  });
+
+  it('a back-in-stock alert from a held read is recorded as held', async () => {
+    await structuredAt30();
+    getDb().prepare("UPDATE tracker_urls SET availability = 'out_of_stock' WHERE id = ?").run(seller);
+
+    await readAt(goneHtml('5.00'));
+
+    expect(getDb().prepare('SELECT alert_type, source FROM notifications WHERE tracker_url_id = ?').all(seller))
+      .toEqual([{ alert_type: 'back_in_stock', source: 'css-patterns-held' }]);
+    expect(dealPrices()).toEqual([]);
+  });
+
+  it('a regex read is held the same way', async () => {
+    await structuredAt30();
+
+    await readAt(goneTextHtml('5.00'));
+
+    expect(sources()).toEqual(['json-ld', 'regex-held']);
+    expectPublicAt30();
+  });
+
+  it('rises are held too', async () => {
+    await structuredAt30();
+
+    await readAt(goneHtml('45.01'));
+    await readAt(goneHtml('45.00'));
+
+    expect(sources()).toEqual(['json-ld', 'css-patterns-held', 'css-patterns']);
+  });
+
+  it('the band is 50% either way, edges included', async () => {
+    await structuredAt30();
+
+    await readAt(goneHtml('14.99'));
+    await readAt(goneHtml('15.00'));
+
+    expect(sources()).toEqual(['json-ld', 'css-patterns-held', 'css-patterns']);
+  });
+
+  it('a structured read releases it, and becomes the new baseline', async () => {
+    await structuredAt30();
+    await readAt(goneHtml('5.00'));
+
+    await readAt(productHtml('6.00'));
+    expect(getStatsForNormalizedUrl(STORE_KEY)).toMatchObject({ lowest_current_price: 6, lowest_ever_price: 6 });
+    await readAt(goneHtml('5.00'));
+
+    expect(sources()).toEqual(['json-ld', 'css-patterns-held', 'json-ld', 'css-patterns']);
+    expect(getStatsForNormalizedUrl(STORE_KEY)).toMatchObject({ lowest_current_price: 5, lowest_ever_price: 5 });
+  });
+
+  it('a page-wide read back within the band releases it', async () => {
+    await structuredAt30();
+    await readAt(goneHtml('5.00'));
+
+    await readAt(goneHtml('25.00'));
+
+    expect(sources()).toEqual(['json-ld', 'css-patterns-held', 'css-patterns']);
+    expect(getTrackerUrlById(seller)).toMatchObject({ last_price: 25, last_source: 'css-patterns' });
+    expect(getStatsForNormalizedUrl(STORE_KEY)).toMatchObject({ lowest_current_price: 25, lowest_ever_price: 25 });
+    expect(publicHistory()).toEqual([25]);
+  });
+
+  it('a seller that was always page-wide is not affected', async () => {
+    await readAt(goneHtml('30.00'));
+    await readAt(goneHtml('5.00'));
+
+    expect(sources()).toEqual(['css-patterns', 'css-patterns']);
+    expect(getStatsForNormalizedUrl(STORE_KEY)).toMatchObject({ lowest_current_price: 5, lowest_ever_price: 5 });
+    expect(holdLogs()).toEqual([]);
+  });
+
+  it('the AI gate is unchanged: a held read counts as a deterministic price, and an AI read is never held', async () => {
+    const savedEnv = { ...process.env };
+    process.env.AI_ENABLED = 'true';
+    process.env.ANTHROPIC_API_KEY = 'test-key-not-real';
+    try {
+      await structuredAt30();
+      await readAt(goneHtml('5.00'));
+      // Only held rows left: the seller still has a deterministic price.
+      getDb().prepare("DELETE FROM price_history WHERE tracker_url_id = ? AND source = 'json-ld'").run(seller);
+      expect(hasDeterministicPriceForSeller(seller)).toBe(true);
+
+      vi.mocked(callClaudeJson).mockResolvedValue({
+        data: { price: '4.00', currency: 'USD', in_stock: true, page_kind: 'product' },
+        inputTokens: 900, outputTokens: 30, cachedTokens: 0, latencyMs: 400,
+      });
+      // No '$', so the page-wide regex doesn't read it first.
+      await readAt('<html><body><main><h1>Made-up Widget</h1><b>4.00 USD today</b></main></body></html>');
+
+      expect(sources()).toEqual(['css-patterns-held', 'ai_fallback']);
+    } finally {
+      process.env = savedEnv;
+    }
+  });
+});
+
+describe('the structured baseline', () => {
+  beforeEach(() => {
+    const db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    _setDbForTesting(db);
+    initializeSchema();
+    owner = Number(getDb().prepare(
+      "INSERT INTO users (email, password_hash, display_name, role, is_active) VALUES ('base@example.test', 'h', 'Pat', 'user', 1)",
+    ).run().lastInsertRowid);
+    tracker = createTracker({ name: 'Widget', url: STORE_URL, user_id: owner }).id;
+    seller = (getDb().prepare('SELECT id FROM tracker_urls WHERE tracker_id = ?').get(tracker) as { id: number }).id;
+  });
+
+  afterEach(() => {
+    _setDbForTesting(null);
+  });
+
+  const row = (price: number, source: string | null, at: string): void => {
+    getDb().prepare('INSERT INTO price_history (tracker_id, tracker_url_id, price, currency, source, scraped_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(tracker, seller, price, 'USD', source, at);
+  };
+
+  it('on a tie on scraped_at, the later row (higher id) is the baseline', async () => {
+    const { sourceToRecord } = await import('./page-wide-hold.js');
+    row(100, 'json-ld', '2026-12-01 10:00:00');
+    row(10, 'microdata', '2026-12-01 10:00:00');
+
+    expect(sourceToRecord({ trackerId: tracker, trackerUrlId: seller }, 'css-patterns', 10)).toBe('css-patterns');
+    expect(sourceToRecord({ trackerId: tracker, trackerUrlId: seller }, 'css-patterns', 100)).toBe('css-patterns-held');
+  });
+
+  it('the newest scraped_at wins over a higher id', async () => {
+    const { sourceToRecord } = await import('./page-wide-hold.js');
+    row(10, 'json-ld', '2026-12-02 10:00:00');
+    row(100, 'opengraph', '2026-12-01 10:00:00');
+
+    expect(sourceToRecord({ trackerId: tracker, trackerUrlId: seller }, 'regex', 10)).toBe('regex');
+  });
+
+  it('a row with no source is never the baseline, nor a held, page-wide, CSS-selector, AI or zero-price row', async () => {
+    const { sourceToRecord } = await import('./page-wide-hold.js');
+    row(100, 'shopify-json', '2026-12-01 10:00:00');
+    row(10, null, '2026-12-02 10:00:00');
+    row(10, 'css-patterns-held', '2026-12-03 10:00:00');
+    row(10, 'css-patterns', '2026-12-04 10:00:00');
+    row(10, 'css-selector', '2026-12-05 10:00:00');
+    row(10, 'ai_fallback', '2026-12-06 10:00:00');
+    row(0, 'json-ld', '2026-12-07 10:00:00');
+
+    expect(sourceToRecord({ trackerId: tracker, trackerUrlId: seller }, 'css-patterns', 10)).toBe('css-patterns-held');
+    expect(sourceToRecord({ trackerId: tracker, trackerUrlId: seller }, 'css-patterns', 100)).toBe('css-patterns');
+  });
+
+  it('only a NULL-source row: no baseline, nothing held', async () => {
+    const { sourceToRecord } = await import('./page-wide-hold.js');
+    row(100, null, '2026-12-01 10:00:00');
+
+    expect(sourceToRecord({ trackerId: tracker, trackerUrlId: seller }, 'css-patterns', 1)).toBe('css-patterns');
+  });
+
+  it('another seller\'s structured row is not this seller\'s baseline', async () => {
+    const { sourceToRecord } = await import('./page-wide-hold.js');
+    const other = Number(getDb().prepare('INSERT INTO tracker_urls (tracker_id, url, position) VALUES (?, ?, 1)')
+      .run(tracker, 'https://made-up-seller.example/listing/1').lastInsertRowid);
+    getDb().prepare('INSERT INTO price_history (tracker_id, tracker_url_id, price, currency, source) VALUES (?, ?, 100, ?, ?)')
+      .run(tracker, other, 'USD', 'json-ld');
+
+    expect(sourceToRecord({ trackerId: tracker, trackerUrlId: seller }, 'css-patterns', 1)).toBe('css-patterns');
+  });
+
+  it('a structured or other strategy is recorded as itself, with no lookup', async () => {
+    const { sourceToRecord } = await import('./page-wide-hold.js');
+    row(100, 'json-ld', '2026-12-01 10:00:00');
+
+    for (const s of ['json-ld', 'microdata', 'opengraph', 'shopify-json', 'css-selector', 'ai_fallback']) {
+      expect(sourceToRecord({ trackerId: tracker, trackerUrlId: seller }, s, 1)).toBe(s);
+    }
+  });
+});
