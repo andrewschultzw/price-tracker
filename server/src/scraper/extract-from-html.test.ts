@@ -64,9 +64,17 @@ describe('extractFromHtml on a "no longer available" page that shows other produ
     },
   );
 
-  it('without the recommendations list in JSON-LD, the page-wide strategies still run (control)', async () => {
-    const out = await extractFromHtml(page('', priceSpan), URL);
-    expect(out).toMatchObject({ price: 3.33, strategy: 'css-patterns' });
+  it.each([['a .price span', priceSpan, 'css-patterns'], ['a plain-text price', plainText, 'regex']])(
+    'without the recommendations list in JSON-LD, %s is still read (control)',
+    async (_label, strip, strategy) => {
+      const out = await extractFromHtml(page('', strip), URL);
+      expect(out).toMatchObject({ price: 3.33, strategy });
+    },
+  );
+
+  it("fails with a plain message, not the error page's name", async () => {
+    await expect(extractFromHtml(page(ld(recommendations), priceSpan), URL))
+      .rejects.toThrow(`This page shows only other products, not this one (${URL})`);
   });
 
   it("with a product of the page's own, the page reads as before", async () => {
@@ -75,14 +83,51 @@ describe('extractFromHtml on a "no longer available" page that shows other produ
     expect(out).toMatchObject({ price: 59, strategy: 'json-ld', title: 'Made-up Widget' });
   });
 
-  it("the recommendations' stock doesn't make the page out of stock", async () => {
-    const html = page(ld(recommendations), priceSpan);
-    await expect(extractFromHtml(html, URL)).rejects.toMatchObject({ kind: 'no_price' });
+  it("sold-out recommendations don't make the page's own product out of stock", async () => {
+    // The own Product states no stock; before, the recommendation's OutOfStock decided it.
+    const own = { '@type': 'Product', name: 'Made-up Widget', offers: { '@type': 'Offer', price: '59.00' } };
+    const out = await extractFromHtml(page(ld({ '@graph': [recommendations, own] }), priceSpan), URL);
+    expect(out).toMatchObject({ price: 59, strategy: 'json-ld' });
+  });
+
+  it('a page that lists only itself still has its own product: the page-wide strategies read its price', async () => {
+    const self = {
+      '@type': 'ItemList',
+      itemListElement: [{ '@type': 'ListItem', item: { '@type': 'Product', '@id': `${URL}#product`, name: 'Made-up Widget' } }],
+    };
+    const out = await extractFromHtml(page(ld(self), '<span class="price">$59.00</span>'), URL);
+    expect(out).toMatchObject({ price: 59, strategy: 'css-patterns' });
+  });
+
+  it('a page that lists only itself, sold out, is out of stock (a healthy read, not a failure)', async () => {
+    const self = {
+      '@type': 'ItemList',
+      itemListElement: [{ '@type': 'ListItem', item: {
+        '@type': 'Product', url: URL, name: 'Made-up Widget', offers: { '@type': 'Offer', price: '59.00', availability: 'https://schema.org/OutOfStock' },
+      } }],
+    };
+    const out = await extractFromHtml(page(ld(self), priceSpan), URL);
+    expect(out).toMatchObject({ outOfStock: true });
   });
 
   it("a page-level og price still counts, but the error page's <title> is never its name", async () => {
     const html = page(`<meta property="og:price:amount" content="42.00">${ld(recommendations)}`, priceSpan);
     const out = await extractFromHtml(html, URL);
     expect(out).toMatchObject({ price: 42, strategy: 'opengraph', title: null });
+  });
+
+  it('microdata still runs (a page may keep its own price there), with no <title> name', async () => {
+    const html = page(ld(recommendations), '<span itemprop="price" content="45.00">$45.00</span>');
+    const out = await extractFromHtml(html, URL);
+    expect(out).toMatchObject({ price: 45, strategy: 'microdata', title: null });
+  });
+
+  it("an out-of-stock page that lists only other products isn't named by its <title>", async () => {
+    const unavailable = '<div id="availability_feature_div"><span>Currently unavailable.</span></div>';
+    const out = await extractFromHtml(page(ld(recommendations), unavailable + priceSpan), URL);
+    expect(out).toMatchObject({ outOfStock: true, title: null });
+    // Control: without the list, the <title> names it, as before.
+    expect(await extractFromHtml(page('', unavailable + priceSpan), URL))
+      .toMatchObject({ outOfStock: true, title: 'Sorry, this item is no longer available' });
   });
 });

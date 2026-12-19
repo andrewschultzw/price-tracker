@@ -68,6 +68,18 @@ describe('extractAvailability', () => {
       },
     );
 
+    it("a product listed under those keys that names this page is the page's own", () => {
+      const self = {
+        '@type': 'Product', '@id': 'https://shop.example/p/made-up-widget', name: 'Made-up Widget',
+        offers: { '@type': 'Offer', price: '59', availability: 'OutOfStock' },
+      };
+      const html = ld({ '@type': 'ItemList', itemListElement: [{ '@type': 'ListItem', item: self }] });
+      expect(extractAvailability(html, ['https://shop.example/p/made-up-widget'])).toBe('out_of_stock');
+      // Without the page's URL (or on another page), it's another product.
+      expect(extractAvailability(html)).toBeNull();
+      expect(extractAvailability(html, ['https://shop.example/p/another-made-up-thing'])).toBeNull();
+    });
+
     it("an in-stock offer isn't sold out because its add-on is", () => {
       const html = ld({
         '@type': 'Product', name: 'Made-up Widget',

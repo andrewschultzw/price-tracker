@@ -133,10 +133,32 @@ describe('jsonLdHasOnlyOtherProducts', () => {
       '@type': 'ItemList', itemListElement: [{ '@type': 'ListItem', position: 1, item: recommended }],
     }))).toBe(true);
     expect(jsonLdHasOnlyOtherProducts(wrap({ '@type': 'WebPage', isRelatedTo: [recommended] }))).toBe(true);
-    // A broken script before it is skipped, not the end of the read.
-    expect(jsonLdHasOnlyOtherProducts(
-      '<script type="application/ld+json">{broken</script>' + wrap({ '@type': 'WebPage', isRelatedTo: [recommended] }),
-    )).toBe(true);
+  });
+
+  it("isn't flagged when any JSON-LD script doesn't parse: it may hold the page's own product", () => {
+    const recs = wrap({ '@type': 'WebPage', isRelatedTo: [recommended] });
+    const broken = '<script type="application/ld+json">{"@type":"Product","description":"two\nlines"}</script>';
+    expect(jsonLdHasOnlyOtherProducts(broken + recs)).toBe(false);
+    expect(jsonLdHasOnlyOtherProducts(recs + broken)).toBe(false);
+  });
+
+  it("a product under those keys that names this page (url or @id) is the page's own", () => {
+    const self = { '@type': 'Product', '@id': 'https://shop.example/p/made-up-widget#product', name: 'Made-up Widget' };
+    const html = wrap({ '@type': 'ItemList', itemListElement: [{ '@type': 'ListItem', item: self }] });
+    expect(jsonLdHasOnlyOtherProducts(html, ['https://www.shop.example/p/made-up-widget?ref=made-up'])).toBe(false);
+    const byUrl = wrap({ '@type': 'WebPage', isRelatedTo: [{ ...recommended, url: 'https://shop.example/p/made-up-widget' }] });
+    expect(jsonLdHasOnlyOtherProducts(byUrl, ['https://shop.example/p/made-up-widget'])).toBe(false);
+    // Another page's product stays other.
+    expect(jsonLdHasOnlyOtherProducts(html, ['https://shop.example/p/another-made-up-thing'])).toBe(true);
+  });
+
+  it("a breadcrumb list is neither the page's product nor another one", () => {
+    const crumbs = {
+      '@type': 'BreadcrumbList',
+      itemListElement: [{ '@type': 'ListItem', position: 2, item: { '@type': 'Product', '@id': 'https://shop.example/p/x', name: 'Made-up Widget' } }],
+    };
+    expect(jsonLdHasOnlyOtherProducts(wrap(crumbs))).toBe(false);
+    expect(jsonLdHasOnlyOtherProducts(wrap(crumbs) + wrap({ '@type': 'WebPage', isRelatedTo: [recommended] }))).toBe(true);
   });
 
   it("any product or offer outside those keys is the page's own, whatever product type it has", () => {
@@ -145,8 +167,16 @@ describe('jsonLdHasOnlyOtherProducts', () => {
       { '@type': 'Product', name: 'Made-up Widget' },
       { '@type': ['Product', 'Thing'], name: 'Made-up Widget' },
       { '@type': 'ProductGroup', name: 'Made-up Widget Family' },
+      { '@type': 'ProductModel', name: 'Made-up Widget Mk2' },
+      { '@type': 'IndividualProduct', name: 'Made-up Widget No. 7' },
       { '@type': 'Offer', price: '20' },
       { '@type': 'AggregateOffer', lowPrice: '20' },
+      { '@type': 'http://schema.org/Product', name: 'Made-up Widget' },
+      { '@type': 'https://schema.org/Offer', price: '20' },
+      { '@type': 'schema:Product', name: 'Made-up Widget' },
+      // Any type that carries offers: a Book, or a page with offers on it.
+      { '@type': 'Book', name: 'Made-up Novel', offers: { price: '20' } },
+      { '@type': 'WebPage', offers: { price: '20' } },
     ]) {
       expect(jsonLdHasOnlyOtherProducts(wrap({ '@graph': [list, own] }))).toBe(false);
       // Also in a separate script.

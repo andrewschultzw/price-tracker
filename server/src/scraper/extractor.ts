@@ -237,24 +237,29 @@ export async function extractFromHtml(
   // structured-data retailers. Previously the Amazon case THREW, which sent
   // OOS products down the consecutive-failures path to auto-pause — killing
   // exactly the tracker you want alive for the restock.
-  if (isAmazonCurrentlyUnavailable(html) || extractAvailability(html) === 'out_of_stock') {
+  // A page whose JSON-LD lists only other products (a "no longer available"
+  // page showing recommendations) has no product of its own: the page-wide
+  // strategies would read a recommendation's price, and its <title> names
+  // the error, not a product.
+  const pageUrls = [finalUrl, url];
+  const noOwnProduct = jsonLdHasOnlyOtherProducts(html, pageUrls);
+  const titleOf = noOwnProduct ? extractProductMarkupTitle : extractProductTitle;
+
+  if (isAmazonCurrentlyUnavailable(html) || extractAvailability(html, pageUrls) === 'out_of_stock') {
     logger.info({ url }, 'Product is out of stock (affirmative page signal)');
-    return { outOfStock: true, finalUrl, title: extractProductTitle(html) };
+    return { outOfStock: true, finalUrl, title: titleOf(html) };
   }
 
   const regexUnsafe =
     isPageWideRegexUnsafeHost(safeHostname(finalUrl)) ||
     isPageWideRegexUnsafeHost(safeHostname(url));
   const onAmazonHost = isAmazonHost(safeHostname(finalUrl)) || isAmazonHost(safeHostname(url));
-  // A page whose JSON-LD lists only other products (a "no longer available"
-  // page showing recommendations) has no product of its own: the page-wide
-  // strategies and the model would read a recommendation's price, and its
-  // <title> names the error, not a product.
-  const noOwnProduct = jsonLdHasOnlyOtherProducts(html);
-  const titleOf = noOwnProduct ? extractProductMarkupTitle : extractProductTitle;
 
   const strategies: { name: string; fn: () => number | null }[] = [
     { name: 'json-ld', fn: () => extractFromJsonLd(html) },
+    // TODO(debt): on a noOwnProduct page microdata still runs, and it reads
+    // the first itemprop="price" anywhere, a recommendation card's too
+    // (tasks/todo.md).
     { name: 'microdata', fn: () => extractFromMicrodata(html) },
     { name: 'opengraph', fn: () => extractFromOpenGraph(html) },
   ];
@@ -281,20 +286,12 @@ export async function extractFromHtml(
     }
   }
 
-  if (noOwnProduct) {
-    logger.info({ url }, 'page_has_no_own_product');
-    throw new ScrapeError(
-      `No product of the page's own at ${url}: its JSON-LD lists only other products`,
-      false,
-      undefined,
-      false,
-      'no_price',
-    );
-  }
-
   // Every deterministic strategy failed. Last resort: the model reads the
   // visible text (ai-fallback.ts). Null means it didn't run (AI off, no
-  // seller, cap spent, call failed) and we fail exactly as before.
+  // seller, cap spent, call failed) and we fail exactly as before. It runs
+  // on a noOwnProduct page too: it is told to ignore recommendations, needs
+  // an in-stock product page and a plausible price, and on a real "no
+  // longer available" page it reports the listing gone.
   const ai = await aiFallbackExtract(html, finalUrl, opts.sellerId);
   if (ai?.accepted) {
     return {
@@ -302,10 +299,15 @@ export async function extractFromHtml(
       currency: ai.currency,
       strategy: AI_FALLBACK_SOURCE,
       finalUrl,
-      title: extractProductTitle(html),
+      title: titleOf(html),
     };
   }
   const kind = ai ? failureKindForPageKind(ai.pageKind) : 'no_price';
+
+  if (noOwnProduct) {
+    logger.info({ url, trackerUrlId: opts.sellerId }, 'page_has_no_own_product');
+    throw new ScrapeError(`This page shows only other products, not this one (${url})`, false, undefined, false, kind);
+  }
 
   if (onAmazonHost) {
     throw new ScrapeError(

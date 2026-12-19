@@ -9,7 +9,7 @@
  * (variants sell out independently — one live variant means buyable).
  */
 
-import { OTHER_PRODUCT_KEYS } from './jsonld.js';
+import { OTHER_PRODUCT_KEYS, isProductLike, pageKeysOf, refersToPage } from './jsonld.js';
 
 export type AvailabilitySignal = 'in_stock' | 'out_of_stock';
 
@@ -25,30 +25,35 @@ function classify(value: unknown): AvailabilitySignal | null {
   return null;
 }
 
-function collectSignals(data: unknown, out: AvailabilitySignal[]): void {
+/**
+ * Other products on the page (recommendations, related items, add-ons, under
+ * OTHER_PRODUCT_KEYS) don't decide this product's stock, unless one of them
+ * names this page (its `url` or `@id`): a page listing itself is its own.
+ */
+function collectSignals(data: unknown, out: AvailabilitySignal[], underOther: boolean, pageKeys: ReadonlySet<string>): void {
   if (!data || typeof data !== 'object') return;
   if (Array.isArray(data)) {
-    for (const item of data) collectSignals(item, out);
+    for (const item of data) collectSignals(item, out, underOther, pageKeys);
     return;
   }
   const obj = data as Record<string, unknown>;
+  const other = underOther && !(isProductLike(obj) && refersToPage(obj, pageKeys));
   const sig = classify(obj.availability);
-  if (sig) out.push(sig);
-  // Other products on the page (recommendations, related items, add-ons)
-  // don't decide this product's stock (jsonld.ts).
+  if (sig && !other) out.push(sig);
   for (const [key, value] of Object.entries(obj)) {
-    if (OTHER_PRODUCT_KEYS.has(key)) continue;
-    if (value && typeof value === 'object') collectSignals(value, out);
+    if (value && typeof value === 'object') collectSignals(value, out, other || OTHER_PRODUCT_KEYS.has(key), pageKeys);
   }
 }
 
-export function extractAvailability(html: string): AvailabilitySignal | null {
+/** pageUrls: the page's requested and final URLs, so a product naming this page counts as its own. */
+export function extractAvailability(html: string, pageUrls: ReadonlyArray<string | undefined> = []): AvailabilitySignal | null {
   const scriptRegex = /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
   const signals: AvailabilitySignal[] = [];
+  const pageKeys = pageKeysOf(pageUrls);
   let match;
   while ((match = scriptRegex.exec(html)) !== null) {
     try {
-      collectSignals(JSON.parse(match[1]), signals);
+      collectSignals(JSON.parse(match[1]), signals, false, pageKeys);
     } catch {
       // Invalid JSON, skip — same tolerance as the other strategies.
     }

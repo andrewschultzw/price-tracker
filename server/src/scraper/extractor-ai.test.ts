@@ -80,15 +80,33 @@ describe('extractPrice() and the AI fallback', () => {
     expect(vi.mocked(aiFallbackExtract)).toHaveBeenCalledWith(expect.any(String), 'https://shop.example.com/p', undefined);
   });
 
-  it("never asks the model on a page whose JSON-LD lists only other products: it would read one of theirs", async () => {
+  describe('on a page whose JSON-LD lists only other products', () => {
     const recs = '{"@type":"ItemList","itemListElement":[{"@type":"ListItem","item":{"@type":"Product","name":"Made-up Accessory","offers":{"@type":"Offer","price":"3.33"}}}]}';
-    vi.mocked(fetchPageContent).mockResolvedValue({
-      html: `<html><head><script type="application/ld+json">${recs}</script></head><body>Sorry, gone. Made-up Accessory, now 3.33</body></html>`,
-      finalUrl: 'https://shop.example.com/p',
+    beforeEach(() => {
+      vi.mocked(fetchPageContent).mockResolvedValue({
+        html: `<html><head><title>Sorry, gone</title><script type="application/ld+json">${recs}</script></head>`
+          + '<body><span class="price">$3.33</span> Made-up Widget, now 59.00</body></html>',
+        finalUrl: 'https://shop.example.com/p',
+      });
     });
-    vi.mocked(aiFallbackExtract).mockResolvedValue({ accepted: true, price: 3.33, currency: 'USD' });
-    const err = await rejection(extractPrice('https://shop.example.com/p', null, { sellerId: 7 }));
-    expect(err.kind).toBe('no_price');
-    expect(vi.mocked(aiFallbackExtract)).not.toHaveBeenCalled();
+
+    it('the model still gets the last word (a product page whose own price only it reads), titled from markup only', async () => {
+      vi.mocked(aiFallbackExtract).mockResolvedValue({ accepted: true, price: 59, currency: 'USD' });
+      const r = await extractPrice('https://shop.example.com/p', null, { sellerId: 7 });
+      expect(r).toMatchObject({ price: 59, strategy: 'ai_fallback', title: null });
+    });
+
+    it("the model's page kind sets the failure kind (a removed listing)", async () => {
+      vi.mocked(aiFallbackExtract).mockResolvedValue({ accepted: false, pageKind: 'listing_gone', reason: 'x' });
+      const err = await rejection(extractPrice('https://shop.example.com/p', null, { sellerId: 7 }));
+      expect(err.kind).toBe('listing_gone');
+      expect(err.message).toBe('This page shows only other products, not this one (https://shop.example.com/p)');
+    });
+
+    it('with no answer from the model it fails as no_price', async () => {
+      vi.mocked(aiFallbackExtract).mockResolvedValue(null);
+      const err = await rejection(extractPrice('https://shop.example.com/p', null, { sellerId: 7 }));
+      expect(err.kind).toBe('no_price');
+    });
   });
 });
