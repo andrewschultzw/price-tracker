@@ -28,6 +28,13 @@ export interface ExtractionResult {
   strategy: string;
   finalUrl: string;
   /**
+   * The page the price was read on, when it isn't finalUrl: the user-CSS-
+   * selector path reports the requested URL as finalUrl (see its debt line)
+   * and this as where the load landed, or null when it can't say. Public
+   * prices count the price only on this page. Absent: finalUrl.
+   */
+  readOnUrl?: string | null;
+  /**
    * Product name from the page's structured data (JSON-LD name → og:title →
    * <title>), boilerplate-stripped. Null when nothing trustworthy was found
    * and on the user-CSS-selector fast path (which never fetches raw HTML).
@@ -163,7 +170,10 @@ export async function extractPrice(
     const found = await extractWithCssSelector(url, cssSelector, policy);
     if (found !== null) {
       // TODO(debt): finalUrl is the requested URL, not the loaded one (tasks/todo.md).
-      return { price: found.price, currency: 'USD', strategy: 'css-selector', finalUrl: url, title: found.title };
+      return {
+        price: found.price, currency: 'USD', strategy: 'css-selector', finalUrl: url,
+        readOnUrl: found.readOnUrl === null ? null : canonicalHref(found.readOnUrl), title: found.title,
+      };
     }
     logger.debug({ url }, 'User CSS selector failed, falling back to pipeline');
   }

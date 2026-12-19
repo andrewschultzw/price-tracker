@@ -22,6 +22,25 @@ function seedUser(email: string): number {
   ).run(email).lastInsertRowid);
 }
 
+function primarySeller(trackerId: number): { id: number; page_key: string | null } {
+  return getDb().prepare(
+    'SELECT id, page_key FROM tracker_urls WHERE tracker_id = ? AND position = 0',
+  ).get(trackerId) as { id: number; page_key: string | null };
+}
+
+function primarySellerId(trackerId: number): number {
+  return primarySeller(trackerId).id;
+}
+
+/** A price row read on the tracker's primary seller, at a set time. */
+function priceAt(trackerId: number, price: number, at: string): void {
+  const s = primarySeller(trackerId);
+  getDb().prepare(
+    `INSERT INTO price_history (tracker_id, tracker_url_id, page_key, price, scraped_at)
+     VALUES (?, ?, ?, ?, ?)`,
+  ).run(trackerId, s.id, s.page_key, price, at);
+}
+
 beforeEach(() => {
   resetCrypto();
   initSettingsCrypto(randomBytes(32).toString('base64'));
@@ -139,19 +158,11 @@ describe('getDailyMinHistoryForNormalizedUrl', () => {
     expect(tA.normalized_url).toBe(tB.normalized_url);
 
     // Day 1: A=100, B=80 → MIN=80
-    getDb().prepare(
-      `INSERT INTO price_history (tracker_id, price, scraped_at) VALUES (?, ?, '2026-01-01 10:00:00')`,
-    ).run(tA.id, 100);
-    getDb().prepare(
-      `INSERT INTO price_history (tracker_id, price, scraped_at) VALUES (?, ?, '2026-01-01 22:00:00')`,
-    ).run(tB.id, 80);
+    priceAt(tA.id, 100, '2026-01-01 10:00:00');
+    priceAt(tB.id, 80, '2026-01-01 22:00:00');
     // Day 2: A=70, B=90 → MIN=70
-    getDb().prepare(
-      `INSERT INTO price_history (tracker_id, price, scraped_at) VALUES (?, ?, '2026-01-02 10:00:00')`,
-    ).run(tA.id, 70);
-    getDb().prepare(
-      `INSERT INTO price_history (tracker_id, price, scraped_at) VALUES (?, ?, '2026-01-02 22:00:00')`,
-    ).run(tB.id, 90);
+    priceAt(tA.id, 70, '2026-01-02 10:00:00');
+    priceAt(tB.id, 90, '2026-01-02 22:00:00');
 
     const rows = getDailyMinHistoryForNormalizedUrl(tA.normalized_url!);
     expect(rows).toEqual([
@@ -163,12 +174,8 @@ describe('getDailyMinHistoryForNormalizedUrl', () => {
   it('respects startMs filter', () => {
     const userA = seedUser('a@x.com');
     const t = createTracker({ name: 'T', url: 'https://amazon.com/dp/B0F', user_id: userA });
-    getDb().prepare(
-      `INSERT INTO price_history (tracker_id, price, scraped_at) VALUES (?, ?, '2025-12-01 10:00:00')`,
-    ).run(t.id, 50);
-    getDb().prepare(
-      `INSERT INTO price_history (tracker_id, price, scraped_at) VALUES (?, ?, '2026-02-01 10:00:00')`,
-    ).run(t.id, 60);
+    priceAt(t.id, 50, '2025-12-01 10:00:00');
+    priceAt(t.id, 60, '2026-02-01 10:00:00');
     const since = new Date('2026-01-01').getTime();
     const rows = getDailyMinHistoryForNormalizedUrl(t.normalized_url!, since);
     expect(rows).toEqual([{ date: '2026-02-01', price: 60 }]);
@@ -191,12 +198,12 @@ describe('getStatsForNormalizedUrl', () => {
     const userB = seedUser('b@x.com');
     const tA = createTracker({ name: 'A', url: 'https://amazon.com/dp/B0Q', user_id: userA });
     const tB = createTracker({ name: 'B', url: 'https://smile.amazon.com/dp/B0Q', user_id: userB });
-    // Set last_price on both to simulate scrape results.
-    getDb().prepare(`UPDATE trackers SET last_price = 250 WHERE id = ?`).run(tA.id);
-    getDb().prepare(`UPDATE trackers SET last_price = 230 WHERE id = ?`).run(tB.id);
-    addPriceRecord(tA.id, 300);
-    addPriceRecord(tA.id, 250);
-    addPriceRecord(tB.id, 230);
+    // Set each primary seller's last_price to simulate scrape results.
+    getDb().prepare(`UPDATE tracker_urls SET last_price = 250 WHERE id = ?`).run(primarySellerId(tA.id));
+    getDb().prepare(`UPDATE tracker_urls SET last_price = 230 WHERE id = ?`).run(primarySellerId(tB.id));
+    addPriceRecord(tA.id, 300, 'USD', primarySellerId(tA.id));
+    addPriceRecord(tA.id, 250, 'USD', primarySellerId(tA.id));
+    addPriceRecord(tB.id, 230, 'USD', primarySellerId(tB.id));
 
     const stats = getStatsForNormalizedUrl(tA.normalized_url!);
     expect(stats.lowest_current_price).toBe(230);

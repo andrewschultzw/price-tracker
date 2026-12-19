@@ -36,6 +36,12 @@ function seedOptedInUser(): number {
   return id;
 }
 
+/** An alert on the tracker's primary seller, as the scheduler records it. */
+const alertOnPrimary = (trackerId: number, price: number, threshold: number): void => {
+  const seller = getDb().prepare('SELECT id FROM tracker_urls WHERE tracker_id = ? AND position = 0').get(trackerId) as { id: number };
+  addNotification(trackerId, price, threshold, null, seller.id);
+};
+
 const pageSlug = (): string =>
   (getDb().prepare('SELECT slug FROM public_product_slugs WHERE normalized_url = ?').get(KEY) as { slug: string }).slug;
 
@@ -58,7 +64,7 @@ describe('public pages show product-level names only', () => {
   it("a tracker's own name is on no public surface: not the slug, the page, the deals feed or the sitemap", async () => {
     const userId = seedOptedInUser();
     const t = createTracker({ name: LABEL, url: URL, user_id: userId, threshold_price: 100 });
-    addNotification(t.id, 80, 100);
+    alertOnPrimary(t.id, 80, 100);
     const app = makeApp();
     const slug = pageSlug();
 
@@ -70,7 +76,7 @@ describe('public pages show product-level names only', () => {
   it('until a title is scraped, the page says "<Store> product" and stays off the deals feed and the sitemap', async () => {
     const userId = seedOptedInUser();
     const t = createTracker({ name: LABEL, url: URL, user_id: userId, threshold_price: 100 });
-    addNotification(t.id, 80, 100);
+    alertOnPrimary(t.id, 80, 100);
     const app = makeApp();
     const slug = pageSlug();
 
@@ -84,7 +90,7 @@ describe('public pages show product-level names only', () => {
   it("the scraped title names the page everywhere, and the page's slug moves to it once, with a 301 from the old", async () => {
     const userId = seedOptedInUser();
     const t = createTracker({ name: LABEL, url: URL, user_id: userId, threshold_price: 100 });
-    addNotification(t.id, 80, 100);
+    alertOnPrimary(t.id, 80, 100);
     const app = makeApp();
     const oldSlug = pageSlug();
 

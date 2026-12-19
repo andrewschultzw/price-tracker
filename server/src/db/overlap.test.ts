@@ -6,6 +6,7 @@ import { initializeSchema } from './schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
 import {
   createTracker,
+  addTrackerUrl,
   getOverlapForTracker,
   getOverlapCountsForUser,
   setSetting,
@@ -64,20 +65,33 @@ describe('getOverlapForTracker', () => {
     expect(r!.communityLow).toBeNull();
   });
 
-  it('community low is MIN(last_price) INCLUDING self', () => {
+  // A seller's current price, as the scheduler stores it (on its seller row).
+  const setSellerPrice = (trackerId: number, price: number): void => {
+    getDb().prepare('UPDATE tracker_urls SET last_price = ? WHERE tracker_id = ? AND position = 0').run(price, trackerId);
+  };
+
+  it("community low is the lowest current price on the product's page, INCLUDING self", () => {
     const tAlice = createTracker({ name: 'T', url: 'https://amazon.com/dp/B0XYZ', user_id: 1 });
     const tBob = createTracker({ name: 'T', url: 'https://amazon.com/dp/B0XYZ', user_id: 2 });
-    const db = getDb();
-    db.prepare('UPDATE trackers SET last_price = ? WHERE id = ?').run(40, tAlice.id);
-    db.prepare('UPDATE trackers SET last_price = ? WHERE id = ?').run(35, tBob.id);
+    setSellerPrice(tAlice.id, 40);
+    setSellerPrice(tBob.id, 35);
     expect(getOverlapForTracker(tAlice.id, 1)!.communityLow).toBe(35);
   });
 
   it('community low excludes null prices', () => {
     const tAlice = createTracker({ name: 'T', url: 'https://amazon.com/dp/B0XYZ', user_id: 1 });
     createTracker({ name: 'T', url: 'https://amazon.com/dp/B0XYZ', user_id: 2 }); // no price
-    const db = getDb();
-    db.prepare('UPDATE trackers SET last_price = ? WHERE id = ?').run(40, tAlice.id);
+    setSellerPrice(tAlice.id, 40);
+    expect(getOverlapForTracker(tAlice.id, 1)!.communityLow).toBe(40);
+  });
+
+  it("community low leaves out a tracker's seller on another site", () => {
+    const tAlice = createTracker({ name: 'T', url: 'https://amazon.com/dp/B0XYZ', user_id: 1 });
+    const tBob = createTracker({ name: 'T', url: 'https://amazon.com/dp/B0XYZ', user_id: 2 });
+    setSellerPrice(tAlice.id, 40);
+    const other = addTrackerUrl(tBob.id, 'https://made-up-other-site.example/products/widget');
+    getDb().prepare('UPDATE tracker_urls SET last_price = 0.99 WHERE id = ?').run(other.id);
+    getDb().prepare('UPDATE trackers SET last_price = 0.99 WHERE id = ?').run(tBob.id); // its aggregate
     expect(getOverlapForTracker(tAlice.id, 1)!.communityLow).toBe(40);
   });
 });

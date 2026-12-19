@@ -210,6 +210,26 @@ describe('deleteTrackerUrl', () => {
       expect(getTrackerById(tracker.id)!.url).toBe('https://c.com/3');
     });
 
+    it("a failure making the new primary's public page leaves none of it behind, and the delete still completes", () => {
+      const userId = seedTestUser();
+      const tracker = createTracker({ name: 'Page fails', url: 'https://amazon.com/dp/A', user_id: userId });
+      const primary = getTrackerUrlsForTracker(tracker.id)[0];
+      addTrackerUrl(tracker.id, 'https://newegg.com/p/B');
+      // RAISE(FAIL) ends the statement but keeps what it already wrote: the
+      // page row stays unless the page step has its own savepoint.
+      getDb().exec(`CREATE TRIGGER made_up_page_failure AFTER INSERT ON public_product_slugs
+        WHEN NEW.normalized_url = 'newegg.com/p/b' BEGIN SELECT RAISE(FAIL, 'made-up page failure'); END`);
+
+      const result = deleteTrackerUrl(primary.id, tracker.id);
+
+      expect(result).toEqual({ deleted: true });
+      const remaining = getTrackerUrlsForTracker(tracker.id);
+      expect(remaining.map(s => [s.url, s.position])).toEqual([['https://newegg.com/p/B', 0]]);
+      expect(getTrackerById(tracker.id)).toMatchObject({ url: 'https://newegg.com/p/B', normalized_url: 'newegg.com/p/b' });
+      expect(getDb().prepare("SELECT COUNT(*) AS n FROM public_product_slugs WHERE normalized_url = 'newegg.com/p/b'").get())
+        .toEqual({ n: 0 });
+    });
+
     it('updates trackers.updated_at when a promotion happens', () => {
       // Sanity: the promotion path sets updated_at so the trackers row
       // reflects recent activity. Not critical but worth locking in.

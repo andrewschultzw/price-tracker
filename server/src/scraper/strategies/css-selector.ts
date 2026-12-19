@@ -23,12 +23,17 @@ import {
  * available" page that still answers 200, whose headings name the error. A first title names the public
  * page for good (db/tracker-title.ts), so when in doubt, none. A title never
  * costs the price.
+ *
+ * readOnUrl is the page the price was read on: where the load landed, after
+ * any redirect. Null when that can't be said for sure (an error answer, no
+ * answer, or a navigation while the price was read), and then no public
+ * page counts the price.
  */
 export async function extractWithCssSelector(
   url: string,
   selector: string,
   policy: EgressPolicy = PUBLIC_ONLY,
-): Promise<{ price: number; title: string | null } | null> {
+): Promise<{ price: number; title: string | null; readOnUrl: string | null } | null> {
   // A page load like any other: known Shopify stores wait their turn in the
   // shared pool and aren't loaded while it backs off (throws).
   if (isShopifyUrl(url)) await acquireShopifySlot();
@@ -61,6 +66,8 @@ export async function extractWithCssSelector(
 
     const price = parsePrice(text);
     if (price === null) return null;
+    const answered = !!response && response.status() < 400;
+    const readOnUrl = answered && page.url() === loadedAt ? loadedAt : null;
 
     let title: string | null = null;
     if (!response || response.status() >= 400) {
@@ -83,7 +90,7 @@ export async function extractWithCssSelector(
         logger.warn({ err, url }, 'CSS selector page title read failed');
       }
     }
-    return { price, title };
+    return { price, title, readOnUrl };
   } catch (err) {
     if (err instanceof ShopifyThrottledError) throw err; // deferral, not a selector miss
     // A refused address shows up here as a failed load. Not judged here: by

@@ -6,10 +6,30 @@ import { initializeSchema } from './schema.js';
 import {
   createTracker,
   setSetting,
-  addNotification,
+  addNotification as addNotificationRow,
   getCommunityDealFeed,
 } from './queries.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
+
+/** The tracker's primary seller: the scheduler records each alert from a seller, on its page. */
+function primarySeller(trackerId: number): { id: number; page_key: string | null } {
+  return getDb().prepare('SELECT id, page_key FROM tracker_urls WHERE tracker_id = ? AND position = 0')
+    .get(trackerId) as { id: number; page_key: string | null };
+}
+
+/** An alert as the scheduler writes it: from the primary seller, on that seller's page. */
+function addNotification(trackerId: number, price: number, threshold: number, channel: string | null = null, _seller: null = null, type = 'threshold') {
+  return addNotificationRow(trackerId, price, threshold, channel, primarySeller(trackerId).id, type);
+}
+
+/** Raw insert with a chosen sent_at, from the primary seller on its page. */
+function insertNotification(trackerId: number, price: number, threshold: number, sentAtSql: string): void {
+  const s = primarySeller(trackerId);
+  getDb().prepare(`
+    INSERT INTO notifications (tracker_id, tracker_url_id, page_key, price, threshold_price, sent_at)
+    VALUES (?, ?, ?, ?, ?, ${sentAtSql})
+  `).run(trackerId, s.id, s.page_key, price, threshold);
+}
 
 /**
  * Insert a user and (optionally) opt them into the deal feed.
@@ -51,10 +71,11 @@ function seedNotification(
   threshold: number,
   sentAt: string,
 ): void {
+  const s = primarySeller(trackerId);
   getDb().prepare(`
-    INSERT INTO notifications (tracker_id, tracker_url_id, price, threshold_price, sent_at)
-    VALUES (?, NULL, ?, ?, ?)
-  `).run(trackerId, price, threshold, sentAt);
+    INSERT INTO notifications (tracker_id, tracker_url_id, page_key, price, threshold_price, sent_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `).run(trackerId, s.id, s.page_key, price, threshold, sentAt);
 }
 
 beforeEach(() => {
@@ -153,10 +174,7 @@ describe('getCommunityDealFeed', () => {
     const u = seedUser('a@x.com', true);
     const t = seedTrackerWithSlug(u, 'https://amazon.com/dp/B0DUP', 'Dup Product');
     // Older notification: 12 hours ago. Newer: now.
-    getDb().prepare(`
-      INSERT INTO notifications (tracker_id, tracker_url_id, price, threshold_price, sent_at)
-      VALUES (?, NULL, ?, ?, datetime('now', '-12 hours'))
-    `).run(t.id, 80, 100);
+    insertNotification(t.id, 80, 100, "datetime('now', '-12 hours')");
     addNotification(t.id, 80, 100); // most recent (sent_at defaults to now)
 
     const feed = getCommunityDealFeed();
@@ -210,10 +228,7 @@ describe('getCommunityDealFeed', () => {
     const stale = seedTrackerWithSlug(u, 'https://shop.example/products/made-up-bait', 'Made-up Bait');
     const fresh = seedTrackerWithSlug(u, 'https://shop.example/products/made-up-sinker', 'Made-up Sinker');
     // The stale tracker's only deal is 8 days old; this week's alert is above the target.
-    getDb().prepare(`
-      INSERT INTO notifications (tracker_id, tracker_url_id, price, threshold_price, sent_at)
-      VALUES (?, NULL, 60, 100, datetime('now', '-8 days'))
-    `).run(stale.id);
+    insertNotification(stale.id, 60, 100, "datetime('now', '-8 days')");
     addNotification(stale.id, 131, 100, null, null, 'back_in_stock');
     // The fresh tracker had an old deal and a new one; the new one is listed.
     seedNotification(fresh.id, 50, 100, '2024-01-01 12:00:00');
