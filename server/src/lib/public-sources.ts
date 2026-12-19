@@ -17,6 +17,24 @@ export const PUBLIC_PRICE_SOURCES: readonly string[] = [
   'json-ld', 'microdata', 'opengraph', 'css-patterns', 'regex', 'shopify-json',
 ];
 
+/**
+ * The public strategies that read the product's own structured data. The
+ * newest of these is a seller's baseline for a page-wide read
+ * (scheduler/page-wide-hold.ts).
+ */
+export const STRUCTURED_PRICE_SOURCES: readonly string[] = ['json-ld', 'microdata', 'opengraph', 'shopify-json'];
+
+/**
+ * The public strategies that search the whole page for a price. On a page
+ * that no longer shows the product they can read another product's price,
+ * so a sharp move away from the structured baseline is held.
+ */
+export const PAGE_WIDE_PRICE_SOURCES: readonly string[] = ['css-patterns', 'regex'];
+
+if ([...STRUCTURED_PRICE_SOURCES, ...PAGE_WIDE_PRICE_SOURCES].sort().join() !== [...PUBLIC_PRICE_SOURCES].sort().join()) {
+  throw new Error('every public price source must be either structured or page-wide');
+}
+
 for (const s of PUBLIC_PRICE_SOURCES) {
   // Spliced into SQL as literals below; keep them plain.
   if (!/^[a-z][a-z-]*$/.test(s)) throw new Error('public price source names must be plain lowercase words');

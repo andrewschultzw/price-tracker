@@ -144,3 +144,10 @@ Pattern for the issue body:
 **What happened (2026-12-18):** For the soft-404 hold (fix 3), I proposed releasing a held page-wide price when the next page-wide read agreed with it within 10%. The review caught that a soft-404 is stable: every check reads the same recommendation price, so the "second read" confirms the wrong price on the very next check, and the hold only delays it.
 
 **Rule:** When a gate waits for confirmation, ask whether the fault itself can produce the confirming signal. If it can (a stable misread repeats, a cached error page answers the same way), confirm with a signal the fault can't produce: a different, trusted source, or a return to the known-good baseline.
+
+### Check an every-start pass's query plan on a freshly made database
+**What happened (2026-12-19):** #150's heal pass ran fine in tests, but in review it scanned `price_history` once per seller. The index it needed was made only by migration v4, and only on databases older than v4, so a fresh install never had it (25 s at 1M rows, before the server listens). The same PR's first version also flagged a Book, a Car and a lowercase `product` page that main read correctly: I had tested the new detector on the shapes it should catch, not on the shapes it must leave alone.
+
+**Rule 1:** Before adding work to `runMigrations`' every-start block, run `EXPLAIN QUERY PLAN` on its queries against a database built by `initializeSchema` alone, make any index it needs unconditionally (`CREATE INDEX IF NOT EXISTS`) before it runs, and time it on a large made-up table.
+
+**Rule 2:** Run a new detector that can make a read fail over a catalogue of correct-price shapes (the reviewer's probe, or your own), not only over the shapes it should catch.

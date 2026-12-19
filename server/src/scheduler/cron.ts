@@ -32,6 +32,7 @@ import { adoptScrapedTitle } from '../db/tracker-title.js';
 import type { ScrapeOutcome } from '../scraper/extractor.js';
 import { ScrapeError } from '../scraper/retry.js';
 import { browserBoxTick, routesToBrowserBox, requestBoxCheck } from './browser-box.js';
+import { sourceToRecord } from './page-wide-hold.js';
 import { usesShopifyPool } from '../scraper/shopify.js';
 import {
   shopifyBackoffUntil,
@@ -566,7 +567,12 @@ export async function checkTrackerUrl(
       // only NULLs, leaves it so.
       const readOn = result.readOnUrl === undefined ? result.finalUrl : result.readOnUrl;
       const pageKey = (readOn === null ? null : normalizeTrackerUrl(readOn)) ?? '';
-      addPriceRecord(tracker.id, result.price, result.currency, seller.id, result.strategy, pageKey);
+      // The strategy, or '<strategy>-held' for a page-wide read far from the
+      // seller's structured price (page-wide-hold.ts). The row, the seller
+      // and any alert from this read all carry it, so no public surface
+      // counts a held read; the owner's own views and alerts are unchanged.
+      const source = sourceToRecord({ trackerId: tracker.id, trackerUrlId: seller.id }, result.strategy, result.price);
+      addPriceRecord(tracker.id, result.price, result.currency, seller.id, source, pageKey);
 
       // A successfully priced page is an in-stock signal (phase 4). The
       // prior state decides whether this scrape is a restock transition;
@@ -576,7 +582,7 @@ export async function checkTrackerUrl(
         last_price: result.price,
         page_key: pageKey,
         // Which strategy read it: only some count publicly (lib/public-sources.ts).
-        last_source: result.strategy,
+        last_source: source,
         last_checked_at: new Date().toISOString().replace('T', ' ').slice(0, 19),
         ...HEALTHY_SELLER_RESET,
         availability: 'in_stock',
@@ -603,9 +609,10 @@ export async function checkTrackerUrl(
       // HTML was read on that page: not when it can't name its page
       // (readOnUrl null), and not when a CSS-selector load landed on another
       // product (its finalUrl is the requested URL), since that title is the
-      // other page's.
+      // other page's. Nor from a held read: it may be a page that no longer
+      // shows the product, whose <title> says so.
       const titleKey = normalizeTrackerUrl(result.finalUrl);
-      if (seller.position === 0 && result.title && pageKey !== '' && pageKey === titleKey) {
+      if (seller.position === 0 && result.title && pageKey !== '' && pageKey === titleKey && source === result.strategy) {
         try {
           adoptScrapedTitle(tracker, titleKey, result.title);
         } catch (err) {
@@ -633,7 +640,7 @@ export async function checkTrackerUrl(
       }
 
       logger.info(
-        { trackerId: tracker.id, trackerUrlId: seller.id, price: result.price, strategy: result.strategy },
+        { trackerId: tracker.id, trackerUrlId: seller.id, price: result.price, strategy: result.strategy, source },
         'Seller price check complete',
       );
 
@@ -699,7 +706,7 @@ export async function checkTrackerUrl(
           };
           const sentChannels = await firePriceAlerts(restockTracker, result.price, channels, seller, bypassCooldown, restockInfo);
           for (const channel of sentChannels) {
-            addNotification(tracker.id, result.price, tracker.threshold_price ?? 0, channel, seller.id, 'back_in_stock', pageKey, result.strategy);
+            addNotification(tracker.id, result.price, tracker.threshold_price ?? 0, channel, seller.id, 'back_in_stock', pageKey, source);
           }
         }
       } else if (thresholdHit || low) {
@@ -795,7 +802,7 @@ export async function checkTrackerUrl(
                 seller.id,
                 thresholdHit ? 'threshold' : low!.tier,
                 pageKey,
-                result.strategy,
+                source,
               );
             }
           } else if (!suspicious && hadPending) {
@@ -824,7 +831,7 @@ export async function checkTrackerUrl(
                 seller.id,
                 thresholdHit ? 'threshold' : low!.tier,
                 pageKey,
-                result.strategy,
+                source,
               );
             }
           } else {
@@ -844,7 +851,7 @@ export async function checkTrackerUrl(
                 seller.id,
                 thresholdHit ? 'threshold' : low!.tier,
                 pageKey,
-                result.strategy,
+                source,
               );
             }
           }
