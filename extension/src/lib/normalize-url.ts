@@ -3,7 +3,8 @@ import { canonicalDomain } from './domains.js';
 // Mirrors server/src/lib/normalize-url.ts (normalizeTrackerUrl) and the
 // ASIN patterns in server/src/lib/affiliate.ts. The badge and duplicate
 // check compare this key to the server's normalized_url, so the two must
-// agree; normalize-url.test.ts here is the drift detector.
+// agree. normalize-url.keys.parity.test.ts runs both over one URL list and
+// fails on any difference.
 
 /**
  * Tracking / affiliate query parameters to strip during normalization, on
@@ -83,9 +84,28 @@ const AMAZON_HOST_SUFFIXES: readonly string[] = [
   'amazon.se', 'amazon.pl',
 ];
 
-function isAmazonStorefrontHost(hostname: string): boolean {
+/** The Amazon store a host is on (its bare domain, e.g. amazon.co.uk), or null. Mirrors amazonStorefront. */
+function amazonStorefrontHost(hostname: string): string | null {
   const host = hostname.toLowerCase();
-  return AMAZON_HOST_SUFFIXES.some(s => host === s || host.endsWith('.' + s));
+  return AMAZON_HOST_SUFFIXES.find(s => host === s || host.endsWith('.' + s)) ?? null;
+}
+
+/**
+ * Regional stores: canonicalDomain groups them under their brand's US
+ * domain, but each is its own store, so a key keeps their own domain.
+ * Same list as REGIONAL_STORES in server/src/lib/normalize-url.ts.
+ */
+const REGIONAL_STORES = [
+  'amazon.ca', 'amazon.co.uk', 'amazon.de', 'amazon.fr', 'amazon.it', 'amazon.es', 'amazon.co.jp',
+  'amazon.com.mx', 'amazon.com.au',
+  'ebay.co.uk', 'ebay.ca', 'ebay.de',
+  'newegg.ca', 'bestbuy.ca', 'walmart.ca', 'costco.ca', 'homedepot.ca', 'lowes.ca',
+];
+
+/** The regional store a host is on (subdomains included, trailing dots ignored), or null. */
+function regionalStoreHost(hostname: string): string | null {
+  const host = hostname.toLowerCase().replace(/\.+$/, '');
+  return REGIONAL_STORES.find(store => host === store || host.endsWith('.' + store)) ?? null;
 }
 
 function isTrackingParam(key: string, amazon: boolean, ebay: boolean): boolean {
@@ -112,9 +132,10 @@ const AMAZON_TITLE_DP_RE = /\/[^/]+\/dp\/([A-Z0-9]{10})(?:[/?#]|$)/i;
  * Pure; deterministic; returns null on malformed input so callers can
  * store null and skip overlap matching safely.
  *
- * Amazon product links key on the ASIN alone (`amazon.com/dp/<asin>`).
- * Everything else: parse → canonical domain → lowercase path → drop
- * tracking params → sort remaining params → strip trailing slash and
+ * Amazon product links key on their store and the ASIN alone
+ * (`amazon.com/dp/<asin>`, `amazon.co.uk/dp/<asin>`). Everything else:
+ * parse → canonical domain (a regional store's own) → lowercase path →
+ * drop tracking params → sort remaining params → strip trailing slash and
  * fragment.
  *
  * Short-link resolution (a.co → amazon.com/dp/...) happens at scrape
@@ -130,14 +151,17 @@ export function normalizeTrackerUrl(url: string): string | null {
   }
   if (!parsed.hostname) return null;
 
-  const domain = canonicalDomain(url);
-  if (!domain) return null;
+  const brand = canonicalDomain(url);
+  if (!brand) return null;
+  const domain = regionalStoreHost(parsed.hostname) ?? brand;
 
-  const amazon = domain === 'amazon.com' || isAmazonStorefrontHost(parsed.hostname);
+  const storefront = amazonStorefrontHost(parsed.hostname);
+  const amazon = brand === 'amazon.com' || storefront !== null;
   const ebay = isEbayHost(parsed.hostname);
-  if (domain === 'amazon.com') {
+  const asinStore = storefront ?? (brand === 'amazon.com' ? brand : null);
+  if (asinStore) {
     const m = parsed.pathname.match(AMAZON_ASIN_PATH_RE) ?? parsed.pathname.match(AMAZON_TITLE_DP_RE);
-    if (m) return `amazon.com/dp/${m[1].toLowerCase()}`;
+    if (m) return `${asinStore}/dp/${m[1].toLowerCase()}`;
   }
 
   let path = parsed.pathname.toLowerCase();
