@@ -394,6 +394,24 @@ router.post(
       res.status(409).json({ error: 'Your account changed while this was saving. Sign in again.' });
       return;
     }
+    // This request's own session must still be live: a logout that ran
+    // while the password was hashing ended it, and fresh cookies now would
+    // sign the browser back in. Its refresh token is stored, or (within the
+    // grace window) was just rotated to one that is. If not, nothing changes.
+    const presented = req.cookies?.refresh_token;
+    const presentedHash = typeof presented === 'string' && presented ? hashToken(presented) : null;
+    const sessionLive = presentedHash !== null && (
+      getRefreshTokenByHash(presentedHash)?.user_id === userId
+      || graceUserFor(presentedHash, hash => getRefreshTokenByHash(hash) !== undefined) === userId
+    );
+    if (!sessionLive) {
+      logger.info({ userId }, 'auth: password change refused, this session ended while it was saving');
+      res.status(409).json({
+        error: "This session has ended, so your password wasn't changed. Sign in again to change it.",
+        code: 'session_ended',
+      });
+      return;
+    }
     // Every other session ends (setUserPassword); the user picked this
     // password, so the admin-reset flag clears.
     const { updated, revokedApiTokens } = setUserPassword(userId, passwordHash, {
