@@ -258,8 +258,11 @@ describe('POST /api/auth/change-password: the session must still be live', () =>
     });
     const changing = change(cookie, body).then(r => r);
     await hashStarted;
-    await during();
-    release();
+    try {
+      await during();
+    } finally {
+      release();
+    }
     return changing;
   }
   const logoutWith = async (cookie: string) => {
@@ -335,7 +338,7 @@ describe('POST /api/auth/change-password: the session must still be live', () =>
     expect((await login('admin@example.test', 'admin-pass-1')).status).toBe(200);
   });
 
-  it('a renewal that rotated the token meanwhile is fine (the grace window)', async () => {
+  it('a renewal that rotated the token meanwhile is fine (the session lives on in the new row)', async () => {
     const session = sessionFor(userId);
     const refresh = session.split('; ')[1];
     const renewed = await request(app).post('/api/auth/refresh').set('Cookie', refresh);
