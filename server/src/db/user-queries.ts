@@ -312,14 +312,34 @@ export function storeRefreshToken(userId: number, token: string, expiresAt: stri
 
 /**
  * Rotation: the old refresh token is deleted and the new one stored in the
- * same session, in one transaction, so the session never has no row.
+ * same session, in one transaction, so the session never has no row. The
+ * new row keeps the old token's hash (rotated_from) for logout to find the
+ * session by (sessionReplacingToken).
  */
-export function rotateRefreshToken(oldId: number, userId: number, token: string, expiresAt: string, sessionId: string): void {
+export function rotateRefreshToken(
+  old: { id: number; tokenHash: string }, userId: number, token: string, expiresAt: string, sessionId: string,
+): void {
   const db = getDb();
   db.transaction(() => {
-    db.prepare('DELETE FROM refresh_tokens WHERE id = ?').run(oldId);
-    storeRefreshToken(userId, token, expiresAt, sessionId);
+    db.prepare('DELETE FROM refresh_tokens WHERE id = ?').run(old.id);
+    db.prepare(`
+      INSERT INTO refresh_tokens (user_id, token_hash, expires_at, session_id, rotated_from)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(userId, hashToken(token), expiresAt, sessionId, old.tokenHash);
   })();
+}
+
+/**
+ * The session whose refresh token replaced the token hashed `tokenHash`
+ * (rotated_from), for logout only: a browser whose renewal reply never
+ * arrived still holds the replaced token. One hop: the replacement's own
+ * replacement no longer carries it. Never a way to renew.
+ */
+export function sessionReplacingToken(tokenHash: string): { userId: number; sessionId: string } | undefined {
+  const row = getDb().prepare(
+    'SELECT user_id, session_id FROM refresh_tokens WHERE rotated_from = ? LIMIT 1'
+  ).get(tokenHash) as { user_id: number; session_id: string | null } | undefined;
+  return row?.session_id ? { userId: row.user_id, sessionId: row.session_id } : undefined;
 }
 
 export interface StoredRefreshToken {

@@ -361,6 +361,22 @@ describe('POST /api/auth/change-password: the session must still be live', () =>
     expect(getUserById(userId)!.password_hash).not.toBe(before);
   });
 
+  // The same lost reply, then a logout carrying only the old refresh cookie
+  // while the change hashes: the replacement row names the session
+  // (rotated_from), so the logout ends it and the change is refused.
+  it('a renewal reply lost past the grace window, then a logout with the old refresh cookie during the hash: refused (409)', async () => {
+    const session = sessionFor(userId);
+    const old = session.split('; ')[1];
+    expect((await request(app).post('/api/auth/refresh').set('Cookie', old)).status).toBe(200);
+    _resetRefreshGraceForTests();
+    const before = getUserById(userId)!.password_hash;
+
+    const res = await changeWhile(session, () => logoutWith(old));
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('session_ended');
+    expect(getUserById(userId)!.password_hash).toBe(before);
+  });
+
   it('after a successful change, the old refresh token is cut off at once: no grace renewal', async () => {
     const session = sessionFor(userId);
     const res = await change(session, body);

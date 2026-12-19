@@ -267,13 +267,25 @@ describe('POST /api/auth/refresh: the grace window is narrow', () => {
     expect((await renew(app, theirs)).status).toBe(200);
   });
 
-  it('a logout later than the grace window leaves the replacement alone (as with any stale cookie)', async () => {
+  // Past the window the rotation record is gone, but the replacement row
+  // names the token it replaced (rotated_from), so the logout still ends it.
+  it('a logout later than the grace window still ends the replacement', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const old = signedIn(userId);
     const replacement = cookieValue(await renew(app, old), 'refresh_token')!;
     vi.setSystemTime(Date.now() + REFRESH_GRACE_MS + 1000);
     await logoutWith(old);
-    expect((await renew(app, replacement)).status).toBe(200);
+    expect((await renew(app, replacement)).status).toBe(401);
+  });
+
+  it('a cookie two rotations old, past the window, leaves the newest alone (as with any stale cookie)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const first = signedIn(userId);
+    const second = cookieValue(await renew(app, first), 'refresh_token')!;
+    const third = cookieValue(await renew(app, second), 'refresh_token')!;
+    vi.setSystemTime(Date.now() + REFRESH_GRACE_MS + 1000);
+    await logoutWith(first);
+    expect((await renew(app, third)).status).toBe(200);
   });
 
   // The gap (a) left: the access token in a renewal reply that lands after
