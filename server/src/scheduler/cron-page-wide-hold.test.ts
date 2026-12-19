@@ -154,7 +154,7 @@ describe('a page-wide read far from the seller\'s structured price is held off p
     // Each hold is logged with the seller, strategy and ratio, and no URL.
     expect(holdLogs()).toHaveLength(3);
     for (const [fields] of holdLogs()) {
-      expect(fields).toEqual({ trackerId: tracker, trackerUrlId: seller, strategy: 'css-patterns', ratio: 0.167, baselineAt: expect.any(String) });
+      expect(fields).toEqual({ trackerId: tracker, trackerUrlId: seller, strategy: 'css-patterns', ratio: 0.167, priceCents: 500, baselineCents: 3000, baselineAt: expect.any(String) });
       expect(JSON.stringify(fields)).not.toContain('example');
     }
   });
@@ -276,10 +276,28 @@ describe('the structured baseline', () => {
     _setDbForTesting(null);
   });
 
-  const row = (price: number, source: string | null, at: string): void => {
-    getDb().prepare('INSERT INTO price_history (tracker_id, tracker_url_id, price, currency, source, scraped_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(tracker, seller, price, 'USD', source, at);
+  /** A row of the seller's, keyed on the store page as every row is after the v37 fill unless pageKey says otherwise. */
+  const row = (price: number, source: string | null, at: string, pageKey: string | null = STORE_KEY): void => {
+    getDb().prepare('INSERT INTO price_history (tracker_id, tracker_url_id, price, currency, source, scraped_at, page_key) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(tracker, seller, price, 'USD', source, at, pageKey);
   };
+
+  it('a row from before the page key fill (page_key NULL) can be the baseline', async () => {
+    const { sourceToRecord } = await import('./page-wide-hold.js');
+    row(100, 'json-ld', '2026-12-01 10:00:00');
+    row(10, 'json-ld', '2026-12-02 10:00:00', null);
+
+    expect(sourceToRecord({ trackerId: tracker, trackerUrlId: seller }, 'css-patterns', 10)).toBe('css-patterns');
+  });
+
+  it("a structured read on a page it couldn't name doesn't end a hold", async () => {
+    const { sourceToRecord } = await import('./page-wide-hold.js');
+    row(30, 'json-ld', '2026-12-01 10:00:00');
+    row(5, 'css-patterns-held', '2026-12-02 10:00:00');
+    row(5, 'json-ld', '2026-12-03 10:00:00', '');
+
+    expect(sourceToRecord({ trackerId: tracker, trackerUrlId: seller }, 'css-patterns', 5)).toBe('css-patterns-held');
+  });
 
   it('on a tie on scraped_at, the later row (higher id) is the baseline', async () => {
     const { sourceToRecord } = await import('./page-wide-hold.js');

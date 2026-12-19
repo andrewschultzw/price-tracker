@@ -49,7 +49,15 @@ export function sourceToRecord(
   if (withinBand(price, baseline.price)) return strategy;
   const ratio = price / baseline.price;
   logger.info(
-    { ...ids, strategy, ratio: Math.round(ratio * 1000) / 1000, baselineAt: baseline.scraped_at },
+    {
+      ...ids,
+      strategy,
+      ratio: Math.round(ratio * 1000) / 1000,
+      // The exact figures compared: a rounded ratio can read 0.5 or 1.5.
+      priceCents: Math.round(price * 100),
+      baselineCents: Math.round(baseline.price * 100),
+      baselineAt: baseline.scraped_at,
+    },
     'page_wide_read_held: far from the seller\'s structured price; kept off public surfaces',
   );
   return `${strategy}-held`;
