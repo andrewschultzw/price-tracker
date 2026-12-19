@@ -2,8 +2,6 @@ import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { logger } from '../logger.js';
 import { loggablePath } from './log-path.js';
 
-// TODO(debt): async handlers in routes/auth.ts, browser-box.ts, favicon.ts
-// and trackers.ts /:id/check aren't wrapped yet (tasks/todo.md).
 /**
  * Express 4 doesn't catch a rejected promise from an async handler: route
  * it to the error handler instead of an unhandled rejection and a request

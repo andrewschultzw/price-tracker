@@ -47,6 +47,10 @@ import { getDb } from './db/connection.js';
 import { startRelease, currentRelease } from './release/releases.js';
 import { probeImageSupport } from './feedback/images.js';
 import { sweepFeedbackFiles } from './feedback/maintenance.js';
+import { installCrashHandlers, rememberRequest } from './lib/crash-handlers.js';
+
+// First: a crash anywhere from here on is logged, then exits for a restart.
+installCrashHandlers(logger);
 
 // Initialize crypto BEFORE the database so migration v3 (which encrypts
 // existing webhook settings rows) can use it during initializeSchema().
@@ -84,6 +88,9 @@ const app = express();
 // 1, not true: trusting arbitrary XFF chains would let a client spoof its own
 // IP and sidestep the limiter.
 app.set('trust proxy', 1);
+
+// Each request's method and path, for a crash log that happens during it.
+app.use(rememberRequest);
 
 // CORS - lock down in production
 app.use(cors({

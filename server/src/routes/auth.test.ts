@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import express from 'express';
 import cookieParser from 'cookie-parser';
@@ -9,6 +9,9 @@ import { createInviteCode, getUserById } from '../db/user-queries.js';
 import { setSetting, getSetting } from '../db/queries.js';
 import { _setCurrentReleaseForTests } from '../release/releases.js';
 import authRoutes, { generateSetupToken } from './auth.js';
+import { appErrorHandler } from '../lib/http-errors.js';
+import { hashPassword } from '../auth/passwords.js';
+import { logger } from '../logger.js';
 
 function makeApp(): express.Express {
   const app = express();
@@ -171,5 +174,41 @@ describe('POST /api/auth/register: last_seen_release', () => {
     });
     expect(res.status).toBe(201);
     expect(getSetting('last_seen_release', res.body.id)).toBe('dev');
+  });
+});
+
+describe('a fault after the password hash: a 500 from the error handler, not a crash', () => {
+  function wiredApp(): express.Express {
+    const app = makeApp();
+    app.use(appErrorHandler);
+    return app;
+  }
+  // Storing the session's refresh token is the first write after the await.
+  const refuseSessions = () => getDb().exec(
+    `CREATE TRIGGER refuse_session BEFORE INSERT ON refresh_tokens BEGIN SELECT RAISE(ABORT, 'refused for the test'); END`,
+  );
+  afterEach(() => vi.restoreAllMocks());
+
+  it('register', async () => {
+    const error = vi.spyOn(logger, 'error').mockImplementation((() => {}) as never);
+    const invite = createInviteCode(seedUser('inviter@example.test'));
+    refuseSessions();
+    const res = await request(wiredApp()).post('/api/auth/register').send({
+      email: 'new@example.test', password: 'correct-horse-7', display_name: 'New', invite_code: invite.code,
+    });
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual({ error: 'Something went wrong. Please try again.' });
+    expect(error).toHaveBeenCalledWith(expect.objectContaining({ path: '/api/auth/register' }), 'Request failed');
+  });
+
+  it('login', async () => {
+    const error = vi.spyOn(logger, 'error').mockImplementation((() => {}) as never);
+    getDb().prepare(
+      `INSERT INTO users (email, password_hash, display_name, role, is_active) VALUES (?, ?, 'Pat', 'user', 1)`,
+    ).run('pat@example.test', await hashPassword('correct-horse-8'));
+    refuseSessions();
+    const res = await request(wiredApp()).post('/api/auth/login').send({ email: 'pat@example.test', password: 'correct-horse-8' });
+    expect(res.status).toBe(500);
+    expect(error).toHaveBeenCalledWith(expect.objectContaining({ path: '/api/auth/login' }), 'Request failed');
   });
 });

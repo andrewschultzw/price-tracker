@@ -105,7 +105,7 @@ router.get('/invite-info/:code', (req: Request, res: Response) => {
 });
 
 // POST /api/auth/register
-router.post('/register', async (req: Request, res: Response) => {
+router.post('/register', asyncRoute(async (req: Request, res: Response) => {
   const parsed = registerSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.flatten() });
@@ -174,10 +174,10 @@ router.post('/register', async (req: Request, res: Response) => {
     display_name: user.display_name,
     role: user.role,
   });
-});
+}));
 
 // POST /api/auth/login
-router.post('/login', async (req: Request, res: Response) => {
+router.post('/login', asyncRoute(async (req: Request, res: Response) => {
   const parsed = loginSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid credentials' });
@@ -213,7 +213,7 @@ router.post('/login', async (req: Request, res: Response) => {
     // After an admin reset: the client goes straight to the change-password page.
     must_change_password: current.must_change_password === 1,
   });
-});
+}));
 
 // POST /api/auth/logout
 // No authMiddleware: the refresh cookie alone identifies the session to end,

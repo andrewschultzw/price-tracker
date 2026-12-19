@@ -15,6 +15,7 @@
  */
 import express, { Router, type Request, type Response, type NextFunction } from 'express';
 import { createHash, timingSafeEqual } from 'crypto';
+import { asyncRoute } from '../lib/http-errors.js';
 import {
   browserBoxSettings,
   claimBrowserJob,
@@ -103,7 +104,7 @@ router.post('/jobs/:id/heartbeat', (req, res) => {
   res.json(lease);
 });
 
-router.post('/jobs/:id/result', async (req, res) => {
+router.post('/jobs/:id/result', asyncRoute(async (req, res) => {
   const id = jobId(req, res);
   if (id === null) return;
   const { html, final_url: finalUrl, http_status: httpStatus } = req.body ?? {};
@@ -130,7 +131,7 @@ router.post('/jobs/:id/result', async (req, res) => {
     logger.error({ jobId: id, err: err instanceof Error ? err.message : String(err) }, 'Patient browser result failed');
     res.status(500).json({ error: 'Something went wrong' });
   }
-});
+}));
 
 router.post('/jobs/:id/abandon', (req, res) => {
   const id = jobId(req, res);
