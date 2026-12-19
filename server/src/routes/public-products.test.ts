@@ -22,6 +22,11 @@ function seedUser(email: string): number {
   ).run(email).lastInsertRowid);
 }
 
+/** The tracker's primary seller: the one its prices and alerts are read on. */
+function primarySellerId(trackerId: number): number {
+  return (getDb().prepare('SELECT id FROM tracker_urls WHERE tracker_id = ? AND position = 0').get(trackerId) as { id: number }).id;
+}
+
 /** As if a scrape had read the product's title from the store's page. */
 function giveTitle(normalizedUrl: string | null, title: string): void {
   getDb().prepare('UPDATE public_product_slugs SET product_title = ? WHERE normalized_url = ?').run(title, normalizedUrl);
@@ -66,9 +71,10 @@ describe('GET /api/public/products/:slug', () => {
       url: 'https://amazon.com/dp/B0SAMPLE',
       user_id: userId,
     });
-    getDb().prepare(`UPDATE trackers SET last_price = 99 WHERE id = ?`).run(t.id);
-    addPriceRecord(t.id, 100);
-    addPriceRecord(t.id, 99);
+    const sellerId = primarySellerId(t.id);
+    getDb().prepare(`UPDATE tracker_urls SET last_price = 99 WHERE id = ?`).run(sellerId);
+    addPriceRecord(t.id, 100, 'USD', sellerId);
+    addPriceRecord(t.id, 99, 'USD', sellerId);
 
     const created = createSlugForUrl(t.normalized_url);
     getDb().prepare(`UPDATE public_product_slugs SET product_title = 'Made-up Sample Product' WHERE slug = ?`).run(created!.slug);
@@ -173,8 +179,11 @@ describe('GET /api/public/products/:slug', () => {
     const userId = seedUser('a@x.com');
     const t = createTracker({ name: 'Moved Widget', url: 'https://shop.example.com/old', user_id: userId });
     const created = createSlugForUrl(t.normalized_url, t.id);
+    // As the scrape that re-keyed it: the seller's price was read on the new page.
+    const sellerId = primarySellerId(t.id);
     getDb().prepare(`UPDATE trackers SET normalized_url = 'shop.example.com/new', last_price = 42 WHERE id = ?`).run(t.id);
-    addPriceRecord(t.id, 42);
+    getDb().prepare(`UPDATE tracker_urls SET page_key = 'shop.example.com/new', last_price = 42 WHERE id = ?`).run(sellerId);
+    addPriceRecord(t.id, 42, 'USD', sellerId);
 
     const res = await request(makeApp()).get(`/api/public/products/${created!.slug}`);
     expect(res.status).toBe(200);
@@ -229,7 +238,7 @@ describe('GET /api/public/deals', () => {
       user_id: userId,
     });
     giveTitle(t.normalized_url, 'Made-up Deal Sample');
-    addNotification(t.id, 80, 100);
+    addNotification(t.id, 80, 100, null, primarySellerId(t.id));
 
     const res = await request(makeApp()).get('/api/public/deals');
     expect(res.status).toBe(200);
@@ -272,7 +281,7 @@ describe('GET /api/public/deals', () => {
       user_id: userId,
     });
     giveTitle(t.normalized_url, 'Made-up Privacy Sample');
-    addNotification(t.id, 50, 100);
+    addNotification(t.id, 50, 100, null, primarySellerId(t.id));
     const res = await request(makeApp()).get('/api/public/deals');
     expect(res.status).toBe(200);
     expect(res.text).not.toContain('my own label');

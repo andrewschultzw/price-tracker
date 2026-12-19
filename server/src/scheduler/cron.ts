@@ -554,7 +554,13 @@ export async function checkTrackerUrl(
         return;
       }
 
-      addPriceRecord(tracker.id, result.price, result.currency, seller.id, result.strategy);
+      // The key of the page this price was read on: the final URL of the page
+      // the fetch actually loaded (after redirects), never anything the page
+      // says about itself (a canonical link, og:url, JSON-LD url). Public
+      // prices, history and Deals count this price on that page only, so a
+      // seller on another site can't put its prices on a product's page.
+      const pageKey = normalizeTrackerUrl(result.finalUrl);
+      addPriceRecord(tracker.id, result.price, result.currency, seller.id, result.strategy, pageKey);
 
       // A successfully priced page is an in-stock signal (phase 4). The
       // prior state decides whether this scrape is a restock transition;
@@ -562,6 +568,7 @@ export async function checkTrackerUrl(
       const priorAvailability = seller.availability;
       updateTrackerUrl(seller.id, {
         last_price: result.price,
+        page_key: pageKey,
         last_checked_at: new Date().toISOString().replace('T', ' ').slice(0, 19),
         ...HEALTHY_SELLER_RESET,
         availability: 'in_stock',
@@ -679,7 +686,7 @@ export async function checkTrackerUrl(
           };
           const sentChannels = await firePriceAlerts(restockTracker, result.price, channels, seller, bypassCooldown, restockInfo);
           for (const channel of sentChannels) {
-            addNotification(tracker.id, result.price, tracker.threshold_price ?? 0, channel, seller.id, 'back_in_stock');
+            addNotification(tracker.id, result.price, tracker.threshold_price ?? 0, channel, seller.id, 'back_in_stock', pageKey);
           }
         }
       } else if (thresholdHit || low) {
@@ -774,6 +781,7 @@ export async function checkTrackerUrl(
                 channel,
                 seller.id,
                 thresholdHit ? 'threshold' : low!.tier,
+                pageKey,
               );
             }
           } else if (!suspicious && hadPending) {
@@ -801,6 +809,7 @@ export async function checkTrackerUrl(
                 channel,
                 seller.id,
                 thresholdHit ? 'threshold' : low!.tier,
+                pageKey,
               );
             }
           } else {
@@ -819,6 +828,7 @@ export async function checkTrackerUrl(
                 channel,
                 seller.id,
                 thresholdHit ? 'threshold' : low!.tier,
+                pageKey,
               );
             }
           }

@@ -48,8 +48,15 @@ const pages = (): PageRow[] =>
 const slugFor = (key: string): string =>
   (getDb().prepare('SELECT slug FROM public_product_slugs WHERE normalized_url = ?').get(key) as { slug: string }).slug;
 
-/** The scheduler's order for a priced primary-seller scrape: re-key, then title. */
+const primarySellerId = (trackerId: number): number =>
+  (getDb().prepare('SELECT id FROM tracker_urls WHERE tracker_id = ? AND position = 0').get(trackerId) as { id: number }).id;
+
+/**
+ * The scheduler's order for a priced primary-seller scrape: the seller's
+ * price is read on the final page (its page key), then re-key, then title.
+ */
 function scrape(trackerId: number, finalKey: string, title: string): void {
+  getDb().prepare('UPDATE tracker_urls SET page_key = ? WHERE id = ?').run(finalKey, primarySellerId(trackerId));
   const before = getTrackerById(trackerId)!;
   if (before.normalized_url !== finalKey) updateTrackerNormalizedUrl(trackerId, finalKey);
   adoptScrapedTitle(getTrackerById(trackerId)!, finalKey, title);
@@ -89,8 +96,8 @@ describe('a short link and its full URL share one public page', () => {
 
     scrape(tShort.id, LONG_KEY, 'Made-up Landing Net');
     scrape(tLong.id, LONG_KEY, 'Made-up Landing Net');
-    addNotification(tShort.id, 80, 100);
-    addNotification(tLong.id, 85, 100);
+    addNotification(tShort.id, 80, 100, null, primarySellerId(tShort.id));
+    addNotification(tLong.id, 85, 100, null, primarySellerId(tLong.id));
 
     const all = pages();
     expect(all).toHaveLength(1);
