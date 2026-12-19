@@ -351,11 +351,11 @@ describe('GET /api/feedback/attachments/:fileId', () => {
   });
 });
 
-describe('index.ts mount order', () => {
+describe('app.ts mount order', () => {
   it('mounts feedback before the app-wide 100kb JSON parser', () => {
-    // index.ts listens on import, so check its text: if mountFeedback moved
-    // below app.use(express.json()), screenshots over 100kb would break.
-    const src = readFileSync(join(import.meta.dirname, '..', 'index.ts'), 'utf8');
+    // Check app.ts's text: if mountFeedback moved below
+    // app.use(express.json()), screenshots over 100kb would break.
+    const src = readFileSync(join(import.meta.dirname, '..', 'app.ts'), 'utf8');
     const mount = src.indexOf('mountFeedback(app)');
     const parser = src.indexOf('app.use(express.json())');
     expect(mount).toBeGreaterThan(-1);

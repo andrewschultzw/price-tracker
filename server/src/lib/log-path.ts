@@ -3,10 +3,14 @@ import type { Request } from 'express';
 /**
  * Paths whose next segment is a bearer capability: anyone holding it can
  * act (a buy page's token, a shared wishlist's token, an invite code). A log
- * line must never carry one. Password-reset tokens travel in POST bodies,
- * not paths.
+ * line must never carry one. The API paths, and the client's page paths
+ * the server answers with index.html (client App.tsx: /buy/:token,
+ * /wishlist/:token). Password-reset tokens travel in POST bodies, not paths.
  */
-const CAPABILITY_PREFIXES = ['/api/buy/', '/api/public/wishlist/', '/api/auth/invite-info/'];
+const CAPABILITY_PREFIXES = [
+  '/api/buy/', '/api/public/wishlist/', '/api/auth/invite-info/',
+  '/buy/', '/wishlist/',
+];
 
 /**
  * The request's full path (mount point included, no query string), for a

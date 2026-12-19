@@ -63,6 +63,34 @@ function isForwardableStatus(status: number | undefined): status is number {
   return Number.isInteger(status) && (status as number) >= 100 && (status as number) <= 999;
 }
 
+/**
+ * Hop-by-hop headers (RFC 9110 §7.6.1): they describe one connection, so a
+ * proxy drops them instead of passing them on, in both directions. Also any
+ * proxy-* header, and any header the Connection header names.
+ */
+const HOP_BY_HOP = new Set(['connection', 'keep-alive', 'te', 'trailer', 'transfer-encoding', 'upgrade']);
+
+function isHopByHop(name: string, connection: string | string[] | undefined): boolean {
+  const lower = name.toLowerCase();
+  if (HOP_BY_HOP.has(lower) || lower.startsWith('proxy-')) return true;
+  const listed = (Array.isArray(connection) ? connection.join(',') : connection ?? '').toLowerCase();
+  return listed.split(',').some(token => token.trim() === lower);
+}
+
+/** The request headers to send on: the hop-by-hop ones dropped. */
+function endToEndHeaders(headers: http.IncomingHttpHeaders): http.OutgoingHttpHeaders {
+  return Object.fromEntries(Object.entries(headers).filter(([name]) => !isHopByHop(name, headers.connection)));
+}
+
+/** A reply's raw headers (name, value pairs) to send back: the hop-by-hop ones dropped. */
+function endToEndRawHeaders(raw: string[], connection: string | string[] | undefined): string[] {
+  const out: string[] = [];
+  for (let i = 0; i + 1 < raw.length; i += 2) {
+    if (!isHopByHop(raw[i], connection)) out.push(raw[i], raw[i + 1]);
+  }
+  return out;
+}
+
 /** An error's message, or the thrown value as text. */
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -128,7 +156,12 @@ export async function startEgressProxy(): Promise<EgressProxy> {
    */
   const failExchange = (res: http.ServerResponse, where: string | null, err: unknown) => {
     const answer = res.headersSent ? 'closing it' : 'answering 502';
-    logger.warn({ target: where, err: errorText(err) }, `egress proxy: request failed; ${answer}`);
+    // Node's parse errors carry an HPE_* code ("upstream sent bad HTTP").
+    const code = (err as { code?: unknown } | null)?.code;
+    logger.warn(
+      { target: where, err: errorText(err), ...(typeof code === 'string' ? { code } : {}) },
+      `egress proxy: request failed; ${answer}`,
+    );
     try {
       if (res.headersSent) {
         res.destroy();
@@ -180,13 +213,11 @@ export async function startEgressProxy(): Promise<EgressProxy> {
       return;
     }
     res.on('close', () => upstream.destroy());
-    const headers = { ...req.headers };
-    delete headers['proxy-authorization'];
-    delete headers['proxy-connection'];
     const out = http.request({
       method: req.method,
       path: `${target.pathname}${target.search}`,
-      headers,
+      // Proxy-Authorization (this proxy's own credentials) is among those dropped.
+      headers: endToEndHeaders(req.headers),
       createConnection: () => upstream,
     }, upstreamRes => {
       // Runs outside the handler's promise, so it guards itself.
@@ -199,22 +230,18 @@ export async function startEgressProxy(): Promise<EgressProxy> {
           failExchange(res, target.host, new Error(`upstream status ${String(status)} is not 100–999`));
           return;
         }
-        res.writeHead(status, upstreamRes.rawHeaders);
+        res.writeHead(status, endToEndRawHeaders(upstreamRes.rawHeaders, upstreamRes.headers.connection));
         pipeline(upstreamRes, res, () => upstream.destroy());
       } catch (err) {
         upstream.destroy();
         failExchange(res, target.host, err);
       }
     });
-    out.on('error', err => {
-      refuse(session, target.host, err);
-      try {
-        if (!res.headersSent) res.writeHead(502);
-        res.end();
-      } catch {
-        res.destroy();
-      }
-    });
+    // The upstream failed after the connection was made: it reset, or sent
+    // something the parser refused (a bad chunk, a bad header). If the reply
+    // had started, failExchange cuts it, so the browser sees an aborted
+    // response rather than a complete page with its end missing.
+    out.on('error', err => failExchange(res, target.host, err));
     // A 101 reply: with no 'upgrade' listener Node drops the socket without an
     // 'error' or a response, which would leave the browser waiting forever.
     out.on('upgrade', (_upgradeRes, sock) => {

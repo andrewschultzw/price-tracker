@@ -1,7 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { inspect } from 'node:util';
 import type { RequestHandler } from 'express';
-import type { Logger } from 'pino';
+import pino, { type Logger } from 'pino';
+import { createLogger, scrub } from '../logger.js';
 import { loggablePath } from './log-path.js';
 import { redactUrls } from './log-url.js';
 
@@ -25,20 +26,32 @@ export const rememberRequest: RequestHandler = (req, res, next) => {
   requestContext.run(context, next);
 };
 
-/** How long a crash waits for its log line to be written before exiting anyway. */
+/** How long a crash waits for its logger to flush before exiting anyway. */
 const FLUSH_WAIT_MS = 1000;
 
 const CRASH_MESSAGE = 'process crashed; exiting so systemd restarts it';
+
+/**
+ * The crash logger: the app's logger options (serializers, URL reduction),
+ * writing each line to the file descriptor (stdout by default) before the
+ * call returns. The app's own logger writes asynchronously, so a line it
+ * was given just before exit could still be in flight.
+ */
+export function createCrashLogger(fd = 1): Logger {
+  return createLogger(pino.destination({ dest: fd, sync: true }));
+}
 
 /**
  * Fail fast, loudly: an unhandled rejection or an uncaught exception is
  * logged at fatal, with the request it happened in when there was one, and
  * the process exits 1, as Node would on its own, so systemd
  * (Restart=on-failure) starts it again. It never carries on in a state
- * nobody checked.
+ * nobody checked. With the default crash logger the fatal line is written
+ * before the handler goes on; the flush and its backstop are for a logger
+ * that buffers.
  */
 export function installCrashHandlers(
-  logger: Logger,
+  logger: Logger = createCrashLogger(),
   exit: (code: number) => void = code => process.exit(code),
 ): void {
   const crash = crashHandler(logger, exit);
@@ -47,12 +60,13 @@ export function installCrashHandlers(
 }
 
 /**
- * A crash's cause as text (URLs reduced as the logger reduces them), for a
- * non-Error reason or when the logger can't serialize it. Never throws.
+ * A crash's cause as text, for a non-Error reason or when the logger can't
+ * serialize it. Scrubbed as the logger scrubs an error: URLs reduced, and
+ * `body` and `input` fields (what a client sent) dropped. Never throws.
  */
 function describeCause(err: unknown): string {
   try {
-    return redactUrls(err instanceof Error ? String(err.stack ?? err) : inspect(err, { depth: 2 }));
+    return redactUrls(err instanceof Error ? String(err.stack ?? err) : inspect(scrub(err), { depth: 2 }));
   } catch {
     return '[a value that cannot be printed]';
   }

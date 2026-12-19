@@ -78,7 +78,7 @@ router.get('/deals', (_req: Request, res: Response) => {
  * The /p/<slug> page itself is the client app; an OLD slug answers here,
  * before the app is served, with a 301 to the page's current slug, so a
  * shared or indexed link keeps working and search engines move on. Anything
- * else falls through to the app. Registered at the app root in index.ts.
+ * else falls through to the app. Registered at the app root in app.ts.
  */
 export function publicPageRedirect(req: Request, res: Response, next: () => void): void {
   const moved = getSlugRedirect(String(req.params.slug ?? ''));
@@ -90,7 +90,7 @@ export function publicPageRedirect(req: Request, res: Response, next: () => void
 }
 
 /**
- * Sitemap handler — registered at the app root in index.ts (NOT under
+ * Sitemap handler — registered at the app root in app.ts (NOT under
  * /api). Re-exported here so the route module owns the URL-building logic
  * close to the slug helpers.
  */

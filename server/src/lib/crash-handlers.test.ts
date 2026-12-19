@@ -1,10 +1,12 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import express from 'express';
 import request from 'supertest';
-import type { Logger } from 'pino';
-import { crashHandler, rememberRequest } from './crash-handlers.js';
+import pino, { type Logger } from 'pino';
+import { crashHandler, createCrashLogger, rememberRequest } from './crash-handlers.js';
 
 function fakeLogger(flushes = true) {
   const fatal = vi.fn();
@@ -76,6 +78,37 @@ describe('crashHandler', () => {
     expect(fatal.mock.calls[1][0].reason).not.toContain('S3cr3tQ');
   });
 
+  it("a non-Error reason drops what a client sent (body, input), as the logger's error serializer does", () => {
+    const { logger, fatal } = fakeLogger();
+    crashHandler(logger, vi.fn())('unhandledRejection')({
+      code: 'E_MADE_UP', body: 'card=4111made-up', nested: { input: 'https://shop.example/x?session=S3cr3tQ' },
+    });
+    const reason = fatal.mock.calls[0][0].reason as string;
+    expect(reason).toContain('E_MADE_UP');
+    expect(reason).not.toContain('4111made-up');
+    expect(reason).not.toContain('S3cr3tQ');
+    expect(reason).not.toContain('body');
+  });
+
+  it('the crash logger has written its line by the time the call returns', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'crash-logger-'));
+    const file = join(dir, 'out.log');
+    const fd = openSync(file, 'w');
+    try {
+      const crashLogger = createCrashLogger(fd);
+      // A file write can finish quickly even when async, so the read below
+      // alone can't tell; the destination itself must be synchronous.
+      const destination = (crashLogger as unknown as Record<symbol, { sync?: boolean }>)[pino.symbols.streamSym];
+      expect(destination.sync).toBe(true);
+      crashLogger.fatal({ kind: 'uncaughtException', url: 'https://shop.example/x?session=S3cr3tQ' }, 'made-up crash');
+      const written = readFileSync(file, 'utf8');
+      expect(JSON.parse(written)).toMatchObject({ level: 60, msg: 'made-up crash', url: 'https://shop.example/x' });
+    } finally {
+      closeSync(fd);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('if the error breaks the logger, prints the original cause plainly and still exits 1', () => {
     const { logger, fatal } = fakeLogger();
     fatal.mockImplementation(() => { throw new Error('getter blew up'); });
@@ -141,6 +174,19 @@ describe('a real crash, in a child process', () => {
       msg: 'process crashed; exiting so systemd restarts it',
     });
     expect(r.stdout).not.toContain('Int3nt');
+  }, 30_000);
+
+  it('the real server installs them first: a startup failure is logged at fatal, then exits 1', () => {
+    // No settings key: index.ts fails at its first startup step, before the database.
+    const index = resolve(import.meta.dirname, '../index.ts');
+    const r = spawnSync(tsx, [index], {
+      encoding: 'utf8', timeout: 20_000,
+      env: { ...process.env, NODE_ENV: 'test', SETTINGS_ENCRYPTION_KEY: '', DATABASE_PATH: '/nonexistent/never-opened.db' },
+    });
+    expect(r.status).toBe(1);
+    const line = fatalLine(r.stdout);
+    expect(line).toMatchObject({ kind: 'uncaughtException', method: null, path: null, msg: 'process crashed; exiting so systemd restarts it' });
+    expect((line?.err as { message?: string }).message).toContain('SETTINGS_ENCRYPTION_KEY is required');
   }, 30_000);
 
   it('a throw outside any request logs at fatal with no route, and the process exits 1', () => {

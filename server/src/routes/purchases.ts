@@ -12,7 +12,7 @@ import {
 
 // Two routers in one file — the tracker-scoped POST lives at
 // /api/trackers/:id/purchases and the rest live at /api/purchases/*.
-// Both are mounted with authMiddleware in index.ts.
+// Both are mounted with authMiddleware in app.ts.
 
 export const trackerPurchasesRouter = Router();
 export const purchasesRouter = Router();

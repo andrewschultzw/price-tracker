@@ -218,17 +218,126 @@ describe('egress proxy', () => {
   });
 
   /** A raw upstream that answers every request with this text, then closes. */
-  async function rawUpstream(reply: string): Promise<{ port: number; close: () => Promise<void> }> {
+  /**
+   * A raw upstream: answers every request with this text, then closes; or,
+   * given a function, hands it the socket and the request it read.
+   */
+  async function rawUpstream(
+    reply: string | ((sock: net.Socket, request: string) => void),
+  ): Promise<{ port: number; close: () => Promise<void> }> {
+    const sockets = new Set<net.Socket>();
     const server = net.createServer(sock => {
+      sockets.add(sock);
       sock.on('error', () => {}); // the proxy may reset it; that's expected, not a test failure
-      sock.once('data', () => sock.end(reply));
+      sock.once('data', d => (typeof reply === 'string' ? sock.end(reply) : reply(sock, d.toString('latin1'))));
     });
     await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()));
     return {
       port: (server.address() as AddressInfo).port,
-      close: () => new Promise<void>(r => server.close(() => r())),
+      close: () => new Promise<void>(r => {
+        for (const s of sockets) s.destroy();
+        server.close(() => r());
+      }),
     };
   }
+
+  /** A plain-http request written raw to the proxy: everything that came back, and how it ended. */
+  function rawViaProxy(request: string): Promise<{ got: string; ended: 'close' | 'error' | 'timeout' }> {
+    return new Promise(resolve => {
+      const sock = net.connect(proxyPort, '127.0.0.1');
+      let got = '';
+      let done = false;
+      const finish = (ended: 'close' | 'error' | 'timeout') => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        sock.destroy();
+        resolve({ got, ended });
+      };
+      const timer = setTimeout(() => finish('timeout'), 3000);
+      sock.on('data', d => { got += d.toString('latin1'); });
+      sock.on('error', () => finish('error'));
+      sock.on('close', () => finish('close'));
+      sock.on('connect', () => sock.write(request));
+    });
+  }
+
+  it.each([
+    ['resets', (s: net.Socket) => s.resetAndDestroy()],
+    ['sends a bad chunk', (s: net.Socket) => s.end('zz\r\n')],
+  ])('cuts the reply, not ends it cleanly, when a chunked store %s mid-body', async (_name, cut) => {
+    const up = await rawUpstream(sock => {
+      sock.write('HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n');
+      setTimeout(() => cut(sock), 50);
+    });
+    fakePublicHost('odd.example.test');
+    const s = proxy.session();
+    try {
+      const r = await rawViaProxy(
+        `GET http://odd.example.test:${up.port}/item HTTP/1.1\r\nHost: odd.example.test\r\nProxy-Authorization: ${auth(s)}\r\n\r\n`,
+      );
+      expect(r.got).toContain('hello'); // the part that came through
+      // No terminating chunk: the browser sees an aborted response, not a complete page.
+      expect(r.got).not.toMatch(/\r\n0\r\n\r\n$/);
+      expect(r.ended).not.toBe('timeout');
+      expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(
+        expect.objectContaining({ target: `odd.example.test:${up.port}` }),
+        'egress proxy: request failed; closing it',
+      );
+    } finally {
+      s.end();
+      await up.close();
+    }
+  });
+
+  it('drops hop-by-hop headers both ways, and any the Connection header names', async () => {
+    let seen = '';
+    const up = await rawUpstream((sock, request) => {
+      seen = request;
+      sock.end([
+        'HTTP/1.1 200 OK',
+        'Connection: close, X-Hop-Back',
+        'X-Hop-Back: made-up-back',
+        'Keep-Alive: made-up-keepalive',
+        'Trailer: made-up-trailer',
+        'Proxy-Authenticate: made-up-proxy',
+        'X-Keep-Back: yes',
+        'Content-Length: 2',
+        '', 'ok',
+      ].join('\r\n'));
+    });
+    fakePublicHost('odd.example.test');
+    const s = proxy.session();
+    try {
+      const r = await rawViaProxy([
+        `GET http://odd.example.test:${up.port}/item HTTP/1.1`,
+        'Host: odd.example.test',
+        `Proxy-Authorization: ${auth(s)}`,
+        'Proxy-Connection: keep-alive',
+        'Connection: Keep-Alive, X-Hop',
+        'Keep-Alive: timeout=5',
+        'X-Hop: made-up-hop',
+        'TE: trailers',
+        'Upgrade: made-up-upgrade',
+        'X-Keep: yes',
+        '', '',
+      ].join('\r\n'));
+      const sent = seen.toLowerCase();
+      expect(sent).toContain('x-keep: yes');
+      for (const name of ['proxy-authorization', 'proxy-connection', 'keep-alive', 'x-hop', 'te:', 'upgrade']) {
+        expect(sent).not.toContain(name);
+      }
+      const back = r.got.toLowerCase();
+      expect(back).toMatch(/^http\/1\.1 200/);
+      expect(back).toContain('x-keep-back: yes');
+      for (const value of ['made-up-back', 'made-up-keepalive', 'made-up-trailer', 'made-up-proxy']) {
+        expect(back).not.toContain(value);
+      }
+    } finally {
+      s.end();
+      await up.close();
+    }
+  });
 
   it('answers 502, not a hang, when a plain-http store switches protocols (101)', async () => {
     const up = await rawUpstream('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n');

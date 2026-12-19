@@ -1,5 +1,27 @@
 # Price Tracker — Todo
 
+## Next up (ranked, decided 2026-12-19)
+
+One PR each, in this order, each with its own review. Each item's full debt line is further down this file; search for the words in quotes.
+
+1. **Export links renew** ("CSV and JSON export links"). Fetch the export through `authedFetch` and save the blob, so a link clicked after the access token expired renews instead of downloading a 401.
+2. **Alerts in the background** ("Creating a tracker can wait on alert sends"). Send a new tracker's (or new seller's) alerts after the observation is written, not inside the request. Tests:
+   - create returns promptly with a slow webhook;
+   - a retry makes no duplicate tracker;
+   - an alert-send failure is logged, not lost.
+
+   Also draft the wording for a held read's alert ("doesn't say its read was held") in this PR, for review.
+3. **Receiver replies and labels out of logs** ("logs the receiver's reply text", "other user-chosen labels are still logged"). Log status, length and ids only.
+4. **Regional currency** ("regional store's public page shows its prices with \"$\""). `Intl.NumberFormat` with the currency code derived from the key's domain; a US key stays "$". Cover the public page, history, Deals and the owner's views. Keep the domain-to-currency table in one place, with a test that every store in `REGIONAL_STORES` has an entry.
+5. **CSS-path timeout** ("CSS-selector page load ... has no page-wide timeout"). First check whether the scheduler already bounds a whole check; if it does, say so and lower the item's priority.
+6. **Stale checkAuth** ("slow page-load check (`AuthContext.checkAuth`)"). A request-generation guard so a stale failure can't sign the user out over a sign-in.
+7. **PUT url** ("`PUT /api/trackers/:id` with `url`"). Refuse `url` there with a clear 400 that points to the sellers endpoint.
+8. **Test flakes** ("flaky test, found 2026-12-19", "rate-limit tests fail now and then", "another spelling of the path"). An explicit timeout for the change-password test now; diagnose the other two when convenient.
+
+Waiting on Andy (decisions, not code):
+- whether the shared API key should keep working while its user must change their password ("`PRICE_TRACKER_API_KEY` still works");
+- an audit log of deletes and ownership-sensitive writes ("no audit log").
+
 ## Current Status
 
 Deployed and live at `prices.schultzsolutions.tech` (CT 302, `192.168.1.166:3100`). GitHub: `andrewschultzw/price-tracker` (private). DB persists through deploys with automatic backups. Proxmox snapshot taken 2026-04-09.

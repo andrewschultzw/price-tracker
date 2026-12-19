@@ -4,10 +4,10 @@
 //   no-request: a timer throws, outside any request.
 import type { AddressInfo } from 'node:net';
 import express from 'express';
-import { createLogger } from '../logger.js';
 import { installCrashHandlers, rememberRequest } from './crash-handlers.js';
 
-installCrashHandlers(createLogger());
+// The default, as index.ts installs them: the synchronous crash logger.
+installCrashHandlers();
 
 if (process.argv[2] === 'no-request') {
   setTimeout(() => { throw new Error('made-up fault in a timer'); }, 1);

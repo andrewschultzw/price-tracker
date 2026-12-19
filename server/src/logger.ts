@@ -21,7 +21,7 @@ const MAX_DEPTH = 5;
  * (e.g. axios's AxiosError) have a toJSON that emits the request body and
  * headers; if one is ever added, its errors need handling here.
  */
-function scrub(value: unknown, depth = 0): unknown {
+export function scrub(value: unknown, depth = 0): unknown {
   if (typeof value === 'string') return redactUrls(value);
   if (value instanceof URL) return logUrl(value.href);
   if (!value || typeof value !== 'object') return value;
