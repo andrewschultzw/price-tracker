@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { KeyRound } from 'lucide-react';
 import { changePassword } from '../api';
+import { useAuth } from '../context/AuthContext';
 
 const inputClass =
   'w-full bg-bg border border-border rounded-lg px-4 py-2.5 text-text placeholder-text-muted/50 focus:outline-none focus:border-primary';
@@ -25,9 +26,13 @@ export function ChangePasswordForm({
   const [revoke, setRevoke] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  // A change that starts after a logout began could set fresh cookies after
+  // it (the logout waits only for changes already under way).
+  const { loggingOut } = useAuth();
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (loggingOut) return;
     setError('');
     if (next.length < 8) {
       setError('Your new password needs at least 8 characters.');
@@ -87,7 +92,7 @@ export function ChangePasswordForm({
       )}
       <button
         type="submit"
-        disabled={submitting}
+        disabled={submitting || loggingOut}
         className="flex items-center justify-center gap-2 px-4 py-2.5 bg-primary hover:bg-primary-dark text-white rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
       >
         <KeyRound className="w-4 h-4" />

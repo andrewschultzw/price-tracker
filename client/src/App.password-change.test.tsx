@@ -1,9 +1,9 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, onTestFinished, vi } from 'vitest';
 import { StrictMode } from 'react';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import App from './App';
-import { AuthProvider } from './context/AuthContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
 import * as api from './api';
 import type { Tracker, User } from './types';
 
@@ -31,8 +31,14 @@ const tracker: Tracker = {
 let visited: string[];
 function LocationProbe() {
   const location = useLocation();
+  const { user } = useAuth();
   if (visited[visited.length - 1] !== location.pathname) visited.push(location.pathname);
-  return <div data-testid="location-probe">{location.pathname}</div>;
+  return (
+    <>
+      <div data-testid="location-probe">{location.pathname}</div>
+      <div data-testid="user-probe">{user?.email ?? 'nobody'}</div>
+    </>
+  );
 }
 
 function mockServer(user: User) {
@@ -122,6 +128,53 @@ describe('a user who must change their password', () => {
     fireEvent.click(await screen.findByRole('button', { name: /sign out/i }));
     await waitFor(() => expect(screen.getByTestId('location-probe')).toHaveTextContent('/login'));
     expect(api.logout).toHaveBeenCalled();
+  });
+
+  // The session may still be live after a failed logout (a time limit
+  // included), and the login page would let the next person in as this
+  // user: stay here and say so.
+  it('a sign out that fails stays on this page, still signed in, and says so', async () => {
+    mockServer(flagged);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    onTestFinished(() => error.mockRestore());
+    vi.mocked(api.logout).mockRejectedValueOnce(Object.assign(new Error('made-up abort'), { name: 'AbortError' }));
+    renderAt('/change-password');
+    fireEvent.click(await screen.findByRole('button', { name: /sign out/i }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't log out. Please try again.");
+    expect(screen.getByTestId('location-probe')).toHaveTextContent('/change-password');
+    expect(visited).not.toContain('/login');
+    expect(screen.getByRole('heading', { name: /choose a new password/i })).toBeInTheDocument();
+    expect(error).toHaveBeenCalledWith('Logout failed', expect.any(Error));
+
+    // Trying again, and it works this time.
+    fireEvent.click(screen.getByRole('button', { name: /sign out/i }));
+    await waitFor(() => expect(screen.getByTestId('location-probe')).toHaveTextContent('/login'));
+  });
+
+  it('a password change that finishes after signing out does not bring the user back', async () => {
+    mockServer(flagged);
+    let finishChange!: () => void;
+    vi.mocked(api.changePassword).mockImplementationOnce(
+      () => new Promise(resolve => { finishChange = () => resolve({ success: true, revoked_api_tokens: 0 }); }),
+    );
+    renderAt('/change-password');
+    fireEvent.change(await screen.findByLabelText(/temporary password/i), { target: { value: 'Temp-pass-1234' } });
+    fireEvent.change(screen.getByLabelText(/^new password$/i), { target: { value: 'my-own-pass-9' } });
+    fireEvent.change(screen.getByLabelText(/new password again/i), { target: { value: 'my-own-pass-9' } });
+    fireEvent.click(screen.getByRole('button', { name: /change password/i }));
+    await waitFor(() => expect(api.changePassword).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole('button', { name: /sign out/i }));
+    await waitFor(() => expect(screen.getByTestId('location-probe')).toHaveTextContent('/login'));
+
+    expect(screen.getByTestId('user-probe')).toHaveTextContent('nobody');
+    await act(async () => { finishChange(); await new Promise(r => setTimeout(r, 0)); });
+    // Still signed out, on the login page: nothing came back.
+    expect(screen.getByTestId('user-probe')).toHaveTextContent('nobody');
+    expect(screen.getByTestId('location-probe')).toHaveTextContent('/login');
+    expect(screen.getByRole('button', { name: /sign in/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /sign out|logout/i })).toBeNull();
   });
 });
 

@@ -4,6 +4,8 @@ import { PasswordCard } from './PasswordCard';
 import * as api from '../api';
 
 vi.mock('../api');
+let loggingOut = false;
+vi.mock('../context/AuthContext', () => ({ useAuth: () => ({ loggingOut }) }));
 
 // Settings: change your own password. Made-up values only.
 
@@ -16,6 +18,7 @@ const submit = () => fireEvent.click(screen.getByRole('button', { name: /change 
 
 beforeEach(() => {
   vi.clearAllMocks();
+  loggingOut = false;
 });
 
 describe('PasswordCard', () => {
@@ -60,5 +63,16 @@ describe('PasswordCard', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Your current password is not right');
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
     expect(screen.getByLabelText(/^new password$/i)).toHaveValue('new-pass-456');
+  });
+
+  // Its reply would set fresh cookies after the logout (which waits only for
+  // changes already under way).
+  it("can't be sent while a logout is under way", () => {
+    loggingOut = true;
+    render(<PasswordCard />);
+    fill('old-pass-123', 'new-pass-456');
+    expect(screen.getByRole('button', { name: /change password/i })).toBeDisabled();
+    fireEvent.submit(screen.getByRole('button', { name: /change password/i }).closest('form')!);
+    expect(api.changePassword).not.toHaveBeenCalled();
   });
 });

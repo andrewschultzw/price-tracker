@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Navigate, useNavigate } from 'react-router-dom';
-import { BarChart3, LogOut } from 'lucide-react';
+import { Navigate } from 'react-router-dom';
+import { BarChart3 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { ChangePasswordForm } from '../components/ChangePasswordForm';
+import LogoutButton from '../components/LogoutButton';
 import useTitle from '../useTitle';
 
 /**
@@ -13,8 +14,7 @@ import useTitle from '../useTitle';
  */
 export default function ChangePassword() {
   useTitle('Choose a new password');
-  const { user, loading, logout, setUser } = useAuth();
-  const navigate = useNavigate();
+  const { user, loading, clearMustChangePassword } = useAuth();
   const [changed, setChanged] = useState(false);
 
   if (loading) {
@@ -43,26 +43,20 @@ export default function ChangePassword() {
             showRevokeOption={false}
             onChanged={() => {
               // The server has cleared the flag; no second call that could fail.
+              // A no-op if a logout finished meanwhile (never brings the user back).
               setChanged(true);
-              setUser({ ...user, must_change_password: false });
+              clearMustChangePassword();
             }}
           />
-          <button
-            type="button"
-            onClick={async () => {
-              // Off to the login page even if the server call fails.
-              try {
-                await logout();
-              } catch (err) {
-                console.error('Sign out failed', err);
-              }
-              navigate('/login', { replace: true });
-            }}
+          {/* Only a logout that worked leaves this page (no user: the check
+              above goes to /login). After a failure the session may still be
+              live, and the login page would let the next person in as this
+              user, so it stays here and says so. */}
+          <LogoutButton
+            label="Sign out"
+            busyLabel="Signing out…"
             className="mt-4 w-full flex items-center justify-center gap-2 text-sm text-text-muted hover:text-text"
-          >
-            <LogOut className="w-4 h-4" />
-            Sign out
-          </button>
+          />
         </div>
       </div>
     </div>

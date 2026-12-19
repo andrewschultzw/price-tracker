@@ -14,8 +14,8 @@ vi.mock('../api', () => ({
   getMe: vi.fn(),
   login: vi.fn(),
   logout: vi.fn(),
-  settleRenewal: vi.fn(async () => {}),
-  LOGOUT_RENEWAL_WAIT_MS: 4000,
+  settleSessionChanges: vi.fn(async () => {}),
+  LOGOUT_SETTLE_WAIT_MS: 4000,
   listWebPushDevices: vi.fn(),
   deleteWebPushDevice: vi.fn(),
   subscribeWebPush: vi.fn(),
@@ -404,16 +404,16 @@ describe('push on a shared browser', () => {
     await settled()
     await act(async () => { await auth!.logout() })
 
-    expect(api.settleRenewal).toHaveBeenCalledWith(api.LOGOUT_RENEWAL_WAIT_MS)
+    expect(api.settleSessionChanges).toHaveBeenCalledWith(api.LOGOUT_SETTLE_WAIT_MS)
     const order = (fn: unknown) => vi.mocked(fn as () => unknown).mock.invocationCallOrder[0]
-    expect(order(api.deleteWebPushDevice)).toBeLessThan(order(api.settleRenewal))
-    expect(order(api.settleRenewal)).toBeLessThan(order(api.logout))
+    expect(order(api.deleteWebPushDevice)).toBeLessThan(order(api.settleSessionChanges))
+    expect(order(api.settleSessionChanges)).toBeLessThan(order(api.logout))
   })
 
   it('the logout request is sent only once the renewal wait is over', async () => {
     await renderSignedIn(A)
     let finish!: () => void
-    vi.mocked(api.settleRenewal).mockImplementationOnce(() => new Promise<void>(r => { finish = r }))
+    vi.mocked(api.settleSessionChanges).mockImplementationOnce(() => new Promise<void>(r => { finish = r }))
     let done = false
     const loggingOut = act(async () => { await auth!.logout(); done = true })
     await new Promise(r => setTimeout(r, 20))

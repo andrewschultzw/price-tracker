@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
-import { getMe, login as apiLogin, logout as apiLogout, getSetupStatus, settleRenewal, LOGOUT_RENEWAL_WAIT_MS } from '../api';
+import { getMe, login as apiLogin, logout as apiLogout, getSetupStatus, settleSessionChanges, LOGOUT_SETTLE_WAIT_MS } from '../api';
 import type { User } from '../types';
 import { dropOtherUsersSubscription, unsubscribePush, LOGOUT_DEVICE_DELETE_TIMEOUT_MS } from '../lib/web-push';
 
@@ -14,6 +14,12 @@ interface AuthState {
   /** The last logout failed and the user is still signed in. */
   logoutFailed: boolean;
   setUser: (user: User) => void;
+  /**
+   * The signed-in user has chosen their own password. Does nothing once
+   * nobody is signed in: a change that finishes after a logout must not
+   * bring the user back.
+   */
+  clearMustChangePassword: () => void;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -81,10 +87,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       console.warn("Couldn't turn off push on this browser while logging out", err);
     }
-    // A renewal still under way (perhaps started by the device delete above)
-    // must land before the logout request, or its reply would sign this
-    // browser back in.
-    await settleRenewal(LOGOUT_RENEWAL_WAIT_MS);
+    // A renewal (perhaps started by the device delete above) or password
+    // change still under way must land before the logout request, or its
+    // reply would sign this browser back in.
+    await settleSessionChanges(LOGOUT_SETTLE_WAIT_MS);
     // Fails after a time limit; the user then stays signed in on screen
     // (logoutFailed is set), since the session may not have ended.
     await apiLogout();
@@ -114,8 +120,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setNeedsSetup(false);
   };
 
+  const clearMustChangePassword = () => {
+    setUser(prev => (prev ? { ...prev, must_change_password: false } : prev));
+  };
+
   return (
-    <AuthContext.Provider value={{ user, loading, needsSetup, login, logout, loggingOut, logoutFailed, setUser: handleSetUser }}>
+    <AuthContext.Provider value={{
+      user, loading, needsSetup, login, logout, loggingOut, logoutFailed, setUser: handleSetUser, clearMustChangePassword,
+    }}>
       {children}
     </AuthContext.Provider>
   );
