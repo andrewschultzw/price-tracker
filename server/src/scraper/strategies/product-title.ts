@@ -43,7 +43,6 @@ export function cleanProductTitle(raw: string): string | null {
   return t.length > MAX_TITLE_LENGTH ? t.slice(0, MAX_TITLE_LENGTH).trim() : t;
 }
 
-
 function findNameInJsonLd(data: unknown): string | null {
   if (!data || typeof data !== 'object') return null;
   if (Array.isArray(data)) {
