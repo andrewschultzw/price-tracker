@@ -497,6 +497,18 @@ describe('regional stores keyed apart (every-start pass)', () => {
       expect(keyRules(uk.seller)).toEqual([1, 1, 2]);
     });
 
+    it("a US seller the pass's URL filter takes (ebay.com) keeps its keys, and its older rows are marked checked", () => {
+      const us = seedLegacy('https://www.ebay.com/itm/100000000096', 9);
+      expect(keyRules(us.seller)).toEqual([null]);
+
+      runMigrations();
+
+      expect(priceKeys(us.seller)).toEqual(['ebay.com/itm/100000000096']);
+      expect(sellerKey(us.seller)).toBe('ebay.com/itm/100000000096');
+      expect(keyRules(us.seller)).toEqual([1]);
+      expect(alertRules(us.seller)).toEqual([1]);
+    });
+
     it('a seller this build keyed on the US page keeps that key while the pass checks its older rows', () => {
       runMigrations();
       const s = freshTracker('https://www.ebay.co.uk/itm/100000000097');

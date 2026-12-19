@@ -1628,14 +1628,19 @@ function rekeyRegionalStores(): {
     [moveRows('price_history'), moveRows('notifications'), markRows('price_history'), markRows('notifications')];
   const setSeller = db.prepare('UPDATE tracker_urls SET page_key = ? WHERE id = ? AND page_key = ?');
   for (const s of sellers) {
-    if (!onRegionalStore(s.url)) continue;
-    for (const key of uncheckedKeys.all(s.id, s.id) as string[]) {
-      const next = rekey(key, s.url);
-      if (!next) continue;
-      out.prices += movePrices.run(next, s.id, key).changes;
-      out.alerts += moveAlerts.run(next, s.id, key).changes;
+    // A seller the URL filter takes but that isn't on a regional store
+    // (ebay.com, a '.ca' elsewhere in the URL) has nothing to move; its
+    // rows are marked checked all the same, so it isn't picked again.
+    if (onRegionalStore(s.url)) {
+      for (const key of uncheckedKeys.all(s.id, s.id) as string[]) {
+        const next = rekey(key, s.url);
+        if (!next) continue;
+        out.prices += movePrices.run(next, s.id, key).changes;
+        out.alerts += moveAlerts.run(next, s.id, key).changes;
+      }
     }
     out.checked += markPrices.run(s.id).changes + markAlerts.run(s.id).changes;
+    if (!onRegionalStore(s.url)) continue;
     const next = s.page_key === null ? null : rekey(s.page_key, s.url);
     if (next && !s.kept) out.sellers += setSeller.run(next, s.id, s.page_key).changes;
   }
