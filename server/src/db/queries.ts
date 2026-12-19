@@ -415,7 +415,14 @@ export function updateTracker(id: number, data: Partial<{
     values.userId = userId;
   }
 
-  getDb().prepare(`UPDATE trackers SET ${fields.join(', ')} ${where}`).run(values);
+  const db = getDb();
+  db.transaction(() => {
+    const changed = db.prepare(`UPDATE trackers SET ${fields.join(', ')} ${where}`).run(values).changes > 0;
+    // A new link may be another product: its public page stays with the old
+    // one. No page is made for the new link: the scheduler scrapes the
+    // primary seller row, which this doesn't change (tasks/todo.md).
+    if (changed && data.url !== undefined) releasePagesOffKey(id, data.url);
+  })();
   return getTrackerById(id, userId);
 }
 
@@ -677,7 +684,21 @@ export function deleteTrackerUrl(
         'SELECT id, url FROM tracker_urls WHERE tracker_id = ? ORDER BY position ASC LIMIT 1',
       ).get(row.tracker_id) as { id: number; url: string };
       db.prepare('UPDATE tracker_urls SET position = 0 WHERE id = ?').run(next.id);
-      db.prepare('UPDATE trackers SET url = ?, updated_at = datetime(\'now\') WHERE id = ?').run(next.url, row.tracker_id);
+      // The tracker's key is the new primary's from now on (as createTracker
+      // sets it), not the old product's until the new seller first scrapes.
+      const newKey = normalizeTrackerUrl(next.url);
+      db.prepare('UPDATE trackers SET url = ?, normalized_url = ?, updated_at = datetime(\'now\') WHERE id = ?')
+        .run(next.url, newKey, row.tracker_id);
+      // The new primary may be another product: the tracker lets go of its
+      // page, and gets one for the new key. Best-effort, as at tracker
+      // creation: a page failure never blocks deleting a seller.
+      if (releasePagesOffKey(row.tracker_id, next.url) > 0) {
+        try {
+          createSlugForUrl(newKey, row.tracker_id);
+        } catch (err) {
+          logger.warn({ err, trackerId: row.tracker_id }, 'Failed to create public_product_slug after a primary seller change');
+        }
+      }
     }
     return { deleted: true };
   })();
@@ -735,56 +756,105 @@ export function updateTrackerNormalizedUrl(trackerId: number, normalizedUrl: str
   })();
 }
 
-type BoundPage = { slug: string; normalized_url: string; tracker_id: number | null };
+type BoundPage = { slug: string; normalized_url: string; product_title: string | null; tracker_id: number | null };
 
 /**
  * Move the public page(s) bound to a tracker onto the tracker's new key.
- * - No page on the new key: the page moves to it (as before folding).
- * - A page owns the new key, and the page's key is the key of the
- *   tracker's own store short link (a.co, amzn.to): the new key is what
- *   that link resolves to, one product. The page folds into the page that
- *   owns it (foldPageInto). While another tracker is still on the short
- *   key, the fold waits: the page is bound to the oldest such tracker, and
- *   folds when the last of them resolves.
- * - A page owns the new key, and it's any other key change (one wrong final
- *   URL, a primary seller swapped to another store): it may not be the same
- *   product, so the page stays as it is, still bound, as before folding.
- * After a fold or a deferral this tracker uses the page that owns its new
- * key; createSlugForUrl only adopts that page if its tracker is gone (it
- * exists, so nothing is made). Call inside the transaction that re-keys
- * the tracker. Returns what changed, for logs and tests.
+ * - The page's key is the key of the tracker's own store short link (a.co,
+ *   amzn.to) and a page owns the new key: the new key is what that link
+ *   resolves to, one product. The page folds into the page that owns it
+ *   (foldPageInto). While another tracker is still on the short key, the
+ *   fold waits: the page is bound to the oldest such tracker, and folds
+ *   when the last of them resolves.
+ * - Otherwise a titled page stays on its key, whatever the new key is (a
+ *   primary seller swapped to another product, a store moving the product,
+ *   one wrong final URL): its title names one product, so it never takes
+ *   another's prices, link or title. The tracker lets go of it
+ *   (releasePage). So does an untitled page when another page owns the new
+ *   key: it may not be the same product, so it isn't merged either.
+ * - An untitled page with no page on the new key moves to it (a short link
+ *   resolving on its first scrape, before the title is read).
+ * So afterwards no page stays bound to this tracker on another key (a
+ * deferred page is bound to a tracker on its own key). After a fold, deferral or
+ * release this tracker uses the page for its new key: createSlugForUrl
+ * makes it, or adopts it if its tracker is gone. Call inside the
+ * transaction that re-keys the tracker. Returns what changed, for logs and
+ * tests.
  */
-export function movePagesToKey(trackerId: number, key: string): { folded: number; deferred: number; moved: number } {
+export function movePagesToKey(
+  trackerId: number,
+  key: string,
+): { folded: number; deferred: number; moved: number; released: number } {
   const db = getDb();
   const bound = db.prepare(
-    'SELECT slug, normalized_url, tracker_id FROM public_product_slugs WHERE tracker_id = ? AND normalized_url <> ?',
+    'SELECT slug, normalized_url, product_title, tracker_id FROM public_product_slugs WHERE tracker_id = ? AND normalized_url <> ?',
   ).all(trackerId, key) as BoundPage[];
-  const owner = db.prepare('SELECT slug, normalized_url, tracker_id FROM public_product_slugs WHERE normalized_url = ?');
-  const stillOn = db.prepare('SELECT MIN(id) AS id FROM trackers WHERE normalized_url = ? AND id <> ?');
+  const owner = db.prepare('SELECT slug, normalized_url, product_title, tracker_id FROM public_product_slugs WHERE normalized_url = ?');
   const tracker = db.prepare('SELECT url FROM trackers WHERE id = ?').get(trackerId) as { url: string } | undefined;
   const shortLinkKey = tracker && isShortLinkUrl(tracker.url) ? normalizeTrackerUrl(tracker.url) : null;
   let folded = 0;
   let deferred = 0;
   let moved = 0;
+  let released = 0;
   for (const page of bound) {
     const winner = owner.get(key) as BoundPage | undefined;
-    if (!winner) {
-      db.prepare('UPDATE public_product_slugs SET normalized_url = ? WHERE slug = ?').run(key, page.slug);
-      moved++;
+    if (winner && page.normalized_url === shortLinkKey) {
+      if (releasePage(page, trackerId) !== null) {
+        deferred++;
+        continue;
+      }
+      foldPageInto(page, winner, trackerId);
+      folded++;
       continue;
     }
-    if (page.normalized_url !== shortLinkKey) continue;
-    const other = (stillOn.get(page.normalized_url, trackerId) as { id: number | null }).id;
-    if (other !== null) {
-      db.prepare('UPDATE public_product_slugs SET tracker_id = ? WHERE slug = ?').run(other, page.slug);
-      deferred++;
+    if (page.product_title !== null || winner) {
+      releasePage(page, trackerId);
+      released++;
       continue;
     }
-    foldPageInto(page, winner, trackerId);
-    folded++;
+    db.prepare('UPDATE public_product_slugs SET normalized_url = ? WHERE slug = ?').run(key, page.slug);
+    moved++;
   }
-  if (folded + deferred > 0) createSlugForUrl(key, trackerId);
-  return { folded, deferred, moved };
+  if (folded + deferred + released > 0) createSlugForUrl(key, trackerId);
+  else adoptOrphanPage(key, trackerId);
+  return { folded, deferred, moved, released };
+}
+
+/**
+ * A tracker lets go of a page: the page goes to the oldest other tracker
+ * still on the page's key, else to none (it then shows its stored key's
+ * data, and the next tracker added for that key adopts it). Returns the
+ * tracker it went to.
+ */
+function releasePage(page: BoundPage, trackerId: number): number | null {
+  const db = getDb();
+  const other = (db.prepare('SELECT MIN(id) AS id FROM trackers WHERE normalized_url = ? AND id <> ?')
+    .get(page.normalized_url, trackerId) as { id: number | null }).id;
+  db.prepare('UPDATE public_product_slugs SET tracker_id = ? WHERE slug = ?').run(other, page.slug);
+  return other;
+}
+
+/** A page on the key whose tracker is gone (or let go of it) is this tracker's again. */
+function adoptOrphanPage(key: string, trackerId: number): void {
+  getDb().prepare('UPDATE public_product_slugs SET tracker_id = ? WHERE normalized_url = ? AND tracker_id IS NULL')
+    .run(trackerId, key);
+}
+
+/**
+ * The tracker's link changed to `url`. Its pages for any other key are let
+ * go of now (releasePage), before a scrape could re-key the tracker and
+ * its pages follow. A link with the same key keeps the page. Returns how
+ * many it let go of. Call inside the transaction that changes the URL.
+ */
+function releasePagesOffKey(trackerId: number, url: string): number {
+  const bound = getDb().prepare(
+    'SELECT slug, normalized_url, product_title, tracker_id FROM public_product_slugs WHERE tracker_id = ? AND normalized_url IS NOT ?',
+  ).all(trackerId, normalizeTrackerUrl(url)) as BoundPage[];
+  for (const page of bound) releasePage(page, trackerId);
+  if (bound.length > 0) {
+    logger.info({ trackerId, released: bound.length }, "A tracker's link changed; it let go of its public page");
+  }
+  return bound.length;
 }
 
 /**

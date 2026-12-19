@@ -11,9 +11,11 @@ import { slugRedirectKey } from '../crypto/settings-crypto.js';
  * - The product's public page(s) get it as product_title: the only name a
  *   public surface shows (never a user's tracker name). A page is found by
  *   the key of the page this scrape actually fetched (`pageKey`, the
- *   normalized final URL), directly or through the tracker it is bound to,
- *   never by the tracker's possibly stale stored key, so the title can only
- *   land on the page it came from. A changed title replaces the old one.
+ *   normalized final URL), never by the tracker's possibly stale stored
+ *   key or by the tracker it is bound to, so the title can only land on the
+ *   page for the product it came from. (A re-key leaves no page bound to
+ *   its tracker on another key: movePagesToKey.) A changed title replaces
+ *   the old one.
  * - A page's FIRST title also renames its slug, once, from the key-only
  *   slug to "<title words>-<hash>". The old slug, and any older ones that
  *   pointed at it, redirect to the new one.
@@ -45,11 +47,8 @@ export function adoptScrapedTitle(
     let renamedSlugs = 0;
     if (pageKey) {
       const pages = db.prepare(
-        `SELECT pps.slug, pps.normalized_url, pps.product_title
-           FROM public_product_slugs pps
-          WHERE pps.normalized_url = ?
-             OR pps.tracker_id IN (SELECT id FROM trackers WHERE normalized_url = ?)`,
-      ).all(pageKey, pageKey) as Array<{ slug: string; normalized_url: string; product_title: string | null }>;
+        `SELECT slug, normalized_url, product_title FROM public_product_slugs WHERE normalized_url = ?`,
+      ).all(pageKey) as Array<{ slug: string; normalized_url: string; product_title: string | null }>;
       for (const page of pages) {
         // TODO(debt): any differing read replaces the title, so two read paths can flip it (tasks/todo.md).
         if (page.product_title === title) continue;

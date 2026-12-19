@@ -47,6 +47,20 @@ describe('extractProductTitle', () => {
       const main = ld('{"@type":"WebPage","mainEntity":{"@type":"Product","name":"Made-up Landing Net"}}');
       expect(extractProductMarkupTitle(main)).toBe('Made-up Landing Net');
     });
+
+    it('keeps walking after a skipped key: the own Product listed after it is still found', () => {
+      const html = ld(`{"@type":"WebPage",
+        "isRelatedTo":{"@type":"Product","name":"Made-up Reel"},
+        "itemListElement":[{"@type":"Product","name":"Recommended Other Rod"}],
+        "mainEntity":{"@type":"Product","name":"Made-up Carbon Rod"}}`);
+      expect(extractProductMarkupTitle(html)).toBe('Made-up Carbon Rod');
+    });
+
+    it("a ProductGroup's variants aren't skipped: the page still gets a title (its first variant's, see the todo line)", () => {
+      const html = ld(`{"@type":"ProductGroup","name":"Made-up Rod Family",
+        "hasVariant":[{"@type":"Product","name":"Made-up Carbon Rod, 7 ft"},{"@type":"Product","name":"Made-up Carbon Rod, 8 ft"}]}`);
+      expect(extractProductMarkupTitle(html)).toBe('Made-up Carbon Rod, 7 ft');
+    });
   });
 
   it('falls back to og:title, both attribute orders', () => {

@@ -125,13 +125,28 @@ describe('adoptScrapedTitle', () => {
     expect(adoptScrapedTitle(a, null, 'Text from another page').titledPages).toBe(0);
   });
 
-  it('titles a page bound to a tracker whose key it no longer stores', () => {
+  it("never titles a page through the tracker it is bound to: only the page for the scraped key", () => {
     const t = make('My widget', URL1);
-    // The page kept an old key (migration v24); it follows its tracker.
+    // A page bound to the tracker but on another key (as migration v24 or
+    // an older build could leave one): it may be another product.
     getDb().prepare(`UPDATE public_product_slugs SET normalized_url = 'amazon.com/dp/old-key' WHERE tracker_id = ?`).run(t.id);
 
-    expect(adoptScrapedTitle(t, t.normalized_url, 'Example Widget 3000').titledPages).toBe(1);
-    expect(page(t.id).product_title).toBe('Example Widget 3000');
+    expect(adoptScrapedTitle(t, t.normalized_url, 'Example Widget 3000').titledPages).toBe(0);
+    expect(page(t.id).product_title).toBeNull();
+  });
+
+  it("never retitles a titled page through its tracker once the page's key and the tracker's differ", () => {
+    const t = make('My widget', URL1);
+    adoptScrapedTitle(t, t.normalized_url, 'Example Widget 3000');
+    const before = page(t.id);
+    // The page is still bound, but the tracker now reads another product.
+    getDb().prepare('UPDATE trackers SET normalized_url = ? WHERE id = ?').run('amazon.com/dp/b0example2', t.id);
+
+    expect(adoptScrapedTitle(getTrackerById(t.id)!, 'amazon.com/dp/b0example2', 'Text from another page').titledPages).toBe(0);
+    expect(page(t.id)).toEqual(before);
+    // A new title read at the page's own key still lands.
+    expect(adoptScrapedTitle(t, getDb().prepare('SELECT normalized_url FROM public_product_slugs').pluck().get() as string,
+      'Example Widget 3000 (2nd gen)').titledPages).toBe(1);
   });
 
   it('leaves everything alone for an unusable title', () => {

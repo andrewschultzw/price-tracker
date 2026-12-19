@@ -204,12 +204,14 @@ describe('migration v24 — Amazon keyed on ASIN', () => {
     expect(page.tracker_id).toBe(t);
     expect(page.normalized_url).toBe(KEY);
     expect(page.key).toBe(KEY);
-    // The younger page keeps its old stored key (the key is UNIQUE) but is
-    // bound to the tracker now holding the new key, so it shows that data.
+    // The younger page keeps its old stored key (the key is UNIQUE). v24
+    // bound it to the tracker now holding the new key; the start-up pass
+    // (v36's, item C) then lets go of it, as a re-key onto a key another
+    // page owns does, so it is never merged into the other page.
     const younger = bySlug('widget-gp')!;
     expect(younger.normalized_url).toBe(`amazon.com/gp/product/${ASIN.toLowerCase()}`);
-    expect(younger.tracker_id).toBe(t);
-    expect(younger.key).toBe(KEY);
+    expect(younger.tracker_id).toBeNull();
+    expect(younger.key).toBe(`amazon.com/gp/product/${ASIN.toLowerCase()}`);
     expect(getSlugForTracker(t, KEY)).toBe(page.slug);
   });
 
@@ -259,7 +261,18 @@ describe('public pages bound to trackers', () => {
       .toBe('https://shop.example.com/w?color=red');
   });
 
-  it('a page survives its tracker being re-keyed after a redirect', () => {
+  it('an untitled page follows its tracker re-keyed after a redirect', () => {
+    const tr = createTracker({ name: 'Widget', url: 'https://shop.example.com/old-path', user_id: seedUser() });
+    const slug = getSlugForTracker(tr.id, tr.normalized_url)!;
+
+    updateTrackerNormalizedUrl(tr.id, 'shop.example.com/new-path');
+
+    const page = getProductBySlug(slug)!;
+    expect(page.key).toBe('shop.example.com/new-path');
+    expect(page.normalized_url).toBe('shop.example.com/new-path');
+  });
+
+  it('a titled page stays on its key when its tracker is re-keyed after a redirect; the tracker gets a page for the new key', () => {
     const tr = createTracker({ name: 'Widget', url: 'https://shop.example.com/old-path', user_id: seedUser() });
     const slug = getSlugForTracker(tr.id, tr.normalized_url)!;
     giveTitle(slug);
@@ -267,21 +280,25 @@ describe('public pages bound to trackers', () => {
     updateTrackerNormalizedUrl(tr.id, 'shop.example.com/new-path');
 
     const page = getProductBySlug(slug)!;
-    expect(page.key).toBe('shop.example.com/new-path');
-    expect(page.normalized_url).toBe('shop.example.com/new-path');
-    expect(listAllSlugs().map(r => r.slug)).toContain(slug);
+    expect(page.key).toBe('shop.example.com/old-path');
+    expect(page.tracker_id).toBeNull();
+    const fresh = getSlugForTracker(tr.id, 'shop.example.com/new-path')!;
+    expect(fresh).not.toBe(slug);
+    expect(getProductBySlug(fresh)!.key).toBe('shop.example.com/new-path');
   });
 
-  it('a page still follows its tracker when another page already owns the new key', () => {
+  it('when another page already owns the new key, the tracker lets go of its untitled page and uses that one', () => {
     const tr = createTracker({ name: 'Widget', url: 'https://shop.example.com/old-path', user_id: seedUser() });
     const slug = getSlugForTracker(tr.id, tr.normalized_url)!;
-    createSlugForUrl('shop.example.com/new-path');
+    const other = createSlugForUrl('shop.example.com/new-path')!;
 
     updateTrackerNormalizedUrl(tr.id, 'shop.example.com/new-path');
 
     const page = getProductBySlug(slug)!;
     expect(page.normalized_url).toBe('shop.example.com/old-path');
-    expect(page.key).toBe('shop.example.com/new-path');
+    expect(page.key).toBe('shop.example.com/old-path');
+    expect(page.tracker_id).toBeNull();
+    expect(getSlugForTracker(tr.id, 'shop.example.com/new-path')).toBe(other.slug);
   });
 
   it('drops a page from the sitemap once nothing tracks its product', () => {
