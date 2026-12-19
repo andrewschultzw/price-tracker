@@ -17,7 +17,7 @@ import {
   getUserByEmail, getUserById, createUser, getUserCount,
   getInviteByCode, markInviteUsed,
   storeRefreshToken, getRefreshTokenByHash, rotateRefreshToken,
-  deleteRefreshToken, deleteAllRefreshTokensForUser, deleteSession, sessionIsLive,
+  deleteRefreshToken, deleteAllRefreshTokensForUser, deleteSession, sessionIsLive, sessionReplacingToken,
   assignOrphanedTrackersToUser, assignOrphanedSettingsToUser,
   setUserPassword, endAllSessions,
 } from '../db/user-queries.js';
@@ -227,15 +227,21 @@ router.post('/login', async (req: Request, res: Response) => {
 // (authenticateAccessToken), including one in a renewal reply that reaches
 // the browser after the logout. The session is found from, in turn:
 // - the refresh cookie's stored row;
+// - the row that replaced the refresh cookie's token (rotated_from), when a
+//   renewal rotated it and the reply never reached the browser. Stored, so
+//   it holds after a restart and past 30 seconds. One hop only. So the
+//   holder of a token one rotation old can end that session (only end it:
+//   never renew), until the session renews again;
 // - the in-memory rotation record, when a renewal rotated that token in the
-//   last 30 seconds (rotationSuccessors); its replacements are ended too;
+//   last 30 seconds (rotationSuccessors), which follows a chain of several
+//   quick rotations; its replacements are ended too;
 // - the access cookie's `sid`, once its signature and expiry verify, and
 //   only a session of the user it was signed for (deleteSession matches
 //   both). A further safeguard: a renewal usually follows an expired access
 //   token, so a logout racing one rarely carries a live access cookie.
-// Known gap (tasks/todo.md): a logout carrying only a refresh token that
-// was rotated before a restart, or whose rotation record was pushed out,
-// names no session, so the session lives on in the late reply's tokens.
+// Known gap (tasks/todo.md): a refresh cookie two or more rotations old,
+// with no rotation record (a restart, or more than 30 seconds), names no
+// session.
 router.post('/logout', (req: Request, res: Response) => {
   const sessions: { userId: number; sessionId: string }[] = [];
   const refreshToken = req.cookies?.refresh_token;
@@ -245,6 +251,12 @@ router.post('/logout', (req: Request, res: Response) => {
     if (stored) {
       deleteRefreshToken(stored.id);
       if (stored.session_id) sessions.push({ userId: stored.user_id, sessionId: stored.session_id });
+    } else {
+      const replaced = sessionReplacingToken(tokenHash);
+      if (replaced) {
+        logger.info({ userId: replaced.userId }, 'auth: logout named the session by a replaced refresh token');
+        sessions.push(replaced);
+      }
     }
     const rotation = rotationSuccessors(tokenHash);
     if (rotation) {
@@ -335,7 +347,7 @@ router.post('/refresh', (req: Request, res: Response) => {
   const sessionId = stored.session_id ?? newSessionId();
   const newAccessToken = signAccessToken(accessPayloadFor(user, sessionId));
   const newRefreshToken = generateRefreshToken();
-  rotateRefreshToken(stored.id, user.id, newRefreshToken, refreshExpiry(), sessionId);
+  rotateRefreshToken({ id: stored.id, tokenHash }, user.id, newRefreshToken, refreshExpiry(), sessionId);
   recordRotation(tokenHash, user.id, sessionId, hashToken(newRefreshToken));
 
   setAuthCookies(res, newAccessToken, newRefreshToken);

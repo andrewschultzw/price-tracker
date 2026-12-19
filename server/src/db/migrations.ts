@@ -1488,6 +1488,21 @@ const migrations: Migration[] = [
       logger.info({ sessions: fillSessionIds() }, 'Refresh tokens given session ids');
     },
   },
+  {
+    version: 41,
+    description: 'refresh_tokens.rotated_from: logout finds the session from a just-replaced token',
+    up: () => {
+      // The hash of the refresh token a rotation replaced, on its
+      // replacement. Read only by logout, to name the session; never to
+      // renew. Rows from before (and from an older build) have none.
+      const db = getDb();
+      const cols = refreshTokenColumns();
+      // No table: a migration test's partial schema (v1 makes it).
+      if (cols.length === 0) return;
+      if (!cols.includes('rotated_from')) db.exec('ALTER TABLE refresh_tokens ADD COLUMN rotated_from TEXT');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_refresh_tokens_rotated_from ON refresh_tokens(rotated_from)');
+    },
+  },
 ];
 
 /**
