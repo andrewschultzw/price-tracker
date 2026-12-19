@@ -644,16 +644,22 @@ export function updateTrackerUrlCondition(
 }
 
 /**
- * Delete a seller URL. Refuses to delete the last remaining seller for a
- * tracker — every tracker must keep at least one URL. If the primary
- * (position=0) is deleted, the next-lowest position is promoted to primary
- * and the tracker's `url` field is updated to match.
+ * Delete a seller URL of the given tracker. A seller of any other tracker
+ * counts as not found, so a caller that checked who owns the tracker can
+ * only delete that tracker's sellers. Refuses to delete the last remaining
+ * seller for a tracker — every tracker must keep at least one URL. If the
+ * primary (position=0) is deleted, the next-lowest position is promoted to
+ * primary and the tracker's `url` field is updated to match.
  */
-export function deleteTrackerUrl(id: number): { deleted: boolean; error?: string } {
+export function deleteTrackerUrl(
+  id: number,
+  trackerId: number,
+): { deleted: boolean; notFound?: boolean; error?: string } {
   const db = getDb();
   return db.transaction(() => {
-    const row = db.prepare('SELECT * FROM tracker_urls WHERE id = ?').get(id) as TrackerUrl | undefined;
-    if (!row) return { deleted: false, error: 'Seller not found' };
+    const row = db.prepare('SELECT * FROM tracker_urls WHERE id = ? AND tracker_id = ?')
+      .get(id, trackerId) as TrackerUrl | undefined;
+    if (!row) return { deleted: false, notFound: true, error: 'Seller not found' };
 
     const siblings = db.prepare(
       'SELECT COUNT(*) as c FROM tracker_urls WHERE tracker_id = ?',

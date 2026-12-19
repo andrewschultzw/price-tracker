@@ -60,7 +60,7 @@ describe('deleteTrackerUrl', () => {
       });
       const primary = getTrackerUrlsForTracker(tracker.id)[0];
 
-      const result = deleteTrackerUrl(primary.id);
+      const result = deleteTrackerUrl(primary.id, tracker.id);
       expect(result.deleted).toBe(false);
       expect(result.error).toMatch(/last remaining seller/i);
 
@@ -69,9 +69,24 @@ describe('deleteTrackerUrl', () => {
     });
 
     it('returns an error when the seller id does not exist', () => {
-      const result = deleteTrackerUrl(99999);
+      const result = deleteTrackerUrl(99999, 1);
       expect(result.deleted).toBe(false);
       expect(result.error).toMatch(/not found/i);
+    });
+    it("refuses a seller of another tracker, and leaves it and that tracker's URL alone", () => {
+      const userId = seedTestUser();
+      const mine = createTracker({ name: 'Mine', url: 'https://amazon.com/dp/A', user_id: userId });
+      const other = createTracker({ name: 'Other', url: 'https://amazon.com/dp/B', user_id: userId });
+      const otherPrimary = getTrackerUrlsForTracker(other.id)[0];
+      addTrackerUrl(other.id, 'https://newegg.com/p/B');
+      addTrackerUrl(mine.id, 'https://newegg.com/p/A');
+      const before = getDb().prepare('SELECT * FROM tracker_urls ORDER BY id').all();
+
+      const result = deleteTrackerUrl(otherPrimary.id, mine.id);
+
+      expect(result).toEqual({ deleted: false, notFound: true, error: 'Seller not found' });
+      expect(getDb().prepare('SELECT * FROM tracker_urls ORDER BY id').all()).toEqual(before);
+      expect(getTrackerById(other.id)!.url).toBe('https://amazon.com/dp/B');
     });
   });
 
@@ -85,7 +100,7 @@ describe('deleteTrackerUrl', () => {
       });
       const secondary = addTrackerUrl(tracker.id, 'https://newegg.com/p/B');
 
-      const result = deleteTrackerUrl(secondary.id);
+      const result = deleteTrackerUrl(secondary.id, tracker.id);
       expect(result.deleted).toBe(true);
 
       const remaining = getTrackerUrlsForTracker(tracker.id);
@@ -113,7 +128,7 @@ describe('deleteTrackerUrl', () => {
 
       expect(getTrackerUrlsForTracker(tracker.id).map(s => s.position)).toEqual([0, 1, 2]);
 
-      deleteTrackerUrl(s2.id);
+      deleteTrackerUrl(s2.id, tracker.id);
       const positions = getTrackerUrlsForTracker(tracker.id).map(s => s.position);
       // Gap at position 1 is fine — position 2 stays at position 2
       expect(positions).toEqual([0, 2]);
@@ -133,7 +148,7 @@ describe('deleteTrackerUrl', () => {
       addTrackerUrl(tracker.id, 'https://newegg.com/p/B'); // pos 1
       addTrackerUrl(tracker.id, 'https://bhphotovideo.com/c/C'); // pos 2
 
-      const result = deleteTrackerUrl(primary.id);
+      const result = deleteTrackerUrl(primary.id, tracker.id);
       expect(result.deleted).toBe(true);
 
       const remaining = getTrackerUrlsForTracker(tracker.id);
@@ -158,7 +173,7 @@ describe('deleteTrackerUrl', () => {
       const primary = getTrackerUrlsForTracker(tracker.id)[0];
       addTrackerUrl(tracker.id, 'https://newegg.com/p/B');
 
-      deleteTrackerUrl(primary.id);
+      deleteTrackerUrl(primary.id, tracker.id);
 
       const refreshed = getTrackerById(tracker.id)!;
       expect(refreshed.url).toBe('https://newegg.com/p/B');
@@ -179,10 +194,10 @@ describe('deleteTrackerUrl', () => {
       addTrackerUrl(tracker.id, 'https://d.com/4'); // pos 3
 
       // Delete the secondary at position 1, leaving positions [0, 2, 3]
-      deleteTrackerUrl(s2.id);
+      deleteTrackerUrl(s2.id, tracker.id);
 
       // Now delete the primary
-      deleteTrackerUrl(s1.id);
+      deleteTrackerUrl(s1.id, tracker.id);
 
       const remaining = getTrackerUrlsForTracker(tracker.id);
       expect(remaining).toHaveLength(2);
@@ -213,7 +228,7 @@ describe('deleteTrackerUrl', () => {
       const start = Date.now();
       while (Date.now() - start < 1100) { /* spin briefly */ }
 
-      deleteTrackerUrl(primary.id);
+      deleteTrackerUrl(primary.id, tracker.id);
 
       const refreshed = getTrackerById(tracker.id)!;
       expect(refreshed.updated_at).not.toBe(originalUpdatedAt);
@@ -245,7 +260,7 @@ describe('deleteTrackerUrl', () => {
       expect(historyBefore[0].tracker_url_id).toBe(s2.id);
       expect(historyBefore[0].price).toBe(50);
 
-      deleteTrackerUrl(s2.id);
+      deleteTrackerUrl(s2.id, tracker.id);
 
       // History row should still exist but with tracker_url_id nulled
       const historyAfter = db.prepare('SELECT * FROM price_history WHERE tracker_id = ?').all(tracker.id) as Array<{ tracker_url_id: number | null; price: number }>;
