@@ -252,6 +252,23 @@ describe('a page-wide read far from the seller\'s structured price is held off p
       expect(armLogs()).toHaveLength(1);
       expect(alertSources()).toEqual([]);
     });
+
+    it('a plain read that restocks the seller at or below the buy limit arms one (control)', async () => {
+      seller = armedAmazonSeller();
+      await readAt(productHtml('30.00')); // the structured baseline
+      await readAt(buyBoxHtml('44.00')); // plain (within 1.5x 30): the guard's newest price
+      getDb().prepare("UPDATE tracker_urls SET availability = 'out_of_stock' WHERE id = ?").run(seller);
+
+      // Within the band of 30, so not held; but under half of 44, so the
+      // plausibility guard would hold a threshold alert for confirmation.
+      // Only the restock branch, which skips the guard, can arm it.
+      await readAt(buyBoxHtml('18.00'));
+
+      expect(sources().slice(-2)).toEqual(['css-patterns', 'css-patterns']);
+      expect(intents()).toEqual([{ status: 'armed', price_at_arm: 18 }]);
+      expect(armLogs()).toHaveLength(1);
+      expect(getDb().prepare('SELECT alert_type FROM notifications WHERE tracker_url_id = ?').all(seller)).toEqual([]);
+    });
   });
 
   it('a back-in-stock alert from a held read is recorded as held', async () => {

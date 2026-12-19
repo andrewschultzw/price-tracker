@@ -238,6 +238,40 @@ describe('extractFromCssPatterns', () => {
     });
   });
 
+  describe('the selector list', () => {
+    // Every selector the generic loop reads, in its order, as markup.
+    const live: Array<[string, (price: string) => string]> = [
+      ['.price-current', p => `<span class="price-current">${p}</span>`],
+      ['.product-price', p => `<span class="product-price">${p}</span>`],
+      ['.sale-price', p => `<span class="sale-price">${p}</span>`],
+      ['.offer-price', p => `<span class="offer-price">${p}</span>`],
+      ['#priceblock_ourprice', p => `<span id="priceblock_ourprice">${p}</span>`],
+      ['#priceblock_dealprice', p => `<span id="priceblock_dealprice">${p}</span>`],
+      ['.price-characteristic', p => `<span class="price-characteristic">${p}</span>`],
+      ['.price', p => `<span class="price">${p}</span>`],
+      ['#price', p => `<span id="price">${p}</span>`],
+    ];
+
+    it.each(live.map(([sel, markup], i) => [sel, markup, i] as const))(
+      'reads %s, ahead of every selector after it',
+      (_sel, markup, i) => {
+        // The later selectors come first in the page: the list's order decides.
+        const later = live.slice(i + 1).map(([, m], j) => m(`$${90 + j}.00`)).join('');
+        expect(extractFromCssPatterns(`<div>${later}${markup('$12.34')}</div>`)).toBe(12.34);
+      },
+    );
+
+    // Store patterns aren't read: their classes sit on recommendation cards too.
+    it.each([
+      ['Best Buy', '<div class="priceView-hero-price priceView-customer-price"><span aria-hidden="true">$3.33</span></div>'],
+      ['Walmart', '<span data-testid="price-wrap"><span itemprop="price">$3.33</span></span>'],
+      ['Target', '<span data-test="product-price">$3.33</span>'],
+      ['B&H', '<span data-selenium="pricingPrice">$3.33</span>'],
+    ])("doesn't read %s's price markup", (_store, markup) => {
+      expect(extractFromCssPatterns(`<div>${markup}</div>`)).toBeNull();
+    });
+  });
+
   describe('Amazon main-price scoping (the JetKVM regression)', () => {
     // Reproduces the live bug: an Amazon product page for an
     // "Currently unavailable" item has `#apex_desktop` rendered but
