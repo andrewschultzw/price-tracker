@@ -3,13 +3,14 @@ import { logger } from '../../logger.js';
 /**
  * JSON-LD properties that hold OTHER products: a recommendations strip or a
  * category list (ItemList.itemListElement), related, similar and accessory
- * products. A Product or Offer found under one of these isn't the page's
- * product, so neither the price walk nor the title walk (product-title.ts)
- * goes in. @graph and mainEntity (the page's own product) and other
- * containers are still walked.
+ * products, products this one is consumed by, and an Offer's add-ons. A
+ * Product or Offer found under one of these isn't the page's product, so
+ * neither the price walk nor the title walk (product-title.ts) goes in.
+ * @graph and mainEntity (the page's own product) and other containers are
+ * still walked.
  */
 export const OTHER_PRODUCT_KEYS: ReadonlySet<string> = new Set([
-  'itemListElement', 'isRelatedTo', 'isSimilarTo', 'isAccessoryOrSparePartFor',
+  'itemListElement', 'isRelatedTo', 'isSimilarTo', 'isAccessoryOrSparePartFor', 'isConsumableFor', 'addOn',
 ]);
 
 export function extractFromJsonLd(html: string): number | null {

@@ -90,7 +90,15 @@ describe('extractFromJsonLd', () => {
       expect(extractFromJsonLd(html)).toBeNull();
     });
 
-    it.each(['isRelatedTo', 'isSimilarTo', 'isAccessoryOrSparePartFor'])(
+    it("an Offer with no price of its own takes none from its add-ons", () => {
+      const html = wrap({
+        '@type': 'Product', name: 'Made-up Widget',
+        offers: { '@type': 'Offer', addOn: { '@type': 'Offer', price: '4.99' } },
+      });
+      expect(extractFromJsonLd(html)).toBeNull();
+    });
+
+    it.each(['isRelatedTo', 'isSimilarTo', 'isAccessoryOrSparePartFor', 'isConsumableFor'])(
       'a Product with no price of its own takes none from %s',
       (key) => {
         const html = wrap({ '@type': 'Product', name: 'Made-up Widget', [key]: [recommended] });

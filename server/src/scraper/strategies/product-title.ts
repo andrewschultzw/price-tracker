@@ -8,6 +8,8 @@
  * the noisiest source, so retailer boilerplate is stripped before returning.
  */
 
+import { OTHER_PRODUCT_KEYS } from './jsonld.js';
+
 const MAX_TITLE_LENGTH = 200; // trackers.name route-layer max
 
 /** Minimal HTML entity decode for the handful that appear in real titles. */
@@ -41,7 +43,6 @@ export function cleanProductTitle(raw: string): string | null {
   return t.length > MAX_TITLE_LENGTH ? t.slice(0, MAX_TITLE_LENGTH).trim() : t;
 }
 
-import { OTHER_PRODUCT_KEYS } from './jsonld.js';
 
 function findNameInJsonLd(data: unknown): string | null {
   if (!data || typeof data !== 'object') return null;
