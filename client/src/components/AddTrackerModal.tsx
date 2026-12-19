@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Tracker } from '../types';
-import { addProjectTracker } from '../api';
+import { addProjectTracker, getTrackers } from '../api';
 
 interface Props {
   projectId: number;
@@ -19,9 +19,7 @@ export function AddTrackerModal({ projectId, excludeIds, onClose, onAdded }: Pro
   useEffect(() => {
     (async () => {
       try {
-        const resp = await fetch('/api/trackers', { credentials: 'include' });
-        if (!resp.ok) throw new Error(`status ${resp.status}`);
-        const all = await resp.json() as Tracker[];
+        const all = await getTrackers();
         setTrackers(all.filter(t => !excludeIds.has(t.id)));
       } catch (e) {
         setError(String(e));
