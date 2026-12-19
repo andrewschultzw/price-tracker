@@ -278,10 +278,11 @@ function firePriceAlerts(
   channels: EnabledChannels,
   seller: TrackerUrl,
   bypassCooldown: boolean,
-  low: LowAlert | null = null,
+  low: LowAlert | null,
   // A held read (page-wide-hold.ts): its owner is alerted, but it never arms a purchase.
+  // Required, so a new call site can't forget it and arm on a held read.
   // TODO(debt): the alert doesn't tell the owner the read was held (tasks/todo.md).
-  held = false,
+  held: boolean,
 ): Promise<string[]> {
   return withEgressPolicy(policyForUser(alertTracker.user_id), () =>
     firePriceAlertsForOwner(alertTracker, currentPrice, channels, seller, bypassCooldown, low, held));

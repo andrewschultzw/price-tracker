@@ -252,6 +252,19 @@ describe('a page-wide read far from the seller\'s structured price is held off p
       expect(armLogs()).toHaveLength(1);
       expect(alertSources()).toEqual([]);
     });
+
+    it('a plain read that restocks the seller at or below the buy limit arms one (control)', async () => {
+      seller = armedAmazonSeller();
+      await readAt(productHtml('30.00'));
+      getDb().prepare("UPDATE tracker_urls SET availability = 'out_of_stock' WHERE id = ?").run(seller);
+
+      await readAt(buyBoxHtml('18.00')); // within the band of 30, so not held
+
+      expect(sources().at(-1)).toBe('css-patterns');
+      expect(intents()).toEqual([{ status: 'armed', price_at_arm: 18 }]);
+      expect(armLogs()).toHaveLength(1);
+      expect(getDb().prepare('SELECT alert_type FROM notifications WHERE tracker_url_id = ?').all(seller)).toEqual([]);
+    });
   });
 
   it('a back-in-stock alert from a held read is recorded as held', async () => {
