@@ -28,7 +28,10 @@ function sameOriginUrl(raw) {
   try {
     const u = new URL(raw || '/', self.location.origin);
     // One leading slash: "//host/x" would be read as another site.
-    return '/' + u.pathname.replace(/^\/+/, '') + u.search + u.hash;
+    const out = '/' + u.pathname.replace(/^\/+/, '') + u.search + u.hash;
+    // Check the result itself: some links keep characters in the path that
+    // the browser reads as another host. Keep it only if it resolves here.
+    return new URL(out, self.location.origin).origin === self.location.origin ? out : '/';
   } catch {
     return '/';
   }
