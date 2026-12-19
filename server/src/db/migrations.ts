@@ -1378,11 +1378,11 @@ const migrations: Migration[] = [
  * Run movePagesToKey for every tracker whose bound page is on another key
  * (v36). Rows only. Idempotent: a folded page is gone, a deferred page is
  * bound to a tracker still on its key, a moved page is on its tracker's
- * key, and a page that stays (not a short link) is left as it was.
+ * key, and a released page is bound to a tracker on its own key or to none.
  */
-function foldStalePages(): { trackers: number; folded: number; deferred: number; moved: number } {
+function foldStalePages(): { trackers: number; folded: number; deferred: number; moved: number; released: number } {
   const db = getDb();
-  const none = { trackers: 0, folded: 0, deferred: 0, moved: 0 };
+  const none = { trackers: 0, folded: 0, deferred: 0, moved: 0, released: 0 };
   const hasSlugs = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'public_product_slugs'").get();
   if (!hasSlugs) return none;
   const trackers = db.prepare(
@@ -1397,6 +1397,7 @@ function foldStalePages(): { trackers: number; folded: number; deferred: number;
     total.folded += r.folded;
     total.deferred += r.deferred;
     total.moved += r.moved;
+    total.released += r.released;
   }
   return total;
 }
@@ -1470,10 +1471,12 @@ export function runMigrations(): void {
 
   // Likewise a build without v36 leaves a short link's page behind when its
   // tracker resolves to a key another page owns, and that tracker is never
-  // re-keyed again, so v36's pass runs on every start too. One join; once
-  // pages follow their trackers it finds nothing or changes nothing.
+  // re-keyed again, so v36's pass runs on every start too. It also lets go
+  // of a titled page an older build left bound to a tracker that moved to
+  // another product (item C). One join; once pages follow their trackers it
+  // finds nothing or changes nothing.
   const stale = db.transaction(foldStalePages)();
-  if (stale.folded + stale.deferred + stale.moved > 0) {
+  if (stale.folded + stale.deferred + stale.moved + stale.released > 0) {
     logger.warn(stale, 'Fixed public pages an older build left off their trackers\' keys');
   }
 }
