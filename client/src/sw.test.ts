@@ -57,6 +57,10 @@ describe('sw.js notification click', () => {
     ['foo:\\\\evil.test/x'], ['foo:/\\evil.test'], ['x:\\evil.test'], ['javascript:\\\\evil.test'],
     ['web+a:\\/evil.test'], ['mailto:\\\\evil.test'], ['foo://h/\\\\evil.test'],
     ['foo:\t\\\\evil.test'], ['foo:\\/evil.test/x'], ['foo:/\\/evil.test'], ['x:/\\evil.test'],
+    // Its built path resolves to an address that starts with this app's
+    // address text but is another host, so a check by text prefix would
+    // accept it.
+    ['foo:\\\\prices.example.test.evil.test/x'],
   ])('a push linking to %j opens only this app\'s front page', async (link) => {
     const sw = loadWorker()
     await sw.click(link)

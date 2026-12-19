@@ -246,6 +246,15 @@ describe('POST /api/auth/refresh: the grace window is narrow', () => {
     expect((await renew(app, c)).status).toBe(401);
   });
 
+  it('follows a longer chain too: four rotations, the newest ended', async () => {
+    const first = signedIn(userId);
+    let current = first;
+    for (let i = 0; i < 4; i++) current = cookieValue(await renew(app, current), 'refresh_token')!;
+    await logoutWith(first);
+    expect(refreshRows(userId)).toBe(0);
+    expect((await renew(app, current)).status).toBe(401);
+  });
+
   it("ends only this session: the user's other sessions and other users' stay", async () => {
     const other = seedUser('sam@example.test');
     const theirs = signedIn(other);

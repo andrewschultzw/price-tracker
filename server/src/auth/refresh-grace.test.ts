@@ -52,6 +52,13 @@ describe('rotationSuccessors (logout)', () => {
     expect(rotationSuccessors('never-rotated', 1_000)).toBeNull();
   });
 
+  it('follows a long chain up to five replacements', () => {
+    const chain = ['h0', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']
+    for (let i = 0; i < chain.length - 1; i++) recordRotation(chain[i], 7, chain[i + 1], 1_000)
+    expect(rotationSuccessors('h0', 1_000)).toEqual({ userId: 7, hashes: ['h1', 'h2', 'h3', 'h4', 'h5'] })
+    expect(rotationSuccessors('h2', 1_000)?.hashes).toEqual(['h3', 'h4', 'h5', 'h6'])
+  });
+
   it("stops at another user's rotation, and is bounded", () => {
     recordRotation('a', 7, 'b', 1_000);
     recordRotation('b', 8, 'c', 1_000);
