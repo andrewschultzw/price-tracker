@@ -696,10 +696,11 @@ export function deleteTrackerUrl(
         .run(next.url, newKey, row.tracker_id);
       // The new primary may be another product: the tracker lets go of its
       // page, and gets one for the new key. Best-effort, as at tracker
-      // creation: a page failure never blocks deleting a seller.
+      // creation: a page failure never blocks deleting a seller. Its own
+      // savepoint, so a failure part-way leaves none of its writes behind.
       if (releasePagesOffKey(row.tracker_id, next.url) > 0) {
         try {
-          createSlugForUrl(newKey, row.tracker_id);
+          db.transaction(() => { createSlugForUrl(newKey, row.tracker_id); })();
         } catch (err) {
           logger.warn({ err, trackerId: row.tracker_id }, 'Failed to create public_product_slug after a primary seller change');
         }
@@ -1964,6 +1965,7 @@ export function getDailyMinHistoryForNormalizedUrl(
  * The lowest current price of any seller, any user, whose last price was
  * read on this product's own page (page_key), or null. Public pages and the
  * signed-in "community low" use it.
+ * TODO(debt): every condition counts (used, refurbished...); tasks/todo.md.
  */
 function lowestCurrentPriceOnPage(normalized_url: string): number | null {
   const row = getDb().prepare(
