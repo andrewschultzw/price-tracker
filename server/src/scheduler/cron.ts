@@ -572,6 +572,8 @@ export async function checkTrackerUrl(
       updateTrackerUrl(seller.id, {
         last_price: result.price,
         page_key: pageKey,
+        // Which strategy read it: only some count publicly (lib/public-sources.ts).
+        last_source: result.strategy,
         last_checked_at: new Date().toISOString().replace('T', ' ').slice(0, 19),
         ...HEALTHY_SELLER_RESET,
         availability: 'in_stock',
@@ -689,7 +691,7 @@ export async function checkTrackerUrl(
           };
           const sentChannels = await firePriceAlerts(restockTracker, result.price, channels, seller, bypassCooldown, restockInfo);
           for (const channel of sentChannels) {
-            addNotification(tracker.id, result.price, tracker.threshold_price ?? 0, channel, seller.id, 'back_in_stock', pageKey);
+            addNotification(tracker.id, result.price, tracker.threshold_price ?? 0, channel, seller.id, 'back_in_stock', pageKey, result.strategy);
           }
         }
       } else if (thresholdHit || low) {
@@ -785,6 +787,7 @@ export async function checkTrackerUrl(
                 seller.id,
                 thresholdHit ? 'threshold' : low!.tier,
                 pageKey,
+                result.strategy,
               );
             }
           } else if (!suspicious && hadPending) {
@@ -813,6 +816,7 @@ export async function checkTrackerUrl(
                 seller.id,
                 thresholdHit ? 'threshold' : low!.tier,
                 pageKey,
+                result.strategy,
               );
             }
           } else {
@@ -832,6 +836,7 @@ export async function checkTrackerUrl(
                 seller.id,
                 thresholdHit ? 'threshold' : low!.tier,
                 pageKey,
+                result.strategy,
               );
             }
           }

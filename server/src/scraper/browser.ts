@@ -139,6 +139,13 @@ async function recycleBrowser(): Promise<void> {
 export interface FetchResult {
   html: string;
   finalUrl: string;
+  /**
+   * The address the HTML was read from: where the page was when it was read,
+   * which a script can have moved since the navigation response (finalUrl).
+   * Null when it moved while being read, so the read can't name its page.
+   * Absent from fetchers that don't report it (then finalUrl).
+   */
+  readOnUrl?: string | null;
 }
 
 /** Navigate + extract on a fresh page. The caller owns the context lifecycle
@@ -206,7 +213,11 @@ async function loadPage(context: BrowserContext, url: string): Promise<FetchResu
   // ~1s for slow sites, so total page time is bounded at ~6s in practice.
   await page.waitForTimeout(5000);
 
+  // Where the page is now, before and after the read: a script may have
+  // navigated since the response (finalUrl), and the HTML is that page's.
+  const before = page.url();
   const html = await page.content();
+  const readOnUrl = page.url() === before ? before : null;
 
   // Bot-check / captcha detection. Amazon (and some other retailers)
   // occasionally serve an intercept page instead of the real product
@@ -220,7 +231,7 @@ async function loadPage(context: BrowserContext, url: string): Promise<FetchResu
   if (isBotCheckPage(html, response?.url() ?? url)) {
     throw new ScrapeError(`Bot check / captcha page detected for ${url}`, true, undefined, false, 'captcha');
   }
-  return { html, finalUrl: response?.url() ?? url };
+  return { html, finalUrl: response?.url() ?? url, readOnUrl };
 }
 
 /**

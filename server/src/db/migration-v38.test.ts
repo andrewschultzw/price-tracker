@@ -1,0 +1,157 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import Database from 'better-sqlite3';
+import { randomBytes } from 'crypto';
+import { _setDbForTesting, getDb } from './connection.js';
+import { initializeSchema } from './schema.js';
+import { runMigrations } from './migrations.js';
+import { createTracker, addTrackerUrl, deleteTrackerUrl, getStatsForNormalizedUrl } from './queries.js';
+import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
+
+/**
+ * Migration v38: public prices count only reads by a strategy on the
+ * public list (lib/public-sources.ts). Sellers' current prices and alerts
+ * get the strategy that read them, from their price rows; rows from before
+ * v23 (no source) of trackers with a CSS selector are taken as the
+ * selector's. Made-up users, stores and products only.
+ */
+
+const STORE_URL = 'https://shop.example/products/made-up-widget';
+const STORE_KEY = 'shop.example/products/made-up-widget';
+
+type Row = { price: number; source: string | null };
+const priceSources = (): Row[] => getDb().prepare('SELECT price, source FROM price_history ORDER BY id').all() as Row[];
+const alertSources = (): Row[] => getDb().prepare('SELECT price, source FROM notifications ORDER BY id').all() as Row[];
+const sellerSources = (): Array<{ id: number; last_source: string | null }> =>
+  getDb().prepare('SELECT id, last_source FROM tracker_urls ORDER BY id').all() as Array<{ id: number; last_source: string | null }>;
+
+/** As a build before v38 left them: no last_source or alert source. */
+function dropSourceColumns(): void {
+  const db = getDb();
+  db.exec('ALTER TABLE tracker_urls DROP COLUMN last_source');
+  db.exec('ALTER TABLE notifications DROP COLUMN source');
+  db.prepare('DELETE FROM schema_migrations WHERE version = 38').run();
+}
+
+function seedUser(email: string): number {
+  return Number(getDb().prepare(
+    `INSERT INTO users (email, password_hash, display_name, role, is_active) VALUES (?, 'h', 'Pat', 'user', 1)`,
+  ).run(email).lastInsertRowid);
+}
+
+const primaryOf = (trackerId: number): number =>
+  (getDb().prepare('SELECT id FROM tracker_urls WHERE tracker_id = ? AND position = 0').get(trackerId) as { id: number }).id;
+
+/** A price row and an alert read on the store page, with the seller's current price, as an older build wrote them. */
+function priceAndAlert(trackerId: number, sellerId: number, price: number, source: string | null, at: string): void {
+  const db = getDb();
+  db.prepare('INSERT INTO price_history (tracker_id, tracker_url_id, price, source, page_key, scraped_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(trackerId, sellerId, price, source, STORE_KEY, at);
+  db.prepare(
+    'INSERT INTO notifications (tracker_id, tracker_url_id, price, threshold_price, page_key, sent_at) VALUES (?, ?, ?, 100, ?, ?)',
+  ).run(trackerId, sellerId, price, STORE_KEY, at);
+  db.prepare('UPDATE tracker_urls SET last_price = ? WHERE id = ?').run(price, sellerId);
+}
+
+describe('migration v38: public prices only from structured reads', () => {
+  beforeEach(() => {
+    resetCrypto();
+    initSettingsCrypto(randomBytes(32).toString('base64'));
+    const db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    _setDbForTesting(db);
+    initializeSchema();
+  });
+  afterEach(() => {
+    _setDbForTesting(null);
+    resetCrypto();
+  });
+
+  it("records each seller's and alert's strategy from its price rows; only structured reads stay public", () => {
+    const user = seedUser('pat@example.test');
+    const plain = createTracker({ name: 'Widget', url: STORE_URL, user_id: user }).id;
+    const selector = createTracker({ name: 'Widget', url: `${STORE_URL}?ref=made-up`, css_selector: '.price', user_id: user }).id;
+    const ai = createTracker({ name: 'Widget', url: `${STORE_URL}?utm_source=made-up`, user_id: user }).id;
+    // The plain tracker: an old row with no source, then a JSON-LD read.
+    priceAndAlert(plain, primaryOf(plain), 30, null, '2026-11-01 10:00:00');
+    priceAndAlert(plain, primaryOf(plain), 29, 'json-ld', '2026-12-10 10:00:00');
+    // The selector tracker: an old row (no source), then a selector read.
+    priceAndAlert(selector, primaryOf(selector), 5, null, '2026-11-01 10:00:00');
+    priceAndAlert(selector, primaryOf(selector), 4, 'css-selector', '2026-12-10 10:00:00');
+    // The AI-read tracker.
+    priceAndAlert(ai, primaryOf(ai), 3, 'ai_fallback', '2026-12-10 10:00:00');
+    // A tracker whose selector is only blank space has no selector: its old row stays public.
+    const blank = createTracker({ name: 'Widget', url: `${STORE_URL}?ref=blank`, user_id: user }).id;
+    getDb().prepare("UPDATE trackers SET css_selector = '  ' WHERE id = ?").run(blank);
+    getDb().prepare('INSERT INTO price_history (tracker_id, tracker_url_id, price, source, page_key, scraped_at) VALUES (?, ?, 31, NULL, ?, ?)')
+      .run(blank, primaryOf(blank), STORE_KEY, '2026-11-01 10:00:00');
+    dropSourceColumns();
+
+    runMigrations();
+
+    expect(priceSources()).toEqual([
+      { price: 30, source: null }, { price: 29, source: 'json-ld' },
+      { price: 5, source: 'css-selector' }, { price: 4, source: 'css-selector' },
+      { price: 3, source: 'ai_fallback' }, { price: 31, source: null },
+    ]);
+    expect(alertSources()).toEqual([
+      { price: 30, source: null }, { price: 29, source: 'json-ld' },
+      { price: 5, source: 'css-selector' }, { price: 4, source: 'css-selector' },
+      { price: 3, source: 'ai_fallback' },
+    ]);
+    expect(sellerSources().map(s => s.last_source)).toEqual(['json-ld', 'css-selector', 'ai_fallback', null]);
+    // Only the plain tracker's rows count (the old one with no source, and
+    // the JSON-LD read) and the blank-selector tracker's old row.
+    expect(getStatsForNormalizedUrl(STORE_KEY)).toMatchObject({ lowest_current_price: 29, lowest_ever_price: 29, sample_count: 3 });
+  });
+
+  it("a seller with no price yet keeps no source, and an alert whose seller was deleted gets none", () => {
+    const user = seedUser('pat@example.test');
+    const t = createTracker({ name: 'Widget', url: STORE_URL, user_id: user }).id;
+    const second = addTrackerUrl(t, 'https://made-up-seller.example/listing/1').id;
+    priceAndAlert(t, second, 7, 'json-ld', '2026-12-10 10:00:00');
+    expect(deleteTrackerUrl(second, t).deleted).toBe(true);
+    dropSourceColumns();
+
+    runMigrations();
+
+    expect(sellerSources()).toEqual([{ id: primaryOf(t), last_source: null }]);
+    expect(alertSources()).toEqual([{ price: 7, source: null }]);
+  });
+
+  it('running it again changes nothing', () => {
+    const user = seedUser('pat@example.test');
+    const t = createTracker({ name: 'Widget', url: STORE_URL, css_selector: '.price', user_id: user }).id;
+    priceAndAlert(t, primaryOf(t), 5, null, '2026-11-01 10:00:00');
+    dropSourceColumns();
+    runMigrations();
+    const once = { prices: priceSources(), alerts: alertSources(), sellers: sellerSources() };
+    getDb().prepare('DELETE FROM schema_migrations WHERE version = 38').run();
+
+    runMigrations();
+
+    expect({ prices: priceSources(), alerts: alertSources(), sellers: sellerSources() }).toEqual(once);
+  });
+
+  it("the page key pass keys what it can't key '' (a deleted seller's rows, a seller URL that doesn't parse), so next time it has nothing to do", () => {
+    const user = seedUser('pat@example.test');
+    const t = createTracker({ name: 'Widget', url: STORE_URL, user_id: user }).id;
+    const second = addTrackerUrl(t, 'https://made-up-seller.example/listing/1').id;
+    const third = addTrackerUrl(t, 'https://made-up-seller.example/listing/2').id;
+    priceAndAlert(t, second, 7, 'json-ld', '2026-12-10 10:00:00');
+    expect(deleteTrackerUrl(second, t).deleted).toBe(true);
+    // As v37's fill left it on a live database: the deleted seller's rows
+    // unkeyed, and a seller whose stored URL can't be keyed.
+    getDb().prepare('UPDATE price_history SET page_key = NULL').run();
+    getDb().prepare('UPDATE notifications SET page_key = NULL').run();
+    getDb().prepare("UPDATE tracker_urls SET url = 'not a url', page_key = NULL WHERE id = ?").run(third);
+    dropSourceColumns();
+    runMigrations();
+    expect(getDb().prepare('SELECT page_key FROM price_history').all()).toEqual([{ page_key: '' }]);
+    expect(getDb().prepare('SELECT page_key FROM notifications').all()).toEqual([{ page_key: '' }]);
+    expect(getDb().prepare('SELECT page_key FROM tracker_urls WHERE id = ?').get(third)).toEqual({ page_key: '' });
+    // Nothing is left for the every-start pass to read (it reads only NULL keys).
+    const unkeyed = (table: string): number =>
+      (getDb().prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE page_key IS NULL`).get() as { n: number }).n;
+    expect([unkeyed('tracker_urls'), unkeyed('price_history'), unkeyed('notifications')]).toEqual([0, 0, 0]);
+  });
+});

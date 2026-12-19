@@ -1395,6 +1395,49 @@ const migrations: Migration[] = [
       logger.info(fillPageKeys(), 'Price rows given the key of the page they were read on');
     },
   },
+  {
+    version: 38,
+    description: 'Public prices counted only from structured reads (sellers\' last_source, alerts\' source)',
+    up: () => {
+      // A user's own CSS selector can point at any number on a product's
+      // page, and an AI fallback read is a model's reading, so neither
+      // counts publicly any more (lib/public-sources.ts). Price rows have
+      // recorded their strategy since v23; sellers' current prices and
+      // alerts now do too.
+      const db = getDb();
+      const run = (sql: string): number => db.prepare(sql).run().changes;
+      const cols = (table: string): string[] =>
+        (db.pragma(`table_info(${table})`) as { name: string }[]).map(c => c.name);
+      if (!cols('tracker_urls').includes('last_source')) run('ALTER TABLE tracker_urls ADD COLUMN last_source TEXT');
+      if (!cols('notifications').includes('source')) run('ALTER TABLE notifications ADD COLUMN source TEXT');
+      // Rows from before v23 have no source. There was no AI fallback then,
+      // so such a row is a structured read or a CSS-selector one. Those of
+      // trackers with a selector now are taken as the selector's (an
+      // approximation: a selector that missed fell back to the pipeline, and
+      // a tracker whose selector was cleared since isn't caught). The rest
+      // stay without a source and count, as before.
+      const selectorRows = run(
+        `UPDATE price_history SET source = 'css-selector'
+          WHERE source IS NULL
+            AND tracker_id IN (SELECT id FROM trackers WHERE css_selector IS NOT NULL AND TRIM(css_selector) <> '')`,
+      );
+      // A seller's current price is its latest price row's; an alert's, the
+      // seller's latest price row at or before it (written in the same check).
+      const sellers = run(
+        `UPDATE tracker_urls SET last_source =
+           (SELECT ph.source FROM price_history ph WHERE ph.tracker_url_id = tracker_urls.id ORDER BY ph.id DESC LIMIT 1)
+          WHERE last_source IS NULL AND last_price IS NOT NULL`,
+      );
+      const alerts = run(
+        `UPDATE notifications SET source =
+           (SELECT ph.source FROM price_history ph
+             WHERE ph.tracker_url_id = notifications.tracker_url_id AND ph.scraped_at <= notifications.sent_at
+             ORDER BY ph.id DESC LIMIT 1)
+          WHERE source IS NULL AND tracker_url_id IS NOT NULL`,
+      );
+      logger.info({ selectorRows, sellers, alerts }, 'Price sources recorded for sellers and alerts');
+    },
+  },
 ];
 
 /**
@@ -1408,7 +1451,9 @@ const migrations: Migration[] = [
  *   its next scrape keys its new prices by the page they are read on.
  *   The page's own markup never counts, only the URL.
  * - A price row or alert: its seller's key. One whose seller was deleted
- *   (tracker_url_id NULL) gets none, and no public surface counts it.
+ *   (tracker_url_id NULL) gets '', and no public surface counts it.
+ * Where no key can be made (a seller URL that doesn't parse) the row gets
+ * '' too, so every row ends up keyed and the pass finds nothing next time.
  * Rows written before v37 had no key; after a rollback an older build
  * writes rows without one too, hence the pass on every start.
  */
@@ -1426,12 +1471,11 @@ function fillPageKeys(): { sellers: number; prices: number; alerts: number } {
   let filled = 0;
   for (const s of sellers) {
     const key = s.position === 0 && isShortLinkUrl(s.url) ? s.tracker_key : normalizeTrackerUrl(s.url);
-    if (key) filled += setSeller.run(key, s.id).changes;
+    filled += setSeller.run(key || '', s.id).changes;
   }
   const fromSeller = (table: 'price_history' | 'notifications'): number => d.prepare(
-    `UPDATE ${table} SET page_key = (SELECT tu.page_key FROM tracker_urls tu WHERE tu.id = ${table}.tracker_url_id)
-      WHERE page_key IS NULL AND tracker_url_id IS NOT NULL
-        AND EXISTS (SELECT 1 FROM tracker_urls tu WHERE tu.id = ${table}.tracker_url_id AND tu.page_key IS NOT NULL)`,
+    `UPDATE ${table} SET page_key = COALESCE((SELECT tu.page_key FROM tracker_urls tu WHERE tu.id = ${table}.tracker_url_id), '')
+      WHERE page_key IS NULL`,
   ).run().changes;
   return { sellers: filled, prices: fromSeller('price_history'), alerts: fromSeller('notifications') };
 }

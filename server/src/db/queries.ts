@@ -1,5 +1,6 @@
 import { getDb } from './connection.js';
 import { normalizeTrackerUrl, canonicalSellerUrl, publicProductKey, isShortLinkUrl } from '../lib/normalize-url.js';
+import { publicSourceSql } from '../lib/public-sources.js';
 import { untitledSlug } from '../lib/public-name.js';
 import { slugRedirectKey } from '../crypto/settings-crypto.js';
 import { randomBytes, createHash } from 'crypto';
@@ -730,8 +731,10 @@ export function updateTrackerUrl(id: number, data: Partial<{
   next_retry_at: string | null;
   failure_kind: FailureKind | null;
   fetch_via: 'server' | 'browser_box';
-  // Set with last_price: the key of the page that price was read on.
+  // Set with last_price: the key of the page that price was read on, and
+  // the strategy that read it.
   page_key: string | null;
+  last_source: string | null;
 }>): TrackerUrl | undefined {
   const fields: string[] = [];
   const values: Record<string, unknown> = { id };
@@ -1155,13 +1158,19 @@ export function addNotification(
   alertType: string = 'threshold',
   // The key of the page the alert's price was read on; as addPriceRecord.
   pageKey?: string | null,
+  // The strategy that read the alert's price (price_history.source).
+  // Omitted: the seller's last_source.
+  source?: string | null,
 ): NotificationRecord {
   const stmt = getDb().prepare(`
-    INSERT INTO notifications (tracker_id, tracker_url_id, price, threshold_price, channel, alert_type, page_key)
-    VALUES (?, ?, ?, ?, ?, ?, ${pageKey === undefined ? '(SELECT page_key FROM tracker_urls WHERE id = ?)' : '?'})
+    INSERT INTO notifications (tracker_id, tracker_url_id, price, threshold_price, channel, alert_type, page_key, source)
+    VALUES (?, ?, ?, ?, ?, ?,
+      ${pageKey === undefined ? '(SELECT page_key FROM tracker_urls WHERE id = ?)' : '?'},
+      ${source === undefined ? '(SELECT last_source FROM tracker_urls WHERE id = ?)' : '?'})
   `);
   const result = stmt.run(trackerId, trackerUrlId, price, thresholdPrice, channel, alertType,
-    pageKey === undefined ? trackerUrlId : pageKey);
+    pageKey === undefined ? trackerUrlId : pageKey,
+    source === undefined ? trackerUrlId : source);
   return getDb().prepare('SELECT * FROM notifications WHERE id = ?').get(Number(result.lastInsertRowid)) as NotificationRecord;
 }
 
@@ -1934,8 +1943,9 @@ export function listAllSlugs(): Array<{ slug: string; created_at: number }> {
  * by date so a user can't infer per-scrape timing of any other user. Counts
  * only prices read on that product's own page (page_key, migration v37), so
  * a tracker's other sellers (another site, another product) never show
- * here, and only from sellers that still exist. Empty array when there are
- * none.
+ * here, only from sellers that still exist, and only prices read by a
+ * strategy that counts publicly (lib/public-sources.ts). Empty array when
+ * there are none.
  */
 export function getDailyMinHistoryForNormalizedUrl(
   normalized_url: string,
@@ -1947,7 +1957,7 @@ export function getDailyMinHistoryForNormalizedUrl(
     return db.prepare(`
       SELECT DATE(ph.scraped_at) AS date, MIN(ph.price) AS price
       FROM price_history ph
-      WHERE ph.page_key = ? AND ph.tracker_url_id IS NOT NULL AND ph.scraped_at >= ?
+      WHERE ph.page_key = ? AND ph.tracker_url_id IS NOT NULL AND ${publicSourceSql('ph.source')} AND ph.scraped_at >= ?
       GROUP BY DATE(ph.scraped_at)
       ORDER BY DATE(ph.scraped_at) ASC
     `).all(normalized_url, startIso) as Array<{ date: string; price: number }>;
@@ -1955,7 +1965,7 @@ export function getDailyMinHistoryForNormalizedUrl(
   return db.prepare(`
     SELECT DATE(ph.scraped_at) AS date, MIN(ph.price) AS price
     FROM price_history ph
-    WHERE ph.page_key = ? AND ph.tracker_url_id IS NOT NULL
+    WHERE ph.page_key = ? AND ph.tracker_url_id IS NOT NULL AND ${publicSourceSql('ph.source')}
     GROUP BY DATE(ph.scraped_at)
     ORDER BY DATE(ph.scraped_at) ASC
   `).all(normalized_url) as Array<{ date: string; price: number }>;
@@ -1963,13 +1973,15 @@ export function getDailyMinHistoryForNormalizedUrl(
 
 /**
  * The lowest current price of any seller, any user, whose last price was
- * read on this product's own page (page_key), or null. Public pages and the
- * signed-in "community low" use it.
+ * read on this product's own page (page_key) by a strategy that counts
+ * publicly (last_source, lib/public-sources.ts), or null. Public pages and
+ * the signed-in "community low" use it.
  * TODO(debt): every condition counts (used, refurbished...); tasks/todo.md.
  */
 function lowestCurrentPriceOnPage(normalized_url: string): number | null {
   const row = getDb().prepare(
-    'SELECT MIN(last_price) AS low FROM tracker_urls WHERE page_key = ? AND last_price IS NOT NULL',
+    `SELECT MIN(last_price) AS low FROM tracker_urls
+      WHERE page_key = ? AND last_price IS NOT NULL AND ${publicSourceSql('last_source')}`,
   ).get(normalized_url) as { low: number | null };
   return row.low ?? null;
 }
@@ -2026,7 +2038,10 @@ export function getDailyMinHistoryForTracker(
   `).all(trackerId) as Array<{ date: string; price: number }>;
 }
 
-/** Every figure counts only prices read on this product's own page (page_key). */
+/**
+ * Every figure counts only prices read on this product's own page
+ * (page_key) by a strategy that counts publicly (lib/public-sources.ts).
+ */
 export interface PublicProductStats {
   /** MIN(last_price) across sellers whose last price was read on this page, or null. */
   lowest_current_price: number | null;
@@ -2046,7 +2061,7 @@ export function getStatsForNormalizedUrl(normalized_url: string): PublicProductS
       COUNT(*) AS sample_count,
       MIN(DATE(ph.scraped_at)) AS first_observed
     FROM price_history ph
-    WHERE ph.page_key = ? AND ph.tracker_url_id IS NOT NULL
+    WHERE ph.page_key = ? AND ph.tracker_url_id IS NOT NULL AND ${publicSourceSql('ph.source')}
   `).get(normalized_url) as { lowest_ever: number | null; sample_count: number; first_observed: string | null };
 
   return {
@@ -2119,7 +2134,9 @@ export function getCommunityDealFeed(limit: number = 50): DealFeedEntry[] {
      -- The + in "+tracker_id" keeps the planner off idx_notifications_tracker_id,
      -- which it otherwise picks (no ANALYZE stats) to scan every alert.
      -- Latest deal per tracker and page. An alert whose seller was deleted
-     -- (tracker_url_id NULL) or that has no page key isn't counted.
+     -- (tracker_url_id NULL), that has no page key, or whose price came from
+     -- a strategy that doesn't count publicly (lib/public-sources.ts) isn't
+     -- counted, nor does it hide an older deal that does.
      WHERE n.id IN (SELECT MAX(id) FROM notifications
                      WHERE threshold_price > 0
                        AND price > 0
@@ -2127,6 +2144,7 @@ export function getCommunityDealFeed(limit: number = 50): DealFeedEntry[] {
                        AND sent_at >= datetime('now', '-7 days')
                        AND tracker_url_id IS NOT NULL
                        AND page_key IS NOT NULL
+                       AND ${publicSourceSql('source')}
                      GROUP BY +tracker_id, page_key)
        AND n.sent_at >= datetime('now', '-7 days')
        -- Named only by a scraped title: no title yet, not listed.

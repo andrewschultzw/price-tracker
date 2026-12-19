@@ -27,6 +27,7 @@ vi.mock('playwright', () => ({
           route: async () => {},
           waitForTimeout: async () => {},
           content: async () => '<html><body>page</body></html>',
+          url: () => 'https://made-up.example/',
           goto: async (url: string) => {
             if (proxy) {
               const status = await connectVia(proxy, new URL(url));

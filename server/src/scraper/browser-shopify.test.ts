@@ -18,6 +18,7 @@ const page = {
   goto,
   waitForTimeout: vi.fn(),
   content: vi.fn().mockResolvedValue('<html><body>ok</body></html>'),
+  url: vi.fn(() => 'https://x.example/'),
 };
 const fakeBrowser = {
   isConnected: () => true,
@@ -68,5 +69,25 @@ describe('fetchPageContent and the Shopify pool', () => {
     const r = await fetchPageContent('https://plain.example/item');
     expect(goto).toHaveBeenCalledTimes(1);
     expect(r.html).toContain('ok');
+  });
+});
+
+describe('fetchPageContent reports where it read the HTML', () => {
+  beforeEach(() => {
+    _resetShopifyPoolForTests();
+    answer = { status: 200, headers: {} };
+    page.url.mockReset();
+  });
+
+  it('a page a script moved after the response: the HTML is read from where it is now', async () => {
+    page.url.mockReturnValue('https://made-up-elsewhere.example/landing');
+    const r = await fetchPageContent('https://plain.example/item');
+    expect(r).toMatchObject({ finalUrl: 'https://x.example/', readOnUrl: 'https://made-up-elsewhere.example/landing' });
+  });
+
+  it('a page that moves while it is read names no page', async () => {
+    page.url.mockReturnValueOnce('https://x.example/').mockReturnValue('https://made-up-elsewhere.example/landing');
+    const r = await fetchPageContent('https://plain.example/item');
+    expect(r).toMatchObject({ finalUrl: 'https://x.example/', readOnUrl: null });
   });
 });
