@@ -1602,4 +1602,44 @@ export function runMigrations(): void {
   if (keyed.sellers + keyed.prices + keyed.alerts > 0) {
     logger.warn(keyed, 'Gave page keys to sellers and prices an older build wrote without one');
   }
+
+  // Likewise a build without v38 updates a seller's price but not its
+  // last_source, and writes alerts with no source (counted publicly), so
+  // v38's fill runs on every start too.
+  const sourced = db.transaction(healPriceSources)();
+  if (sourced.sellers + sourced.alerts > 0) {
+    logger.warn(sourced, 'Gave price sources to sellers and alerts an older build left without one');
+  }
+}
+
+/**
+ * The every-start half of v38, for what a build without it leaves behind:
+ * - a seller whose `last_source` isn't its latest price row's (that build
+ *   recorded a price with its row's source but left last_source as it was)
+ *   gets the row's;
+ * - an alert from the last week (all Deals shows) with no source gets the
+ *   source of its seller's latest row at or before it, as in v38.
+ * A seller with no price rows keeps what v38 gave it. Each part is a no-op
+ * once this build has written everything.
+ */
+function healPriceSources(): { sellers: number; alerts: number } {
+  const db = getDb();
+  const latestSource =
+    '(SELECT ph.source FROM price_history ph WHERE ph.tracker_url_id = tracker_urls.id ORDER BY ph.id DESC LIMIT 1)';
+  const sellers = db.prepare(
+    `UPDATE tracker_urls SET last_source = ${latestSource}
+      WHERE last_price IS NOT NULL
+        AND EXISTS (SELECT 1 FROM price_history ph WHERE ph.tracker_url_id = tracker_urls.id)
+        AND last_source IS NOT ${latestSource}`,
+  ).run().changes;
+  const alertSource = `(SELECT ph.source FROM price_history ph
+      WHERE ph.tracker_url_id = notifications.tracker_url_id AND ph.scraped_at <= notifications.sent_at
+      ORDER BY ph.id DESC LIMIT 1)`;
+  // Only alerts that get a source count as changed (a pre-v23 row has none).
+  const alerts = db.prepare(
+    `UPDATE notifications SET source = ${alertSource}
+      WHERE source IS NULL AND tracker_url_id IS NOT NULL AND sent_at >= datetime('now', '-7 days')
+        AND ${alertSource} IS NOT NULL`,
+  ).run().changes;
+  return { sellers, alerts };
 }

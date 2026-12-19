@@ -190,4 +190,34 @@ describe('migration v38: public prices only from structured reads', () => {
       (getDb().prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE page_key IS NULL`).get() as { n: number }).n;
     expect([unkeyed('tracker_urls'), unkeyed('price_history'), unkeyed('notifications')]).toEqual([0, 0, 0]);
   });
+
+  it('on every start, heals what a build without v38 wrote after a rollback', () => {
+    const user = seedUser('pat@example.test');
+    const t = createTracker({ name: 'Widget', url: STORE_URL, user_id: user }).id;
+    const seller = primaryOf(t);
+    const db = getDb();
+    const now = (db.prepare("SELECT datetime('now') AS n").get() as { n: string }).n;
+    // This build: a JSON-LD read at 20, with its source on the seller.
+    db.prepare('INSERT INTO price_history (tracker_id, tracker_url_id, price, source, page_key, scraped_at) VALUES (?, ?, 20, ?, ?, ?)')
+      .run(t, seller, 'json-ld', STORE_KEY, '2026-12-01 10:00:00');
+    db.prepare("UPDATE tracker_urls SET last_price = 20, last_source = 'json-ld' WHERE id = ?").run(seller);
+    // The older build: a selector read at 2 (row with its source, seller's last_source untouched), its
+    // alert with no source, and an alert from two weeks ago with none (Deals no longer shows it).
+    db.prepare('INSERT INTO price_history (tracker_id, tracker_url_id, price, source, page_key, scraped_at) VALUES (?, ?, 2, ?, ?, ?)')
+      .run(t, seller, 'css-selector', STORE_KEY, now);
+    db.prepare('UPDATE tracker_urls SET last_price = 2 WHERE id = ?').run(seller);
+    const alert = db.prepare(
+      'INSERT INTO notifications (tracker_id, tracker_url_id, price, threshold_price, page_key, sent_at) VALUES (?, ?, 2, 100, ?, ?)',
+    );
+    alert.run(t, seller, STORE_KEY, now);
+    alert.run(t, seller, STORE_KEY, '2026-12-01 10:00:00');
+    expect(getStatsForNormalizedUrl(STORE_KEY).lowest_current_price).toBe(2);
+
+    runMigrations(); // v38 is recorded already: only the every-start pass runs.
+
+    expect(sellerSources()).toEqual([{ id: seller, last_source: 'css-selector' }]);
+    expect(db.prepare('SELECT sent_at, source FROM notifications ORDER BY id').all())
+      .toEqual([{ sent_at: now, source: 'css-selector' }, { sent_at: '2026-12-01 10:00:00', source: null }]);
+    expect(getStatsForNormalizedUrl(STORE_KEY).lowest_current_price).toBeNull();
+  });
 });

@@ -599,11 +599,15 @@ export async function checkTrackerUrl(
       // page's real title once a primary-seller scrape reads one. Never fatal.
       // (Out-of-stock pages return earlier and are skipped on purpose: a name
       // fix can wait for the next priced scrape.) The page is found by the key
-      // of the page just fetched, not the tracker's stored one. Not from HTML
-      // that can't name its page (readOnUrl null): it may be another page's.
-      if (seller.position === 0 && result.title && result.readOnUrl !== null) {
+      // of the page just fetched, not the tracker's stored one. Only when the
+      // HTML was read on that page: not when it can't name its page
+      // (readOnUrl null), and not when a CSS-selector load landed on another
+      // product (its finalUrl is the requested URL), since that title is the
+      // other page's.
+      const titleKey = normalizeTrackerUrl(result.finalUrl);
+      if (seller.position === 0 && result.title && pageKey !== '' && pageKey === titleKey) {
         try {
-          adoptScrapedTitle(tracker, normalizeTrackerUrl(result.finalUrl), result.title);
+          adoptScrapedTitle(tracker, titleKey, result.title);
         } catch (err) {
           logger.warn({ trackerId: tracker.id, err }, 'Could not adopt the scraped title as the product name');
         }
