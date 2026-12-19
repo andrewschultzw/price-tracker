@@ -12,6 +12,8 @@ import type { User } from '../types'
 vi.mock('../api', () => ({
   getSetupStatus: vi.fn(async () => ({ needsSetup: false })),
   getMe: vi.fn(),
+  // A rejected getMe here means signed out (App.session-unknown.test covers the rest).
+  isSessionUnknown: vi.fn(() => false),
   login: vi.fn(),
   logout: vi.fn(),
   settleSessionChanges: vi.fn(async () => {}),

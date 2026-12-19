@@ -1,5 +1,7 @@
 import type { Tracker, PriceRecord, ScrapeResult, User, InviteCode, SetupStatus, Overlap, Project, BasketMember, ProjectDetail, WebPushDevice, SubscribePayload, TrackerUrlCondition, Purchase, PurchaseWithTracker, SavingsSummary, TrackerPriceStats } from './types';
 
+import { loginUrlReturningTo } from './lib/safe-return-path';
+
 const BASE = '/api';
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
@@ -16,7 +18,8 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 /**
  * fetch() for a signed-in call. A 401 renews the session (one renewal per
  * tab, shared with every other call) and retries once. A refused renewal or
- * a second 401 sends the user to the login page; a rate-limited renewal
+ * a second 401 sends the user to the login page, which brings them back
+ * here once they have signed in (`?next=`); a rate-limited renewal
  * throws a 429 HttpError, and one that couldn't reach the server (offline,
  * a 5xx during a deploy) throws an error, since the session may be fine.
  * Any other reply is
@@ -31,17 +34,14 @@ async function authedFetch(url: string, init?: RequestInit): Promise<Response> {
   const res = await send();
   if (res.status !== 401) return res;
   const renewed = await refreshSession();
-  if (renewed === 'busy') {
-    throw httpError('Too many requests, please try again shortly', 429);
-  }
-  if (renewed === 'unavailable') {
-    throw new Error("Couldn't reach the server to renew your session. Check your connection and try again.");
-  }
+  const unknown = sessionUnknown(renewed);
+  if (unknown) throw unknown;
   if (renewed === 'renewed') {
     const retry = await send();
     if (retry.status !== 401) return retry;
   }
-  window.location.href = '/login';
+  // A full page load, so the page to come back to rides in the URL (?next=).
+  window.location.href = loginUrlReturningTo(window.location.pathname + window.location.search);
   throw new Error('Session expired');
 }
 
@@ -71,10 +71,38 @@ function httpError(message: string, status: number): HttpError {
 }
 
 /**
+ * The error for a renewal that says nothing about the session, or null: a
+ * rate-limited one (a 429 HttpError) or one that never got the app's answer
+ * (no status). The session may be fine, so neither is a sign-out.
+ */
+function sessionUnknown(renewed: Renewal): HttpError | null {
+  if (renewed === 'busy') return httpError('Too many requests, please try again shortly', 429);
+  if (renewed === 'unavailable') {
+    return new Error("Couldn't reach the server to renew your session. Check your connection and try again.");
+  }
+  return null;
+}
+
+/**
+ * Whether an error from the page-load sign-in check (getMe, getSetupStatus)
+ * says nothing about the session: no answer from the app (no network, or a
+ * renewal that couldn't reach it: no status), a 5xx, a timeout (408) or a
+ * rate limit (429). Any other reply (the 401 after a refused renewal) means
+ * signed out.
+ */
+export function isSessionUnknown(err: unknown): boolean {
+  const status = (err as HttpError | null)?.status;
+  return status === undefined || status >= 500 || status === 408 || status === 429;
+}
+
+/**
  * The /auth/ calls. They never redirect to the login page; with `renew`
  * (the "who am I?" check on every page load) a 401 first renews the session
  * and retries once, so a page opened after the 15-minute access token
- * expired stays signed in while the refresh token is good.
+ * expired stays signed in while the refresh token is good. A failed call
+ * throws an HttpError with the reply's status; with `renew`, a renewal that
+ * says nothing about the session throws sessionUnknown's error instead of
+ * the 401, so the caller doesn't take it for a sign-out.
  */
 async function authRequest<T>(path: string, options?: RequestInit, renew = false): Promise<T> {
   const send = () => fetch(`${BASE}${path}`, {
@@ -83,10 +111,15 @@ async function authRequest<T>(path: string, options?: RequestInit, renew = false
     ...options,
   });
   let res = await send();
-  if (renew && res.status === 401 && await refreshSession() === 'renewed') res = await send();
+  if (renew && res.status === 401) {
+    const renewed = await refreshSession();
+    const unknown = sessionUnknown(renewed);
+    if (unknown) throw unknown;
+    if (renewed === 'renewed') res = await send();
+  }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.error?.toString() || `Request failed: ${res.status}`);
+    throw httpError(body.error?.toString() || `Request failed: ${res.status}`, res.status);
   }
   if (res.status === 204) return undefined as T;
   return res.json();
