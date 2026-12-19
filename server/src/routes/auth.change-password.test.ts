@@ -241,8 +241,11 @@ describe('POST /api/auth/change-password: the session must still be live', () =>
     expect((await login('pat@example.test', 'new-pass-456')).status).toBe(401);
   });
 
-  // The race itself: the logout lands while the new password is hashing.
-  it('a logout that lands during the new-password hash makes the change refuse (409), password unchanged', async () => {
+  /**
+   * Send a change, and once its new password is hashing run `during`, then
+   * let it finish. The hash is where a request waits longest.
+   */
+  async function changeWhile(cookie: string, during: () => Promise<void>) {
     const realHash = (await vi.importActual<typeof import('../auth/passwords.js')>('../auth/passwords.js')).hashPassword;
     let hashing!: () => void;
     const hashStarted = new Promise<void>(resolve => { hashing = resolve; });
@@ -253,14 +256,22 @@ describe('POST /api/auth/change-password: the session must still be live', () =>
       await released;
       return realHash(password);
     });
+    const changing = change(cookie, body).then(r => r);
+    await hashStarted;
+    await during();
+    release();
+    return changing;
+  }
+  const logoutWith = async (cookie: string) => {
+    expect((await request(app).post('/api/auth/logout').set('Cookie', cookie)).status).toBe(200);
+  };
+
+  // The race itself: the logout lands while the new password is hashing.
+  it('a logout that lands during the new-password hash makes the change refuse (409), password unchanged', async () => {
     const session = sessionFor(userId);
     const before = getUserById(userId)!;
 
-    const changing = change(session, body).then(r => r);
-    await hashStarted;
-    expect((await request(app).post('/api/auth/logout').set('Cookie', session)).status).toBe(200);
-    release();
-    const res = await changing;
+    const res = await changeWhile(session, () => logoutWith(session));
 
     expect(res.status).toBe(409);
     expect(res.body.code).toBe('session_ended');
@@ -270,48 +281,58 @@ describe('POST /api/auth/change-password: the session must still be live', () =>
     expect((await login('pat@example.test', 'old-pass-123')).status).toBe(200);
   });
 
-  // A grace record whose replacement a logout ended (#144) doesn't count.
-  // The session's own access token is refused first (401); with a live
-  // access token from another session, the refresh check refuses (409).
+  it("a logout with the access cookie alone, during the hash, refuses it too (the access token's session decides)", async () => {
+    const session = sessionFor(userId);
+    const res = await changeWhile(session, () => logoutWith(session.split('; ')[0]));
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('session_ended');
+  });
+
+  it("another session's logout during the hash doesn't refuse it", async () => {
+    const session = sessionFor(userId);
+    const res = await changeWhile(session, () => logoutWith(sessionFor(userId)));
+    expect(res.status).toBe(200);
+  });
+
+  // After a renewal and a logout (with either refresh token), the session's
+  // own access token is refused outright.
   it.each([
     ['the new token', (renewed: string, _old: string) => renewed],
     ['the old token (logout follows the rotation)', (_renewed: string, old: string) => old],
-  ])('after a renewal and a logout with %s, a change carrying the old token is refused', async (_label, logoutWith) => {
+  ])('after a renewal and a logout with %s, the old session cannot change it (401)', async (_label, pick) => {
     const session = sessionFor(userId);
     const old = session.split('; ')[1];
     const renewed = await request(app).post('/api/auth/refresh').set('Cookie', old);
     expect(renewed.status).toBe(200);
-    const out = await request(app).post('/api/auth/logout').set('Cookie', logoutWith(cookieFrom(renewed, 'refresh_token')!, old));
-    expect(out.status).toBe(200);
+    await logoutWith(pick(cookieFrom(renewed, 'refresh_token')!, old));
     const before = getUserById(userId)!.password_hash;
 
     expect((await change(session, body)).status).toBe(401);
-    const res = await change(`${cookieFor(userId)}; ${old}`, body);
-    expect(res.status).toBe(409);
-    expect(res.body.code).toBe('session_ended');
     expect(getUserById(userId)!.password_hash).toBe(before);
   });
 
-  it("a change carrying another user's just-renewed token (a live grace record, theirs) is refused (409)", async () => {
-    const theirs = sessionFor(adminId).split('; ')[1];
-    expect((await request(app).post('/api/auth/refresh').set('Cookie', theirs)).status).toBe(200);
-    const before = getUserById(userId)!.password_hash;
-
-    const res = await change(`${cookieFor(userId)}; ${theirs}`, body);
-    expect(res.status).toBe(409);
-    expect(getUserById(userId)!.password_hash).toBe(before);
-    expect((await login('admin@example.test', 'admin-pass-1')).status).toBe(200);
-  });
-
+  // The refresh cookie plays no part: only the access token's session does.
+  // None of these lets one user's request touch another user's account.
   it.each([
-    ['no refresh cookie at all', () => cookieFor(userId)],
-    ['an unknown refresh cookie', () => `${cookieFor(userId)}; refresh_token=not-a-real-token`],
-    ["another user's refresh cookie", () => `${cookieFor(userId)}; ${sessionFor(adminId).split('; ')[1]}`],
-  ])('refuses with %s, and changes nothing', async (_label, cookie) => {
-    const before = getUserById(userId)!.password_hash;
-    const res = await change(cookie(), body);
-    expect(res.status).toBe(409);
-    expect(getUserById(userId)!.password_hash).toBe(before);
+    ['no refresh cookie at all', () => ''],
+    ['an unknown refresh cookie', () => 'refresh_token=not-a-real-token'],
+    ["another user's refresh cookie", () => sessionFor(adminId).split('; ')[1]],
+    ["another user's just-renewed refresh cookie (a live grace record, theirs)", async () => {
+      const theirs = sessionFor(adminId).split('; ')[1];
+      expect((await request(app).post('/api/auth/refresh').set('Cookie', theirs)).status).toBe(200);
+      return theirs;
+    }],
+    ['a refresh cookie of a session that has ended', async () => {
+      const ended = sessionFor(userId);
+      await logoutWith(ended);
+      return ended.split('; ')[1];
+    }],
+  ])('a live session with %s changes it; the other account is untouched', async (_label, refresh) => {
+    const extra = await refresh();
+    const res = await change([cookieFor(userId), extra].filter(Boolean).join('; '), body);
+    expect(res.status).toBe(200);
+    expect((await login('pat@example.test', 'new-pass-456')).status).toBe(200);
+    expect((await login('admin@example.test', 'admin-pass-1')).status).toBe(200);
   });
 
   it('a renewal that rotated the token meanwhile is fine (the grace window)', async () => {
@@ -321,6 +342,20 @@ describe('POST /api/auth/change-password: the session must still be live', () =>
     expect(renewed.status).toBe(200);
     // The change still carries the old refresh cookie.
     expect((await change(session, body)).status).toBe(200);
+  });
+
+  // A renewal whose reply never reached the browser, long enough ago that
+  // its grace record is gone: the session lives on in the new row, so the
+  // change goes through (the refresh-cookie check refused it, 409).
+  it('a renewal reply lost past the grace window: the session is live, so the change goes through', async () => {
+    const session = sessionFor(userId);
+    expect((await request(app).post('/api/auth/refresh').set('Cookie', session.split('; ')[1])).status).toBe(200);
+    _resetRefreshGraceForTests();
+    const before = getUserById(userId)!.password_hash;
+
+    const res = await change(session, body);
+    expect(res.status).toBe(200);
+    expect(getUserById(userId)!.password_hash).not.toBe(before);
   });
 
   it('after a successful change, the old refresh token is cut off at once: no grace renewal', async () => {
@@ -336,11 +371,10 @@ describe('POST /api/auth/change-password: the session must still be live', () =>
     const info = vi.spyOn(logger, 'info');
     onTestFinished(() => info.mockRestore());
     const session = sessionFor(userId);
-    await request(app).post('/api/auth/logout').set('Cookie', session);
-    // A live access token (another session) with the ended refresh cookie.
-    await change(`${cookieFor(userId)}; ${session.split('; ')[1]}`, body);
+    await changeWhile(session, () => logoutWith(session));
     expect(info).toHaveBeenCalledWith({ userId }, 'auth: password change refused, this session ended while it was saving');
-    expect(JSON.stringify(info.mock.calls)).not.toContain(session.split('; ')[1].split('=')[1]);
+    const logged = JSON.stringify(info.mock.calls);
+    for (const part of session.split('; ')) expect(logged).not.toContain(part.split('=')[1]);
   });
 });
 

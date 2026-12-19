@@ -37,14 +37,18 @@ export function accessPayloadFor(user: {
   return { userId: user.id, email: user.email, role: user.role, tv: user.token_version, sid: sessionId };
 }
 
+/** The one algorithm access tokens are signed with, and the only one accepted. */
+const ACCESS_TOKEN_ALGORITHM = 'HS256';
+
 export function signAccessToken(payload: TokenPayload): string {
   return jwt.sign(payload, config.jwtSecret, {
+    algorithm: ACCESS_TOKEN_ALGORITHM,
     expiresIn: config.jwtAccessExpirySeconds,
   });
 }
 
 export function verifyAccessToken(token: string): TokenPayload {
-  return jwt.verify(token, config.jwtSecret) as TokenPayload;
+  return jwt.verify(token, config.jwtSecret, { algorithms: [ACCESS_TOKEN_ALGORITHM] }) as TokenPayload;
 }
 
 export function generateRefreshToken(): string {
