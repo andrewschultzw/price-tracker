@@ -185,7 +185,53 @@ describe('regional stores keyed apart (every-start pass)', () => {
     expect(pageOn(key)?.tracker_id).toBe(s.tracker);
   });
 
+  it("a tracker moves by its primary seller's URL (what it's re-keyed from), not an edited tracker URL", () => {
+    // trackers.url edited to the UK store alone (PUT /api/trackers/:id): the seller still reads the US page.
+    const edited = seedLegacy(US_URL, 20);
+    db().prepare('UPDATE trackers SET url = ? WHERE id = ?').run(UK_URL, edited.tracker);
+    // And the reverse: a UK seller under a tracker URL edited to the US store.
+    const reverse = seedLegacy(UK_URL, 9);
+    db().prepare('UPDATE trackers SET url = ? WHERE id = ?').run(US_URL, reverse.tracker);
+    pagesFor([{ key: US_KEY, tracker: edited.tracker, title: 'Made-up Widget' }]);
+    const slug = pageOn(US_KEY)!.slug;
+
+    runMigrations();
+    runMigrations();
+
+    expect(trackerKey(edited.tracker)).toBe(US_KEY);
+    expect(pageOn(US_KEY)).toMatchObject({ slug, tracker_id: edited.tracker, product_title: 'Made-up Widget' });
+    expect(trackerKey(reverse.tracker)).toBe(UK_KEY);
+  });
+
+  it.each([
+    ['a port', 'https://www.bestbuy.ca:443/en-ca/product/made-up/00000078', 'bestbuy.ca/en-ca/product/made-up/00000078'],
+    ['no path', 'https://www.bestbuy.ca?sku=00000079', 'bestbuy.ca/?sku=00000079'],
+    ['a trailing dot', 'https://www.ebay.co.uk./itm/100000000078', 'ebay.co.uk/itm/100000000078'],
+    ['amazon.com in its query', 'https://www.amazon.co.uk/s?k=made-up&from=www.amazon.com/', 'amazon.co.uk/s?from=www.amazon.com/&k=made-up'],
+  ])("moves a seller whose URL has %s (the pass's URL filter takes it)", (_label, url, key) => {
+    expect(normalizeTrackerUrl(url)).toBe(key);
+    const s = seedLegacy(url, 9);
+
+    runMigrations();
+
+    expect(sellerKey(s.seller)).toBe(key);
+    expect(priceKeys(s.seller)).toEqual([key]);
+  });
+
   describe('pages', () => {
+    it("doesn't move a page with its regional trackers when it's bound to a tracker outside them", () => {
+      const uk = seedLegacy(UK_URL, 9);
+      const other = seedLegacy('https://shop.example/made-up-other', 30);
+      // Left bound to a tracker that has since moved to another product.
+      pagesFor([{ key: US_KEY, tracker: other.tracker, title: 'Made-up Widget' }]);
+      const slug = pageOn(US_KEY)!.slug;
+
+      runMigrations();
+
+      expect(pageOn(US_KEY)).toMatchObject({ slug, product_title: 'Made-up Widget' });
+      expect(pageOn(UK_KEY)).toMatchObject({ tracker_id: uk.tracker });
+    });
+
     it('a titled page whose only trackers are on one regional store moves with them: slug, title and its history', async () => {
       const a = seedLegacy(UK_URL, 9);
       const b = seedLegacy(UK_URL, 11);

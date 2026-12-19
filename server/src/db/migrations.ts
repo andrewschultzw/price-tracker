@@ -1496,12 +1496,13 @@ function onRegionalStore(url: string): boolean {
 }
 
 /**
- * Cheap SQL pre-filter for onRegionalStore (a superset: LIKE ignores ASCII
- * case), so a start reads only the URLs that can be on a regional store,
- * not every Amazon.com seller.
+ * Cheap SQL pre-filter for onRegionalStore, so a start doesn't read every
+ * amazon.com seller: a superset (LIKE ignores ASCII case; '.ca%' also takes
+ * a port, a query, a trailing dot). It leaves out only the canonical
+ * amazon.com form every amazon.com product URL is stored in.
  */
-const REGIONAL_URL_FILTER =
-  "((url LIKE '%amazon.%' AND url NOT LIKE '%amazon.com/%') OR url LIKE '%ebay.%' OR url LIKE '%.ca/%' OR url LIKE '%.ca')";
+const regionalUrlFilter = (col: string): string =>
+  `((${col} LIKE '%amazon.%' AND ${col} NOT LIKE 'https://www.amazon.com/%') OR ${col} LIKE '%ebay.%' OR ${col} LIKE '%.ca%')`;
 
 /**
  * Key regional stores apart (normalizeTrackerUrl): rows keyed under their
@@ -1518,7 +1519,8 @@ const REGIONAL_URL_FILTER =
  * seller's keys on that store are re-made too (a read's final URL,
  * amazon.in/<title>/dp/<asin>, becomes amazon.in/dp/<asin>). Any other row
  * read on another page (a redirect) keeps its key. A tracker moves the same
- * way, when its own URL is on a regional store. Short links (a.co, amzn.to) can't be told
+ * way, by its primary seller's URL (what cron re-keys it from), when that
+ * is on a regional store. Short links (a.co, amzn.to) can't be told
  * apart: their seller and tracker move on their next read; their old rows
  * stay where they are.
  *
@@ -1553,7 +1555,7 @@ function rekeyRegionalStores(): { sellers: number; prices: number; alerts: numbe
     return remade && remade !== key ? remade : null;
   };
 
-  const sellers = db.prepare(`SELECT id, url FROM tracker_urls WHERE ${REGIONAL_URL_FILTER}`).all() as Array<{ id: number; url: string }>;
+  const sellers = db.prepare(`SELECT id, url FROM tracker_urls WHERE ${regionalUrlFilter('url')}`).all() as Array<{ id: number; url: string }>;
   const rowKeys = db.prepare(
     `SELECT page_key FROM tracker_urls WHERE id = ?
      UNION SELECT page_key FROM price_history WHERE tracker_url_id = ?
@@ -1573,8 +1575,13 @@ function rekeyRegionalStores(): { sellers: number; prices: number; alerts: numbe
     }
   }
 
-  const trackers = db.prepare(`SELECT id, url, normalized_url FROM trackers WHERE ${REGIONAL_URL_FILTER}`)
-    .all() as Array<{ id: number; url: string; normalized_url: string | null }>;
+  // A tracker's key follows its primary seller (cron re-keys it from that
+  // seller's reads), not trackers.url, which an edit can change alone.
+  const trackers = db.prepare(
+    `SELECT t.id, tu.url, t.normalized_url FROM trackers t
+       JOIN tracker_urls tu ON tu.tracker_id = t.id AND tu.position = 0
+      WHERE ${regionalUrlFilter('tu.url')}`,
+  ).all() as Array<{ id: number; url: string; normalized_url: string | null }>;
   const setTracker = db.prepare('UPDATE trackers SET normalized_url = ? WHERE id = ?');
   const movers: Array<{ id: number; prev: string; next: string }> = [];
   for (const t of trackers) {
