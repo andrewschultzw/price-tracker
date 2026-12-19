@@ -10,7 +10,7 @@ import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
 import { authMiddleware } from '../auth/middleware.js';
-import { signAccessToken } from '../auth/tokens.js';
+import { sessionToken } from '../auth/sessions.test-support.js';
 import { getAllSettings } from '../db/queries.js';
 import { extractPrice } from '../scraper/extractor.js';
 import { ADMIN_POLICY, EgressBlockedError, PUBLIC_ONLY } from '../net/egress.js';
@@ -79,7 +79,7 @@ let app: express.Express;
 let user = 0;
 let admin = 0;
 const cookie = (id: number) =>
-  `access_token=${signAccessToken({ userId: id, email: 'x@example.com', role: id === admin ? 'admin' : 'user' })}`;
+  `access_token=${sessionToken({ userId: id, email: 'x@example.com', role: id === admin ? 'admin' : 'user' })}`;
 
 beforeEach(async () => {
   resetCrypto();

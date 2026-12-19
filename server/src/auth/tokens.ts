@@ -12,23 +12,43 @@ export interface TokenPayload {
    * (signed before the column existed) counts as version 0.
    */
   tv?: number;
+  /**
+   * The session the token belongs to: refresh_tokens.session_id, which a
+   * session keeps across rotations. The token is accepted only while that
+   * session's refresh token exists, so logging out ends it at once. Tokens
+   * signed before sessions had ids have none and are refused (the client
+   * renews and gets one).
+   */
+  sid?: string;
 }
 
-/** The access-token claims for a user row, with its current token version. */
+/** A new session id: 128 random bits, hex. */
+export function newSessionId(): string {
+  return randomBytes(16).toString('hex');
+}
+
+/**
+ * The access-token claims for a user row, with its current token version,
+ * in the session `sessionId`.
+ */
 export function accessPayloadFor(user: {
   id: number; email: string; role: string; token_version: number;
-}): TokenPayload {
-  return { userId: user.id, email: user.email, role: user.role, tv: user.token_version };
+}, sessionId: string): TokenPayload {
+  return { userId: user.id, email: user.email, role: user.role, tv: user.token_version, sid: sessionId };
 }
+
+/** The one algorithm access tokens are signed with, and the only one accepted. */
+const ACCESS_TOKEN_ALGORITHM = 'HS256';
 
 export function signAccessToken(payload: TokenPayload): string {
   return jwt.sign(payload, config.jwtSecret, {
+    algorithm: ACCESS_TOKEN_ALGORITHM,
     expiresIn: config.jwtAccessExpirySeconds,
   });
 }
 
 export function verifyAccessToken(token: string): TokenPayload {
-  return jwt.verify(token, config.jwtSecret) as TokenPayload;
+  return jwt.verify(token, config.jwtSecret, { algorithms: [ACCESS_TOKEN_ALGORITHM] }) as TokenPayload;
 }
 
 export function generateRefreshToken(): string {

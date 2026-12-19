@@ -6,6 +6,7 @@ import { amazonStorefront } from '../lib/affiliate.js';
 import { buildSlug } from '../lib/build-slug.js';
 import { untitledSlug } from '../lib/public-name.js';
 import { createSlugForUrl, KEY_RULE, movePagesToKey } from './queries.js';
+import { fillSessionIds } from './user-queries.js';
 
 interface Migration {
   version: number;
@@ -1471,6 +1472,22 @@ const migrations: Migration[] = [
       run('CREATE INDEX IF NOT EXISTS idx_notifications_key_unchecked ON notifications(tracker_url_id) WHERE key_rule IS NULL');
     },
   },
+  {
+    version: 40,
+    description: 'refresh_tokens.session_id: access tokens end with their session',
+    up: () => {
+      const db = getDb();
+      const cols = refreshTokenColumns();
+      // No table: a migration test's partial schema (v1 makes it).
+      if (cols.length === 0) return;
+      if (!cols.includes('session_id')) db.exec('ALTER TABLE refresh_tokens ADD COLUMN session_id TEXT');
+      // Both columns: sessionIsLive and deleteSession match on both, and
+      // with session_id alone the planner (no ANALYZE stats) picks
+      // idx_refresh_tokens_user_id and walks all of the user's rows.
+      db.exec('CREATE INDEX IF NOT EXISTS idx_refresh_tokens_session_user ON refresh_tokens(session_id, user_id)');
+      logger.info({ sessions: fillSessionIds() }, 'Refresh tokens given session ids');
+    },
+  },
 ];
 
 /**
@@ -1827,6 +1844,18 @@ export function runMigrations(): void {
   if (sourced.sellers + sourced.alerts > 0) {
     logger.warn(sourced, 'Gave price sources to sellers and alerts an older build left without one');
   }
+
+  // A build without v40 (after a rollback) stores refresh tokens with no
+  // session id; v40's fill runs on every start too, so each gets its own.
+  // Their sessions' access tokens have no sid and are refused; the client
+  // renews, and the renewal signs one with the id given here.
+  const sessions = refreshTokenColumns().includes('session_id') ? fillSessionIds() : 0;
+  if (sessions > 0) logger.warn({ sessions }, 'Gave session ids to refresh tokens an older build stored without one');
+}
+
+/** refresh_tokens' columns; none when the table doesn't exist. */
+function refreshTokenColumns(): string[] {
+  return (getDb().pragma('table_info(refresh_tokens)') as { name: string }[]).map(c => c.name);
 }
 
 /**

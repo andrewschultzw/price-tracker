@@ -125,6 +125,30 @@ describe('signed-in helpers renew an expired session', () => {
     expect(count('/buy/tok/approve')).toBe(1);
   });
 
+  // L1: a renewal that never got the app's answer says nothing about the
+  // session, so the user stays signed in and can try again.
+  it.each([
+    ['the network fails', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['a proxy answers 502 (a deploy)', () => Promise.resolve(json(502, { error: 'Bad gateway' }))],
+    // Only a 401 from /auth/refresh means signed out; any other refusal is not one.
+    ['something in front of the app answers 403', () => Promise.resolve(json(403, { error: 'Forbidden' }))],
+  ])('when %s during a renewal: an error, no sign-out, no retry; the next call renews', async (_label, failure) => {
+    let down = true;
+    expiredSession();
+    const answer = route;
+    route = path => (path === '/auth/refresh' && down ? failure() : answer(path));
+
+    await expect(approveBuyIntent('tok')).rejects.toThrow("Couldn't reach the server to renew your session");
+    expect(navigated()).toBe(false);
+    expect(count('/buy/tok/approve')).toBe(1);
+
+    down = false;
+    await approveBuyIntent('tok');
+    expect(navigated()).toBe(false);
+    expect(count('/auth/refresh')).toBe(2);
+    expect(count('/buy/tok/approve')).toBe(3);
+  });
+
   it('two converted helpers that get a 401 at the same time share one renewal', async () => {
     expiredSession(200, path => json(200, path === '/invites' ? [] : [{ id: 1 }]));
     const [tokens, invites] = await Promise.all([listApiTokens(), getMyInvites()]);

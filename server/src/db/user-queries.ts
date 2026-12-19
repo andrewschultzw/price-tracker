@@ -286,18 +286,76 @@ export function deleteInviteCode(id: number): boolean {
 
 // --- Refresh Tokens ---
 
-export function storeRefreshToken(userId: number, token: string, expiresAt: string): void {
-  const tokenHash = hashToken(token);
-  getDb().prepare(`
-    INSERT INTO refresh_tokens (user_id, token_hash, expires_at)
-    VALUES (?, ?, ?)
-  `).run(userId, tokenHash, expiresAt);
+// A session is the chain of refresh tokens one sign-in rotates through; they
+// share a session_id (v40). Access tokens carry it as `sid` and are accepted
+// only while the session has a live refresh token (sessionIsLive).
+//
+// expires_at is always written by toISOString() ("2027-01-18T03:04:05.000Z"),
+// a fixed-width UTC string, so comparing it as text with another
+// toISOString() value orders it by time. SQLite's datetime('now') is
+// "2027-01-18 03:04:05": a different shape whose space sorts before the
+// ISO "T", so it sorted before every ISO value of the same day, and
+// `expires_at <= datetime('now')` kept tokens up to a day past expiry.
+
+/** The ISO form expires_at is stored in, for comparing like with like. */
+function isoAt(now: number): string {
+  return new Date(now).toISOString();
 }
 
-export function getRefreshTokenByHash(tokenHash: string): { id: number; user_id: number; expires_at: string } | undefined {
+export function storeRefreshToken(userId: number, token: string, expiresAt: string, sessionId: string): void {
+  const tokenHash = hashToken(token);
+  getDb().prepare(`
+    INSERT INTO refresh_tokens (user_id, token_hash, expires_at, session_id)
+    VALUES (?, ?, ?, ?)
+  `).run(userId, tokenHash, expiresAt, sessionId);
+}
+
+/**
+ * Rotation: the old refresh token is deleted and the new one stored in the
+ * same session, in one transaction, so the session never has no row.
+ */
+export function rotateRefreshToken(oldId: number, userId: number, token: string, expiresAt: string, sessionId: string): void {
+  const db = getDb();
+  db.transaction(() => {
+    db.prepare('DELETE FROM refresh_tokens WHERE id = ?').run(oldId);
+    storeRefreshToken(userId, token, expiresAt, sessionId);
+  })();
+}
+
+export interface StoredRefreshToken {
+  id: number;
+  user_id: number;
+  expires_at: string;
+  /** Null only for a row an older build wrote; every start fills those (fillSessionIds). */
+  session_id: string | null;
+}
+
+export function getRefreshTokenByHash(tokenHash: string): StoredRefreshToken | undefined {
   return getDb().prepare(
-    'SELECT id, user_id, expires_at FROM refresh_tokens WHERE token_hash = ?'
-  ).get(tokenHash) as { id: number; user_id: number; expires_at: string } | undefined;
+    'SELECT id, user_id, expires_at, session_id FROM refresh_tokens WHERE token_hash = ?'
+  ).get(tokenHash) as StoredRefreshToken | undefined;
+}
+
+/**
+ * Whether the session `sessionId` of `userId` is still live: it has a
+ * refresh token that hasn't expired. Logout, an admin reset, deactivation,
+ * endAllSessions and the expiry cleanup all end a session by deleting its
+ * rows; the expiry check here covers the time until the cleanup runs.
+ */
+export function sessionIsLive(sessionId: string, userId: number, now: number = Date.now()): boolean {
+  return getDb().prepare(
+    'SELECT 1 FROM refresh_tokens WHERE session_id = ? AND user_id = ? AND expires_at > ? LIMIT 1'
+  ).get(sessionId, userId, isoAt(now)) !== undefined;
+}
+
+/**
+ * End one session of one user: every refresh token in it. Matching the user
+ * too means a session id alone can never end someone else's session.
+ * Returns how many rows went.
+ */
+export function deleteSession(sessionId: string, userId: number): number {
+  return getDb().prepare('DELETE FROM refresh_tokens WHERE session_id = ? AND user_id = ?')
+    .run(sessionId, userId).changes;
 }
 
 export function deleteRefreshToken(id: number): void {
@@ -308,8 +366,21 @@ export function deleteAllRefreshTokensForUser(userId: number): void {
   getDb().prepare('DELETE FROM refresh_tokens WHERE user_id = ?').run(userId);
 }
 
-export function deleteExpiredRefreshTokens(): void {
-  getDb().prepare("DELETE FROM refresh_tokens WHERE expires_at <= datetime('now')").run();
+/** Delete refresh tokens whose expiry has passed (at `now` exactly counts). */
+export function deleteExpiredRefreshTokens(now: number = Date.now()): number {
+  return getDb().prepare('DELETE FROM refresh_tokens WHERE expires_at <= ?').run(isoAt(now)).changes;
+}
+
+/**
+ * Give every refresh token with no session id its own (v40, and every
+ * start: rows an older build wrote after a rollback). Each row so far was
+ * its own chain, since rotation keeps only the newest. randomblob() is
+ * evaluated per row. A no-op once every row has one.
+ */
+export function fillSessionIds(): number {
+  return getDb().prepare(
+    'UPDATE refresh_tokens SET session_id = lower(hex(randomblob(16))) WHERE session_id IS NULL'
+  ).run().changes;
 }
 
 // --- Orphan Assignment (first-run migration) ---

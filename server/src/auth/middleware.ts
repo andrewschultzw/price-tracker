@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import { verifyAccessToken, type TokenPayload } from './tokens.js';
-import { getAuthStateById } from '../db/user-queries.js';
+import { getAuthStateById, sessionIsLive } from '../db/user-queries.js';
 
 declare global {
   namespace Express {
@@ -18,8 +18,18 @@ declare global {
  * lasting out its 15 minutes. Role and email come from the row, not the
  * claims, so a demoted admin loses admin routes on the next request.
  *
- * Every place that accepts an access token goes through here
- * (authMiddleware, and /api/health's optional admin fields). It also says
+ * The token must also name its session (`sid`), and that session must still
+ * have an unexpired refresh token of the same user: logging out, or anything
+ * else that ends the session, ends its access tokens at once, including one
+ * in a renewal reply that lands after the logout. A token with no `sid`
+ * (signed before sessions had ids, or by an older build after a rollback)
+ * is refused; the client renews and gets one.
+ *
+ * Every place that accepts an access token as sign-in goes through here
+ * (authMiddleware, authAllowingPasswordChange, which /auth/me uses, and
+ * /api/health's optional admin fields), so all refuse the same tokens.
+ * (Logout only reads a verified token's `sid`, to know which session to
+ * end; it signs no one in.) It also says
  * whether the user must change their password; each caller decides what
  * that allows.
  */
@@ -36,8 +46,10 @@ export function authenticateAccessToken(
   if (!row || !row.is_active) return null;
   const tv = claims.tv ?? 0;
   if (tv !== row.token_version) return null;
+  const sid = claims.sid;
+  if (typeof sid !== 'string' || !sessionIsLive(sid, row.id)) return null;
   return {
-    user: { userId: row.id, email: row.email, role: row.role, tv },
+    user: { userId: row.id, email: row.email, role: row.role, tv, sid },
     mustChangePassword: row.must_change_password === 1,
   };
 }

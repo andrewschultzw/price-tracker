@@ -8,7 +8,8 @@ import { _setDbForTesting } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
 import { authMiddleware, adminMiddleware } from '../auth/middleware.js';
-import { signAccessToken, hashToken } from '../auth/tokens.js';
+import { hashToken, newSessionId } from '../auth/tokens.js';
+import { sessionToken } from '../auth/sessions.test-support.js';
 import { hashPassword, verifyPassword } from '../auth/passwords.js';
 import { createUser, getUserById, storeRefreshToken, getRefreshTokenByHash } from '../db/user-queries.js';
 import { apiKeyMiddleware } from '../auth/apiKey.js';
@@ -26,7 +27,7 @@ function makeApp(): express.Express {
 }
 
 function cookieFor(id: number, role: 'admin' | 'user'): string {
-  return `access_token=${signAccessToken({ userId: id, email: `u${id}@example.com`, role })}`;
+  return `access_token=${sessionToken({ userId: id, email: `u${id}@example.com`, role })}`;
 }
 
 let adminId: number;
@@ -47,7 +48,7 @@ afterEach(() => {
 
 describe('POST /api/admin/users/:id/reset-password', () => {
   it('sets the new password and signs the user out everywhere', async () => {
-    storeRefreshToken(userId, 'refresh-token-1', new Date(Date.now() + 86_400_000).toISOString());
+    storeRefreshToken(userId, 'refresh-token-1', new Date(Date.now() + 86_400_000).toISOString(), newSessionId());
     expect(getRefreshTokenByHash(hashToken('refresh-token-1'))).toBeDefined();
 
     const res = await request(makeApp())

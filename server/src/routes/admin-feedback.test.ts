@@ -20,7 +20,7 @@ import { setSetting } from '../db/queries.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
 import { apiKeyMiddleware } from '../auth/apiKey.js';
 import { authMiddleware, adminMiddleware } from '../auth/middleware.js';
-import { signAccessToken } from '../auth/tokens.js';
+import { sessionToken } from '../auth/sessions.test-support.js';
 import { _setUploadsDirForTests } from '../feedback/storage.js';
 import { MAX_PUSHES_PER_HOUR, _resetAdminPushCountsForTests, notifyAdminsOfFeedback } from '../feedback/notify-admins.js';
 import { createFeedback } from '../feedback/queries.js';
@@ -42,7 +42,7 @@ function seedUser(email: string, role: 'user' | 'admin' = 'user', displayName = 
 }
 
 function cookie(userId: number, role: 'user' | 'admin' = 'user'): string {
-  return `access_token=${signAccessToken({ userId, email: 'someone@example.test', role })}`;
+  return `access_token=${sessionToken({ userId, email: 'someone@example.test', role })}`;
 }
 
 /** The same order as index.ts: user feedback, the app-wide parsers, the cookie-only inbox, then the general admin mount (API keys allowed), then the app's error handler last. */

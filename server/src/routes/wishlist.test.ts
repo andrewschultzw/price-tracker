@@ -14,7 +14,7 @@ import {
   generateOrGetWishlistShareToken,
 } from '../db/queries.js';
 import wishlistRoutes from './wishlist.js';
-import { signAccessToken } from '../auth/tokens.js';
+import { sessionToken } from '../auth/sessions.test-support.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
 
 function makeApp(): express.Express {
@@ -33,7 +33,7 @@ function seedUser(email: string): number {
 }
 
 function authCookie(userId: number, role: 'user' | 'admin' = 'user'): string {
-  const token = signAccessToken({ userId, email: 'x@x.com', role });
+  const token = sessionToken({ userId, email: 'x@x.com', role });
   return `access_token=${token}`;
 }
 

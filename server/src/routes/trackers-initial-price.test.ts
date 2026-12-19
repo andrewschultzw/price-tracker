@@ -30,7 +30,7 @@ import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
 import { authMiddleware } from '../auth/middleware.js';
-import { signAccessToken } from '../auth/tokens.js';
+import { sessionToken } from '../auth/sessions.test-support.js';
 import { setSetting, getDueTrackerUrls, createTracker, addTrackerUrl, addPriceRecord, deletePriceHistoryForTrackerUrl } from '../db/queries.js';
 import { logger } from '../logger.js';
 import { checkTrackerUrl } from '../scheduler/cron.js';
@@ -59,7 +59,7 @@ function seedUser(email: string): number {
     `INSERT INTO users (email, password_hash, display_name, role, is_active) VALUES (?, 'h', 'Pat', 'user', 1)`,
   ).run(email).lastInsertRowid);
 }
-const cookieFor = (id: number) => `access_token=${signAccessToken({ userId: id, email: 'pat@example.test', role: 'user' })}`;
+const cookieFor = (id: number) => `access_token=${sessionToken({ userId: id, email: 'pat@example.test', role: 'user' })}`;
 
 const priced = (price: number) => ({ price, currency: 'USD', strategy: 'json-ld', finalUrl: URL, title: 'Widget' });
 

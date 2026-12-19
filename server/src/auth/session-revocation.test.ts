@@ -9,12 +9,13 @@ import { initializeSchema } from '../db/schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
 import { authMiddleware, adminMiddleware, authenticateAccessToken, bearerUser } from './middleware.js';
 import { apiKeyMiddleware } from './apiKey.js';
-import { signAccessToken, accessPayloadFor } from './tokens.js';
+import { sessionToken, sessionTokenForUser } from './sessions.test-support.js';
 import { hashPassword } from './passwords.js';
 import { _resetRefreshGraceForTests } from './refresh-grace.js';
 import {
   createUser, getUserById, setUserPassword, storeRefreshToken,
 } from '../db/user-queries.js';
+import { newSessionId } from './tokens.js';
 import { createUserApiToken, findActiveTokenByHash } from '../db/queries.js';
 import { createHash } from 'crypto';
 import authRoutes from '../routes/auth.js';
@@ -45,7 +46,7 @@ function makeApp(): express.Express {
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
 function tokenFor(id: number): string {
-  return signAccessToken(accessPayloadFor(getUserById(id)!));
+  return sessionTokenForUser(getUserById(id)!);
 }
 const cookieFor = (id: number) => `access_token=${tokenFor(id)}`;
 
@@ -83,13 +84,13 @@ describe('token version', () => {
   });
 
   it('accepts a token signed before this change (no tv) while the version is 0', async () => {
-    const legacy = signAccessToken({ userId, email: 'pat@example.test', role: 'user' });
+    const legacy = sessionToken({ userId, email: 'pat@example.test', role: 'user' });
     const res = await request(app).get('/api/thing/me').set('Cookie', `access_token=${legacy}`);
     expect(res.status).toBe(200);
   });
 
   it('refuses that legacy token once the version has moved on', async () => {
-    const legacy = signAccessToken({ userId, email: 'pat@example.test', role: 'user' });
+    const legacy = sessionToken({ userId, email: 'pat@example.test', role: 'user' });
     setUserPassword(userId, await hashPassword('new-pass-456'), { revokeApiTokens: false, mustChange: false });
     const res = await request(app).get('/api/thing/me').set('Cookie', `access_token=${legacy}`);
     expect(res.status).toBe(401);
@@ -98,7 +99,7 @@ describe('token version', () => {
 
 describe('setUserPassword', () => {
   it('sets the hash, bumps the version, deletes refresh tokens, and reports revoked keys', async () => {
-    storeRefreshToken(userId, 'refresh-a', new Date(Date.now() + 86_400_000).toISOString());
+    storeRefreshToken(userId, 'refresh-a', new Date(Date.now() + 86_400_000).toISOString(), newSessionId());
     createUserApiToken(userId, 'extension');
     const otherKey = createUserApiToken(adminId, 'admin extension');
     const hash = await hashPassword('new-pass-456');
@@ -120,7 +121,7 @@ describe('setUserPassword', () => {
   });
 
   it('is all or nothing: a failing step leaves the password, version and sessions as they were', async () => {
-    storeRefreshToken(userId, 'refresh-c', new Date(Date.now() + 86_400_000).toISOString());
+    storeRefreshToken(userId, 'refresh-c', new Date(Date.now() + 86_400_000).toISOString(), newSessionId());
     const before = getUserById(userId)!;
     // Make the last step (revoking API keys) fail.
     getDb().exec('DROP TABLE user_api_tokens');
@@ -236,7 +237,7 @@ describe('refresh after a reset', () => {
 
   it('a renewal signs the current version', async () => {
     getDb().prepare('UPDATE users SET token_version = 3 WHERE id = ?').run(userId);
-    storeRefreshToken(userId, 'refresh-b', new Date(Date.now() + 86_400_000).toISOString());
+    storeRefreshToken(userId, 'refresh-b', new Date(Date.now() + 86_400_000).toISOString(), newSessionId());
     const res = await request(app).post('/api/auth/refresh').set('Cookie', 'refresh_token=refresh-b');
     expect(res.status).toBe(200);
     const access = (res.headers['set-cookie'] as unknown as string[]).find(c => c.startsWith('access_token='))!.split(';')[0];

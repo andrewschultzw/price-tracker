@@ -8,7 +8,7 @@ import { initializeSchema } from '../db/schema.js';
 import { authMiddleware } from '../auth/middleware.js';
 import { createInviteCode } from '../db/user-queries.js';
 import inviteRoutes from './invites.js';
-import { signAccessToken } from '../auth/tokens.js';
+import { sessionToken } from '../auth/sessions.test-support.js';
 import { config } from '../config.js';
 
 function makeApp(): express.Express {
@@ -31,7 +31,7 @@ function seedUser(email: string, role: 'user' | 'admin' = 'user'): number {
 }
 
 function authCookie(userId: number, role: 'user' | 'admin' = 'user'): string {
-  const token = signAccessToken({ userId, email: 'x@x.com', role });
+  const token = sessionToken({ userId, email: 'x@x.com', role });
   return `access_token=${token}`;
 }
 

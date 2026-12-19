@@ -41,6 +41,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const me = await getMe();
       setUser(me);
     } catch {
+      // TODO(debt): a renewal that couldn't reach the server (offline, a 502
+      // or 429) lands here too and shows the login page, though the session
+      // may be fine; a reload recovers. See tasks/todo.md.
       setUser(null);
     } finally {
       setLoading(false);

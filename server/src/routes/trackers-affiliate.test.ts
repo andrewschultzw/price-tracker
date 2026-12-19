@@ -8,7 +8,7 @@ import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
 import { authMiddleware } from '../auth/middleware.js';
-import { signAccessToken } from '../auth/tokens.js';
+import { sessionToken } from '../auth/sessions.test-support.js';
 import { config } from '../config.js';
 
 /**
@@ -51,7 +51,7 @@ function seedAmazonTracker(userId: number): number {
 }
 
 function authCookie(userId: number): string {
-  const token = signAccessToken({ userId, email: 'a@x.com', role: 'user' });
+  const token = sessionToken({ userId, email: 'a@x.com', role: 'user' });
   return `access_token=${token}`;
 }
 

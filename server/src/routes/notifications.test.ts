@@ -8,7 +8,7 @@ import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
 import { authMiddleware } from '../auth/middleware.js';
-import { signAccessToken } from '../auth/tokens.js';
+import { sessionToken } from '../auth/sessions.test-support.js';
 import notificationsRouter from './notifications.js';
 
 function seedUser(email: string): number {
@@ -33,7 +33,7 @@ function seedNotification(trackerId: number, readAt: string | null = null): numb
 }
 
 function authCookie(userId: number): string {
-  const token = signAccessToken({ userId, email: 'x@x.com', role: 'user' });
+  const token = sessionToken({ userId, email: 'x@x.com', role: 'user' });
   return `access_token=${token}`;
 }
 

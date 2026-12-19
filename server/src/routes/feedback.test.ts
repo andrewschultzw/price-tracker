@@ -15,7 +15,7 @@ import { initializeSchema } from '../db/schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
 import { apiKeyMiddleware } from '../auth/apiKey.js';
 import { authMiddleware } from '../auth/middleware.js';
-import { signAccessToken } from '../auth/tokens.js';
+import { sessionToken } from '../auth/sessions.test-support.js';
 import { _setUploadsDirForTests } from '../feedback/storage.js';
 import { createFeedbackRouter, mountFeedback, type FeedbackRateLimits } from './feedback.js';
 
@@ -28,7 +28,7 @@ function seedUser(email: string, role: 'user' | 'admin' = 'user'): number {
 }
 
 function cookie(userId: number, role: 'user' | 'admin' = 'user'): string {
-  return `access_token=${signAccessToken({ userId, email: 'someone@example.test', role })}`;
+  return `access_token=${sessionToken({ userId, email: 'someone@example.test', role })}`;
 }
 
 /** The same order as index.ts: feedback before the app-wide 100kb parser, then the API-key routes. */

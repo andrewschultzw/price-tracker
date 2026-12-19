@@ -8,7 +8,7 @@ import { initializeSchema } from '../db/schema.js';
 import { authMiddleware } from '../auth/middleware.js';
 import { createUserApiToken } from '../db/queries.js';
 import apiTokenRoutes from './api-tokens.js';
-import { signAccessToken } from '../auth/tokens.js';
+import { sessionToken } from '../auth/sessions.test-support.js';
 
 function makeApp(): express.Express {
   const app = express();
@@ -26,7 +26,7 @@ function seedUser(email: string): number {
 }
 
 function authCookie(userId: number, role: 'user' | 'admin' = 'user'): string {
-  const token = signAccessToken({ userId, email: 'x@x.com', role });
+  const token = sessionToken({ userId, email: 'x@x.com', role });
   return `access_token=${token}`;
 }
 

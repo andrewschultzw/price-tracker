@@ -13,7 +13,7 @@ import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/set
 import { apiKeyMiddleware } from '../auth/apiKey.js';
 import { agentKeyMiddleware } from '../auth/agentKey.js';
 import { authMiddleware, adminMiddleware } from '../auth/middleware.js';
-import { signAccessToken } from '../auth/tokens.js';
+import { sessionToken } from '../auth/sessions.test-support.js';
 import { _setUploadsDirForTests, newFileId, saveFile } from '../feedback/storage.js';
 import { createFeedback, type FeedbackStatus } from '../feedback/queries.js';
 import { MAX_ACTIVE_AGENT_KEYS, hashAgentKey, touchAgentKey } from '../feedback/agent-keys.js';
@@ -33,7 +33,7 @@ function seedUser(email: string, role: 'user' | 'admin' = 'user', displayName = 
 }
 
 function cookie(userId: number, role: 'user' | 'admin' = 'user'): string {
-  return `access_token=${signAccessToken({ userId, email: 'someone@example.test', role })}`;
+  return `access_token=${sessionToken({ userId, email: 'someone@example.test', role })}`;
 }
 
 /** The same order as index.ts. */

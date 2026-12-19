@@ -8,7 +8,7 @@ import { initializeSchema } from '../db/schema.js';
 import { authMiddleware } from '../auth/middleware.js';
 import { createTracker } from '../db/queries.js';
 import trackerRoutes from './trackers.js';
-import { signAccessToken } from '../auth/tokens.js';
+import { sessionToken } from '../auth/sessions.test-support.js';
 
 /**
  * GET /api/trackers/match — the share-target dedup lookup (phase 2).
@@ -32,7 +32,7 @@ function seedUser(email: string): number {
 }
 
 function authCookie(userId: number): string {
-  const token = signAccessToken({ userId, email: 'x@x.com', role: 'user' });
+  const token = sessionToken({ userId, email: 'x@x.com', role: 'user' });
   return `access_token=${token}`;
 }
 
