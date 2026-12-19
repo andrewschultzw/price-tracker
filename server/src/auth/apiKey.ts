@@ -3,6 +3,7 @@ import { timingSafeEqual, createHash } from 'crypto';
 import { getUserById } from '../db/user-queries.js';
 import { findActiveTokenByHash, touchTokenLastUsed } from '../db/queries.js';
 import { logger } from '../logger.js';
+import { loggablePath } from '../lib/log-path.js';
 import { PASSWORD_CHANGE_REQUIRED } from './middleware.js';
 
 export function apiKeyMiddleware(req: Request, res: Response, next: NextFunction): void {
@@ -39,7 +40,7 @@ export function apiKeyMiddleware(req: Request, res: Response, next: NextFunction
       }
       req.user = { userId: user.id, email: user.email, role: user.role };
       logger.info(
-        { source: 'api-key', path: req.path, method: req.method, userId: user.id },
+        { source: 'api-key', path: loggablePath(req), method: req.method, userId: user.id },
         'API key auth succeeded',
       );
       next();
@@ -73,7 +74,7 @@ export function apiKeyMiddleware(req: Request, res: Response, next: NextFunction
     touchTokenLastUsed(token.id);
     req.user = { userId: user.id, email: user.email, role: user.role };
     logger.info(
-      { source: 'user-token', path: req.path, method: req.method, userId: user.id, tokenId: token.id },
+      { source: 'user-token', path: loggablePath(req), method: req.method, userId: user.id, tokenId: token.id },
       'API key auth succeeded',
     );
     next();

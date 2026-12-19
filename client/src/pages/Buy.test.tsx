@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import Buy from './Buy';
 import * as api from '../api';
 
@@ -91,6 +91,37 @@ describe('Buy confirmation page', () => {
   const httpError = (status: number) => Object.assign(new Error(`failed: ${status}`), { status });
   const priceField = () => screen.getByLabelText(/price you paid/i) as HTMLInputElement;
 
+  it("a late reply for the token before never lands on the next token's page, nor is its price sent with that token", async () => {
+    let finishA!: () => void;
+    const viewA = { ...approvedView(), intent: { ...approvedView().intent, price_at_arm: 10 }, tracker: { id: 8, name: 'Made-up Gadget A' } };
+    vi.mocked(api.getBuyIntent).mockImplementation(token => token === 'tok-a'
+      ? new Promise(resolve => { finishA = () => resolve(viewA); })
+      : Promise.resolve(approvedView()));
+    vi.mocked(api.resolveBuyIntent).mockResolvedValue();
+    let go!: (to: string) => void;
+    function Navigator() {
+      go = useNavigate();
+      return null;
+    }
+    render(
+      <MemoryRouter initialEntries={['/buy/tok-a']}>
+        <Navigator />
+        <Routes>
+          <Route path="/buy/:token" element={<Buy />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    act(() => go('/buy/tok-b'));
+    await screen.findByRole('button', { name: /yes, bought it/i });
+    await act(async () => { finishA(); });
+
+    expect(screen.getByText('🛒 Widget Pro')).toBeInTheDocument();
+    expect(screen.queryByText(/made-up gadget a/i)).toBeNull();
+    expect(priceField().value).toBe('49.99');
+    fireEvent.click(screen.getByRole('button', { name: /yes, bought it/i }));
+    await waitFor(() => expect(api.resolveBuyIntent).toHaveBeenCalledWith('tok-b', 'purchased', 49.99));
+  });
+
   it('Approve opens nothing itself; the approved page offers a real store link (no opener, no referrer)', async () => {
     vi.mocked(api.getBuyIntent).mockResolvedValueOnce(armed).mockResolvedValueOnce(approvedView());
     vi.mocked(api.approveBuyIntent).mockResolvedValue({ buyUrl: 'https://www.amazon.com/dp/B001234' } as never);
@@ -115,7 +146,8 @@ describe('Buy confirmation page', () => {
     expect(await screen.findByText(/didn't look safe to open/i)).toBeInTheDocument();
     expect(screen.queryByRole('link')).toBeNull();
     expect(screen.queryByText(/open on amazon/i)).toBeNull();
-    expect(logged).toHaveBeenCalled();
+    // Logged from an effect, which can run just after the text appears.
+    await waitFor(() => expect(logged).toHaveBeenCalledWith('buy: refusing to link a non-http(s) buy URL', { trackerId: 7 }));
     expect(JSON.stringify(logged.mock.calls)).not.toContain('secret-token-2');
   });
 

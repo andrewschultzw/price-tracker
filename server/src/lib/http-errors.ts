@@ -1,5 +1,6 @@
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { logger } from '../logger.js';
+import { loggablePath } from './log-path.js';
 
 // TODO(debt): async handlers in routes/auth.ts, browser-box.ts, favicon.ts
 // and trackers.ts /:id/check aren't wrapped yet (tasks/todo.md).
@@ -34,7 +35,7 @@ export function appErrorHandler(err: unknown, req: Request, res: Response, next:
   // TODO(debt): body-parser's JSON SyntaxError carries the raw request body
   // (err.body), so a malformed login or register body logs the password.
   // Drop `body` from logged errors (tasks/todo.md).
-  const fields = { err, method: req.method, path: req.path, userId: req.user?.userId, status };
+  const fields = { err, method: req.method, path: loggablePath(req), userId: req.user?.userId, status };
   if (status >= 500) logger.error(fields, 'Request failed');
   else logger.warn(fields, 'Request rejected');
   // Already streaming a response: let Express end the connection.

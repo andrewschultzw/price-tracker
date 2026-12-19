@@ -89,6 +89,8 @@ const resolveSchema = z.discriminatedUnion('outcome', [
 buyRouter.post('/:token/resolve', (req: Request, res: Response) => {
   const found = ownedIntent(String(req.params.token), req.user!.userId);
   if (!found) return res.status(404).json({ error: 'not found' });
+  // TODO(debt): an expired intent the sweep hasn't reached yet still resolves, and
+  // approves (tasks/todo.md).
   if (found.intent.status !== 'approved') {
     return res.status(409).json({ error: `cannot resolve a ${found.intent.status} intent` });
   }

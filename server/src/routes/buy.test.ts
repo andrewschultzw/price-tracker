@@ -12,6 +12,7 @@ import { sessionToken } from '../auth/sessions.test-support.js';
 import { createIntent } from '../db/purchase-intents.js';
 import { buyRouter } from './buy.js';
 import { logger } from '../logger.js';
+import { appErrorHandler } from '../lib/http-errors.js';
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -424,5 +425,39 @@ describe('POST /api/buy/:token/resolve: the price the owner paid', () => {
     const call = warn.mock.calls.find(c => typeof c[1] === 'string' && c[1].startsWith(`buy: ${step} failed`));
     expect(call?.[0]).toMatchObject({ intent_id: r.intent.id, tracker_id: r.trackerId });
     expect(JSON.stringify(warn.mock.calls)).not.toContain(r.intent.token);
+  });
+});
+
+describe('the token never reaches a log line through the path', () => {
+  function wiredApp(): express.Express {
+    // As index.ts wires it: body parsing for every route, the error handler last.
+    const app = makeApp();
+    app.use(appErrorHandler);
+    return app;
+  }
+
+  it('a malformed JSON body to /api/buy/<token>/resolve: a 400, logged with the token redacted', async () => {
+    const userId = seedUser('pat@example.test');
+    const intent = seedArmedIntent(seedTracker(userId));
+    const warn = vi.spyOn(logger, 'warn').mockImplementation((() => {}) as never);
+    const res = await request(wiredApp())
+      .post(`/api/buy/${intent.token}/resolve`).set('Cookie', authCookie(userId))
+      .set('Content-Type', 'application/json').send('{"outcome":"purchased","purchase_price":NaN}');
+    expect(res.status).toBe(400);
+    const call = warn.mock.calls.find(c => c[1] === 'Request rejected');
+    expect((call?.[0] as { path: string }).path).toBe('/api/buy/[redacted]/resolve');
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(intent.token);
+  });
+
+  it('a fault inside the route (its database read): a 500, logged with the token redacted', async () => {
+    const userId = seedUser('pat@example.test');
+    const intent = seedArmedIntent(seedTracker(userId));
+    getDb().exec('DROP TABLE purchase_intents');
+    const error = vi.spyOn(logger, 'error').mockImplementation((() => {}) as never);
+    const res = await request(wiredApp()).get(`/api/buy/${intent.token}`).set('Cookie', authCookie(userId));
+    expect(res.status).toBe(500);
+    const call = error.mock.calls.find(c => c[1] === 'Request failed');
+    expect((call?.[0] as { path: string }).path).toBe('/api/buy/[redacted]');
+    expect(JSON.stringify(error.mock.calls)).not.toContain(intent.token);
   });
 });
