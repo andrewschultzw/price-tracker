@@ -5,7 +5,9 @@ import request from 'supertest';
 import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import { apiKeyMiddleware } from './apiKey.js';
+import { PASSWORD_CHANGE_REQUIRED } from './middleware.js';
 import { createUserApiToken } from '../db/queries.js';
+import { setUserPassword } from '../db/user-queries.js';
 import { logger } from '../logger.js';
 
 function seedUser(email = 'a@x.com'): number {
@@ -134,6 +136,29 @@ describe('apiKeyMiddleware — global PRICE_TRACKER_API_KEY', () => {
     process.env.PRICE_TRACKER_API_KEY_USER_ID = '99999';
     const res = await request(makeApp()).get('/').set('X-API-Key', 'test-api-key-123456');
     expect(res.status).toBe(401);
+  });
+
+  it("is refused while its user must change their password (an admin reset), and works again once they have", async () => {
+    const userId = Number(process.env.PRICE_TRACKER_API_KEY_USER_ID);
+    setUserPassword(userId, 'admin-picked-hash', { revokeApiTokens: true, mustChange: true });
+    const warn = vi.spyOn(logger, 'warn').mockImplementation((() => {}) as never);
+    try {
+      const refused = await request(makeApp()).get('/').set('X-API-Key', 'test-api-key-123456');
+      expect(refused.status).toBe(403);
+      expect(refused.body).toEqual(PASSWORD_CHANGE_REQUIRED);
+      // Once, at warn, with the user id only.
+      const lines = warn.mock.calls.filter(c => c[1] === 'Shared API key refused: its user must change their password');
+      expect(lines).toHaveLength(1);
+      expect(lines[0][0]).toEqual({ userId });
+    } finally {
+      warn.mockRestore();
+    }
+
+    // The user picks their own password: the flag clears, and the key works again.
+    setUserPassword(userId, 'user-picked-hash', { revokeApiTokens: false, mustChange: false });
+    const accepted = await request(makeApp()).get('/').set('X-API-Key', 'test-api-key-123456');
+    expect(accepted.status).toBe(200);
+    expect(accepted.body.userId).toBe(userId);
   });
 
   it('empty header → next() without req.user (treated as absent)', async () => {

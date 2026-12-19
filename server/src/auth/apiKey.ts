@@ -38,6 +38,15 @@ export function apiKeyMiddleware(req: Request, res: Response, next: NextFunction
         res.status(401).json({ error: 'Invalid API key' });
         return;
       }
+      // An admin reset revokes the user's own keys, but it can't revoke this
+      // one (it lives in the server's environment). A forced reset usually
+      // means the account may be compromised, so the key is refused until
+      // the password is changed, as a session or per-user key would be.
+      if (user.must_change_password) {
+        logger.warn({ userId: user.id }, 'Shared API key refused: its user must change their password');
+        res.status(403).json(PASSWORD_CHANGE_REQUIRED);
+        return;
+      }
       req.user = { userId: user.id, email: user.email, role: user.role };
       logger.info(
         { source: 'api-key', path: loggablePath(req), method: req.method, userId: user.id },
@@ -64,8 +73,8 @@ export function apiKeyMiddleware(req: Request, res: Response, next: NextFunction
       return;
     }
     // An admin reset revokes every key and sets the flag, so this only
-    // catches a key that somehow outlived it. (The global key above is not
-    // a user's own credential and is left alone.)
+    // catches a key that somehow outlived it. (The shared key above gets the
+    // same check.)
     if (user.must_change_password) {
       logger.warn({ tokenId: token.id, userId: user.id }, 'User token refused: its user must change their password');
       res.status(403).json(PASSWORD_CHANGE_REQUIRED);
