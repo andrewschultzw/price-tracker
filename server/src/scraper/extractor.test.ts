@@ -87,6 +87,7 @@ describe('isPageWideRegexUnsafeHost', () => {
     'amazon.de',
     'a.co',
     'amzn.to',
+    'amzn.eu',
   ])('flags %s as unsafe', (host) => {
     expect(isPageWideRegexUnsafeHost(host)).toBe(true);
   });
@@ -154,6 +155,16 @@ describe('extractPrice() pipeline — Amazon regex bypass', () => {
       finalUrl: 'https://www.amazon.com/dp/B0EXAMPLE',
     });
     await expect(extractPrice('https://amzn.to/4bQZqyA')).rejects.toThrow(
+      ScrapeError,
+    );
+  });
+
+  it('throws on an amzn.eu short link even when the fetch did not follow it', async () => {
+    vi.mocked(fetchPageContent).mockResolvedValue({
+      html: amazonNoiseHtml,
+      finalUrl: 'https://amzn.eu/d/MadeUpEu1',
+    });
+    await expect(extractPrice('https://amzn.eu/d/MadeUpEu1')).rejects.toThrow(
       ScrapeError,
     );
   });
