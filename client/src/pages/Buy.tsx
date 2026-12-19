@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { getBuyIntent, approveBuyIntent, resolveBuyIntent, type BuyIntentView } from '../api';
 import { SafeLink, safeHttpUrl } from '../components/SafeLink';
@@ -9,22 +9,60 @@ type State =
   | { kind: 'not-found' }
   | { kind: 'error'; message: string };
 
+/** The largest price the server takes (routes/buy.ts). */
+const MAX_PRICE = 1_000_000;
+
+/** What a failed Approve or Resolve tells the user. Never the raw error. */
+function failureMessage(err: unknown): string {
+  const status = (err as { status?: number } | null)?.status;
+  if (status === 429) return 'Too many requests, try again in a moment.';
+  if (status === 409) return 'This purchase changed meanwhile. Here is where it stands now.';
+  if (status === undefined) return "Couldn't reach the server. Check your connection and try again.";
+  return 'Something went wrong. Try again.';
+}
+
+/** The price typed, as a number the server takes, or null. */
+function parsePrice(text: string): number | null {
+  if (text.trim() === '') return null;
+  const n = Number(text);
+  if (!Number.isFinite(n) || n < 0 || n > MAX_PRICE) return null;
+  return Math.round(n * 100) / 100;
+}
+
 export default function Buy() {
   const { token } = useParams<{ token: string }>();
   const [state, setState] = useState<State>({ kind: 'loading' });
   const [busy, setBusy] = useState(false);
+  // Set at once, unlike busy: a double click lands before the re-render
+  // that disables the button.
+  const inFlight = useRef(false);
   const [notice, setNotice] = useState('');
+  const [paid, setPaid] = useState('');
 
   const load = () => {
     if (!token) { setState({ kind: 'not-found' }); return; }
     setState({ kind: 'loading' });
     getBuyIntent(token)
-      .then(data => setState({ kind: 'ready', data }))
+      .then(data => {
+        setPaid(data.intent.price_at_arm.toFixed(2));
+        setState({ kind: 'ready', data });
+      })
       .catch(err => setState(err.message === 'NOT_FOUND'
         ? { kind: 'not-found' }
         : { kind: 'error', message: String(err.message ?? err) }));
   };
   useEffect(load, [token]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Before any early return: hooks run in the same order on every render.
+  const loaded = state.kind === 'ready' ? state.data : null;
+  const unsafeStoreLink = loaded !== null && loaded.buyUrl !== null && safeHttpUrl(loaded.buyUrl) === null;
+  const loadedTrackerId = loaded?.tracker.id;
+  useEffect(() => {
+    if (unsafeStoreLink) {
+      // No token in the log: it is the bearer capability for this page.
+      console.error('buy: refusing to link a non-http(s) buy URL', { trackerId: loadedTrackerId });
+    }
+  }, [unsafeStoreLink, loadedTrackerId]);
 
   if (state.kind === 'loading') return <div className="p-6">Loading…</div>;
   if (state.kind === 'not-found') return <div className="p-6">This purchase link isn't valid anymore.</div>;
@@ -32,38 +70,39 @@ export default function Buy() {
 
   const { intent, tracker, buyUrl } = state.data;
   const isOpen = intent.status === 'armed' || intent.status === 'approved';
+  const paidPrice = parsePrice(paid);
 
-  // TODO(debt): a failed approve or resolve has no catch, so the user sees
-  // nothing (see tasks/todo.md).
-  const onApprove = async () => {
-    if (!token) return;
+  /** Run one Approve or Resolve call; a failure is shown, logged and never thrown. */
+  const run = async (step: 'approve' | 'resolve', call: () => Promise<unknown>) => {
+    if (!token || inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
+    setNotice('');
     try {
-      const { buyUrl: url } = await approveBuyIntent(token);
-      const safe = safeHttpUrl(url);
-      if (safe) {
-        window.open(safe, '_blank', 'noopener,noreferrer');
-        setNotice('');
-      } else {
-        // No token in the log: it is the bearer capability for this page.
-        console.error('buy: refusing to open a non-http(s) buy URL', { trackerId: tracker.id });
-        setNotice("Approved, but the store link didn't look safe to open.");
-      }
+      await call();
       load();
-    } finally { setBusy(false); }
+    } catch (err) {
+      // No token in the log: it is the bearer capability for this page.
+      console.error(`buy: ${step} failed`, { trackerId: tracker.id, status: (err as { status?: number }).status });
+      setNotice(failureMessage(err));
+      if ((err as { status?: number }).status === 409) load();
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
   };
 
-  const onResolve = async (outcome: 'purchased' | 'not_completed') => {
-    if (!token) return;
-    setBusy(true);
-    try { await resolveBuyIntent(token, outcome); load(); }
-    finally { setBusy(false); }
-  };
+  // The store page opens from a link the user clicks (below), never from
+  // script after the call: a browser can block that as a popup.
+  const onApprove = () => run('approve', () => approveBuyIntent(token!));
+  const onResolve = (outcome: 'purchased' | 'not_completed') => run('resolve', () =>
+    resolveBuyIntent(token!, outcome, outcome === 'purchased' ? paidPrice ?? undefined : undefined));
 
   return (
     <div className="max-w-md mx-auto p-6 space-y-4">
       <h1 className="text-xl font-semibold">🛒 {tracker.name}</h1>
       <div className="rounded-lg border p-4 space-y-1">
+        {/* Dollars: only amazon.com sellers arm (#154); a regional arm needs its store's currency. */}
         <div>Price: <strong>${intent.price_at_arm.toFixed(2)}</strong></div>
         <div className="text-sm text-gray-500">Your limit: ${intent.threshold_at_arm.toFixed(2)} · Qty {intent.quantity}</div>
         <div className="text-sm text-gray-500">Status: {intent.status}</div>
@@ -77,22 +116,48 @@ export default function Buy() {
           onClick={onApprove}
           className="w-full rounded-lg bg-amber-500 text-white py-3 font-medium disabled:opacity-50"
         >
-          Approve → Open in Amazon
+          Approve
         </button>
       )}
 
       {intent.status === 'approved' && (
         <div className="space-y-3">
-          {buyUrl && (
-            <SafeLink href={buyUrl} className="block text-center underline">
+          <div className="text-sm">Approved. Open it on Amazon and buy it there, then come back and tell us if it went through.</div>
+          {buyUrl && !unsafeStoreLink && (
+            <SafeLink
+              href={buyUrl}
+              className="block w-full text-center rounded-lg bg-amber-500 text-white py-3 font-medium"
+            >
               Open on Amazon
             </SafeLink>
           )}
-          <div className="text-xs text-gray-500">Opens the product page on Amazon — add to cart there to finish.</div>
+          {unsafeStoreLink && (
+            <div role="alert" className="text-sm text-red-600">The store link didn't look safe to open.</div>
+          )}
           <div className="text-sm font-medium">Did it go through?</div>
+          <label className="block text-sm">
+            Price you paid (each)
+            <span className="flex items-center gap-1 mt-1">
+              $
+              <input
+                type="number"
+                inputMode="decimal"
+                min="0"
+                max={MAX_PRICE}
+                step="0.01"
+                value={paid}
+                onChange={e => setPaid(e.target.value)}
+                aria-invalid={paidPrice === null}
+                className="w-32 rounded border px-2 py-1"
+              />
+            </span>
+          </label>
+          {paidPrice === null && (
+            <div className="text-xs text-red-600">Enter the price you paid, from 0 to {MAX_PRICE.toLocaleString('en-US')}.</div>
+          )}
           <div className="flex gap-3">
             <button
-              disabled={busy}
+              disabled={busy || paidPrice === null}
               onClick={() => onResolve('purchased')}
               className="flex-1 rounded-lg bg-green-600 text-white py-2 disabled:opacity-50"
             >

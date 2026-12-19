@@ -9,6 +9,7 @@ import {
 } from '../db/purchase-intents.js';
 import { buildAmazonBuyUrl } from '../lib/buy-arm.js';
 import { config } from '../config.js';
+import { logger } from '../logger.js';
 
 export const buyRouter = Router();
 
@@ -59,12 +60,26 @@ buyRouter.post('/:token/approve', (req: Request, res: Response) => {
   try {
     const intent = approveIntent(found.intent.id);
     res.json({ buyUrl: buildAmazonBuyUrl(intent.asin, config.amazonAffiliateTag) });
-  } catch {
+  } catch (err) {
+    // Never the token: it is the page's bearer capability.
+    logger.warn(
+      { err, intent_id: found.intent.id, tracker_id: found.intent.tracker_id },
+      'buy: approve failed; answered 409 (usually the intent changed meanwhile)',
+    );
     return res.status(409).json({ error: 'intent state changed; please reload' });
   }
 });
 
-const resolveSchema = z.object({ outcome: z.enum(['purchased', 'not_completed']) });
+// purchase_price: what the owner paid, per unit, as every purchase records
+// it; without one, the price the intent armed at. Dollars: only amazon.com
+// sellers arm (#154); a regional arm would need the store's currency here.
+const resolveSchema = z.discriminatedUnion('outcome', [
+  z.object({
+    outcome: z.literal('purchased'),
+    purchase_price: z.number().finite().nonnegative().max(1_000_000).optional(),
+  }).strict(),
+  z.object({ outcome: z.literal('not_completed') }).strict(),
+]);
 
 // POST /api/buy/:token/resolve — close the loop after the user completes (or
 // abandons) native Amazon checkout.
@@ -79,12 +94,17 @@ buyRouter.post('/:token/resolve', (req: Request, res: Response) => {
 
   try {
     if (parsed.data.outcome === 'purchased') {
-      const { intent, purchase } = resolveIntentPurchased(found.intent.id);
+      const { intent, purchase } = resolveIntentPurchased(found.intent.id, parsed.data.purchase_price);
       return res.json({ intent: { status: intent.status }, purchase });
     }
     const intent = resolveIntentNotCompleted(found.intent.id);
     res.json({ intent: { status: intent.status } });
-  } catch {
+  } catch (err) {
+    // Never the token: it is the page's bearer capability.
+    logger.warn(
+      { err, intent_id: found.intent.id, tracker_id: found.intent.tracker_id, outcome: parsed.data.outcome },
+      'buy: resolve failed; answered 409 (usually the intent changed meanwhile)',
+    );
     return res.status(409).json({ error: 'intent state changed; please reload' });
   }
 });
