@@ -68,6 +68,53 @@ describe('extractFromJsonLd', () => {
     expect(extractFromJsonLd(wrap({ '@type': 'Offer', price: '-10' }))).toBeNull();
   });
 
+  describe('other products on the page are not its price', () => {
+    const recommended = { '@type': 'Product', name: 'Made-up Accessory', offers: { '@type': 'Offer', price: '9.99' } };
+
+    it('the page\'s own Product wins over a recommendations list placed before it', () => {
+      const html = wrap({
+        '@graph': [
+          { '@type': 'ItemList', itemListElement: [{ '@type': 'ListItem', position: 1, item: recommended }] },
+          { '@type': 'Product', name: 'Made-up Widget', offers: { '@type': 'Offer', price: '129.00' } },
+        ],
+      });
+      expect(extractFromJsonLd(html)).toBe(129);
+    });
+
+    it('a page whose only priced Product is in a recommendations list has no JSON-LD price', () => {
+      // A "no longer available" page that still lists other products.
+      const html = wrap({
+        '@type': 'ItemList',
+        itemListElement: [{ '@type': 'ListItem', position: 1, item: recommended }],
+      });
+      expect(extractFromJsonLd(html)).toBeNull();
+    });
+
+    it("an Offer with no price of its own takes none from its add-ons", () => {
+      const html = wrap({
+        '@type': 'Product', name: 'Made-up Widget',
+        offers: { '@type': 'Offer', addOn: { '@type': 'Offer', price: '4.99' } },
+      });
+      expect(extractFromJsonLd(html)).toBeNull();
+    });
+
+    it.each(['isRelatedTo', 'isSimilarTo', 'isAccessoryOrSparePartFor', 'isConsumableFor'])(
+      'a Product with no price of its own takes none from %s',
+      (key) => {
+        const html = wrap({ '@type': 'Product', name: 'Made-up Widget', [key]: [recommended] });
+        expect(extractFromJsonLd(html)).toBeNull();
+      },
+    );
+
+    it('the page\'s own Product under mainEntity is still read', () => {
+      const html = wrap({
+        '@type': 'WebPage',
+        mainEntity: { '@type': 'Product', offers: { '@type': 'Offer', price: '64.50' }, isRelatedTo: [recommended] },
+      });
+      expect(extractFromJsonLd(html)).toBe(64.5);
+    });
+  });
+
   it('handles a top-level array of objects', () => {
     const html = wrap([
       { '@type': 'Organization' },
