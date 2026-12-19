@@ -146,7 +146,8 @@ describe('Buy confirmation page', () => {
     expect(await screen.findByText(/didn't look safe to open/i)).toBeInTheDocument();
     expect(screen.queryByRole('link')).toBeNull();
     expect(screen.queryByText(/open on amazon/i)).toBeNull();
-    expect(logged).toHaveBeenCalled();
+    // Logged from an effect, which can run just after the text appears.
+    await waitFor(() => expect(logged).toHaveBeenCalledWith('buy: refusing to link a non-http(s) buy URL', { trackerId: 7 }));
     expect(JSON.stringify(logged.mock.calls)).not.toContain('secret-token-2');
   });
 
