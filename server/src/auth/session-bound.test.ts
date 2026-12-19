@@ -9,7 +9,7 @@ import { initializeSchema } from '../db/schema.js';
 import { runMigrations } from '../db/migrations.js';
 import {
   createUser, getUserById, setUserPassword, endAllSessions, storeRefreshToken,
-  sessionIsLive, deleteSession, deleteExpiredRefreshTokens, fillSessionIds,
+  sessionIsLive, deleteSession, deleteExpiredRefreshTokens, fillSessionIds, sessionReplacingToken,
 } from '../db/user-queries.js';
 import { authMiddleware, authenticateAccessToken, bearerUser } from './middleware.js';
 import { signAccessToken, accessPayloadFor, verifyAccessToken, generateRefreshToken, hashToken, newSessionId } from './tokens.js';
@@ -192,17 +192,53 @@ describe('logout ends the whole session at once', () => {
     expect(sessionRows(sid)).toBe(0);
   });
 
-  // Documented, not fixed here (tasks/todo.md): with only the old, rotated
-  // refresh cookie and no rotation record (a restart between the rotation
-  // and the logout), nothing names the session, so the late reply's tokens
-  // keep it alive.
-  it('known gap: a restart between a rotation and a logout carrying only the old refresh cookie', async () => {
+  // The renewal reply never reached the browser, which still holds the old
+  // refresh token; the rotation record is gone (a restart, or more than 30
+  // seconds). The replacement row names the session (rotated_from).
+  it('with only the old refresh cookie after a restart, or past the 30 seconds: the replacement row names it', async () => {
     const old = await login();
     const late = await renew(old);
     _resetRefreshGraceForTests();
+    const info = vi.spyOn(logger, 'info');
     expect((await logout({ refresh: old.refresh })).status).toBe(200);
+    expect((await thing(late.access)).status).toBe(401);
+    expect(sessionRows(sidOf(old.access)!)).toBe(0);
+    expect(info).toHaveBeenCalledWith({ userId: patId }, 'auth: logout named the session by a replaced refresh token');
+    expect(JSON.stringify(info.mock.calls)).not.toContain(old.refresh);
+  });
+
+  it('the replaced token never renews: after a restart it is a 401, and the session lives on', async () => {
+    const old = await login();
+    const late = await renew(old);
+    _resetRefreshGraceForTests();
+    const res = await request(app).post('/api/auth/refresh').set('Cookie', cookie({ refresh: old.refresh }));
+    expect(res.status).toBe(401);
+    expect(cookieValue(res, 'access_token')).toBeUndefined();
     expect((await thing(late.access)).status).toBe(200);
-    expect(sessionRows(sidOf(old.access)!)).toBe(1);
+    expect((await renew(late)).access).toBeTruthy();
+  });
+
+  it("a replaced token ends only its own session, not the user's others", async () => {
+    const laptop = await login();
+    const phone = await login();
+    await renew(laptop);
+    _resetRefreshGraceForTests();
+    await logout({ refresh: laptop.refresh });
+    expect(sessionRows(sidOf(laptop.access)!)).toBe(0);
+    expect((await thing(phone.access)).status).toBe(200);
+  });
+
+  // Documented, not fixed (tasks/todo.md): two rotations later, with no
+  // rotation record, the first token names nothing: only the newest row
+  // carries a rotated_from, the token just before it. A browser holds the
+  // newest token or the one before.
+  it('known gap: a refresh cookie two rotations old, after a restart', async () => {
+    const first = await login();
+    const second = await renew(first);
+    const third = await renew(second);
+    _resetRefreshGraceForTests();
+    expect((await logout({ refresh: first.refresh })).status).toBe(200);
+    expect((await thing(third.access)).status).toBe(200);
   });
 
   it("leaves the user's other sessions working", async () => {
@@ -375,6 +411,48 @@ describe('the session lookups use the (session_id, user_id) index', () => {
 
   it("deleteSession (logout's delete)", () => {
     expect(planOf(() => deleteSession('s', patId))).toMatch(BY_SESSION_AND_USER);
+  });
+
+  it("sessionReplacingToken (logout's lookup by a replaced token) uses idx_refresh_tokens_rotated_from", () => {
+    expect(planOf(() => sessionReplacingToken('s')))
+      .toMatch(/USING INDEX idx_refresh_tokens_rotated_from \(rotated_from=\?\)/);
+  });
+});
+
+describe('rotated_from (v41)', () => {
+  const rotatedFrom = () => (getDb().prepare('SELECT token_hash, rotated_from FROM refresh_tokens ORDER BY id').all() as
+    { token_hash: string; rotated_from: string | null }[]);
+
+  it('a sign-in stores none; a renewal stores the hash of the token it replaced, never the token', async () => {
+    const b = await login();
+    expect(rotatedFrom()).toEqual([{ token_hash: hashToken(b.refresh), rotated_from: null }]);
+    const r = await renew(b);
+    expect(rotatedFrom()).toEqual([{ token_hash: hashToken(r.refresh), rotated_from: hashToken(b.refresh) }]);
+    const stored = JSON.stringify(getDb().prepare('SELECT * FROM refresh_tokens').all());
+    expect(stored).not.toContain(b.refresh);
+  });
+
+  it('v41 adds the column and index to a database without them, and leaves rows with none', () => {
+    const db = getDb();
+    db.exec('DROP INDEX idx_refresh_tokens_rotated_from');
+    db.exec('ALTER TABLE refresh_tokens DROP COLUMN rotated_from');
+    db.prepare('DELETE FROM schema_migrations WHERE version = 41').run();
+    startTestSession(patId);
+
+    runMigrations();
+
+    expect(rotatedFrom().map(r => r.rotated_from)).toEqual([null]);
+    expect(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_refresh_tokens_rotated_from'").get()).toBeTruthy();
+  });
+
+  it('a rotation an older build made (no rotated_from) names nothing at logout after a restart, as before v41', async () => {
+    const old = await login();
+    const late = await renew(old);
+    getDb().prepare('UPDATE refresh_tokens SET rotated_from = NULL').run();
+    _resetRefreshGraceForTests();
+    expect(sessionReplacingToken(hashToken(old.refresh))).toBeUndefined();
+    await logout({ refresh: old.refresh });
+    expect((await thing(late.access)).status).toBe(200);
   });
 });
 

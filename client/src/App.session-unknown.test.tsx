@@ -4,6 +4,8 @@ import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import Login from './pages/Login';
+import Register from './pages/Register';
+import Setup from './pages/Setup';
 import * as api from './api';
 import type { User } from './types';
 
@@ -11,7 +13,7 @@ import type { User } from './types';
 // calls these pages make are mocked; isSessionUnknown is the real one.
 vi.mock('./api', async importOriginal => {
   const actual = await importOriginal<typeof import('./api')>();
-  return { ...actual, getSetupStatus: vi.fn(), getMe: vi.fn(), login: vi.fn(), logout: vi.fn() };
+  return { ...actual, getSetupStatus: vi.fn(), getMe: vi.fn(), login: vi.fn(), logout: vi.fn(), register: vi.fn() };
 });
 
 const pat: User = {
@@ -55,6 +57,8 @@ describe('a page load that cannot tell who is signed in', () => {
     ['the network fails', () => new TypeError('Failed to fetch')],
     ['the renewal could not reach the server', () => new Error("Couldn't reach the server to renew your session.")],
     ['a 502', () => httpError(502)],
+    ['a plain 500', () => httpError(500)],
+    ['a 408 (request timeout)', () => httpError(408)],
     ['a rate limit', () => httpError(429)],
   ])('when %s: offers to try again, not the login page', async (_label, err) => {
     vi.mocked(api.getMe).mockRejectedValueOnce(err()).mockResolvedValueOnce(pat);
@@ -155,6 +159,55 @@ describe('a page load that cannot tell who is signed in', () => {
   it('a 401 (renewal refused) is signed out: the login page', async () => {
     vi.mocked(api.getMe).mockRejectedValueOnce(httpError(401, 'Unauthorized'));
     renderAt('/settings');
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/login'));
+    expect(screen.queryByText("Couldn't check whether you're signed in.")).toBeNull();
+  });
+});
+
+describe('registering or setting up after a failed check clears the flag', () => {
+  // As with signing in: without the reset, a later logout would show the
+  // retry panel instead of the login page.
+  it.each([
+    ['registering with an invite', '/register?code=made-up-invite'],
+    ['the first-run setup', '/setup?token=made-up-setup-token'],
+  ])('%s, then logging out, shows the login page', async (_label, entry) => {
+    vi.mocked(api.getMe).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    vi.mocked(api.register).mockResolvedValueOnce(pat);
+    vi.mocked(api.logout).mockResolvedValueOnce({ success: true });
+    // Register checks its invite with a plain fetch.
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ valid: true, inviter_name: 'Sam' }), { headers: { 'Content-Type': 'application/json' } }),
+    );
+    function LogOut() {
+      const auth = useAuth();
+      return <button onClick={() => { void auth.logout(); }}>out</button>;
+    }
+    render(
+      <MemoryRouter initialEntries={[entry]}>
+        <AuthProvider>
+          <LogOut />
+          <Routes>
+            <Route path="/register" element={<Register />} />
+            <Route path="/setup" element={<Setup />} />
+            <Route path="/login" element={<Where />} />
+            <Route path="*" element={<><ProtectedRoute><p>Signed-in page</p></ProtectedRoute><Where /></>} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(api.getMe).toHaveBeenCalled());
+    const email = await waitFor(() => {
+      const el = document.querySelector('input[type="email"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    fireEvent.change(document.querySelector('input[type="text"]')!, { target: { value: 'Pat' } });
+    fireEvent.change(email, { target: { value: 'pat@example.test' } });
+    fireEvent.change(document.querySelector('input[type="password"]')!, { target: { value: 'made-up-pass-1' } });
+    fireEvent.click(document.querySelector('button[type="submit"]')!);
+    expect(await screen.findByText('Signed-in page')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'out' }));
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/login'));
     expect(screen.queryByText("Couldn't check whether you're signed in.")).toBeNull();
   });
