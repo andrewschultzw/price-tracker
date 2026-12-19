@@ -20,9 +20,23 @@ self.addEventListener('push', e => {
   }));
 });
 
+// A push's link always opens on this app's own origin: only its path,
+// query and hash are kept (as a path), so a push can never open another
+// site. The server's links are all this app's pages, e.g. /tracker/12 or
+// the absolute https://<app>/buy/<token> link.
+function sameOriginUrl(raw) {
+  try {
+    const u = new URL(raw || '/', self.location.origin);
+    // One leading slash: "//host/x" would be read as another site.
+    return '/' + u.pathname.replace(/^\/+/, '') + u.search + u.hash;
+  } catch {
+    return '/';
+  }
+}
+
 self.addEventListener('notificationclick', e => {
   e.notification.close();
-  const url = (e.notification.data && e.notification.data.url) || '/';
+  const url = sameOriginUrl(e.notification.data && e.notification.data.url);
   e.waitUntil((async () => {
     const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const w of wins) {
