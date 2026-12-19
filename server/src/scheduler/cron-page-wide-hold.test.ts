@@ -131,7 +131,8 @@ describe('a page-wide read far from the seller\'s structured price is held off p
   /** The public page shows only the structured read at 30. */
   function expectPublicAt30(): void {
     expect(getStatsForNormalizedUrl(STORE_KEY)).toMatchObject({ lowest_ever_price: 30, sample_count: 1 });
-    expect(getStatsForNormalizedUrl(STORE_KEY).lowest_current_price).not.toBe(5);
+    // The only seller's current price is held, so the page has none.
+    expect(getStatsForNormalizedUrl(STORE_KEY).lowest_current_price).toBeNull();
     expect(publicHistory()).toEqual([30]);
     expect(dealPrices()).toEqual([]);
     expect(pageTitle()).toBe('Made-up Widget');
@@ -182,9 +183,13 @@ describe('a page-wide read far from the seller\'s structured price is held off p
     await structuredAt30();
 
     await readAt(goneHtml('45.01'));
-    await readAt(goneHtml('45.00'));
+    expect(sources()).toEqual(['json-ld', 'css-patterns-held']);
+    expect(getStatsForNormalizedUrl(STORE_KEY)).toMatchObject({ lowest_current_price: null, sample_count: 1 });
+    expect(publicHistory()).toEqual([30]);
 
+    await readAt(goneHtml('45.00'));
     expect(sources()).toEqual(['json-ld', 'css-patterns-held', 'css-patterns']);
+    expect(getStatsForNormalizedUrl(STORE_KEY)).toMatchObject({ lowest_current_price: 45, sample_count: 2 });
   });
 
   it('the band is 50% either way, edges included', async () => {
@@ -324,7 +329,36 @@ describe('the structured baseline', () => {
     expect(sourceToRecord({ trackerId: tracker, trackerUrlId: seller }, 'css-patterns', 1)).toBe('css-patterns');
   });
 
-  it('a structured or other strategy is recorded as itself, with no lookup', async () => {
+  it('the edges count exactly, in cents (a float ratio puts 15.30 / 10.20 above 1.5)', async () => {
+    const { sourceToRecord } = await import('./page-wide-hold.js');
+    row(10.2, 'json-ld', '2026-12-01 10:00:00');
+    const at = (price: number) => sourceToRecord({ trackerId: tracker, trackerUrlId: seller }, 'css-patterns', price);
+
+    expect([at(15.3), at(5.1), at(10.04 * 1.5)]).toEqual(['css-patterns', 'css-patterns', 'css-patterns']);
+    expect([at(15.31), at(5.09)]).toEqual(['css-patterns-held', 'css-patterns-held']);
+    row(10.04, 'json-ld', '2026-12-02 10:00:00');
+    expect([at(15.06), at(15.07), at(5.02), at(5.01)]).toEqual(['css-patterns', 'css-patterns-held', 'css-patterns', 'css-patterns-held']);
+  });
+
+  it("a structured read that couldn't name its page (page_key '') is not the baseline", async () => {
+    const { sourceToRecord } = await import('./page-wide-hold.js');
+    row(100, 'json-ld', '2026-12-01 10:00:00');
+    row(10, 'json-ld', '2026-12-02 10:00:00');
+    getDb().prepare("UPDATE price_history SET page_key = '' WHERE price = 10").run();
+
+    expect(sourceToRecord({ trackerId: tracker, trackerUrlId: seller }, 'css-patterns', 10)).toBe('css-patterns-held');
+    expect(sourceToRecord({ trackerId: tracker, trackerUrlId: seller }, 'css-patterns', 100)).toBe('css-patterns');
+  });
+
+  it("a structured read of the seller's on another page still counts (a soft-404 can redirect)", async () => {
+    const { sourceToRecord } = await import('./page-wide-hold.js');
+    row(100, 'json-ld', '2026-12-01 10:00:00');
+    getDb().prepare("UPDATE price_history SET page_key = 'shop.example/products/old-widget'").run();
+
+    expect(sourceToRecord({ trackerId: tracker, trackerUrlId: seller }, 'css-patterns', 10)).toBe('css-patterns-held');
+  });
+
+  it('a structured or other strategy is recorded as itself', async () => {
     const { sourceToRecord } = await import('./page-wide-hold.js');
     row(100, 'json-ld', '2026-12-01 10:00:00');
 

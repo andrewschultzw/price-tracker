@@ -9,6 +9,18 @@ import { logger } from '../logger.js';
 export const PAGE_WIDE_HOLD_BAND = 0.5;
 
 /**
+ * Whether price is within the band of baseline, edges included. Compared in
+ * whole cents: a float ratio puts some exact edges outside (15.30 / 10.20
+ * is 1.5000000000000002).
+ */
+function withinBand(price: number, baseline: number): boolean {
+  const p = Math.round(price * 100);
+  const b = Math.round(baseline * 100);
+  return p * 100 >= b * Math.round((1 - PAGE_WIDE_HOLD_BAND) * 100)
+    && p * 100 <= b * Math.round((1 + PAGE_WIDE_HOLD_BAND) * 100);
+}
+
+/**
  * The source to record for a priced read: its strategy, or, for a page-wide
  * read held off public surfaces, the strategy with '-held' added (not a
  * public source, so no public page, history, Deals or community low counts
@@ -34,8 +46,8 @@ export function sourceToRecord(
   if (!PAGE_WIDE_PRICE_SOURCES.includes(strategy)) return strategy;
   const baseline = getStructuredBaselineForSeller(ids.trackerUrlId);
   if (!baseline) return strategy;
+  if (withinBand(price, baseline.price)) return strategy;
   const ratio = price / baseline.price;
-  if (ratio >= 1 - PAGE_WIDE_HOLD_BAND && ratio <= 1 + PAGE_WIDE_HOLD_BAND) return strategy;
   logger.info(
     { ...ids, strategy, ratio: Math.round(ratio * 1000) / 1000, baselineAt: baseline.scraped_at },
     'page_wide_read_held: far from the seller\'s structured price; kept off public surfaces',

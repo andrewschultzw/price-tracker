@@ -566,14 +566,18 @@ export function hasDeterministicPriceForSeller(sellerId: number): boolean {
 /**
  * The seller's newest positive price read from the product's own structured
  * data (STRUCTURED_PRICE_SOURCES), or undefined if it never had one. A row
- * with no source (pre-v23) never counts: it could be any strategy. Newest
- * by scraped_at, then by id (scraped_at is second-precision). Held reads
- * have their own source names, so they never become the baseline.
+ * with no source (pre-v23) never counts: it could be any strategy. Nor
+ * does a read that couldn't name its page (page_key ''): its JSON-LD may be
+ * another page's. Rows from any other page of the seller do count, so a
+ * soft-404 that redirects (to a category page, say) is still compared with
+ * the product's price. Newest by scraped_at, then by id (scraped_at is
+ * second-precision). Held reads have their own source names, so they never
+ * become the baseline.
  */
 export function getStructuredBaselineForSeller(sellerId: number): { price: number; scraped_at: string } | undefined {
   return getDb().prepare(
     `SELECT price, scraped_at FROM price_history
-      WHERE tracker_url_id = ? AND price > 0
+      WHERE tracker_url_id = ? AND price > 0 AND (page_key IS NULL OR page_key <> '')
         AND source IN (${STRUCTURED_PRICE_SOURCES.map(() => '?').join(', ')})
       ORDER BY scraped_at DESC, id DESC
       LIMIT 1`,
