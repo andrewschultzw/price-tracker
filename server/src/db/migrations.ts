@@ -1577,6 +1577,14 @@ export function runMigrations(): void {
     logger.info({ version: migration.version }, 'Migration applied');
   }
 
+  // v4 makes these indexes only on a database that predates the column it
+  // adds, so a database schema.ts created fresh has neither. The passes
+  // below look sellers' rows up by tracker_url_id on every start; without
+  // the index each lookup scans the table. Built once (about 0.2 s per
+  // million price rows on a test machine), then a no-op.
+  db.prepare('CREATE INDEX IF NOT EXISTS idx_price_history_tracker_url_id ON price_history(tracker_url_id)').run();
+  db.prepare('CREATE INDEX IF NOT EXISTS idx_notifications_tracker_url_id ON notifications(tracker_url_id)').run();
+
   // A build without v35 (after a rollback) writes old slugs in plain text,
   // which this build can't look up, so those old links 404. Re-upgrading
   // without deleting schema_migrations row 35 wouldn't rerun v35, so its
@@ -1616,7 +1624,11 @@ export function runMigrations(): void {
  * The every-start half of v38, for what a build without it leaves behind:
  * - a seller whose `last_source` isn't its latest price row's (that build
  *   recorded a price with its row's source but left last_source as it was)
- *   gets the row's;
+ *   gets the row's, but only when its `last_price` is that row's price. A
+ *   seller whose price isn't its latest row's (this build crashed between
+ *   writing the row and the seller) keeps its own source: pairing its old
+ *   price with the new row's source could make a CSS-selector price public;
+ *   its next read fixes both;
  * - an alert from the last week (all Deals shows) with no source gets the
  *   source of its seller's latest row at or before it, as in v38.
  * A seller with no price rows keeps what v38 gave it. Each part is a no-op
@@ -1626,10 +1638,12 @@ function healPriceSources(): { sellers: number; alerts: number } {
   const db = getDb();
   const latestSource =
     '(SELECT ph.source FROM price_history ph WHERE ph.tracker_url_id = tracker_urls.id ORDER BY ph.id DESC LIMIT 1)';
+  const latestPrice =
+    '(SELECT ph.price FROM price_history ph WHERE ph.tracker_url_id = tracker_urls.id ORDER BY ph.id DESC LIMIT 1)';
   const sellers = db.prepare(
     `UPDATE tracker_urls SET last_source = ${latestSource}
       WHERE last_price IS NOT NULL
-        AND EXISTS (SELECT 1 FROM price_history ph WHERE ph.tracker_url_id = tracker_urls.id)
+        AND last_price = ${latestPrice}
         AND last_source IS NOT ${latestSource}`,
   ).run().changes;
   const alertSource = `(SELECT ph.source FROM price_history ph

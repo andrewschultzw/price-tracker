@@ -220,4 +220,62 @@ describe('migration v38: public prices only from structured reads', () => {
       .toEqual([{ sent_at: now, source: 'css-selector' }, { sent_at: '2026-12-01 10:00:00', source: null }]);
     expect(getStatsForNormalizedUrl(STORE_KEY).lowest_current_price).toBeNull();
   });
+
+  it("doesn't pair a seller's older price with a newer row's source (a crash between the row and the seller)", () => {
+    const user = seedUser('pat@example.test');
+    const t = createTracker({ name: 'Widget', url: STORE_URL, user_id: user }).id;
+    const seller = primaryOf(t);
+    const db = getDb();
+    const row = db.prepare('INSERT INTO price_history (tracker_id, tracker_url_id, price, source, page_key, scraped_at) VALUES (?, ?, ?, ?, ?, ?)');
+    // A selector read at 2, fully written.
+    row.run(t, seller, 2, 'css-selector', STORE_KEY, '2026-12-01 10:00:00');
+    db.prepare("UPDATE tracker_urls SET last_price = 2, last_source = 'css-selector', page_key = ? WHERE id = ?").run(STORE_KEY, seller);
+    // A JSON-LD read at 20: its row is written, then the process dies before the seller is updated.
+    row.run(t, seller, 20, 'json-ld', STORE_KEY, '2026-12-02 10:00:00');
+
+    runMigrations();
+
+    expect(sellerSources()).toEqual([{ id: seller, last_source: 'css-selector' }]);
+    expect(getStatsForNormalizedUrl(STORE_KEY).lowest_current_price).toBeNull();
+  });
+
+  it('takes the latest row by id when two share a second', () => {
+    const user = seedUser('pat@example.test');
+    const t = createTracker({ name: 'Widget', url: STORE_URL, user_id: user }).id;
+    const seller = primaryOf(t);
+    const db = getDb();
+    const row = db.prepare('INSERT INTO price_history (tracker_id, tracker_url_id, price, source, page_key, scraped_at) VALUES (?, ?, 5, ?, ?, ?)');
+    row.run(t, seller, 'json-ld', STORE_KEY, '2026-12-01 10:00:00');
+    row.run(t, seller, 'css-selector', STORE_KEY, '2026-12-01 10:00:00');
+    // The older build updated the price but not the source.
+    db.prepare("UPDATE tracker_urls SET last_price = 5, last_source = 'json-ld', page_key = ? WHERE id = ?").run(STORE_KEY, seller);
+
+    runMigrations();
+
+    expect(sellerSources()).toEqual([{ id: seller, last_source: 'css-selector' }]);
+  });
+
+  it("gives a database schema.ts made fresh the seller indexes v4 makes only on old ones, and the heal looks rows up by them", () => {
+    const indexes = (): string[] => (getDb().prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('idx_price_history_tracker_url_id', 'idx_notifications_tracker_url_id') ORDER BY name",
+    ).all() as { name: string }[]).map(r => r.name);
+    // initializeSchema ran this build's start already; as a fresh database
+    // under an older build was, with all migrations recorded:
+    getDb().exec('DROP INDEX idx_price_history_tracker_url_id; DROP INDEX idx_notifications_tracker_url_id');
+    expect(indexes()).toEqual([]);
+
+    runMigrations();
+
+    expect(indexes()).toEqual(['idx_notifications_tracker_url_id', 'idx_price_history_tracker_url_id']);
+    // The heal's per-seller lookups (its latest-row and alert subqueries).
+    const plan = (sql: string): string =>
+      (getDb().prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[]).map(r => r.detail).join('\n');
+    const latest = plan('SELECT (SELECT ph.source FROM price_history ph WHERE ph.tracker_url_id = tracker_urls.id ORDER BY ph.id DESC LIMIT 1) FROM tracker_urls');
+    const atAlert = plan(`SELECT (SELECT ph.source FROM price_history ph
+      WHERE ph.tracker_url_id = notifications.tracker_url_id AND ph.scraped_at <= notifications.sent_at ORDER BY ph.id DESC LIMIT 1) FROM notifications`);
+    for (const p of [latest, atAlert]) {
+      expect(p).toContain('USING INDEX idx_price_history_tracker_url_id');
+      expect(p).not.toMatch(/SCAN ph\b/);
+    }
+  });
 });

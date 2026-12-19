@@ -14,17 +14,28 @@ export const OTHER_PRODUCT_KEYS: ReadonlySet<string> = new Set([
   'itemListElement', 'isRelatedTo', 'isSimilarTo', 'isAccessoryOrSparePartFor', 'isConsumableFor', 'addOn',
 ]);
 
-/** Types that stand for a product or its offer, for jsonLdHasOnlyOtherProducts. */
+/**
+ * Types that stand for a product or its offer, for jsonLdHasOnlyOtherProducts,
+ * lowercase: Product and its schema.org subtypes (vehicles, drugs and
+ * supplements, product groups, models and collections), the things stores
+ * sell under their own types (a Book, software, a video game), and offers.
+ */
 const PRODUCT_LIKE_TYPES: ReadonlySet<string> = new Set([
-  'Product', 'ProductGroup', 'ProductModel', 'IndividualProduct', 'Offer', 'AggregateOffer',
+  'product', 'productgroup', 'productmodel', 'individualproduct', 'productcollection', 'someproducts',
+  'vehicle', 'car', 'motorcycle', 'busorcoach', 'motorizedbicycle', 'dietarysupplement', 'drug',
+  'book', 'softwareapplication', 'videogame',
+  'offer', 'aggregateoffer',
 ]);
 
-/** An object's @type names, without a schema.org prefix ("http://schema.org/Product", "schema:Product"). */
+/**
+ * An object's @type names, lowercase and without a schema.org prefix
+ * ("http://schema.org/Product", "schema:Product" and "product" are all "product").
+ */
 function typesOf(obj: Record<string, unknown>): string[] {
   const type = obj['@type'];
   return (Array.isArray(type) ? type : [type])
     .filter((t): t is string => typeof t === 'string')
-    .map(t => t.replace(/^(?:https?:\/\/schema\.org\/|schema:)/i, ''));
+    .map(t => t.replace(/^(?:https?:\/\/schema\.org\/|schema:)/i, '').toLowerCase());
 }
 
 /** A product or offer of any kind: a product-like type, or anything that carries offers (a Book, a WebPage). */
@@ -36,20 +47,42 @@ export function isProductLike(obj: Record<string, unknown>): boolean {
   return typesOf(obj).some(t => PRODUCT_LIKE_TYPES.has(t)) || hasOffers;
 }
 
-/** The page, for namesPage: its keys (normalizeTrackerUrl) and the URL relative references resolve against. */
+/**
+ * The page, for namesPage: its keys (normalizeTrackerUrl of its URLs with
+ * the query left off, so the page's own variants, `?variant=`, name it too)
+ * and the URL relative references resolve against.
+ */
 export interface PageRef { keys: ReadonlySet<string>; base: string | undefined }
+
+/** The key of a URL with its query and fragment left off, or null. */
+function pathKeyOf(u: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(u);
+  } catch {
+    return null;
+  }
+  url.search = '';
+  url.hash = '';
+  return normalizeTrackerUrl(url.href);
+}
 
 /** The page's URLs (final first, then requested) as a PageRef. */
 export function pageRefOf(urls: ReadonlyArray<string | undefined>): PageRef {
   const keys = new Set<string>();
   for (const u of urls) {
-    const k = u ? normalizeTrackerUrl(u) : null;
+    const k = u ? pathKeyOf(u) : null;
     if (k) keys.add(k);
   }
   return { keys, base: urls.find(u => !!u) };
 }
 
-/** Whether the object's `url` or `@id` (absolute, or relative to the page) is this page. */
+/**
+ * Whether the object's `url` or `@id` (absolute, or relative to the page) is
+ * this page: the same key once the query is left off. That errs towards
+ * "this page" on a store whose products differ only by query
+ * (`/product?id=2`): such a page isn't flagged, and reads as on main.
+ */
 function refersToPage(obj: Record<string, unknown>, page: PageRef): boolean {
   if (page.keys.size === 0) return false;
   for (const v of [obj.url, obj['@id']]) {
@@ -63,7 +96,7 @@ function refersToPage(obj: Record<string, unknown>, page: PageRef): boolean {
       continue;
     }
     if (!/^https?:\/\//i.test(abs)) continue;
-    const k = normalizeTrackerUrl(abs);
+    const k = pathKeyOf(abs);
     if (k && page.keys.has(k)) return true;
   }
   return false;
@@ -75,7 +108,7 @@ function refersToPage(obj: Record<string, unknown>, page: PageRef): boolean {
  * then counts as the page's own again.
  */
 export function namesPage(obj: Record<string, unknown>, page: PageRef): boolean {
-  return (isProductLike(obj) || typesOf(obj).includes('ListItem')) && refersToPage(obj, page);
+  return (isProductLike(obj) || typesOf(obj).includes('listitem')) && refersToPage(obj, page);
 }
 
 /**
@@ -102,7 +135,7 @@ export function jsonLdHasOnlyOtherProducts(html: string, pageUrls: ReadonlyArray
       return;
     }
     const obj = data as Record<string, unknown>;
-    if (typesOf(obj).includes('BreadcrumbList')) return;
+    if (typesOf(obj).includes('breadcrumblist')) return;
     const other = underOther && !namesPage(obj, page);
     if (isProductLike(obj)) {
       if (other) found.other = true;

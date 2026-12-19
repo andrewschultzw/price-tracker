@@ -131,3 +131,111 @@ describe('extractFromHtml on a "no longer available" page that shows other produ
       .toMatchObject({ outOfStock: true, title: 'Sorry, this item is no longer available' });
   });
 });
+
+describe('extractFromHtml: a page of its own next to a JSON-LD recommendations list', () => {
+  const URL = 'https://shop.example/p/made-up-widget';
+  const ld = (obj: unknown) => `<script type="application/ld+json">${JSON.stringify(obj)}</script>`;
+  const offer = (price: string) => ({ '@type': 'Offer', price, priceCurrency: 'USD', availability: 'https://schema.org/InStock' });
+  const recList = {
+    '@type': 'ItemList', name: 'You may also like',
+    itemListElement: [{ '@type': 'ListItem', position: 1, item: { '@type': 'Product', name: 'Made-up Accessory', url: 'https://shop.example/p/made-up-accessory', offers: offer('3.33') } }],
+  };
+  const recStrip = '<section class="recs"><div class="card"><a href="/p/made-up-accessory">Made-up Accessory</a><span class="price">$3.33</span></div></section>';
+  const own = '<h1>Made-up Widget</h1><div class="product-price"><span class="price">$24.99</span></div>';
+  const page = (title: string, head: string, body: string) =>
+    `<html><head><title>${title}</title>${head}</head><body>${body}</body></html>`;
+  const ownPage = (head: string, body = own + recStrip) => page('Made-up Widget | Made-up Store', head, body);
+  const sorryPage = (head: string) => page('Sorry, this item is no longer available', head, '<h1>Sorry</h1>' + recStrip);
+
+  it.each([
+    ['a Book with no offers', { '@type': 'Book', name: 'Made-up Novel', isbn: '0000000000' }],
+    ['a Car with no offers', { '@type': 'Car', name: 'Made-up Car' }],
+    ['a Vehicle', { '@type': 'Vehicle', name: 'Made-up Van' }],
+    ['a lowercase "product"', { '@type': 'product', name: 'Made-up Widget' }],
+    ['a prefixed, lowercase type', { '@type': 'http://schema.org/softwareapplication', name: 'Made-up App' }],
+  ])('%s is the page\'s own: its visible price reads', async (_label, entity) => {
+    const out = await extractFromHtml(ownPage(ld(entity) + ld(recList)), URL);
+    expect(out).toMatchObject({ price: 24.99, strategy: 'css-patterns', title: 'Made-up Widget' });
+  });
+
+  it("the page's own variants (?variant=) listed in an ItemList name the page", async () => {
+    const variants = { '@type': 'ItemList', itemListElement: [{ '@type': 'ListItem', position: 1, item: { '@type': 'Product', url: `${URL}?variant=1`, name: 'Made-up Widget Blue', offers: offer('24.99') } }] };
+    expect(await extractFromHtml(ownPage(ld(variants), own), URL)).toMatchObject({ price: 24.99, strategy: 'css-patterns' });
+    // Another product's page is still another product, query or not.
+    const other = { '@type': 'ItemList', itemListElement: [{ '@type': 'ListItem', item: { '@type': 'Product', url: 'https://shop.example/p/made-up-accessory?variant=1', offers: offer('3.33') } }] };
+    await expect(extractFromHtml(sorryPage(ld(other)), URL)).rejects.toMatchObject({ kind: 'no_price' });
+  });
+
+  it('a Book or a Car under the recommendation keys is another product: a soft-404 of them is caught', async () => {
+    const books = { '@type': 'ItemList', itemListElement: [{ '@type': 'ListItem', item: { '@type': 'Book', name: 'Made-up Sequel' } }, { '@type': 'Car', name: 'Made-up Car' }] };
+    await expect(extractFromHtml(sorryPage(ld(books)), URL)).rejects.toMatchObject({ kind: 'no_price' });
+  });
+
+  // Left flagged on purpose: any rule that reads these reopens a soft-404 of the same shape.
+  it('a page whose only own JSON-LD is a WebPage stays flagged: a soft-404 page carries a WebPage too', async () => {
+    await expect(extractFromHtml(ownPage(ld({ '@type': 'WebPage', name: 'Made-up Widget' }) + ld(recList)), URL))
+      .rejects.toMatchObject({ kind: 'no_price' });
+    // The soft-404 twin (a site template's WebPage on every page) must stay caught.
+    await expect(extractFromHtml(sorryPage(ld({ '@type': 'WebPage', name: 'Sorry, this item is no longer available' }) + ld(recList)), URL))
+      .rejects.toMatchObject({ kind: 'no_price' });
+  });
+
+  it('an own Product named only by a fragment @id in an ItemList stays flagged: a recommendation can carry one too', async () => {
+    const ownByFragment = { '@type': 'ItemList', itemListElement: [{ '@type': 'ListItem', position: 1, item: { '@type': 'Product', '@id': '#product', name: 'Made-up Widget' } }] };
+    await expect(extractFromHtml(ownPage(ld(ownByFragment), own), URL)).rejects.toMatchObject({ kind: 'no_price' });
+    const recByFragment = { '@type': 'ItemList', itemListElement: [{ '@type': 'ListItem', '@id': '#rec-1', item: { '@type': 'Product', '@id': '#rec-1-p', name: 'Made-up Accessory' } }] };
+    await expect(extractFromHtml(sorryPage(ld(recByFragment)), URL)).rejects.toMatchObject({ kind: 'no_price' });
+  });
+
+  describe("a store's own price block still reads on a flagged page", () => {
+    it('Amazon: the main-price container', async () => {
+      const html = page('Amazon.com: Made-up Widget', ld(recList),
+        '<span id="productTitle">Made-up Widget</span><div id="corePrice_feature_div"><span class="a-price"><span class="a-offscreen">$19.99</span></span></div>'
+        + '<div class="carousel"><span class="a-offscreen">$3.33</span></div>');
+      expect(await extractFromHtml(html, 'https://www.amazon.com/dp/B000000001')).toMatchObject({ price: 19.99, strategy: 'css-patterns' });
+    });
+
+    it('Amazon: the "price to pay" label', async () => {
+      const html = page('Amazon.com: Made-up Widget', ld(recList),
+        '<span id="apex-pricetopay-accessibility-label" class="aok-offscreen"> $21.50 </span><span class="a-offscreen">$3.33</span>');
+      expect(await extractFromHtml(html, 'https://www.amazon.com/dp/B000000001')).toMatchObject({ price: 21.5, strategy: 'css-patterns' });
+    });
+
+    it("Amazon: no container, so the page-wide .a-offscreen (a carousel's) is not read", async () => {
+      const html = page('Amazon.com: Made-up Widget', ld(recList), '<div class="carousel"><span class="a-offscreen">$3.33</span></div>');
+      await expect(extractFromHtml(html, 'https://www.amazon.com/dp/B000000001')).rejects.toMatchObject({ kind: 'no_price' });
+    });
+
+    it("Best Buy: the hero price block", async () => {
+      const html = page('Made-up Widget - Best Buy', ld(recList),
+        '<div class="priceView-hero-price priceView-customer-price"><span aria-hidden="true">$24.99</span></div>' + recStrip);
+      expect(await extractFromHtml(html, 'https://www.bestbuy.com/site/made-up-widget/0000001.p')).toMatchObject({ price: 24.99, strategy: 'css-patterns' });
+    });
+
+    it("Target: the product price", async () => {
+      const html = page('Made-up Widget : Target', ld(recList),
+        '<h1>Made-up Widget</h1><span data-test="product-price">$24.99</span>' + recStrip);
+      expect(await extractFromHtml(html, 'https://www.target.com/p/made-up-widget/-/A-00000001')).toMatchObject({ price: 24.99, strategy: 'css-patterns' });
+    });
+
+    it("a store's block on another store's host is not read", async () => {
+      const html = page('Sorry', ld(recList),
+        '<span data-test="product-price">$3.33</span><div class="priceView-hero-price"><span>$3.33</span></div>' + recStrip);
+      await expect(extractFromHtml(html, URL)).rejects.toMatchObject({ kind: 'no_price' });
+    });
+  });
+
+  it('only a product or a list entry naming this page is its own: a WebPage naming it holds a recommendation still', async () => {
+    const nested = { '@type': 'ItemList', itemListElement: [{ '@type': 'WebPage', url: URL, about: { '@type': 'Product', name: 'Made-up Accessory', offers: offer('3.33') } }] };
+    await expect(extractFromHtml(sorryPage(ld(nested)), URL)).rejects.toMatchObject({ kind: 'no_price' });
+  });
+
+  it.each([
+    ['the requested URL, after a redirect', 'https://shop.example/go/made-up-widget'],
+    ['the final URL', URL],
+  ])("an own Product in the list naming %s is the page's own", async (_label, named) => {
+    const list = { '@type': 'ItemList', itemListElement: [{ '@type': 'ListItem', item: { '@type': 'Product', url: named, name: 'Made-up Widget' } }] };
+    const out = await extractFromHtml(ownPage(ld(list), own), URL, { requestedUrl: 'https://shop.example/go/made-up-widget' });
+    expect(out).toMatchObject({ price: 24.99, strategy: 'css-patterns' });
+  });
+});

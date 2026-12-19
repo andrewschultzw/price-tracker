@@ -237,23 +237,70 @@ function extractNeweggMainPriceScope(html: string): string | null {
   return sliceBalancedDiv(html, match);
 }
 
-export function extractFromCssPatterns(html: string): number | null {
-  // Amazon: prefer the Amazon-direct offer when multiple sellers compete
-  // for the buy box. Matches the user's mental model that "the price on
-  // Amazon" means Amazon's own price, not whichever third-party seller
-  // happened to win the anonymous-session buy box algorithm.
+/**
+ * A known store's own price block, never a product card: Best Buy's hero
+ * or customer price (the first span inside it) and Target's product price.
+ * Direct patterns: matchSelectorInHtml handles only `.class` and `#id`, so
+ * the same entries in COMMON_SELECTORS never match (tasks/todo.md).
+ */
+const STORE_BLOCK_PATTERNS: { host: RegExp; price: RegExp }[] = [
+  {
+    host: /(?:^|\.)bestbuy\.com$/i,
+    price: /class=["'][^"']*\bpriceView-(?:hero|customer)-price\b[^"']*["'][^>]*>\s*<span[^>]*>([^<]{1,50})</i,
+  },
+  { host: /(?:^|\.)target\.com$/i, price: /data-test=["']product-price["'][^>]*>([^<]{1,50})</i },
+];
+
+/** Amazon's buy box: the Amazon-direct offer, else the "price to pay" label. */
+function extractAmazonBuyBoxPrice(html: string): number | null {
+  // Prefer the Amazon-direct offer when multiple sellers compete for the
+  // buy box. Matches the user's mental model that "the price on Amazon"
+  // means Amazon's own price, not whichever third-party seller happened
+  // to win the anonymous-session buy box algorithm.
   const amazonDirect = extractAmazonDirectPrice(html);
   if (amazonDirect !== null) return amazonDirect;
 
-  // Amazon: next, try the authoritative "price to pay" accessibility
-  // label. This is Amazon's singleton screen-reader marker for the
-  // current buy box winner — used when there's no Amazon-direct offer
-  // on the page (e.g., the product is only sold by third parties).
+  // Next, the authoritative "price to pay" accessibility label. This is
+  // Amazon's singleton screen-reader marker for the current buy box
+  // winner — used when there's no Amazon-direct offer on the page (e.g.,
+  // the product is only sold by third parties).
   const priceToPayMatch = html.match(AMAZON_PRICETOPAY_ACCESSIBILITY_RE);
   if (priceToPayMatch) {
     const parsed = parsePrice(priceToPayMatch[1]);
     if (parsed !== null) return parsed;
   }
+  return null;
+}
+
+/**
+ * Only the readers that target a store's own product block: Amazon's buy
+ * box and its main-price container, and the Best Buy and Target price
+ * blocks, each on its own store's host (the page's hostnames, final and
+ * requested). For a page whose JSON-LD lists only other products
+ * (jsonLdHasOnlyOtherProducts): these can't land on a recommendation card,
+ * unlike the generic selectors and Amazon's page-wide `.a-offscreen`
+ * fallback, which extractFromCssPatterns also tries.
+ */
+export function extractFromStorePriceBlocks(html: string, hostnames: ReadonlyArray<string>): number | null {
+  const buyBox = extractAmazonBuyBoxPrice(html);
+  if (buyBox !== null) return buyBox;
+  const amazonScope = extractAmazonMainPriceScope(html);
+  if (amazonScope !== null) {
+    const m = amazonScope.match(AMAZON_OFFSCREEN_RE);
+    return m ? parsePrice(m[1]) : null;
+  }
+  for (const { host, price: re } of STORE_BLOCK_PATTERNS) {
+    if (!hostnames.some(h => host.test(h))) continue;
+    const m = html.match(re);
+    const price = m ? parsePrice(m[1]) : null;
+    if (price !== null) return price;
+  }
+  return null;
+}
+
+export function extractFromCssPatterns(html: string): number | null {
+  const buyBox = extractAmazonBuyBoxPrice(html);
+  if (buyBox !== null) return buyBox;
 
   // Amazon fallback: the generic offscreen span. When a known
   // main-price container is on the page, restrict matching to it —
