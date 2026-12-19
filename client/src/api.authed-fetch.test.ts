@@ -202,6 +202,21 @@ describe('helpers keep their own status handling after a renewal', () => {
     expect(navigated()).toBe(false);
   });
 
+  it('resolveBuyIntent: sends the price paid with "purchased" only; a failure carries its status', async () => {
+    route = async () => json(200, {});
+    await resolveBuyIntent('tok', 'purchased', 47.25);
+    await resolveBuyIntent('tok', 'purchased');
+    await resolveBuyIntent('tok', 'not_completed', 47.25);
+    expect(calls.map(c => JSON.parse(c.body!))).toEqual([
+      { outcome: 'purchased', purchase_price: 47.25 },
+      { outcome: 'purchased' },
+      { outcome: 'not_completed' },
+    ]);
+    route = async () => json(409, { error: 'intent state changed; please reload' });
+    await expect(resolveBuyIntent('tok', 'purchased', 1)).rejects.toMatchObject({ status: 409 });
+    await expect(approveBuyIntent('tok')).rejects.toMatchObject({ status: 409 });
+  });
+
   it('createMyInvite: a 429 from the route is QUOTA_REACHED', async () => {
     expiredSession(200, () => json(429, { error: 'Quota reached' }));
     await expect(createMyInvite()).rejects.toThrow('QUOTA_REACHED');

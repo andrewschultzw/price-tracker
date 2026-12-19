@@ -830,17 +830,28 @@ export async function approveBuyIntent(token: string): Promise<{ buyUrl: string 
   const r = await authedFetch(`/api/buy/${encodeURIComponent(token)}/approve`, {
     method: 'POST',
   });
-  if (!r.ok) throw new Error(`approve failed: ${r.status}`);
+  if (!r.ok) throw httpError(`approve failed: ${r.status}`, r.status);
   return r.json();
 }
 
-export async function resolveBuyIntent(token: string, outcome: 'purchased' | 'not_completed'): Promise<void> {
+/**
+ * Close a buy intent. `purchasePrice` (with 'purchased' only) is what the
+ * owner paid, per unit; without it the server records the price it armed at.
+ */
+export async function resolveBuyIntent(
+  token: string,
+  outcome: 'purchased' | 'not_completed',
+  purchasePrice?: number,
+): Promise<void> {
+  const body = outcome === 'purchased' && purchasePrice !== undefined
+    ? { outcome, purchase_price: purchasePrice }
+    : { outcome };
   const r = await authedFetch(`/api/buy/${encodeURIComponent(token)}/resolve`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ outcome }),
+    body: JSON.stringify(body),
   });
-  if (!r.ok) throw new Error(`resolve failed: ${r.status}`);
+  if (!r.ok) throw httpError(`resolve failed: ${r.status}`, r.status);
 }
 
 /**
