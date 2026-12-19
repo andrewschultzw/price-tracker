@@ -14,7 +14,7 @@
 import http from 'http';
 import net from 'net';
 import { randomBytes } from 'crypto';
-import { pipeline } from 'stream';
+import { finished, pipeline } from 'stream';
 import { logger } from '../logger.js';
 import { EgressBlockedError, PUBLIC_ONLY, checkLiteralHost, checkedLookup } from './egress.js';
 
@@ -212,12 +212,32 @@ export async function startEgressProxy(): Promise<EgressProxy> {
       upstream.destroy();
       return;
     }
-    res.on('close', () => upstream.destroy());
+    // An exchange fails once: several sides can report the same failure.
+    // If the browser left first, its going is the cause, not a fault.
+    let failed = false;
+    let browserGone = false;
+    res.on('close', () => {
+      upstream.destroy();
+      if (!failed && !res.writableFinished) browserGone = true;
+    });
+    const fail = (err: unknown) => {
+      if (failed) return;
+      failed = true;
+      if (browserGone) {
+        logger.debug({ target: target.host, err: errorText(err) }, 'egress proxy: the browser gave up; upstream closed');
+        return;
+      }
+      failExchange(res, target.host, err);
+    };
+    const headers = endToEndHeaders(req.headers);
+    // Transfer-Encoding is per hop, but a body that came chunked must go on
+    // chunked: for a GET or DELETE Node wouldn't frame it otherwise.
+    if (req.headers['transfer-encoding']) headers['transfer-encoding'] = 'chunked';
     const out = http.request({
       method: req.method,
       path: `${target.pathname}${target.search}`,
       // Proxy-Authorization (this proxy's own credentials) is among those dropped.
-      headers: endToEndHeaders(req.headers),
+      headers,
       createConnection: () => upstream,
     }, upstreamRes => {
       // Runs outside the handler's promise, so it guards itself.
@@ -227,27 +247,34 @@ export async function startEgressProxy(): Promise<EgressProxy> {
           // Node's parser accepts 000–099, but writeHead throws on them.
           upstreamRes.resume();
           upstream.destroy();
-          failExchange(res, target.host, new Error(`upstream status ${String(status)} is not 100–999`));
+          fail(new Error(`upstream status ${String(status)} is not 100–999`));
           return;
         }
         res.writeHead(status, endToEndRawHeaders(upstreamRes.rawHeaders, upstreamRes.headers.connection));
-        pipeline(upstreamRes, res, () => upstream.destroy());
+        // A body cut short (a reset, or the upstream closing mid-body) is a
+        // failure too, and fail cuts the browser's reply. Not pipeline: it
+        // would destroy the reply itself first, which reads as the browser
+        // leaving. If the browser does leave, its 'close' ends the upstream.
+        upstreamRes.pipe(res);
+        finished(upstreamRes, err => {
+          if (err) fail(err);
+        });
       } catch (err) {
         upstream.destroy();
-        failExchange(res, target.host, err);
+        fail(err);
       }
     });
     // The upstream failed after the connection was made: it reset, or sent
     // something the parser refused (a bad chunk, a bad header). If the reply
     // had started, failExchange cuts it, so the browser sees an aborted
     // response rather than a complete page with its end missing.
-    out.on('error', err => failExchange(res, target.host, err));
+    out.on('error', fail);
     // A 101 reply: with no 'upgrade' listener Node drops the socket without an
     // 'error' or a response, which would leave the browser waiting forever.
     out.on('upgrade', (_upgradeRes, sock) => {
       sock.destroy();
       upstream.destroy();
-      failExchange(res, target.host, new Error('upstream switched protocols'));
+      fail(new Error('upstream switched protocols'));
     });
     req.pipe(out);
   }

@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { inspect } from 'node:util';
 import type { RequestHandler } from 'express';
 import pino, { type Logger } from 'pino';
-import { createLogger, scrub } from '../logger.js';
+import { createLogger, scrubValue } from '../logger.js';
 import { loggablePath } from './log-path.js';
 import { redactUrls } from './log-url.js';
 
@@ -66,7 +66,7 @@ export function installCrashHandlers(
  */
 function describeCause(err: unknown): string {
   try {
-    return redactUrls(err instanceof Error ? String(err.stack ?? err) : inspect(scrub(err), { depth: 2 }));
+    return redactUrls(err instanceof Error ? String(err.stack ?? err) : inspect(scrubValue(err), { depth: 4 }));
   } catch {
     return '[a value that cannot be printed]';
   }

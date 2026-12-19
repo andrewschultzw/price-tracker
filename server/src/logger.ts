@@ -21,7 +21,7 @@ const MAX_DEPTH = 5;
  * (e.g. axios's AxiosError) have a toJSON that emits the request body and
  * headers; if one is ever added, its errors need handling here.
  */
-export function scrub(value: unknown, depth = 0): unknown {
+function scrub(value: unknown, depth = 0): unknown {
   if (typeof value === 'string') return redactUrls(value);
   if (value instanceof URL) return logUrl(value.href);
   if (!value || typeof value !== 'object') return value;
@@ -32,6 +32,32 @@ export function scrub(value: unknown, depth = 0): unknown {
   for (const [key, v] of Object.entries(value)) {
     if (DROPPED_FIELDS.includes(key)) continue;
     out[key] = scrub(v, depth + 1);
+  }
+  return out;
+}
+
+/**
+ * Any value, made safe to log as errors are: for what isn't an Error (an
+ * object a promise was rejected with, say). An Error anywhere inside goes
+ * through errSerializer, so its message and stack survive (they aren't
+ * enumerable, so a plain copy would lose them). A value with its own
+ * toJSON is logged as what toJSON returns, scrubbed in turn. A Map or Set
+ * logs as its entries. DROPPED_FIELDS are dropped and URLs reduced, at
+ * every level.
+ */
+export function scrubValue(value: unknown, depth = 0): unknown {
+  if (value instanceof Error) return errSerializer(value);
+  if (typeof value === 'string' || value instanceof URL || !value || typeof value !== 'object') return scrub(value);
+  if (depth > MAX_DEPTH) return '[too deep to log]';
+  const toJSON = (value as { toJSON?: unknown }).toJSON;
+  if (typeof toJSON === 'function') return scrubValue(toJSON.call(value), depth + 1);
+  if (value instanceof Map) return scrubValue(Object.fromEntries(value), depth + 1);
+  if (value instanceof Set) return scrubValue([...value], depth + 1);
+  if (Array.isArray(value)) return value.map((v) => scrubValue(v, depth + 1));
+  const out: Record<string, unknown> = {};
+  for (const [key, v] of Object.entries(value)) {
+    if (DROPPED_FIELDS.includes(key)) continue;
+    out[key] = scrubValue(v, depth + 1);
   }
   return out;
 }

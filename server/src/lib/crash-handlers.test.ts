@@ -90,6 +90,20 @@ describe('crashHandler', () => {
     expect(reason).not.toContain('body');
   });
 
+  it('a non-Error reason keeps an Error inside it, a Map, and a toJSON value, still scrubbed', () => {
+    const { logger, fatal } = fakeLogger();
+    const crash = crashHandler(logger, vi.fn());
+    crash('unhandledRejection')({ code: 'E_MADE_UP', error: new Error('inner failure at https://shop.example/x?session=S3cr3tQ') });
+    crash('unhandledRejection')(new Map([['stage', 'made-up-stage']]));
+    crash('unhandledRejection')({ toJSON: () => ({ kind: 'made-up-kind', body: 'card=4111made-up' }) });
+    const [nested, map, json] = fatal.mock.calls.map(c => c[0].reason as string);
+    expect(nested).toContain('inner failure at https://shop.example/x');
+    expect(nested).not.toContain('S3cr3tQ');
+    expect(map).toContain('made-up-stage');
+    expect(json).toContain('made-up-kind');
+    expect(json).not.toContain('4111made-up');
+  });
+
   it('the crash logger has written its line by the time the call returns', () => {
     const dir = mkdtempSync(join(tmpdir(), 'crash-logger-'));
     const file = join(dir, 'out.log');

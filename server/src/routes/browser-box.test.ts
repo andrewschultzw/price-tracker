@@ -30,7 +30,7 @@ const ENV_KEYS = ['BROWSER_BOX_ENABLED', 'BROWSER_BOX_TOKEN_SHA256', 'BROWSER_BO
 function makeApp(): express.Express {
   const app = express();
   app.use('/api/browser-box', browserBoxRoutes);
-  app.use(express.json()); // the app-wide parser comes after, as in index.ts
+  app.use(express.json()); // the app-wide parser comes after, as in app.ts
   return app;
 }
 

@@ -31,7 +31,7 @@ function cookie(userId: number, role: 'user' | 'admin' = 'user'): string {
   return `access_token=${sessionToken({ userId, email: 'someone@example.test', role })}`;
 }
 
-/** The same order as index.ts: feedback before the app-wide 100kb parser, then the API-key routes. */
+/** The same order as app.ts: feedback before the app-wide 100kb parser, then the API-key routes. */
 function makeApp(limits?: FeedbackRateLimits): express.Express {
   const app = express();
   mountFeedback(app, limits ? createFeedbackRouter(limits) : undefined);

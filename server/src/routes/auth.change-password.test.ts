@@ -32,7 +32,7 @@ vi.mock('../auth/passwords.js', async importOriginal => {
 
 const IP = '203.0.113.10';
 
-/** The same order as index.ts: trust one proxy hop, limits, the routes. */
+/** The same order as app.ts: trust one proxy hop, limits, the routes. */
 function makeApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);
@@ -42,7 +42,7 @@ function makeApp(): express.Express {
   app.use('/api/auth', authRoutes);
   mountResetPassword(app);
   app.use('/api/admin', apiKeyMiddleware, authMiddleware, adminMiddleware, adminRoutes);
-  // A protected route, mounted twice as /api/trackers is in index.ts.
+  // A protected route, mounted twice as /api/trackers is in app.ts.
   const whoami = (req: Request, res: Response) => res.json({ userId: req.user!.userId });
   const first = express.Router();
   first.get('/other', whoami);

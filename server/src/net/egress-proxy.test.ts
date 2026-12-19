@@ -284,6 +284,85 @@ describe('egress proxy', () => {
         expect.objectContaining({ target: `odd.example.test:${up.port}` }),
         'egress proxy: request failed; closing it',
       );
+      // Once, though the request and the reply both report the failure.
+      await new Promise(r => setTimeout(r, 50));
+      const forThis = vi.mocked(logger.warn).mock.calls
+        .filter(c => (c[0] as { target?: string }).target === `odd.example.test:${up.port}`);
+      expect(forThis).toHaveLength(1);
+    } finally {
+      s.end();
+      await up.close();
+    }
+  });
+
+  it('cuts the reply and logs it when a chunked store closes mid-body (FIN, no last chunk)', async () => {
+    const up = await rawUpstream(sock => {
+      sock.write('HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n');
+      setTimeout(() => sock.end(), 50);
+    });
+    fakePublicHost('odd.example.test');
+    const s = proxy.session();
+    try {
+      const r = await rawViaProxy(
+        `GET http://odd.example.test:${up.port}/item HTTP/1.1\r\nHost: odd.example.test\r\nProxy-Authorization: ${auth(s)}\r\n\r\n`,
+      );
+      expect(r.got).toContain('hello');
+      expect(r.got).not.toMatch(/\r\n0\r\n\r\n$/);
+      expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(
+        expect.objectContaining({ target: `odd.example.test:${up.port}` }),
+        'egress proxy: request failed; closing it',
+      );
+    } finally {
+      s.end();
+      await up.close();
+    }
+  });
+
+  it("a browser that gives up before the reply isn't logged as a failure, and the upstream is closed", async () => {
+    let upstreamClosed!: Promise<void>;
+    const up = await rawUpstream(sock => {
+      upstreamClosed = new Promise(r => sock.once('close', () => r()));
+      // Never answers.
+    });
+    fakePublicHost('odd.example.test');
+    const s = proxy.session();
+    try {
+      const sock = net.connect(proxyPort, '127.0.0.1');
+      await new Promise<void>(r => sock.once('connect', () => r()));
+      sock.write(`GET http://odd.example.test:${up.port}/item HTTP/1.1\r\nHost: odd.example.test\r\nProxy-Authorization: ${auth(s)}\r\n\r\n`);
+      await vi.waitFor(() => expect(upstreamClosed).toBeDefined());
+      sock.resetAndDestroy();
+      await upstreamClosed;
+      await new Promise(r => setTimeout(r, 50));
+      expect(vi.mocked(logger.warn)).not.toHaveBeenCalledWith(
+        expect.objectContaining({ target: `odd.example.test:${up.port}` }), expect.any(String),
+      );
+    } finally {
+      s.end();
+      await up.close();
+    }
+  });
+
+  it('sends a chunked request body on chunked, a GET included', async () => {
+    let seen = '';
+    const up = await rawUpstream((sock, first) => {
+      seen = first;
+      sock.on('data', d => { seen += d.toString('latin1'); });
+      setTimeout(() => sock.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok'), 100);
+    });
+    fakePublicHost('odd.example.test');
+    const s = proxy.session();
+    try {
+      const r = await rawViaProxy([
+        `GET http://odd.example.test:${up.port}/item HTTP/1.1`,
+        'Host: odd.example.test',
+        `Proxy-Authorization: ${auth(s)}`,
+        'Transfer-Encoding: chunked',
+        '', '4', 'abcd', '0', '', '',
+      ].join('\r\n'));
+      expect(r.got).toMatch(/^HTTP\/1\.1 200/);
+      expect(seen.toLowerCase()).toContain('transfer-encoding: chunked');
+      expect(seen).toContain('\r\n4\r\nabcd\r\n0\r\n\r\n');
     } finally {
       s.end();
       await up.close();

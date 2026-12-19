@@ -38,7 +38,7 @@ const { _resetResetPushCountsForTests } = await import('../auth/reset-notify.js'
 const { sweepResetRequests, sha256, iso } = await import('../db/password-resets.js');
 const { appErrorHandler } = await import('../lib/http-errors.js');
 
-/** The same order as index.ts. */
+/** The same order as app.ts. */
 function makeApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);

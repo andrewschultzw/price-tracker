@@ -11,7 +11,9 @@ const stackOf = (app: express.Express) => (app as unknown as { _router: { stack:
 
 /**
  * Every handler and middleware in the stack, routers and routes included,
- * however it was written or passed, with a label to find it by.
+ * however it was written or passed, with a label to find it by. Not walked
+ * (the app has neither today): a mounted Express sub-app, and
+ * router.param callbacks.
  */
 function walk(stack: Layer[], where = ''): { where: string; handle: Handle }[] {
   return stack.flatMap(layer => {

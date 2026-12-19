@@ -1,7 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
-import { dirname, resolve } from 'path';
+import { resolve } from 'path';
 import { config, isAmazonAffiliateConfigured } from './config.js';
 import { authMiddleware, adminMiddleware, bearerUser } from './auth/middleware.js';
 import { getDb } from './db/connection.js';

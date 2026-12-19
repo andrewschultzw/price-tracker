@@ -20,7 +20,7 @@ function makeApp(): express.Express {
   const app = express();
   app.use(express.json());
   app.use(cookieParser());
-  // The same order as index.ts: the cookie-only reset first, then the general admin mount.
+  // The same order as app.ts: the cookie-only reset first, then the general admin mount.
   mountResetPassword(app);
   app.use('/api/admin', apiKeyMiddleware, authMiddleware, adminMiddleware, adminRoutes);
   return app;
