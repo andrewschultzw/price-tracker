@@ -9,6 +9,7 @@ import { storeRefreshToken, deleteAllRefreshTokensForUser } from '../db/user-que
 import { generateRefreshToken, hashToken, verifyAccessToken } from '../auth/tokens.js';
 import { REFRESH_GRACE_MS, _resetRefreshGraceForTests } from '../auth/refresh-grace.js';
 import { logger } from '../logger.js';
+import { authenticateAccessToken } from '../auth/middleware.js';
 import authRoutes from './auth.js';
 
 // Made-up users only: this repo is public.
@@ -211,6 +212,83 @@ describe('POST /api/auth/refresh: the grace window is narrow', () => {
     expect(verifyAccessToken(cookieValue(res, 'access_token')!).userId).toBe(other);
     // My rotated token renews as me only.
     expect(verifyAccessToken(cookieValue(await renew(app, mine), 'access_token')!).userId).toBe(userId);
+  });
+
+  // A renewal's reply can reach the browser after a logout that carried the
+  // token it rotated: the logout must end the replacement too.
+  const logoutWith = (refresh: string) =>
+    request(app).post('/api/auth/logout').set('Cookie', `refresh_token=${refresh}`);
+
+  it('logout with a just-rotated token also ends the token that replaced it', async () => {
+    const old = signedIn(userId);
+    const late = await renew(app, old); // its reply "arrives" after the logout below
+    const replacement = cookieValue(late, 'refresh_token')!;
+
+    const out = await logoutWith(old);
+    expect(out.status).toBe(200);
+    expect(wipes(out)).toBe(true);
+    expect(refreshRows(userId)).toBe(0);
+
+    // The late reply's refresh token can't renew, and the old one gets no grace.
+    for (const token of [replacement, old]) {
+      const res = await renew(app, token);
+      expect(res.status).toBe(401);
+      expect(cookieValue(res, 'access_token')).toBeUndefined();
+    }
+  });
+
+  it('follows a chain of rotations: old -> new -> newer, all ended', async () => {
+    const a = signedIn(userId);
+    const b = cookieValue(await renew(app, a), 'refresh_token')!;
+    const c = cookieValue(await renew(app, b), 'refresh_token')!;
+    await logoutWith(a);
+    expect(refreshRows(userId)).toBe(0);
+    expect((await renew(app, c)).status).toBe(401);
+  });
+
+  it("ends only this session: the user's other sessions and other users' stay", async () => {
+    const other = seedUser('sam@example.test');
+    const theirs = signedIn(other);
+    const myOtherDevice = signedIn(userId);
+    const old = signedIn(userId);
+    await renew(app, old);
+    await logoutWith(old);
+    expect(refreshRows(userId)).toBe(1);
+    expect((await renew(app, myOtherDevice)).status).toBe(200);
+    expect((await renew(app, theirs)).status).toBe(200);
+  });
+
+  it('a logout later than the grace window leaves the replacement alone (as with any stale cookie)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const old = signedIn(userId);
+    const replacement = cookieValue(await renew(app, old), 'refresh_token')!;
+    vi.setSystemTime(Date.now() + REFRESH_GRACE_MS + 1000);
+    await logoutWith(old);
+    expect((await renew(app, replacement)).status).toBe(200);
+  });
+
+  // Documented, not fixed here: access tokens aren't tied to a session, so
+  // the access token in a reply that lands after logout works until it
+  // expires (15 minutes). It can't renew. See tasks/todo.md.
+  it('known gap: a late reply\'s access token still works until it expires, and cannot renew', async () => {
+    const old = signedIn(userId);
+    const late = await renew(app, old);
+    await logoutWith(old);
+    const access = cookieValue(late, 'access_token')!;
+    expect(authenticateAccessToken(access)?.user.userId).toBe(userId);
+    const res = await request(app).post('/api/auth/refresh')
+      .set('Cookie', `access_token=${access}; refresh_token=${cookieValue(late, 'refresh_token')}`);
+    expect(res.status).toBe(401);
+  });
+
+  it('logs the extra revocation with the user id and count, and no token material', async () => {
+    const info = vi.spyOn(logger, 'info');
+    const old = signedIn(userId);
+    const replacement = cookieValue(await renew(app, old), 'refresh_token')!;
+    await logoutWith(old);
+    expect(info).toHaveBeenCalledWith({ userId, replacements: 1 }, 'auth: logout also ended a just-rotated refresh token');
+    const logged = JSON.stringify(info.mock.calls);
+    for (const secret of [old, replacement, hashToken(old), hashToken(replacement)]) expect(logged).not.toContain(secret);
   });
 
   it('logs each grace use with the user id and no token material', async () => {

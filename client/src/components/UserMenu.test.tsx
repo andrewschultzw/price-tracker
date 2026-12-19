@@ -28,6 +28,8 @@ function mockAuth(overrides: { user: User; logout: () => Promise<void> }): Retur
   return {
     user: overrides.user,
     logout: overrides.logout,
+    loggingOut: false,
+    logoutFailed: false,
     loading: false,
     needsSetup: false,
     login: vi.fn(),
