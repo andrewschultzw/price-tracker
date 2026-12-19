@@ -17,6 +17,7 @@ function failureMessage(err: unknown): string {
   const status = (err as { status?: number } | null)?.status;
   if (status === 429) return 'Too many requests, try again in a moment.';
   if (status === 409) return 'This purchase changed meanwhile. Here is where it stands now.';
+  // TODO(debt): a session-expired error has no status either (tasks/todo.md).
   if (status === undefined) return "Couldn't reach the server. Check your connection and try again.";
   return 'Something went wrong. Try again.';
 }
@@ -38,13 +39,19 @@ export default function Buy() {
   const inFlight = useRef(false);
   const [notice, setNotice] = useState('');
   const [paid, setPaid] = useState('');
+  // The intent (by token) whose price the field was prefilled with. A reload
+  // (after a 409, say) keeps what the owner typed.
+  const prefilledFor = useRef<string | null>(null);
 
   const load = () => {
     if (!token) { setState({ kind: 'not-found' }); return; }
     setState({ kind: 'loading' });
     getBuyIntent(token)
       .then(data => {
-        setPaid(data.intent.price_at_arm.toFixed(2));
+        if (prefilledFor.current !== token) {
+          prefilledFor.current = token;
+          setPaid(data.intent.price_at_arm.toFixed(2));
+        }
         setState({ kind: 'ready', data });
       })
       .catch(err => setState(err.message === 'NOT_FOUND'

@@ -231,6 +231,23 @@ describe('Buy confirmation page', () => {
       expect(await screen.findByText(/this purchase is closed \(purchased\)/i)).toBeInTheDocument();
       expect(screen.getByRole('alert')).toHaveTextContent(/changed meanwhile/i);
     });
+
+    it('a 409 that leaves it approved keeps the edited price, and the next "Yes" sends it', async () => {
+      vi.mocked(api.getBuyIntent).mockResolvedValue(approvedView());
+      vi.mocked(api.resolveBuyIntent).mockRejectedValueOnce(httpError(409)).mockResolvedValueOnce();
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      renderBuy('tok');
+      await screen.findByRole('button', { name: /yes, bought it/i });
+      fireEvent.change(priceField(), { target: { value: '30' } });
+      fireEvent.click(screen.getByRole('button', { name: /yes, bought it/i }));
+
+      await waitFor(() => expect(api.getBuyIntent).toHaveBeenCalledTimes(2));
+      const yes = await screen.findByRole('button', { name: /yes, bought it/i });
+      expect(priceField().value).toBe('30');
+      fireEvent.click(yes);
+      await waitFor(() => expect(api.resolveBuyIntent).toHaveBeenCalledTimes(2));
+      expect(api.resolveBuyIntent).toHaveBeenLastCalledWith('tok', 'purchased', 30);
+    });
   });
 
   it('renders not-found message when getBuyIntent throws NOT_FOUND', async () => {

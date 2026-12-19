@@ -62,6 +62,7 @@ buyRouter.post('/:token/approve', (req: Request, res: Response) => {
     res.json({ buyUrl: buildAmazonBuyUrl(intent.asin, config.amazonAffiliateTag) });
   } catch (err) {
     // Never the token: it is the page's bearer capability.
+    // TODO(debt): a fault that isn't the state gate also answers 409 (tasks/todo.md).
     logger.warn(
       { err, intent_id: found.intent.id, tracker_id: found.intent.tracker_id },
       'buy: approve failed; answered 409 (usually the intent changed meanwhile)',
@@ -76,7 +77,9 @@ buyRouter.post('/:token/approve', (req: Request, res: Response) => {
 const resolveSchema = z.discriminatedUnion('outcome', [
   z.object({
     outcome: z.literal('purchased'),
-    purchase_price: z.number().finite().nonnegative().max(1_000_000).optional(),
+    // Rounded to the cent, as the page sends it (+ 0 turns -0 into 0).
+    purchase_price: z.number().finite().nonnegative().max(1_000_000)
+      .transform(p => Math.round(p * 100) / 100 + 0).optional(),
   }).strict(),
   z.object({ outcome: z.literal('not_completed') }).strict(),
 ]);
@@ -101,6 +104,7 @@ buyRouter.post('/:token/resolve', (req: Request, res: Response) => {
     res.json({ intent: { status: intent.status } });
   } catch (err) {
     // Never the token: it is the page's bearer capability.
+    // TODO(debt): a fault that isn't the state gate also answers 409 (tasks/todo.md).
     logger.warn(
       { err, intent_id: found.intent.id, tracker_id: found.intent.tracker_id, outcome: parsed.data.outcome },
       'buy: resolve failed; answered 409 (usually the intent changed meanwhile)',
