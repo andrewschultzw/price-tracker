@@ -1652,10 +1652,10 @@ export interface WebPushSubscriptionRecord {
  *
  * An endpoint already stored for a DIFFERENT user is refused: nothing
  * changes (not the owner, keys or label) and null is returned. The client
- * never sends another user's endpoint (on sign-in it unsubscribes a browser
- * subscription that isn't the signed-in user's), so this only refuses a
- * hand-made request. Moving or re-keying the row would let whoever has the
- * endpoint take over another user's device or silence it.
+ * turns off a browser subscription that isn't the signed-in user's rather
+ * than sending it, so this mostly refuses a hand-made request (or a client
+ * from before that change). Moving or re-keying the row would let whoever
+ * has the endpoint take over another user's device or silence it.
  *
  * Returns the subscription's id, or null when the endpoint is another user's.
  */

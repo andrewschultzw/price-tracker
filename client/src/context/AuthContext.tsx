@@ -39,16 +39,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => { checkAuth(); }, [checkAuth]);
 
+  // A shared browser may still be subscribed for a previous user (they
+  // didn't log out, or their session ran out): whenever someone is signed
+  // in here (sign-in, registration, setup, a page load with a session),
+  // turn off a subscription that isn't theirs, so its alerts stop arriving.
+  // Skipped while they must change their password (the device list is
+  // refused until then); it runs once they have. A failure is logged and
+  // tried again on the next page load. Never blocks anything.
+  const userId = user?.id;
+  const mustChangePassword = user?.must_change_password === true;
+  useEffect(() => {
+    if (userId === undefined || mustChangePassword) return;
+    dropOtherUsersSubscription().catch(err => {
+      console.warn("Couldn't check this browser's push subscription for the signed-in user", err);
+    });
+  }, [userId, mustChangePassword]);
+
   const login = async (email: string, password: string) => {
     const loggedIn = await apiLogin(email, password);
-    // A shared browser may still be subscribed for the previous user (they
-    // didn't log out, or their session ran out): stop their alerts here.
-    // Never blocks sign-in.
-    try {
-      await dropOtherUsersSubscription();
-    } catch (err) {
-      console.warn("Couldn't check this browser's push subscription after sign-in", err);
-    }
     setUser(loggedIn);
   };
 

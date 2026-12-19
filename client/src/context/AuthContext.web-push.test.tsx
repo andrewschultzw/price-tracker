@@ -2,11 +2,11 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, waitFor, act } from '@testing-library/react'
 import { AuthProvider, useAuth } from './AuthContext'
 import * as api from '../api'
-import type { User } from '../types'
+import type { User, WebPushDevice } from '../types'
 
-// A shared browser: user A turned on push here, then user B signs in. B's
-// screen must not keep getting A's alerts, and nobody gets pushes they
-// didn't turn on themselves. Made-up users only.
+// A shared browser: user A turned on push here, then user B signs in (or
+// registers). B's screen must not keep getting A's alerts, and nobody gets
+// pushes they didn't turn on themselves. Made-up users only.
 
 vi.mock('../api', () => ({
   getSetupStatus: vi.fn(),
@@ -20,14 +20,20 @@ vi.mock('../api', () => ({
 
 const DEVICE_ID_LS_KEY = 'price-tracker:web-push-device-id'
 
-function user(id: number, email: string): User {
+function user(id: number, email: string, extra: Partial<User> = {}): User {
   return {
     id, email, display_name: email.split('@')[0], role: 'user', is_active: 1,
-    created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+    created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', ...extra,
   }
 }
 const A = user(1, 'a@example.test')
 const B = user(2, 'b@example.test')
+const A_DEVICE: WebPushDevice = { id: 7, device_label: 'A laptop', created_at: '2026-01-01 00:00:00', last_used_at: null }
+
+// The server's answers depend on who is signed in: /devices lists only
+// that user's devices.
+let current: User | null = null
+const devicesOf = new Map<number, WebPushDevice[]>()
 
 /** A fake browser with a service worker and (optionally) a push subscription. */
 function fakeBrowser(subscribed: boolean) {
@@ -48,16 +54,31 @@ function Probe() {
   return null
 }
 async function renderSignedIn(who: User | null) {
+  current = who
   vi.mocked(api.getSetupStatus).mockResolvedValue({ needsSetup: false } as Awaited<ReturnType<typeof api.getSetupStatus>>)
   if (who) vi.mocked(api.getMe).mockResolvedValue(who)
   else vi.mocked(api.getMe).mockRejectedValue(new Error('401'))
-  render(<AuthProvider><Probe /></AuthProvider>)
+  const view = render(<AuthProvider><Probe /></AuthProvider>)
   await waitFor(() => expect(auth?.loading).toBe(false))
   expect(auth?.user ?? null).toEqual(who)
+  return view
+}
+async function signIn(who: User) {
+  vi.mocked(api.login).mockImplementationOnce(async () => { current = who; return who })
+  await act(async () => { await auth!.login(who.email, 'made-up-password') })
+  expect(auth!.user).toEqual(who)
+}
+/** Let the sign-in check (an effect) finish. */
+async function settled() {
+  await act(async () => { await new Promise(r => setTimeout(r, 0)) })
 }
 
 beforeEach(() => {
-  vi.mocked(api.logout).mockResolvedValue({ success: true })
+  current = null
+  devicesOf.clear()
+  devicesOf.set(A.id, [A_DEVICE])
+  vi.mocked(api.listWebPushDevices).mockImplementation(async () => (current ? devicesOf.get(current.id) ?? [] : []))
+  vi.mocked(api.logout).mockImplementation(async () => { current = null; return { success: true } })
   vi.mocked(api.deleteWebPushDevice).mockResolvedValue(undefined)
   localStorage.clear()
 })
@@ -70,25 +91,25 @@ afterEach(() => {
 })
 
 describe('push on a shared browser', () => {
-  it('A logs out, then B signs in: logging out turns off push here and deletes A\'s device, so B gets nothing of A\'s', async () => {
+  it("A logs out, then B signs in: logging out turns off push here and deletes A's device, before the session ends", async () => {
     const browser = fakeBrowser(true)
     localStorage.setItem(DEVICE_ID_LS_KEY, '7') // A's device row
     await renderSignedIn(A)
+    await settled()
+    expect(browser.sub.unsubscribe).not.toHaveBeenCalled() // A's own, on A's page load
 
     await act(async () => { await auth!.logout() })
 
     expect(browser.sub.unsubscribe).toHaveBeenCalledTimes(1)
     expect(api.deleteWebPushDevice).toHaveBeenCalledWith(7)
-    // The device is deleted while A's session still exists.
     expect(vi.mocked(api.deleteWebPushDevice).mock.invocationCallOrder[0])
       .toBeLessThan(vi.mocked(api.logout).mock.invocationCallOrder[0])
     expect(localStorage.getItem(DEVICE_ID_LS_KEY)).toBeNull()
     expect(auth!.user).toBeNull()
 
-    vi.mocked(api.login).mockResolvedValue(B)
-    await act(async () => { await auth!.login('b@example.test', 'made-up-password') })
+    await signIn(B)
+    await settled()
 
-    expect(auth!.user).toEqual(B)
     expect(browser.state.subscribed).toBe(false)
     expect(api.subscribeWebPush).not.toHaveBeenCalled()
   })
@@ -97,13 +118,11 @@ describe('push on a shared browser', () => {
     const browser = fakeBrowser(true)
     localStorage.setItem(DEVICE_ID_LS_KEY, '7') // A's device row, not one of B's
     await renderSignedIn(A)
-    vi.mocked(api.login).mockResolvedValue(B)
-    vi.mocked(api.listWebPushDevices).mockResolvedValue([]) // B's devices
+    await settled()
 
-    await act(async () => { await auth!.login('b@example.test', 'made-up-password') })
+    await signIn(B)
 
-    expect(auth!.user).toEqual(B)
-    expect(browser.sub.unsubscribe).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(browser.sub.unsubscribe).toHaveBeenCalledTimes(1))
     expect(browser.state.subscribed).toBe(false)
     expect(localStorage.getItem(DEVICE_ID_LS_KEY)).toBeNull()
     // Never sent to the server as B's, and A's row isn't B's to delete:
@@ -112,14 +131,47 @@ describe('push on a shared browser', () => {
     expect(api.deleteWebPushDevice).not.toHaveBeenCalled()
   })
 
-  it('a subscription with no stored device id is treated as not this user\'s', async () => {
+  it("B registers (setUser, not login) on a browser A left subscribed: A's subscription is turned off", async () => {
+    const browser = fakeBrowser(true)
+    localStorage.setItem(DEVICE_ID_LS_KEY, '7')
+    await renderSignedIn(null) // A's session ran out
+
+    await act(async () => { current = B; auth!.setUser(B) })
+
+    await waitFor(() => expect(browser.sub.unsubscribe).toHaveBeenCalledTimes(1))
+    expect(api.subscribeWebPush).not.toHaveBeenCalled()
+  })
+
+  it("a page load with B's session turns off A's subscription", async () => {
+    const browser = fakeBrowser(true)
+    localStorage.setItem(DEVICE_ID_LS_KEY, '7')
+
+    await renderSignedIn(B)
+
+    await waitFor(() => expect(browser.sub.unsubscribe).toHaveBeenCalledTimes(1))
+  })
+
+  it('a user who must change their password is checked once they have changed it', async () => {
+    const browser = fakeBrowser(true)
+    localStorage.setItem(DEVICE_ID_LS_KEY, '7')
+    const flagged = { ...B, must_change_password: true }
+    await renderSignedIn(flagged)
+    await settled()
+    expect(api.listWebPushDevices).not.toHaveBeenCalled()
+    expect(browser.sub.unsubscribe).not.toHaveBeenCalled()
+
+    await act(async () => { auth!.setUser({ ...flagged, must_change_password: false }) })
+
+    await waitFor(() => expect(browser.sub.unsubscribe).toHaveBeenCalledTimes(1))
+  })
+
+  it("a subscription with no stored device id is treated as not this user's", async () => {
     const browser = fakeBrowser(true)
     await renderSignedIn(null)
-    vi.mocked(api.login).mockResolvedValue(B)
 
-    await act(async () => { await auth!.login('b@example.test', 'made-up-password') })
+    await signIn(B)
 
-    expect(browser.sub.unsubscribe).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(browser.sub.unsubscribe).toHaveBeenCalledTimes(1))
     expect(api.listWebPushDevices).not.toHaveBeenCalled()
   })
 
@@ -127,38 +179,39 @@ describe('push on a shared browser', () => {
     const browser = fakeBrowser(true)
     localStorage.setItem(DEVICE_ID_LS_KEY, '7')
     await renderSignedIn(null)
-    vi.mocked(api.login).mockResolvedValue(A)
-    vi.mocked(api.listWebPushDevices).mockResolvedValue([
-      { id: 7, device_label: 'A laptop', created_at: '2026-01-01 00:00:00', last_used_at: null },
-    ])
 
-    await act(async () => { await auth!.login('a@example.test', 'made-up-password') })
+    await signIn(A)
+    await waitFor(() => expect(api.listWebPushDevices).toHaveBeenCalled())
+    await settled()
 
     expect(browser.sub.unsubscribe).not.toHaveBeenCalled()
     expect(browser.state.subscribed).toBe(true)
     expect(localStorage.getItem(DEVICE_ID_LS_KEY)).toBe('7')
   })
 
-  it("sign-in still succeeds if the device list can't be read, and the subscription is left alone and the failure logged", async () => {
+  it("if the device list can't be read: signed in anyway, subscription left alone, failure logged, and tried again on the next page load", async () => {
     const browser = fakeBrowser(true)
     localStorage.setItem(DEVICE_ID_LS_KEY, '7')
-    await renderSignedIn(null)
-    vi.mocked(api.login).mockResolvedValue(B)
-    vi.mocked(api.listWebPushDevices).mockRejectedValue(new Error('made-up network error'))
+    vi.mocked(api.listWebPushDevices).mockRejectedValueOnce(new Error('made-up network error'))
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
-    await act(async () => { await auth!.login('b@example.test', 'made-up-password') })
-
-    expect(auth!.user).toEqual(B)
+    const first = await renderSignedIn(B)
+    await waitFor(() => expect(warn).toHaveBeenCalledWith(
+      "Couldn't check this browser's push subscription for the signed-in user", expect.any(Error)))
     expect(browser.sub.unsubscribe).not.toHaveBeenCalled()
-    expect(warn).toHaveBeenCalledWith("Couldn't check this browser's push subscription after sign-in", expect.any(Error))
+    first.unmount()
+
+    await renderSignedIn(B) // the next page load
+    await waitFor(() => expect(browser.sub.unsubscribe).toHaveBeenCalledTimes(1))
     warn.mockRestore()
   })
 
-  it("logging out still completes if turning off push fails, and the failure is logged", async () => {
+  it('logging out still completes if turning off push fails, and the failure is logged', async () => {
     const browser = fakeBrowser(true)
-    browser.sub.unsubscribe.mockRejectedValueOnce(new Error('made-up browser error'))
+    localStorage.setItem(DEVICE_ID_LS_KEY, '7') // A's own: the page-load check keeps it
     await renderSignedIn(A)
+    await settled()
+    browser.sub.unsubscribe.mockRejectedValueOnce(new Error('made-up browser error'))
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
     await act(async () => { await auth!.logout() })
@@ -176,6 +229,7 @@ describe('push on a shared browser', () => {
     fakeBrowser(true)
     localStorage.setItem(DEVICE_ID_LS_KEY, '7')
     await renderSignedIn(A)
+    await settled()
     vi.mocked(api.deleteWebPushDevice).mockRejectedValueOnce(Object.assign(new Error('made-up failure'), { status }))
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
@@ -191,10 +245,9 @@ describe('push on a shared browser', () => {
   it('a browser without push support signs in and out without touching push', async () => {
     await renderSignedIn(A)
     await act(async () => { await auth!.logout() })
-    vi.mocked(api.login).mockResolvedValue(B)
-    await act(async () => { await auth!.login('b@example.test', 'made-up-password') })
+    await signIn(B)
+    await settled()
 
-    expect(auth!.user).toEqual(B)
     expect(api.listWebPushDevices).not.toHaveBeenCalled()
     expect(api.deleteWebPushDevice).not.toHaveBeenCalled()
   })
