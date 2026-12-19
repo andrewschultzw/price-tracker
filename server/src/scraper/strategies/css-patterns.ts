@@ -237,23 +237,48 @@ function extractNeweggMainPriceScope(html: string): string | null {
   return sliceBalancedDiv(html, match);
 }
 
-export function extractFromCssPatterns(html: string): number | null {
-  // Amazon: prefer the Amazon-direct offer when multiple sellers compete
-  // for the buy box. Matches the user's mental model that "the price on
-  // Amazon" means Amazon's own price, not whichever third-party seller
-  // happened to win the anonymous-session buy box algorithm.
+/** Amazon's buy box: the Amazon-direct offer, else the "price to pay" label. */
+function extractAmazonBuyBoxPrice(html: string): number | null {
+  // Prefer the Amazon-direct offer when multiple sellers compete for the
+  // buy box. Matches the user's mental model that "the price on Amazon"
+  // means Amazon's own price, not whichever third-party seller happened
+  // to win the anonymous-session buy box algorithm.
   const amazonDirect = extractAmazonDirectPrice(html);
   if (amazonDirect !== null) return amazonDirect;
 
-  // Amazon: next, try the authoritative "price to pay" accessibility
-  // label. This is Amazon's singleton screen-reader marker for the
-  // current buy box winner — used when there's no Amazon-direct offer
-  // on the page (e.g., the product is only sold by third parties).
+  // Next, the authoritative "price to pay" accessibility label. This is
+  // Amazon's singleton screen-reader marker for the current buy box
+  // winner — used when there's no Amazon-direct offer on the page (e.g.,
+  // the product is only sold by third parties).
   const priceToPayMatch = html.match(AMAZON_PRICETOPAY_ACCESSIBILITY_RE);
   if (priceToPayMatch) {
     const parsed = parsePrice(priceToPayMatch[1]);
     if (parsed !== null) return parsed;
   }
+  return null;
+}
+
+/**
+ * Only Amazon's readers of its own price block: the buy box (the
+ * Amazon-direct offer, the "price to pay" label) and the `.a-offscreen`
+ * inside its main-price container, all single-instance ids. For an Amazon
+ * page whose JSON-LD lists only other products (jsonLdHasOnlyOtherProducts):
+ * these can't land on a recommendation card, unlike the generic selectors,
+ * other stores' class patterns (a card can carry the same class) and
+ * Amazon's page-wide `.a-offscreen` fallback, which extractFromCssPatterns
+ * also tries. The caller runs it on Amazon hosts only.
+ */
+export function extractFromAmazonPriceBlock(html: string): number | null {
+  const buyBox = extractAmazonBuyBoxPrice(html);
+  if (buyBox !== null) return buyBox;
+  const amazonScope = extractAmazonMainPriceScope(html);
+  const m = amazonScope?.match(AMAZON_OFFSCREEN_RE);
+  return m ? parsePrice(m[1]) : null;
+}
+
+export function extractFromCssPatterns(html: string): number | null {
+  const buyBox = extractAmazonBuyBoxPrice(html);
+  if (buyBox !== null) return buyBox;
 
   // Amazon fallback: the generic offscreen span. When a known
   // main-price container is on the page, restrict matching to it —

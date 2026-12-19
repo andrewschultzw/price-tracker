@@ -243,6 +243,23 @@ describe('public prices count only on the page each price was read on', () => {
     expectStorePageUntouched();
   });
 
+  it("a CSS-selector load that lands on another product doesn't name the tracker's page after it", async () => {
+    const pageTitle = () =>
+      (getDb().prepare('SELECT product_title FROM public_product_slugs WHERE normalized_url = ?').get(STORE_KEY) as { product_title: string }).product_title;
+    getDb().prepare("UPDATE trackers SET css_selector = '.price' WHERE id = ?").run(store);
+    vi.mocked(extractWithCssSelector).mockResolvedValue({
+      price: 29, title: 'Another Made-up Thing', readOnUrl: 'https://made-up-seller.example/another-thing',
+    });
+
+    await checkTrackerUrl(primaryOf(store));
+
+    expect(pageTitle()).toBe('Made-up Widget');
+    // Control: a selector read on the page itself still names it.
+    vi.mocked(extractWithCssSelector).mockResolvedValue({ price: 29, title: 'Made-up Widget, Blue', readOnUrl: STORE_URL });
+    await checkTrackerUrl(primaryOf(store));
+    expect(pageTitle()).toBe('Made-up Widget, Blue');
+  });
+
   it("a CSS-selector read that can't name its page counts on no page, and the start-up fill leaves it so", async () => {
     const other = seedOptedInUser('selector@example.test');
     const t = createTracker({ name: 'Widget', url: STORE_URL, css_selector: '.price', user_id: other, threshold_price: 100 });

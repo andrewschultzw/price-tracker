@@ -225,7 +225,10 @@ async function loadPage(context: BrowserContext, url: string): Promise<FetchResu
   const before = page.url();
   const html = await page.content();
   const after = page.url();
-  const stayed = after === before && normalizeTrackerUrl(after) === normalizeTrackerUrl(finalUrl);
+  // By key, like the price's own: a tracking parameter or #fragment a script
+  // adds during the read isn't a move.
+  const finalKey = normalizeTrackerUrl(finalUrl);
+  const stayed = normalizeTrackerUrl(before) === finalKey && normalizeTrackerUrl(after) === finalKey;
   if (!stayed) {
     // `url` is cut to scheme, host and path by the logger; `readOn` isn't
     // one of its URL fields, so it is cut here.

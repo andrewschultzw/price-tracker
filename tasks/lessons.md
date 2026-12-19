@@ -139,3 +139,8 @@ Pattern for the issue body:
 **Rule 2:** When two of your own PRs are open at once, run the gates on the combination too, not only on each branch.
 
 **Rule 3:** A test-only patch of a library (like the supertest patch) must be tested against the library's own internal calls, such as redirects and retries, not only against the calls our tests make today.
+
+### A confirmation the fault can produce confirms nothing
+**What happened (2026-12-18):** For the soft-404 hold (fix 3), I proposed releasing a held page-wide price when the next page-wide read agreed with it within 10%. The review caught that a soft-404 is stable: every check reads the same recommendation price, so the "second read" confirms the wrong price on the very next check, and the hold only delays it.
+
+**Rule:** When a gate waits for confirmation, ask whether the fault itself can produce the confirming signal. If it can (a stable misread repeats, a cached error page answers the same way), confirm with a signal the fault can't produce: a different, trusted source, or a return to the known-good baseline.

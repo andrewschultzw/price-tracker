@@ -107,6 +107,12 @@ describe('fetchPageContent reports where it read the HTML', () => {
     expect(calls.map(c => c[0])).toEqual([{ url: 'https://x.example/', readOn: 'https://made-up-elsewhere.example/signed-in' }]);
   });
 
+  it('a tracking parameter or #fragment a script adds during the read is not a move', async () => {
+    page.url.mockReturnValueOnce('https://x.example/').mockReturnValue('https://x.example/?utm_source=made-up#reviews');
+    const r = await fetchPageContent('https://plain.example/item');
+    expect(r).toMatchObject({ finalUrl: 'https://x.example/', readOnUrl: 'https://x.example/' });
+  });
+
   it('a page that comes back to the response URL while it is read names no page', async () => {
     page.url.mockReturnValueOnce('https://made-up-elsewhere.example/landing').mockReturnValue('https://x.example/');
     const r = await fetchPageContent('https://plain.example/item');
