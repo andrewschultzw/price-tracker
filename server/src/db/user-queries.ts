@@ -130,6 +130,9 @@ export function updateUser(id: number, data: Partial<{ role: string; is_active: 
   return getSafeUserById(id);
 }
 
+// TODO(debt): fails with a foreign-key error for a user who used or made an
+// invite (invite_codes.used_by and created_by have no ON DELETE). See
+// tasks/todo.md, "Small follow-ups".
 export function deleteUser(id: number): boolean {
   const result = getDb().prepare('DELETE FROM users WHERE id = ?').run(id);
   return result.changes > 0;

@@ -1503,6 +1503,38 @@ const migrations: Migration[] = [
       db.exec('CREATE INDEX IF NOT EXISTS idx_refresh_tokens_rotated_from ON refresh_tokens(rotated_from)');
     },
   },
+  {
+    version: 42,
+    description: 'audit_log: an append-only record of sign-ins, password, key, user and admin events',
+    up: () => {
+      // Written only through audit/log.ts. No foreign keys: a row outlives
+      // the user or key it names. Never holds a secret (passwords, tokens,
+      // invite codes, reset links, cookies, request bodies): `detail` is a
+      // short text the code builds, not anything a client sent. Rows are
+      // never changed (the trigger refuses an UPDATE); the nightly prune
+      // deletes those past retention.
+      getDb().exec(`
+        CREATE TABLE IF NOT EXISTS audit_log (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          actor_user_id INTEGER,
+          event TEXT NOT NULL,
+          target_type TEXT,
+          target_id INTEGER,
+          ip TEXT,
+          detail TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_audit_log_created ON audit_log(created_at);
+        CREATE INDEX IF NOT EXISTS idx_audit_log_event ON audit_log(event, id);
+        CREATE INDEX IF NOT EXISTS idx_audit_log_actor ON audit_log(actor_user_id, id);
+        CREATE INDEX IF NOT EXISTS idx_audit_log_target ON audit_log(target_type, target_id, id);
+        CREATE TRIGGER IF NOT EXISTS audit_log_no_update BEFORE UPDATE ON audit_log
+        BEGIN
+          SELECT RAISE(ABORT, 'audit_log rows are never changed');
+        END;
+      `);
+    },
+  },
 ];
 
 /**

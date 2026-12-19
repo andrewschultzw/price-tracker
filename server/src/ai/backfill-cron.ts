@@ -3,6 +3,7 @@ import cron from 'node-cron';
 import { getTrackersWithStaleSummary, getTrackersWithStaleOrMissingVerdict } from '../db/queries.js';
 import { generateSummaryForTracker, generateVerdictForTracker } from './generators.js';
 import { expireStaleIntents } from '../db/purchase-intents.js';
+import { pruneAudit, AUDIT_RETENTION_DAYS } from '../audit/log.js';
 import { config } from '../config.js';
 import { logger } from '../logger.js';
 
@@ -54,6 +55,15 @@ export async function runBackfillSweep(): Promise<{ attempted: number }> {
   // Retire armed/approved purchase intents whose window elapsed.
   const expiredIntents = expireStaleIntents();
   if (expiredIntents > 0) logger.info({ expired: expiredIntents }, 'nightly_purchase_intent_expiry');
+
+  // Drop audit-log entries past the retention window. A failure here is
+  // logged and the sweep's result still comes back.
+  try {
+    const pruned = pruneAudit();
+    logger.info({ pruned, retentionDays: AUDIT_RETENTION_DAYS }, 'nightly_audit_prune');
+  } catch (err) {
+    logger.error({ err }, 'nightly_audit_prune_failed');
+  }
 
   return { attempted: verdict.attempted + summary.attempted };
 }

@@ -4,6 +4,7 @@ import { getUserById } from '../db/user-queries.js';
 import { findActiveTokenByHash, touchTokenLastUsed } from '../db/queries.js';
 import { logger } from '../logger.js';
 import { loggablePath } from '../lib/log-path.js';
+import { audit } from '../audit/log.js';
 import { PASSWORD_CHANGE_REQUIRED } from './middleware.js';
 
 export function apiKeyMiddleware(req: Request, res: Response, next: NextFunction): void {
@@ -44,6 +45,10 @@ export function apiKeyMiddleware(req: Request, res: Response, next: NextFunction
       // the password is changed, as a session or per-user key would be.
       if (user.must_change_password) {
         logger.warn({ userId: user.id }, 'Shared API key refused: its user must change their password');
+        audit(req, {
+          event: 'api_key.shared_refused', targetType: 'user', targetId: user.id,
+          detail: 'its user must change their password',
+        });
         res.status(403).json(PASSWORD_CHANGE_REQUIRED);
         return;
       }

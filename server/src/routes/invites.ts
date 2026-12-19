@@ -9,6 +9,7 @@ import {
 } from '../db/user-queries.js';
 import { config } from '../config.js';
 import { logger } from '../logger.js';
+import { audit } from '../audit/log.js';
 import { inviteExpiryInput } from '../lib/utc-time.js';
 
 const router = Router();
@@ -67,6 +68,8 @@ router.post('/', (req: Request, res: Response) => {
     { user_id: req.user!.userId, invite_id: invite.id },
     'invite_created',
   );
+  // The invite's id, never its code.
+  audit(req, { event: 'invite.created', actorUserId: req.user!.userId, targetType: 'invite', targetId: invite.id });
   res.status(201).json(invite);
 });
 

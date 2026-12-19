@@ -13,6 +13,7 @@ import { closeOpenResetRequests } from '../db/password-resets.js';
 import { asyncRoute } from '../lib/http-errors.js';
 import { pausedBrowserBoxHosts, resumeBrowserBoxHost } from '../scheduler/browser-box.js';
 import { logger } from '../logger.js';
+import { audit, listAudit, AUDIT_EVENTS } from '../audit/log.js';
 import { inviteExpiryInput } from '../lib/utc-time.js';
 
 const router = Router();
@@ -61,6 +62,15 @@ router.patch('/users/:id', (req: Request, res: Response) => {
     closeOpenResetRequests(userId);
   }
 
+  // One row per change that took effect.
+  const actor = { actorUserId: req.user!.userId, targetType: 'user' as const, targetId: userId };
+  if (parsed.data.is_active !== undefined && parsed.data.is_active !== existing.is_active) {
+    audit(req, { ...actor, event: parsed.data.is_active === 0 ? 'user.deactivated' : 'user.reactivated' });
+  }
+  if (parsed.data.role !== undefined && parsed.data.role !== existing.role) {
+    audit(req, { ...actor, event: 'user.role_changed', detail: `${existing.role} -> ${parsed.data.role}` });
+  }
+
   res.json(updated);
 });
 
@@ -85,6 +95,7 @@ router.delete('/users/:id', (req: Request, res: Response) => {
   }
 
   deleteUser(userId);
+  audit(req, { event: 'user.deleted', actorUserId: req.user!.userId, targetType: 'user', targetId: userId });
   res.status(204).send();
 });
 
@@ -130,6 +141,10 @@ resetPasswordRouter.post('/', asyncRoute(async (req: Request, res: Response) => 
 
   // Who reset whose password, never the password itself.
   logger.info({ adminId: req.user!.userId, targetUserId: userId, revokedApiTokens }, 'Admin reset a user password');
+  audit(req, {
+    event: 'password.admin_reset', actorUserId: req.user!.userId, targetType: 'user', targetId: userId,
+    detail: `${revokedApiTokens} API key(s) revoked`,
+  });
   res.json({ success: true });
 }));
 
@@ -146,6 +161,8 @@ router.post('/invites', (req: Request, res: Response) => {
   }
 
   const invite = createInviteCode(req.user!.userId, parsed.data.expires_at);
+  // The invite's id, never its code.
+  audit(req, { event: 'invite.created', actorUserId: req.user!.userId, targetType: 'invite', targetId: invite.id, detail: 'by an admin' });
   res.status(201).json(invite);
 });
 
@@ -181,7 +198,27 @@ router.post('/browser-box/hosts/:host/resume', (req: Request, res: Response) => 
     return;
   }
   logger.info({ userId: req.user?.userId, host }, 'Admin resumed a paused patient-browser store');
+  audit(req, { event: 'browser_box.store_resumed', actorUserId: req.user?.userId ?? null, targetType: 'store', detail: host });
   res.json({ ok: true });
+});
+
+// GET /api/admin/audit: the audit log, newest first. Read-only: there is no
+// route that edits or deletes a row (and the table refuses UPDATE).
+const auditQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  offset: z.coerce.number().int().min(0).default(0),
+  event: z.enum(AUDIT_EVENTS).optional(),
+  user_id: z.coerce.number().int().positive().optional(),
+});
+
+router.get('/audit', (req: Request, res: Response) => {
+  const parsed = auditQuerySchema.safeParse(req.query);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.flatten() });
+    return;
+  }
+  const { limit, offset, event, user_id } = parsed.data;
+  res.json(listAudit({ limit, offset, event, userId: user_id }));
 });
 
 /**

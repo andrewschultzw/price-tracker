@@ -1,0 +1,136 @@
+import { useEffect, useState } from 'react';
+import { AUDIT_EVENTS, listAudit, type AuditEntry, type AuditEvent } from '../api';
+import type { User } from '../types';
+
+export const AUDIT_PAGE_SIZE = 50;
+
+/** Stored UTC without the "Z" → a short local date and time. */
+function when(value: string): string {
+  const at = new Date(`${value.replace(' ', 'T')}Z`);
+  return Number.isNaN(at.getTime()) ? value : at.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+/**
+ * Admin: the audit log, newest first. Read-only: sign-ins, password, key,
+ * user and admin events, filtered by event and by user (who did it, or whom
+ * it was about). Rows name users by id; the users list gives their names.
+ */
+export default function AuditLog({ users }: { users: User[] }) {
+  const [event, setEvent] = useState<AuditEvent | ''>('');
+  const [userId, setUserId] = useState<number | ''>('');
+  const [offset, setOffset] = useState(0);
+  const [page, setPage] = useState<{ total: number; items: AuditEntry[] } | null>(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let current = true;
+    setError('');
+    listAudit({
+      event: event || undefined,
+      userId: userId === '' ? undefined : userId,
+      limit: AUDIT_PAGE_SIZE,
+      offset,
+    })
+      .then(r => { if (current) setPage(r); })
+      .catch(err => {
+        console.error('Failed to load the audit log', err);
+        if (current) setError('Could not load the audit log.');
+      });
+    return () => { current = false; };
+  }, [event, userId, offset]);
+
+  const nameOf = (id: number | null) => {
+    if (id === null) return '';
+    const u = users.find(x => x.id === id);
+    return u ? u.display_name : `user ${id}`;
+  };
+  const target = (r: AuditEntry) => {
+    if (r.target_id === null) return '';
+    if (r.target_type === 'user') return nameOf(r.target_id);
+    return `${(r.target_type ?? '').replace('_', ' ')} ${r.target_id}`;
+  };
+
+  const select = 'bg-surface border border-border rounded-lg px-3 py-1.5 text-sm';
+  const button = 'px-3 py-1.5 text-sm rounded-lg border border-border hover:bg-surface-hover disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer';
+  const total = page?.total ?? 0;
+  const from = total === 0 ? 0 : offset + 1;
+  const to = Math.min(offset + AUDIT_PAGE_SIZE, total);
+
+  return (
+    <section className="space-y-3">
+      <p className="text-sm text-text-muted">
+        Sign-ins, password and key changes, and admin actions, kept for a year. Nothing here can be changed.
+      </p>
+      <div className="flex flex-wrap gap-3 items-center">
+        <label className="flex items-center gap-2 text-sm">
+          Event
+          <select
+            className={select}
+            value={event}
+            onChange={e => { setEvent(e.target.value as AuditEvent | ''); setOffset(0); }}
+          >
+            <option value="">All events</option>
+            {AUDIT_EVENTS.map(ev => <option key={ev} value={ev}>{ev}</option>)}
+          </select>
+        </label>
+        <label className="flex items-center gap-2 text-sm">
+          User
+          <select
+            className={select}
+            value={userId === '' ? '' : String(userId)}
+            onChange={e => { setUserId(e.target.value === '' ? '' : Number(e.target.value)); setOffset(0); }}
+          >
+            <option value="">All users</option>
+            {users.map(u => <option key={u.id} value={u.id}>{u.display_name}</option>)}
+          </select>
+        </label>
+      </div>
+
+      {error && <div role="alert" className="bg-danger/10 border border-danger/30 text-danger rounded-lg px-4 py-2 text-sm">{error}</div>}
+      {page === null && !error && <div className="text-text-muted text-sm">Loading...</div>}
+      {page && page.items.length === 0 && <div className="text-text-muted text-sm">No entries.</div>}
+      {page && page.items.length > 0 && (
+        <div className="bg-surface border border-border rounded-xl overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-border text-left text-text-muted">
+                <th className="px-4 py-2 font-medium">When</th>
+                <th className="px-4 py-2 font-medium">Event</th>
+                <th className="px-4 py-2 font-medium">By</th>
+                <th className="px-4 py-2 font-medium">About</th>
+                <th className="px-4 py-2 font-medium">IP</th>
+                <th className="px-4 py-2 font-medium">Detail</th>
+              </tr>
+            </thead>
+            <tbody>
+              {page.items.map(r => (
+                <tr key={r.id} data-testid={`audit-${r.id}`} className="border-b border-border last:border-0">
+                  <td className="px-4 py-2 whitespace-nowrap">{when(r.created_at)}</td>
+                  <td className="px-4 py-2 font-mono text-xs">{r.event}</td>
+                  <td className="px-4 py-2">{nameOf(r.actor_user_id)}</td>
+                  <td className="px-4 py-2">{target(r)}</td>
+                  <td className="px-4 py-2 font-mono text-xs">{r.ip ?? ''}</td>
+                  <td className="px-4 py-2 text-text-muted">{r.detail ?? ''}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {page && total > 0 && (
+        <div className="flex items-center justify-between text-sm text-text-muted">
+          <span>{from}–{to} of {total}</span>
+          <div className="flex gap-2">
+            <button className={button} disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - AUDIT_PAGE_SIZE))}>
+              Newer
+            </button>
+            <button className={button} disabled={to >= total} onClick={() => setOffset(offset + AUDIT_PAGE_SIZE)}>
+              Older
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
