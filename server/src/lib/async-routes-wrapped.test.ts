@@ -12,15 +12,19 @@ const files = [
 ];
 
 /**
- * The line of each anonymous async function in the text (an arrow or
- * `async function (`, whatever its first parameter is called, destructured
- * or not) that isn't the argument of asyncRoute(. Route files have no other
- * anonymous async functions, so any match is a handler to wrap. A named
- * handler passed by reference (`router.get('/x', handleX)`) isn't caught.
+ * The line of each async function with parameters passed inline as an
+ * argument (an arrow, with or without parentheses, or a function
+ * expression, named or not;
+ * whatever its parameters are called) that isn't the argument of
+ * asyncRoute(. Route files pass no other inline async functions, so any
+ * match is a handler to wrap. Declared helpers aren't arguments, so they
+ * don't match; a handler declared elsewhere and passed by reference
+ * (`router.get('/x', handleX)`) isn't caught.
  */
 function unwrappedLines(text: string): number[] {
-  return [...text.matchAll(/async\s*(?:function\s*)?\(\s*(?:\{|\w+\s*[:,)])/g)]
-    .filter(m => text.slice(Math.max(0, m.index - 'asyncRoute('.length), m.index) !== 'asyncRoute(')
+  // A handler takes at least req, so `async () => …` callbacks don't match.
+  return [...text.matchAll(/[(,]\s*async\s*(?:function\b\s*\w*\s*\(\s*[\w{]|\(\s*[\w{]|\w+\s*=>)/g)]
+    .filter(m => !text.slice(0, m.index + 1).endsWith('asyncRoute('))
     .map(m => text.slice(0, m.index).split('\n').length);
 }
 
@@ -38,7 +42,9 @@ describe('async route handlers', () => {
       "router.post('/x', async function (request, res) { await f(); });",
       "router.post('/x', async ({ body }, res) => { await f(); });",
       "router.use(async (r: Request, _res, next) => { await f(); next(); });",
+      "router.post('/x', async function handler(req, res) { await f(); });",
+      "router.use(async req => { await f(req); });",
     ].join('\n');
-    expect(unwrappedLines(text)).toEqual([2, 3, 4, 5]);
+    expect(unwrappedLines(text)).toEqual([2, 3, 4, 5, 6, 7]);
   });
 });

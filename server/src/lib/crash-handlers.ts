@@ -1,7 +1,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { inspect } from 'node:util';
 import type { RequestHandler } from 'express';
 import type { Logger } from 'pino';
 import { loggablePath } from './log-path.js';
+import { redactUrls } from './log-url.js';
 
 type RequestContext = { method: string; path: string; finished: boolean };
 
@@ -44,10 +46,13 @@ export function installCrashHandlers(
   process.on('uncaughtException', crash('uncaughtException'));
 }
 
-/** A crash's cause as text, for when the logger can't serialize it. Never throws. */
+/**
+ * A crash's cause as text (URLs reduced as the logger reduces them), for a
+ * non-Error reason or when the logger can't serialize it. Never throws.
+ */
 function describeCause(err: unknown): string {
   try {
-    return err instanceof Error ? String(err.stack ?? err) : String(err);
+    return redactUrls(err instanceof Error ? String(err.stack ?? err) : inspect(err, { depth: 2 }));
   } catch {
     return '[a value that cannot be printed]';
   }

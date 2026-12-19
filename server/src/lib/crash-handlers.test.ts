@@ -66,13 +66,24 @@ describe('crashHandler', () => {
     expect(fatal.mock.calls[1][0]).toMatchObject({ kind: 'uncaughtException', origin: 'unhandledRejection' });
   });
 
+  it('a non-Error reason is shown as its value, with URLs reduced to scheme, host and path', () => {
+    const { logger, fatal } = fakeLogger();
+    const crash = crashHandler(logger, vi.fn());
+    crash('unhandledRejection')({ code: 'E_MADE_UP' });
+    crash('unhandledRejection')('fetch failed: https://shop.example/item?session=S3cr3tQ');
+    expect(fatal.mock.calls[0][0].reason).toContain('E_MADE_UP');
+    expect(fatal.mock.calls[1][0].reason).toContain('https://shop.example/item');
+    expect(fatal.mock.calls[1][0].reason).not.toContain('S3cr3tQ');
+  });
+
   it('if the error breaks the logger, prints the original cause plainly and still exits 1', () => {
     const { logger, fatal } = fakeLogger();
     fatal.mockImplementation(() => { throw new Error('getter blew up'); });
     const printed = vi.spyOn(console, 'error').mockImplementation(() => {});
     const exit = vi.fn();
-    crashHandler(logger, exit)('uncaughtException')(new Error('the real fault'));
+    crashHandler(logger, exit)('uncaughtException')(new Error('the real fault at https://shop.example/item?session=S3cr3tQ'));
     expect(printed.mock.calls.flat().join(' ')).toContain('the real fault');
+    expect(printed.mock.calls.flat().join(' ')).not.toContain('S3cr3tQ');
     expect(printed.mock.calls.flat().join(' ')).toContain('getter blew up');
     expect(exit).toHaveBeenCalledWith(1);
     printed.mockRestore();
