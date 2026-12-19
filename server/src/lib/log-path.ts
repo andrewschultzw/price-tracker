@@ -1,0 +1,26 @@
+import type { Request } from 'express';
+
+/**
+ * Paths whose next segment is a bearer capability: anyone holding it can
+ * act (a buy page's token, a shared wishlist's token, an invite code). A log
+ * line must never carry one. Password-reset tokens travel in POST bodies,
+ * not paths.
+ */
+const CAPABILITY_PREFIXES = ['/api/buy/', '/api/public/wishlist/', '/api/auth/invite-info/'];
+
+/**
+ * The request's full path (mount point included, no query string), for a
+ * log line, with any capability segment replaced by `[redacted]`. Express
+ * routes case-insensitively, so the prefixes match in any case.
+ */
+export function loggablePath(req: Pick<Request, 'baseUrl' | 'path'>): string {
+  const path = `${req.baseUrl}${req.path}`;
+  const lower = path.toLowerCase();
+  for (const prefix of CAPABILITY_PREFIXES) {
+    if (!lower.startsWith(prefix)) continue;
+    // The first non-empty segment, past any extra slashes (/api/buy//x).
+    const rest = path.slice(prefix.length).replace(/^\/*[^/]*/, '[redacted]');
+    return `${path.slice(0, prefix.length)}${rest}`;
+  }
+  return path;
+}

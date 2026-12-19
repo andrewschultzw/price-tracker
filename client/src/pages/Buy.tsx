@@ -30,8 +30,17 @@ function parsePrice(text: string): number | null {
   return Math.round(n * 100) / 100;
 }
 
+/**
+ * One page per token: a new token mounts a fresh page, so a late reply for
+ * the token before (its intent and price) can never land on this one and be
+ * sent with this token's Yes.
+ */
 export default function Buy() {
   const { token } = useParams<{ token: string }>();
+  return <BuyIntentPage key={token} token={token} />;
+}
+
+function BuyIntentPage({ token }: { token: string | undefined }) {
   const [state, setState] = useState<State>({ kind: 'loading' });
   const [busy, setBusy] = useState(false);
   // Set at once, unlike busy: a double click lands before the re-render
@@ -39,17 +48,16 @@ export default function Buy() {
   const inFlight = useRef(false);
   const [notice, setNotice] = useState('');
   const [paid, setPaid] = useState('');
-  // The intent (by token) whose price the field was prefilled with. A reload
-  // (after a 409, say) keeps what the owner typed.
-  const prefilledFor = useRef<string | null>(null);
+  // Prefilled once: a reload (after a 409, say) keeps what the owner typed.
+  const prefilled = useRef(false);
 
   const load = () => {
     if (!token) { setState({ kind: 'not-found' }); return; }
     setState({ kind: 'loading' });
     getBuyIntent(token)
       .then(data => {
-        if (prefilledFor.current !== token) {
-          prefilledFor.current = token;
+        if (!prefilled.current) {
+          prefilled.current = true;
           setPaid(data.intent.price_at_arm.toFixed(2));
         }
         setState({ kind: 'ready', data });
@@ -90,6 +98,7 @@ export default function Buy() {
       load();
     } catch (err) {
       // No token in the log: it is the bearer capability for this page.
+      // TODO(debt): a rejection with no object throws here (tasks/todo.md).
       console.error(`buy: ${step} failed`, { trackerId: tracker.id, status: (err as { status?: number }).status });
       setNotice(failureMessage(err));
       if ((err as { status?: number }).status === 409) load();

@@ -81,6 +81,26 @@ describe('apiKeyMiddleware — user tokens', () => {
     }
   });
 
+  it('logs a key that worked with the full path, a buy token redacted', async () => {
+    process.env.PRICE_TRACKER_API_KEY = 'Sh4redK3yReal';
+    process.env.PRICE_TRACKER_API_KEY_USER_ID = String(seedUser('admin@x.com'));
+    const t = createUserApiToken(seedUser(), 'M');
+    const app = express();
+    app.use('/api/buy', apiKeyMiddleware, (_req, res) => { res.json({}); });
+    app.use('/api/trackers', apiKeyMiddleware, (_req, res) => { res.json({}); });
+    const info = vi.spyOn(logger, 'info').mockImplementation((() => {}) as never);
+    try {
+      await request(app).post('/api/buy/Int3ntT0k3n/resolve').set('X-API-Key', t.token);
+      await request(app).post('/api/buy/Int3ntT0k3n/resolve').set('X-API-Key', 'Sh4redK3yReal');
+      await request(app).get('/api/trackers/42').set('X-API-Key', t.token);
+      const paths = info.mock.calls.filter(c => c[1] === 'API key auth succeeded').map(c => (c[0] as { path: string }).path);
+      expect(paths).toEqual(['/api/buy/[redacted]/resolve', '/api/buy/[redacted]/resolve', '/api/trackers/42']);
+      expect(JSON.stringify(info.mock.calls)).not.toContain('Int3nt');
+    } finally {
+      info.mockRestore();
+    }
+  });
+
   it('missing header → next() (delegates to JWT layer)', async () => {
     const res = await request(makeApp()).get('/');
     expect(res.status).toBe(200);
