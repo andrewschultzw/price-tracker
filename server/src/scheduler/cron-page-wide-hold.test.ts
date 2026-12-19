@@ -30,6 +30,7 @@ import {
 import { checkTrackerUrl } from './cron.js';
 import { fetchPageContent } from '../scraper/browser.js';
 import { callClaudeJson } from '../ai/client.js';
+import { sendDiscordPriceAlert, sendDiscordPurchaseArm } from '../notifications/discord.js';
 import { logger } from '../logger.js';
 
 /**
@@ -267,7 +268,25 @@ describe('a page-wide read far from the seller\'s structured price is held off p
       expect(sources().slice(-2)).toEqual(['css-patterns', 'css-patterns']);
       expect(intents()).toEqual([{ status: 'armed', price_at_arm: 18 }]);
       expect(armLogs()).toHaveLength(1);
+      // The arm replaced the restock alert: "Ready to buy" went out, no price alert did.
+      expect(sendDiscordPurchaseArm).toHaveBeenCalledTimes(1);
+      expect(sendDiscordPriceAlert).not.toHaveBeenCalled();
       expect(getDb().prepare('SELECT alert_type FROM notifications WHERE tracker_url_id = ?').all(seller)).toEqual([]);
+    });
+
+    it("doesn't arm on a regional Amazon store: its price isn't in the limit's dollars; its owner gets the price alert", async () => {
+      const t = createTracker({ name: 'Widget', url: 'https://www.amazon.co.uk/dp/B0FAKE0001', user_id: owner, threshold_price: 20 }).id;
+      getDb().prepare('UPDATE trackers SET buy_armed = 1 WHERE id = ?').run(t);
+      seller = (getDb().prepare('SELECT id FROM tracker_urls WHERE tracker_id = ?').get(t) as { id: number }).id;
+
+      await readAt(buyBoxHtml('15.00'));
+
+      expect(intents()).toEqual([]);
+      expect(armLogs()).toHaveLength(0);
+      expect(sendDiscordPurchaseArm).not.toHaveBeenCalled();
+      expect(sendDiscordPriceAlert).toHaveBeenCalledTimes(1);
+      expect(getDb().prepare('SELECT alert_type, source FROM notifications WHERE tracker_url_id = ?').all(seller))
+        .toEqual([{ alert_type: 'threshold', source: 'css-patterns' }]);
     });
   });
 

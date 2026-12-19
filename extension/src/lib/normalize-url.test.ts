@@ -4,13 +4,22 @@ import { describe, it, expect } from 'vitest';
 import { normalizeTrackerUrl } from './normalize-url.js';
 
 describe('normalizeTrackerUrl — parity with server', () => {
-  it('canonicalizes amazon variants to amazon.com', () => {
+  it('canonicalizes US amazon variants to amazon.com, and keeps a regional store apart', () => {
     expect(normalizeTrackerUrl('https://www.amazon.com/dp/B01N5IB20Q'))
       .toBe('amazon.com/dp/b01n5ib20q');
     expect(normalizeTrackerUrl('https://smile.amazon.com/dp/B01N5IB20Q'))
       .toBe('amazon.com/dp/b01n5ib20q');
     expect(normalizeTrackerUrl('https://amazon.co.uk/dp/B01N5IB20Q'))
-      .toBe('amazon.com/dp/b01n5ib20q');
+      .toBe('amazon.co.uk/dp/b01n5ib20q');
+  });
+
+  it('keys regional stores on their own domain (made-up ids)', () => {
+    expect(normalizeTrackerUrl('https://www.amazon.in/Fake-Widget/dp/B0FAKE0001?th=1')).toBe('amazon.in/dp/b0fake0001');
+    expect(normalizeTrackerUrl('https://www.amazon.de/gp/product/B0FAKE0001')).toBe('amazon.de/dp/b0fake0001');
+    expect(normalizeTrackerUrl('https://www.ebay.de/itm/100000000001')).toBe('ebay.de/itm/100000000001');
+    expect(normalizeTrackerUrl('https://www.bestbuy.ca/en-ca/product/fake-widget/10000001')).toBe('bestbuy.ca/en-ca/product/fake-widget/10000001');
+    // Same-store aliases still collapse.
+    expect(normalizeTrackerUrl('https://ebay.to/abc')).toBe('ebay.com/abc');
   });
 
   it('strips tracking + utm params, keeps product params', () => {
@@ -43,7 +52,6 @@ describe('normalizeTrackerUrl — parity with server', () => {
       'https://www.amazon.com/gp/product/B0FAKE1234?psc=1',
       'https://www.amazon.com/Fake-Widget-3000/dp/B0FAKE1234/ref=sr_1_1?qid=1&sr=8-1',
       'https://smile.amazon.com/gp/aw/d/B0FAKE1234',
-      'https://www.amazon.co.uk/dp/B0FAKE1234',
     ];
     for (const f of forms) expect(normalizeTrackerUrl(f)).toBe('amazon.com/dp/b0fake1234');
   });

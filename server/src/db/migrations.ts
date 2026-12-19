@@ -1,10 +1,11 @@
 import { getDb } from './connection.js';
 import { logger } from '../logger.js';
 import { encrypt, isEncrypted, slugRedirectKey, SLUG_REDIRECT_KEY_PREFIX } from '../crypto/settings-crypto.js';
-import { normalizeTrackerUrl, normalizeAmazonUrl, publicProductKey, isShortLinkUrl } from '../lib/normalize-url.js';
+import { normalizeTrackerUrl, normalizeAmazonUrl, publicProductKey, isShortLinkUrl, legacyTrackerKey, regionalStore } from '../lib/normalize-url.js';
+import { amazonStorefront } from '../lib/affiliate.js';
 import { buildSlug } from '../lib/build-slug.js';
 import { untitledSlug } from '../lib/public-name.js';
-import { movePagesToKey } from './queries.js';
+import { createSlugForUrl, KEY_RULE, movePagesToKey } from './queries.js';
 import { fillSessionIds } from './user-queries.js';
 
 interface Migration {
@@ -1449,8 +1450,29 @@ const migrations: Migration[] = [
     },
   },
   {
-    // v39 is the regional store keys PR's (key_rule); runMigrations applies
-    // versions by number, whichever lands first.
+    version: 39,
+    description: 'Price rows and alerts record which key rule wrote their page_key (key_rule)',
+    up: () => {
+      // Regional stores are keyed apart (rekeyRegionalStores). A row this
+      // build keys can carry a regional seller's old US key on purpose (its
+      // read landed on the US store's page), so the every-start pass must
+      // tell this build's rows from an older build's: this build writes
+      // key_rule 2, an older build NULL (no DEFAULT, so its INSERTs leave it
+      // NULL), and the pass moves only NULL rows, then marks them 1. Rows
+      // only; the pass itself runs on every start (runMigrations).
+      const db = getDb();
+      const run = (sql: string): void => { db.prepare(sql).run(); };
+      const cols = (table: string): string[] =>
+        (db.pragma(`table_info(${table})`) as { name: string }[]).map(c => c.name);
+      if (!cols('price_history').includes('key_rule')) run('ALTER TABLE price_history ADD COLUMN key_rule INTEGER');
+      if (!cols('notifications').includes('key_rule')) run('ALTER TABLE notifications ADD COLUMN key_rule INTEGER');
+      // The pass reads a seller's unchecked rows only: once they are all
+      // checked, a start finds none of them.
+      run('CREATE INDEX IF NOT EXISTS idx_price_history_key_unchecked ON price_history(tracker_url_id) WHERE key_rule IS NULL');
+      run('CREATE INDEX IF NOT EXISTS idx_notifications_key_unchecked ON notifications(tracker_url_id) WHERE key_rule IS NULL');
+    },
+  },
+  {
     version: 40,
     description: 'refresh_tokens.session_id: access tokens end with their session',
     up: () => {
@@ -1503,6 +1525,182 @@ function fillPageKeys(): { sellers: number; prices: number; alerts: number } {
       WHERE page_key IS NULL`,
   ).run().changes;
   return { sellers: filled, prices: fromSeller('price_history'), alerts: fromSeller('notifications') };
+}
+
+/** A seller or tracker on a store whose key changed when regional stores were keyed apart. */
+function onRegionalStore(url: string): boolean {
+  return regionalStore(url) !== null || (amazonStorefront(url) ?? 'amazon.com') !== 'amazon.com';
+}
+
+/**
+ * Cheap SQL pre-filter for onRegionalStore, so a start doesn't read every
+ * amazon.com seller: a superset (LIKE ignores ASCII case; '.ca%' also takes
+ * a port, a query, a trailing dot). It leaves out only the canonical
+ * amazon.com form every amazon.com product URL is stored in.
+ */
+const regionalUrlFilter = (col: string): string =>
+  `((${col} LIKE '%amazon.%' AND ${col} NOT LIKE 'https://www.amazon.com/%') OR ${col} LIKE '%ebay.%' OR ${col} LIKE '%.ca%')`;
+
+/**
+ * Key regional stores apart (normalizeTrackerUrl): rows keyed under their
+ * brand's US key (amazon.co.uk under amazon.com, ebay.de under ebay.com)
+ * move to their own store's key, and Amazon stores outside the alias table
+ * (amazon.in, ...) to the ASIN key. Runs on every start, so rows an older
+ * build writes after a rollback move again on re-deploy.
+ *
+ * Only what can be shown is moved. A stored key doesn't say which store it
+ * came from, so each seller's own URL decides: a seller on a regional store
+ * whose key is still its URL's old key (legacyTrackerKey) gets its URL's
+ * new key, and so do its price rows and alerts that carry that old key. On
+ * an Amazon store outside the alias table the key names its store, so the
+ * seller's keys on that store are re-made too (a read's final URL,
+ * amazon.in/<title>/dp/<asin>, becomes amazon.in/dp/<asin>). Any other row
+ * read on another page (a redirect) keeps its key. A tracker moves the same
+ * way, by its primary seller's URL (what cron re-keys it from), when that
+ * is on a regional store. Short links (a.co, amzn.to) can't be told
+ * apart: their seller and tracker move on their next read; their old rows
+ * stay where they are.
+ *
+ * Only an older build's keys are moved (key_rule, v39). This build can key
+ * a regional seller's read under the old US key on purpose, when the read
+ * landed on the US store's page (an eBay item id is the same on ebay.com),
+ * and moving it would undo the read on every start. So:
+ * - a price row or alert moves only if its key_rule is NULL (an older
+ *   build's); every such row the pass has looked at, moved or not, is
+ *   marked checked (1) and never looked at again, so a later start reads
+ *   only what an older build wrote since (none, outside a rollback);
+ * - a seller's key and its tracker's key move only if the seller's newest
+ *   price row isn't this build's (2). Cron sets both from a read, and writes
+ *   that read's row with them, so a newest row of 2 means this build set
+ *   them. After a rollback the older build's reads are the newest, and
+ *   they move again.
+ *
+ * Pages follow #146's rules (movePagesToKey), with one exception: a page
+ * whose every tracker moves to one same new key, where no page is, moves
+ * with them, slug and title included. They were all on that regional store,
+ * so its title is that store's product. A page still shared with a tracker
+ * that stays (a US one), or whose trackers go to different stores, follows
+ * #146. A tracker left with no page for its key gets one (createSlugForUrl),
+ * as after any re-key.
+ */
+function rekeyRegionalStores(): {
+  sellers: number; prices: number; alerts: number; checked: number; trackers: number; pagesMoved: number;
+} {
+  const db = getDb();
+  const out = { sellers: 0, prices: 0, alerts: 0, checked: 0, trackers: 0, pagesMoved: 0 };
+  const has = (table: string, col: string): boolean =>
+    (db.pragma(`table_info(${table})`) as { name: string }[]).some(c => c.name === col);
+  if (!has('tracker_urls', 'page_key') || !has('price_history', 'key_rule') || !has('notifications', 'key_rule')) return out;
+
+  // The new key for a row keyed `key` by a seller or tracker on `url`, or
+  // null to leave it: the URL's own old key becomes its new key; and a key
+  // on an Amazon store outside the alias table names its store itself
+  // (amazon.in/<title>/dp/<asin>, from a read's final URL), so it is
+  // re-made under the new rule if it's on the URL's store.
+  const rekey = (key: string, url: string): string | null => {
+    if (!onRegionalStore(url) || key === '') return null;
+    const prev = legacyTrackerKey(url);
+    const next = normalizeTrackerUrl(url);
+    if (prev && next && key === prev && prev !== next) return next;
+    const store = amazonStorefront(url);
+    if (!store || regionalStore(url) || amazonStorefront(`https://${key}`) !== store) return null;
+    const remade = normalizeTrackerUrl(`https://${key}`);
+    return remade && remade !== key ? remade : null;
+  };
+
+  // Whether this build set a seller's (and its tracker's) key: its newest
+  // price row is this build's.
+  const keptByThisBuild = (seller: string): string =>
+    `(SELECT ph.key_rule FROM price_history ph WHERE ph.tracker_url_id = ${seller} ORDER BY ph.id DESC LIMIT 1) IS ${KEY_RULE.regional}`;
+  const hasUnchecked = (table: string, seller: string): string =>
+    `EXISTS (SELECT 1 FROM ${table} r WHERE r.tracker_url_id = ${seller} AND r.key_rule IS NULL AND r.page_key IS NOT NULL)`;
+
+  // Sellers with something to look at: unchecked rows, or a key an older
+  // build may have set. Once this build has read a seller, and an older
+  // build hasn't since, a start doesn't read it (all indexed lookups).
+  const sellers = db.prepare(
+    `SELECT tu.id, tu.url, tu.page_key, ${keptByThisBuild('tu.id')} AS kept FROM tracker_urls tu
+      WHERE ${regionalUrlFilter('tu.url')}
+        AND (NOT ${keptByThisBuild('tu.id')} OR ${hasUnchecked('price_history', 'tu.id')} OR ${hasUnchecked('notifications', 'tu.id')})`,
+  ).all() as Array<{ id: number; url: string; page_key: string | null; kept: number }>;
+  // An older build's rows not checked yet (idx_*_key_unchecked). Rows with
+  // no key yet (from a build before v37) wait for fillPageKeys, which runs
+  // after this pass, and are checked on a later start.
+  const uncheckedKeys = db.prepare(
+    `SELECT page_key FROM price_history WHERE tracker_url_id = ? AND key_rule IS NULL AND page_key IS NOT NULL
+     UNION SELECT page_key FROM notifications WHERE tracker_url_id = ? AND key_rule IS NULL AND page_key IS NOT NULL`,
+  ).pluck();
+  // Moved rows stay unchecked until markRows, right after, marks them with the rest.
+  const moveRows = (table: 'price_history' | 'notifications') => db.prepare(
+    `UPDATE ${table} SET page_key = ? WHERE tracker_url_id = ? AND page_key = ? AND key_rule IS NULL`,
+  );
+  const markRows = (table: 'price_history' | 'notifications') => db.prepare(
+    `UPDATE ${table} SET key_rule = ${KEY_RULE.checked}
+      WHERE tracker_url_id = ? AND key_rule IS NULL AND page_key IS NOT NULL`,
+  );
+  const [movePrices, moveAlerts, markPrices, markAlerts] =
+    [moveRows('price_history'), moveRows('notifications'), markRows('price_history'), markRows('notifications')];
+  const setSeller = db.prepare('UPDATE tracker_urls SET page_key = ? WHERE id = ? AND page_key = ?');
+  for (const s of sellers) {
+    // A seller the URL filter takes but that isn't on a regional store
+    // (ebay.com, a '.ca' elsewhere in the URL) has nothing to move; its
+    // rows are marked checked all the same, so it isn't picked again.
+    if (onRegionalStore(s.url)) {
+      for (const key of uncheckedKeys.all(s.id, s.id) as string[]) {
+        const next = rekey(key, s.url);
+        if (!next) continue;
+        out.prices += movePrices.run(next, s.id, key).changes;
+        out.alerts += moveAlerts.run(next, s.id, key).changes;
+      }
+    }
+    out.checked += markPrices.run(s.id).changes + markAlerts.run(s.id).changes;
+    if (!onRegionalStore(s.url)) continue;
+    const next = s.page_key === null ? null : rekey(s.page_key, s.url);
+    if (next && !s.kept) out.sellers += setSeller.run(next, s.id, s.page_key).changes;
+  }
+
+  // A tracker's key follows its primary seller (cron re-keys it from that
+  // seller's reads), not trackers.url, which an edit can change alone.
+  const trackers = db.prepare(
+    `SELECT t.id, tu.url, t.normalized_url FROM trackers t
+       JOIN tracker_urls tu ON tu.tracker_id = t.id AND tu.position = 0
+      WHERE ${regionalUrlFilter('tu.url')} AND NOT ${keptByThisBuild('tu.id')}`,
+  ).all() as Array<{ id: number; url: string; normalized_url: string | null }>;
+  const setTracker = db.prepare('UPDATE trackers SET normalized_url = ? WHERE id = ?');
+  const movers: Array<{ id: number; prev: string; next: string }> = [];
+  for (const t of trackers) {
+    // A short link (a.co, amzn.to) is never on a regional store: rekey leaves it.
+    const next = t.normalized_url === null ? null : rekey(t.normalized_url, t.url);
+    if (!next) continue;
+    setTracker.run(next, t.id);
+    movers.push({ id: t.id, prev: t.normalized_url!, next });
+  }
+  out.trackers = movers.length;
+  if (movers.length === 0) return out;
+
+  const pageOn = db.prepare('SELECT slug, tracker_id FROM public_product_slugs WHERE normalized_url = ?');
+  const left = db.prepare('SELECT 1 FROM trackers WHERE normalized_url = ? LIMIT 1');
+  const byPrev = new Map<string, typeof movers>();
+  for (const m of movers) byPrev.set(m.prev, [...(byPrev.get(m.prev) ?? []), m]);
+  for (const [prev, group] of byPrev) {
+    const next = group[0].next;
+    if (group.some(m => m.next !== next) || left.get(prev) || pageOn.get(next)) continue;
+    const page = pageOn.get(prev) as { slug: string; tracker_id: number | null } | undefined;
+    if (!page || (page.tracker_id !== null && !group.some(m => m.id === page.tracker_id))) continue;
+    db.prepare('UPDATE public_product_slugs SET normalized_url = ? WHERE slug = ?').run(next, page.slug);
+    out.pagesMoved++;
+  }
+  for (const m of movers) {
+    movePagesToKey(m.id, m.next);
+    if (!pageOn.get(m.next)) createSlugForUrl(m.next, m.id);
+  }
+  // A tracker that stayed on a key whose page moved away (#146 moves an
+  // untitled page with its tracker) gets a page for its key again.
+  for (const prev of byPrev.keys()) {
+    const stayer = db.prepare('SELECT MIN(id) AS id FROM trackers WHERE normalized_url = ?').get(prev) as { id: number | null };
+    if (stayer.id !== null && !pageOn.get(prev)) createSlugForUrl(prev, stayer.id);
+  }
+  return out;
 }
 
 /**
@@ -1607,6 +1805,15 @@ export function runMigrations(): void {
   // pass runs on every start: one small table, a no-op once all are hashed.
   const hashed = db.transaction(hashPlainSlugRedirects)();
   if (hashed > 0) logger.warn({ hashed }, 'Hashed old public slugs an older build stored in plain text');
+
+  // Regional stores are keyed apart (amazon.co.uk/dp/<asin>, not
+  // amazon.com/dp/<asin>). Every start, before the page pass below, so rows
+  // an older build keys the old way move again after a rollback. Reads only
+  // URLs that can be on a regional store; a no-op once all are moved.
+  const regional = db.transaction(rekeyRegionalStores)();
+  if (regional.sellers + regional.prices + regional.alerts + regional.checked + regional.trackers + regional.pagesMoved > 0) {
+    logger.warn(regional, 'Keyed regional-store sellers, prices, alerts and trackers apart from their US store');
+  }
 
   // Likewise a build without v36 leaves a short link's page behind when its
   // tracker resolves to a key another page owns, and that tracker is never

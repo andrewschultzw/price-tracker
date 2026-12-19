@@ -991,6 +991,16 @@ export function refreshTrackerAggregates(trackerId: number): void {
 
 // --- Price History ---
 
+/**
+ * Which key rule wrote a price row's or alert's page_key (key_rule, v39).
+ * This build writes `regional` with every key it computes; an older build
+ * leaves NULL. The every-start pass (rekeyRegionalStores) moves only NULL
+ * rows and marks the ones it has looked at `checked`, so it never moves a
+ * read this build keyed itself, such as a regional seller's read that
+ * landed on the US store's page.
+ */
+export const KEY_RULE = { checked: 1, regional: 2 } as const;
+
 export function addPriceRecord(
   trackerId: number,
   price: number,
@@ -1005,11 +1015,14 @@ export function addPriceRecord(
   // none, and no public surface counts the row.
   pageKey?: string | null,
 ): PriceRecord {
+  // A key this build computed is marked as this rule's; one copied from the
+  // seller may be an older build's, so it is left for the pass to check.
   const stmt = getDb().prepare(`
-    INSERT INTO price_history (tracker_id, tracker_url_id, price, currency, source, page_key)
-    VALUES (?, ?, ?, ?, ?, ${pageKey === undefined ? '(SELECT page_key FROM tracker_urls WHERE id = ?)' : '?'})
+    INSERT INTO price_history (tracker_id, tracker_url_id, price, currency, source, page_key, key_rule)
+    VALUES (?, ?, ?, ?, ?, ${pageKey === undefined ? '(SELECT page_key FROM tracker_urls WHERE id = ?)' : '?'}, ?)
   `);
-  const result = stmt.run(trackerId, trackerUrlId, price, currency, source, pageKey === undefined ? trackerUrlId : pageKey);
+  const result = stmt.run(trackerId, trackerUrlId, price, currency, source, pageKey === undefined ? trackerUrlId : pageKey,
+    pageKey === undefined ? null : KEY_RULE.regional);
   return getDb().prepare('SELECT * FROM price_history WHERE id = ?').get(Number(result.lastInsertRowid)) as PriceRecord;
 }
 
@@ -1185,14 +1198,15 @@ export function addNotification(
   source?: string | null,
 ): NotificationRecord {
   const stmt = getDb().prepare(`
-    INSERT INTO notifications (tracker_id, tracker_url_id, price, threshold_price, channel, alert_type, page_key, source)
+    INSERT INTO notifications (tracker_id, tracker_url_id, price, threshold_price, channel, alert_type, page_key, source, key_rule)
     VALUES (?, ?, ?, ?, ?, ?,
       ${pageKey === undefined ? '(SELECT page_key FROM tracker_urls WHERE id = ?)' : '?'},
-      ${source === undefined ? '(SELECT last_source FROM tracker_urls WHERE id = ?)' : '?'})
+      ${source === undefined ? '(SELECT last_source FROM tracker_urls WHERE id = ?)' : '?'}, ?)
   `);
   const result = stmt.run(trackerId, trackerUrlId, price, thresholdPrice, channel, alertType,
     pageKey === undefined ? trackerUrlId : pageKey,
-    source === undefined ? trackerUrlId : source);
+    source === undefined ? trackerUrlId : source,
+    pageKey === undefined ? null : KEY_RULE.regional); // as addPriceRecord
   return getDb().prepare('SELECT * FROM notifications WHERE id = ?').get(Number(result.lastInsertRowid)) as NotificationRecord;
 }
 

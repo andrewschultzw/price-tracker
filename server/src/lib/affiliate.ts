@@ -51,16 +51,25 @@ const AMAZON_HOST_SUFFIXES: readonly string[] = [
  * candidate?" and internally by `addAmazonTag`.
  */
 export function isAmazonStorefrontUrl(url: string): boolean {
+  return amazonStorefront(url) !== null;
+}
+
+/**
+ * The Amazon store a URL is on, as its bare domain (`amazon.co.uk` for
+ * www.amazon.co.uk or smile.amazon.co.uk), or null for short links,
+ * non-Amazon and malformed URLs.
+ */
+export function amazonStorefront(url: string): string | null {
   let host: string;
   try {
     host = new URL(url).hostname.toLowerCase();
   } catch {
-    return false;
+    return null;
   }
   for (const suffix of AMAZON_HOST_SUFFIXES) {
-    if (host === suffix || host.endsWith('.' + suffix)) return true;
+    if (host === suffix || host.endsWith('.' + suffix)) return suffix;
   }
-  return false;
+  return null;
 }
 
 /**
