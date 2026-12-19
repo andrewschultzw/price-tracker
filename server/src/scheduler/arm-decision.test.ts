@@ -54,6 +54,22 @@ describe('maybeArmPurchase', () => {
     expect(await maybeArmPurchase(trackerId, 79.99, sellerRow(), noChannels)).toBe(false);
   });
 
+  it.each([
+    'https://www.amazon.co.uk/dp/B07XYZ1234',
+    'https://www.amazon.de/dp/B07XYZ1234',
+    'https://www.amazon.ca/dp/B07XYZ1234',
+    'https://www.amazon.in/dp/B07XYZ1234',
+  ])("does not arm a seller on a regional Amazon store (%s): its price isn't in the limit's dollars", async (url) => {
+    seed({ buy_armed: 1, url });
+    expect(await maybeArmPurchase(trackerId, 79.99, sellerRow(), noChannels)).toBe(false);
+    expect(getOpenIntentForTracker(trackerId)).toBeUndefined();
+  });
+
+  it('arms a seller on an amazon.com host other than www (smile.)', async () => {
+    seed({ buy_armed: 1, url: 'https://smile.amazon.com/dp/B07XYZ1234' });
+    expect(await maybeArmPurchase(trackerId, 79.99, sellerRow(), noChannels)).toBe(true);
+  });
+
   it('does not arm twice when an open intent exists', async () => {
     seed({ buy_armed: 1, url: 'https://www.amazon.com/dp/B07XYZ1234' });
     createIntent({ tracker_id: trackerId, tracker_url_id: sellerId, asin: 'B07XYZ1234', price_at_arm: 80, threshold_at_arm: 100, quantity: 1, expires_at: '2999-01-01 00:00:00' });
