@@ -124,10 +124,11 @@ export async function startEgressProxy(): Promise<EgressProxy> {
   /**
    * A plain-http exchange that failed in the proxy itself: log it, then
    * answer 502, or cut the connection if the reply had already started.
-   * Never throws, so a bad page can't take the process down.
+   * Answering never throws, so a bad page can't take the process down.
    */
   const failExchange = (res: http.ServerResponse, where: string | null, err: unknown) => {
-    logger.warn({ target: where, err: errorText(err) }, 'egress proxy: request failed; answering 502');
+    const answer = res.headersSent ? 'closing it' : 'answering 502';
+    logger.warn({ target: where, err: errorText(err) }, `egress proxy: request failed; ${answer}`);
     try {
       if (res.headersSent) {
         res.destroy();
@@ -213,6 +214,13 @@ export async function startEgressProxy(): Promise<EgressProxy> {
       } catch {
         res.destroy();
       }
+    });
+    // A 101 reply: with no 'upgrade' listener Node drops the socket without an
+    // 'error' or a response, which would leave the browser waiting forever.
+    out.on('upgrade', (_upgradeRes, sock) => {
+      sock.destroy();
+      upstream.destroy();
+      failExchange(res, target.host, new Error('upstream switched protocols'));
     });
     req.pipe(out);
   }

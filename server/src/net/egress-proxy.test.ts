@@ -35,7 +35,10 @@ afterAll(async () => {
   await proxy.close();
   await new Promise<void>(r => target.close(() => r()));
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.mocked(logger.warn).mockClear();
+});
 
 const auth = (s: Pick<EgressProxySession, 'username' | 'password'>) =>
   `Basic ${Buffer.from(`${s.username}:${s.password}`).toString('base64')}`;
@@ -214,15 +217,42 @@ describe('egress proxy', () => {
     }
   });
 
+  /** A raw upstream that answers every request with this text, then closes. */
+  async function rawUpstream(reply: string): Promise<{ port: number; close: () => Promise<void> }> {
+    const server = net.createServer(sock => {
+      sock.on('error', () => {}); // the proxy may reset it; that's expected, not a test failure
+      sock.once('data', () => sock.end(reply));
+    });
+    await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()));
+    return {
+      port: (server.address() as AddressInfo).port,
+      close: () => new Promise<void>(r => server.close(() => r())),
+    };
+  }
+
+  it('answers 502, not a hang, when a plain-http store switches protocols (101)', async () => {
+    const up = await rawUpstream('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n');
+    fakePublicHost('odd.example.test');
+    const s = proxy.session();
+    try {
+      expect((await viaProxy(`http://odd.example.test:${up.port}/item`, auth(s))).status).toBe(502);
+      expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(
+        { target: `odd.example.test:${up.port}`, err: 'upstream switched protocols' },
+        'egress proxy: request failed; answering 502',
+      );
+    } finally {
+      s.end();
+      await up.close();
+    }
+  });
+
+  // 000 and 099 reach writeHead (Node's parser accepts them); 1000 is a parse
+  // error upstream, kept as a control: it was a 502 before this fix too.
   it.each(['000', '099', '1000'])(
     'answers 502, not a crash, when a plain-http store replies with status %s, and keeps serving',
     async code => {
-      // A raw upstream: Node's parser takes 000–099, and writeHead would throw on them.
-      const bad = net.createServer(sock => {
-        sock.once('data', () => sock.end(`HTTP/1.1 ${code} X\r\nContent-Length: 0\r\n\r\n`));
-      });
-      await new Promise<void>(r => bad.listen(0, '127.0.0.1', () => r()));
-      const badPort = (bad.address() as AddressInfo).port;
+      const bad = await rawUpstream(`HTTP/1.1 ${code} X\r\nContent-Length: 0\r\n\r\n`);
+      const badPort = bad.port;
       fakePublicHost('odd.example.test');
       const s = proxy.session();
       try {
@@ -239,7 +269,7 @@ describe('egress proxy', () => {
         expect((await viaProxy(`http://odd.example.test:${targetPort}/`, auth(s))).status).toBe(200);
       } finally {
         s.end();
-        await new Promise<void>(r => bad.close(() => r()));
+        await bad.close();
       }
     },
   );
