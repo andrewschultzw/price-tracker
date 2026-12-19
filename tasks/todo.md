@@ -18,9 +18,12 @@ One PR each, in this order, each with its own review. Each item's full debt line
 7. **PUT url** ("`PUT /api/trackers/:id` with `url`"). Refuse `url` there with a clear 400 that points to the sellers endpoint.
 8. **Test flakes** ("flaky test, found 2026-12-19", "rate-limit tests fail now and then", "another spelling of the path", "keeps focus on Try again"). An explicit timeout for the change-password test now; diagnose the others when convenient.
 
-Waiting on Andy (decisions, not code):
-- whether the shared API key should keep working while its user must change their password ("`PRICE_TRACKER_API_KEY` still works");
-- an audit log of deletes and ownership-sensitive writes ("no audit log").
+Decided by Andy 2026-12-19, being built (one PR each):
+- the shared API key is refused while its user must change their password ("`PRICE_TRACKER_API_KEY` still works"), done in `fix/shared-key-password-change`;
+- an audit log ("no audit log"), next.
+
+Small follow-ups from these reviews (Lows, not built):
+- The shared-key refusal test calls `apiKeyMiddleware` directly; an app-level test on `/api/trackers` (mounted three times) would pin down that the warn is logged once per request.
 
 ## Current Status
 
@@ -114,7 +117,7 @@ A public page took its name and slug from the first tracker's own label. Fixed i
 ### Ownership checks (2026-12-18)
 
 - [x] A shared browser no longer gets the previous user's push alerts (`fix/web-push-shared-browser`). Logging out turns off push on that browser and deletes its device. Whenever someone is signed in (sign-in, registration, setup, a page load with a session, and once a required password change is done) and on the settings page, a push subscription that isn't one of their devices (or has no stored device id) is turned off and "Enable" is offered, so nobody gets pushes they didn't turn on. A failed check is logged and tried again on the next page load. The server refuses (409) an endpoint stored for another user and leaves that row alone. The service worker opens only this app's own pages from a push.
-- [ ] Debt (noted in the ownership review, Low): the shared `PRICE_TRACKER_API_KEY` still works while its user has `must_change_password` set, though personal tokens are refused then (`auth/apiKey.ts`). The comment there leaves the shared key alone on purpose ("not a user's own credential"); decide whether that still holds once its user is flagged.
+- [x] ~~Shared key while flagged~~ Fixed in `fix/shared-key-password-change` (Andy's call, 2026-12-19): the shared key gets the same 403 `password_change_required` as sessions and per-user keys while its user is flagged, and works again once the password is changed. Original note: **(debt, noted in the ownership review, Low)** the shared `PRICE_TRACKER_API_KEY` still works while its user has `must_change_password` set, though personal tokens are refused then (`auth/apiKey.ts`). The comment there leaves the shared key alone on purpose ("not a user's own credential"); decide whether that still holds once its user is flagged.
 - [ ] Debt: there is no audit log of deletes and ownership-sensitive writes (sellers, trackers, purchases, push subscriptions, tokens). Nothing records who deleted or changed which row, so a past cross-user change can't be traced. Add one (user id, action, row ids; no URLs or names).
 - [ ] Debt (accepted with `fix/web-push-shared-browser`): a browser that loses its stored device id (site data cleared, private window) while keeping its push subscription is treated as another user's on the next page load, so its owner turns push on again once (and where storage can't be written at all, push can't stay on: it is turned off on every load); and that turned-off subscription's row stays until the next push to it fails (the server then deletes it). Also accepted: when a session runs out and nobody signs in, the browser keeps that user's subscription (turning push off on every expiry would silence owners), so someone using it signed out still sees that user's alerts until someone signs in or that user logs out.
 - [x] ~~Debt (pre-existing, noted in the #143 timeout review): logging out waits on `POST /auth/logout` with no time limit.~~ Fixed in `fix/logout-revokes-renewal`: the request fails after 8 seconds, and the user then stays signed in on screen (the session may not have ended).
