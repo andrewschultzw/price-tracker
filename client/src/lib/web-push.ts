@@ -78,24 +78,69 @@ export async function subscribePush(): Promise<WebPushDevice> {
   return device;
 }
 
+/**
+ * This browser's push subscription, if it has one. Uses getRegistration
+ * (not `ready`, which never settles without a service worker) so sign-in
+ * and logout never wait on it.
+ */
+async function browserSubscription(): Promise<PushSubscription | null> {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return null;
+  const reg = await navigator.serviceWorker.getRegistration();
+  return reg ? reg.pushManager.getSubscription() : null;
+}
+
+function storedDeviceId(): number | null {
+  try {
+    const cached = localStorage.getItem(DEVICE_ID_LS_KEY);
+    const id = cached === null ? NaN : Number(cached);
+    return Number.isInteger(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A browser is shared: whoever turned on push here may not be who is
+ * signed in now. If this browser's subscription isn't one of the signed-in
+ * user's devices (its stored device id isn't in their list, or no id is
+ * stored), unsubscribe it in the browser, so the previous user's alerts
+ * stop arriving here and the settings page offers "Enable". The previous
+ * user's row is removed by the server when their next push finds the
+ * endpoint gone. Nobody is subscribed without turning push on themselves.
+ * Call after sign-in and before showing push settings. Returns true if it
+ * unsubscribed. Throws if the device list can't be read (nothing changed).
+ */
+export async function dropOtherUsersSubscription(): Promise<boolean> {
+  const sub = await browserSubscription();
+  if (!sub) return false;
+  const id = storedDeviceId();
+  if (id !== null) {
+    const devices = await listWebPushDevices();
+    if (devices.some(d => d.id === id)) return false;
+  }
+  await sub.unsubscribe();
+  try { localStorage.removeItem(DEVICE_ID_LS_KEY); } catch { /* localStorage unavailable: nothing stored */ }
+  return true;
+}
+
 export async function unsubscribePush(): Promise<void> {
-  const reg = await navigator.serviceWorker.ready;
-  const sub = await reg.pushManager.getSubscription();
+  const sub = await browserSubscription();
   if (sub) await sub.unsubscribe();
   // Eagerly delete the server-side row using the cached device id from
   // subscribePush(). If localStorage was cleared (private browsing,
   // manual clear, fresh install), we fall back to natural 410 cleanup
   // on the next push attempt — eventually consistent.
-  try {
-    const cached = localStorage.getItem(DEVICE_ID_LS_KEY);
-    if (cached) {
-      const id = Number(cached);
-      if (Number.isFinite(id)) {
-        try { await deleteWebPushDevice(id); } catch { /* row may already be gone */ }
-      }
-      localStorage.removeItem(DEVICE_ID_LS_KEY);
+  const id = storedDeviceId();
+  if (id !== null) {
+    try {
+      await deleteWebPushDevice(id);
+    } catch (err) {
+      // 404: already gone, or another user's. Anything else is logged; the
+      // server still deletes the row when the next push to it fails.
+      if ((err as { status?: number }).status !== 404) console.warn("Couldn't delete this browser's push device", err);
     }
-  } catch { /* localStorage unavailable — server row will be cleaned via 410 */ }
+  }
+  try { localStorage.removeItem(DEVICE_ID_LS_KEY); } catch { /* localStorage unavailable — server row will be cleaned via 410 */ }
 }
 
 export async function getDevices(): Promise<WebPushDevice[]> {

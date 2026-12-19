@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
 import { getMe, login as apiLogin, logout as apiLogout, getSetupStatus } from '../api';
 import type { User } from '../types';
+import { dropOtherUsersSubscription, unsubscribePush } from '../lib/web-push';
 
 interface AuthState {
   user: User | null;
@@ -40,10 +41,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = async (email: string, password: string) => {
     const loggedIn = await apiLogin(email, password);
+    // A shared browser may still be subscribed for the previous user (they
+    // didn't log out, or their session ran out): stop their alerts here.
+    // Never blocks sign-in.
+    try {
+      await dropOtherUsersSubscription();
+    } catch (err) {
+      console.warn("Couldn't check this browser's push subscription after sign-in", err);
+    }
     setUser(loggedIn);
   };
 
   const logout = async () => {
+    // Before the session ends (deleting the device needs it): this browser
+    // stops getting this user's alerts once they've logged out. Never
+    // blocks logging out.
+    try {
+      await unsubscribePush();
+    } catch (err) {
+      console.warn("Couldn't turn off push on this browser while logging out", err);
+    }
     await apiLogout();
     setUser(null);
   };
