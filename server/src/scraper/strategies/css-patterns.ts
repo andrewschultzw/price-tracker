@@ -1,13 +1,16 @@
 import { parsePrice } from '../extractor.js';
 
-// Common CSS selectors used by major retailers, used by the fallback generic
-// match loop below. Amazon has a dedicated direct regex at the top of
+// Class and id selectors for the fallback generic match loop below, tried in
+// order. Each must be a single `.class` or `#id`: matchSelectorInHtml reads
+// nothing else. Amazon has a dedicated direct regex at the top of
 // extractFromCssPatterns() because Amazon's split-dollar/cents markup doesn't
 // play well with naive class-based extraction.
+//
+// No store-specific patterns (Best Buy's price view, Walmart's price-wrap,
+// Target's data-test, B&H's data-selenium): those classes and attributes
+// sit on recommendation cards too, so a store that needs one gets its own
+// reader scoped to its buy box, tested against a captured page.
 const COMMON_SELECTORS = [
-  // Generic price selectors
-  '[data-price]',
-  '.price .current',
   '.price-current',
   '.product-price',
   '.sale-price',
@@ -19,24 +22,11 @@ const COMMON_SELECTORS = [
   // only the dollar portion of a split-price (e.g. "53" for "$53.99"),
   // silently truncating the real price. The direct `a-offscreen` regex
   // in extractFromCssPatterns() covers Amazon correctly.
-  // NOTE: '.a-price .a-offscreen' was REMOVED because the matchSelectorInHtml
-  // helper below can't handle descendant combinators.
-  // Best Buy
-  '.priceView-hero-price span',
-  '.priceView-customer-price span',
   // Walmart
-  '[data-testid="price-wrap"] [itemprop="price"]',
   '.price-characteristic',
-  // Target
-  '[data-test="product-price"]',
-  // Newegg
-  '.price-current',
-  // B&H
-  '[data-selenium="pricingPrice"]',
   // Generic
   '.price',
   '#price',
-  '.product-price',
 ];
 
 /**
@@ -325,9 +315,8 @@ export function extractFromCssPatterns(html: string): number | null {
 }
 
 function matchSelectorInHtml(html: string, selector: string): number | null {
-  // Extract class or id from simple selectors only. Compound selectors
-  // (descendant combinators, attribute selectors) are intentionally not
-  // handled here - anything that complex should get its own direct regex.
+  // A single `.class` or `#id` only (COMMON_SELECTORS holds nothing else).
+  // Anything more complex needs its own scoped reader, not a selector here.
   let pattern: RegExp | null = null;
 
   if (selector.startsWith('.') && !selector.includes(' ')) {
