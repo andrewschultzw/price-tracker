@@ -377,16 +377,6 @@ describe('POST /api/buy/:token/resolve: the price the owner paid', () => {
     expect(purchases(trackerId)).toEqual([{ purchase_price: 52.5, quantity: 2 }]);
   });
 
-  it('records -0 as 0', async () => {
-    const { trackerId, intent, userId } = await approved();
-    const res = await request(makeApp())
-      .post(`/api/buy/${intent.token}/resolve`).set('Cookie', authCookie(userId))
-      .set('Content-Type', 'application/json').send('{"outcome":"purchased","purchase_price":-0}');
-    expect(res.status).toBe(200);
-    expect(Object.is(res.body.purchase.purchase_price, 0)).toBe(true);
-    expect(purchases(trackerId)).toEqual([{ purchase_price: 0, quantity: 2 }]);
-  });
-
   it('refuses an unknown key sent with purchased (400), and records nothing', async () => {
     const { trackerId, resolve } = await approved();
     expect((await resolve({ outcome: 'purchased', purchase_price: 1, extra: 1 })).status).toBe(400);

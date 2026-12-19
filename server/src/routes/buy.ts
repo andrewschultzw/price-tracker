@@ -77,9 +77,9 @@ buyRouter.post('/:token/approve', (req: Request, res: Response) => {
 const resolveSchema = z.discriminatedUnion('outcome', [
   z.object({
     outcome: z.literal('purchased'),
-    // Rounded to the cent, as the page sends it (+ 0 turns -0 into 0).
+    // Rounded to the cent, as the page sends it.
     purchase_price: z.number().finite().nonnegative().max(1_000_000)
-      .transform(p => Math.round(p * 100) / 100 + 0).optional(),
+      .transform(p => Math.round(p * 100) / 100).optional(),
   }).strict(),
   z.object({ outcome: z.literal('not_completed') }).strict(),
 ]);
