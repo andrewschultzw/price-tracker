@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { hashPassword } from '../auth/passwords.js';
 import { asyncRoute } from '../lib/http-errors.js';
 import { logger } from '../logger.js';
+import { audit } from '../audit/log.js';
 import {
   findResetAccount, recordResetRequest, checkResetToken, completeReset, sha256, TOKEN_PATTERN,
 } from '../db/password-resets.js';
@@ -144,6 +145,11 @@ router.post('/complete', asyncRoute(async (req: Request, res: Response) => {
     { requestId: result.requestId, userId: result.userId, revokedApiTokens: result.revokedApiTokens },
     'password reset: completed',
   );
+  // Nobody is signed in: the account is the target. Never the link.
+  audit(req, {
+    event: 'password_reset.link_used', targetType: 'user', targetId: result.userId,
+    detail: `request ${result.requestId}; ${result.revokedApiTokens} API key(s) revoked`,
+  });
   res.json({ ok: true });
 }));
 

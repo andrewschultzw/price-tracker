@@ -4,6 +4,7 @@ import { cookieOnly } from './admin-feedback.js';
 import { asyncRoute } from '../lib/http-errors.js';
 import { isEmailConfigured } from '../config.js';
 import { logger } from '../logger.js';
+import { audit } from '../audit/log.js';
 import { getUserById } from '../db/user-queries.js';
 import {
   listResetRequests, countPendingResetRequests, approveResetRequest, revertUnsentApproval,
@@ -89,6 +90,11 @@ function decide(from: 'pending' | 'approved') {
       return;
     }
     logger.info({ requestId: id }, 'password reset: email sent');
+    // The request's id, never the link.
+    audit(req, {
+      event: 'password_reset.approved', actorUserId: adminId, targetType: 'user', targetId: minted.userId,
+      detail: from === 'pending' ? `request ${id}: link emailed` : `request ${id}: new link emailed`,
+    });
     res.json({ status: 'approved', expires_at: minted.expiresAt });
   });
 }
@@ -106,6 +112,10 @@ router.post('/:id/deny', requireJson, (req: Request, res: Response) => {
     return;
   }
   logger.info({ requestId: id, userId: result.userId, adminId }, 'password reset: denied');
+  audit(req, {
+    event: 'password_reset.denied', actorUserId: adminId, targetType: 'user', targetId: result.userId,
+    detail: `request ${id}`,
+  });
   res.json({ status: 'denied' });
 });
 

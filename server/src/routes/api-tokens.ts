@@ -4,6 +4,7 @@ import {
   createUserApiToken, listUserApiTokensForUser, revokeUserApiToken,
 } from '../db/queries.js';
 import { logger } from '../logger.js';
+import { audit } from '../audit/log.js';
 
 const router = Router();
 
@@ -21,6 +22,8 @@ router.post('/', (req: Request, res: Response) => {
   logger.info({
     user_id: req.user!.userId, token_id: created.id, name: created.name,
   }, 'api_token_created');
+  // The key's id: never the key, nor the name its user gave it.
+  audit(req, { event: 'api_token.created', actorUserId: req.user!.userId, targetType: 'api_token', targetId: created.id });
   res.status(201).json(created);
 });
 
@@ -40,6 +43,7 @@ router.delete('/:id', (req: Request, res: Response) => {
     return;
   }
   logger.info({ user_id: req.user!.userId, token_id: tokenId }, 'api_token_revoked');
+  audit(req, { event: 'api_token.revoked', actorUserId: req.user!.userId, targetType: 'api_token', targetId: tokenId });
   res.status(204).send();
 });
 

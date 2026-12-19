@@ -948,6 +948,40 @@ export function listAdminFeedback(opts: { status?: FeedbackStatus; limit?: numbe
   return request(`/admin/feedback${qs ? `?${qs}` : ''}`);
 }
 
+// The audit log (admin only, read-only). Event names match server/src/audit/log.ts.
+export const AUDIT_EVENTS = [
+  'auth.login', 'auth.login_failed', 'auth.logout',
+  'password.changed', 'password.admin_reset',
+  'password_reset.approved', 'password_reset.denied', 'password_reset.link_used',
+  'api_token.created', 'api_token.revoked', 'api_key.shared_refused',
+  'user.registered', 'invite.created', 'invite.used',
+  'user.deactivated', 'user.reactivated', 'user.role_changed', 'user.deleted',
+  'agent_key.created', 'agent_key.revoked', 'browser_box.store_resumed',
+] as const;
+export type AuditEvent = typeof AUDIT_EVENTS[number];
+
+export interface AuditEntry {
+  id: number;
+  /** Stored UTC, "YYYY-MM-DD HH:MM:SS" without a zone. */
+  created_at: string;
+  actor_user_id: number | null;
+  event: AuditEvent;
+  target_type: 'user' | 'api_token' | 'invite' | 'reset_request' | 'agent_key' | 'store' | null;
+  target_id: number | null;
+  ip: string | null;
+  detail: string | null;
+}
+
+export function listAudit(opts: { event?: AuditEvent; userId?: number; limit?: number; offset?: number } = {}): Promise<{ total: number; items: AuditEntry[] }> {
+  const q = new URLSearchParams();
+  if (opts.event) q.set('event', opts.event);
+  if (opts.userId !== undefined) q.set('user_id', String(opts.userId));
+  if (opts.limit !== undefined) q.set('limit', String(opts.limit));
+  if (opts.offset !== undefined) q.set('offset', String(opts.offset));
+  const qs = q.toString();
+  return request(`/admin/audit${qs ? `?${qs}` : ''}`);
+}
+
 export async function getAdminFeedback(id: number): Promise<AdminFeedbackDetail> {
   const r = await request<{ feedback: AdminFeedbackDetail }>(`/admin/feedback/${id}`);
   return r.feedback;

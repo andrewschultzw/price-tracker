@@ -18,12 +18,17 @@ One PR each, in this order, each with its own review. Each item's full debt line
 7. **PUT url** ("`PUT /api/trackers/:id` with `url`"). Refuse `url` there with a clear 400 that points to the sellers endpoint.
 8. **Test flakes** ("flaky test, found 2026-12-19", "rate-limit tests fail now and then", "another spelling of the path", "keeps focus on Try again"). An explicit timeout for the change-password test now; diagnose the others when convenient.
 
-Decided by Andy 2026-12-19, being built (one PR each):
-- the shared API key is refused while its user must change their password ("`PRICE_TRACKER_API_KEY` still works"), done in `fix/shared-key-password-change`;
-- an audit log ("no audit log"), next.
+Decided by Andy 2026-12-19, built (one PR each):
+- the shared API key is refused while its user must change their password ("`PRICE_TRACKER_API_KEY` still works"): PR #165, merged;
+- an audit log ("no audit log"): `feat/audit-log`.
 
 Small follow-ups from these reviews (Lows, not built):
-- The shared-key refusal test calls `apiKeyMiddleware` directly; an app-level test on `/api/trackers` (mounted three times) would pin down that the warn is logged once per request.
+- #165: a refused shared-key request logs a warn on every request, unthrottled (and, with the audit log, writes an `api_key.shared_refused` row each time). A client retrying in a loop fills the log and the table. Throttle both, e.g. once per user per minute.
+- #165: the refusal test calls `apiKeyMiddleware` directly, not the full app; an app-level test on `/api/trackers` (mounted three times) would pin down that the warn is logged once per request.
+- #165: nothing tests a user who is both flagged (must change password) and deactivated; the shared key should get the deactivated answer.
+- Audit log: a rate-limited sign-in (429) is not recorded; only attempts that reach the login route are.
+- Audit log: deleting a user who signed up with an invite fails with a 500 (pre-existing: `invite_codes.used_by` and `created_by` have no ON DELETE, and foreign keys are on). Found by the audit test, which deletes a user without an invite. Needs a migration (SET NULL) and a test.
+- Audit log: the original debt line also asked for deletes and changes to users' own rows (trackers, sellers, purchases, push subscriptions). Andy's scope for #96 left those out; they are not recorded.
 
 ## Current Status
 
@@ -118,7 +123,7 @@ A public page took its name and slug from the first tracker's own label. Fixed i
 
 - [x] A shared browser no longer gets the previous user's push alerts (`fix/web-push-shared-browser`). Logging out turns off push on that browser and deletes its device. Whenever someone is signed in (sign-in, registration, setup, a page load with a session, and once a required password change is done) and on the settings page, a push subscription that isn't one of their devices (or has no stored device id) is turned off and "Enable" is offered, so nobody gets pushes they didn't turn on. A failed check is logged and tried again on the next page load. The server refuses (409) an endpoint stored for another user and leaves that row alone. The service worker opens only this app's own pages from a push.
 - [x] ~~Shared key while flagged~~ Fixed in `fix/shared-key-password-change` (Andy's call, 2026-12-19): the shared key gets the same 403 `password_change_required` as sessions and per-user keys while its user is flagged, and works again once the password is changed. Original note: **(debt, noted in the ownership review, Low)** the shared `PRICE_TRACKER_API_KEY` still works while its user has `must_change_password` set, though personal tokens are refused then (`auth/apiKey.ts`). The comment there leaves the shared key alone on purpose ("not a user's own credential"); decide whether that still holds once its user is flagged.
-- [ ] Debt: there is no audit log of deletes and ownership-sensitive writes (sellers, trackers, purchases, push subscriptions, tokens). Nothing records who deleted or changed which row, so a past cross-user change can't be traced. Add one (user id, action, row ids; no URLs or names).
+- [x] (Partly, `feat/audit-log` 2026-12-19: sign-ins, password, key, user and admin events, in an append-only `audit_log` with an admin page; users' own rows are still not recorded, see "Small follow-ups" at the top.) Debt: there is no audit log of deletes and ownership-sensitive writes (sellers, trackers, purchases, push subscriptions, tokens). Nothing records who deleted or changed which row, so a past cross-user change can't be traced. Add one (user id, action, row ids; no URLs or names).
 - [ ] Debt (accepted with `fix/web-push-shared-browser`): a browser that loses its stored device id (site data cleared, private window) while keeping its push subscription is treated as another user's on the next page load, so its owner turns push on again once (and where storage can't be written at all, push can't stay on: it is turned off on every load); and that turned-off subscription's row stays until the next push to it fails (the server then deletes it). Also accepted: when a session runs out and nobody signs in, the browser keeps that user's subscription (turning push off on every expiry would silence owners), so someone using it signed out still sees that user's alerts until someone signs in or that user logs out.
 - [x] ~~Debt (pre-existing, noted in the #143 timeout review): logging out waits on `POST /auth/logout` with no time limit.~~ Fixed in `fix/logout-revokes-renewal`: the request fails after 8 seconds, and the user then stays signed in on screen (the session may not have ended).
 - [x] ~~Debt (pre-existing, same review, Medium): a session renewal still in flight when logging out can sign the user back in (the late reply sets fresh cookies after the logout cleared them).~~ Fixed in `fix/logout-revokes-renewal`, except for the access token below: `/auth/logout` with a just-rotated token (within the 30-second grace window) also ends the tokens that replaced it, and the client waits (up to 4 seconds) for its own tab's renewal to land before sending the logout.

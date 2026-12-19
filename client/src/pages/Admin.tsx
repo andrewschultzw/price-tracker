@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Users, Mail, Copy, Trash2, CheckCircle, Shield, ShieldOff, UserX, UserCheck, MessageSquare, KeyRound } from 'lucide-react';
+import { Users, Mail, Copy, Trash2, CheckCircle, Shield, ShieldOff, UserX, UserCheck, MessageSquare, KeyRound, ScrollText } from 'lucide-react';
 import {
   getUsers, adminUpdateUser, adminDeleteUser,
   createInvite, getInvites, deleteInvite, listAdminFeedback, countResetRequests,
@@ -13,14 +13,16 @@ import FeedbackInbox from '../components/FeedbackInbox';
 import AgentKeysPanel from '../components/AgentKeysPanel';
 import ResetPasswordModal from '../components/ResetPasswordModal';
 import PasswordResetRequests from '../components/PasswordResetRequests';
+import AuditLog from '../components/AuditLog';
 
 export default function Admin() {
   useTitle('Admin');
   // The tab and open feedback item live in the URL (?tab=feedback&id=N), so a push can deep-link to one.
   const [params, setParams] = useSearchParams();
   const tabParam = params.get('tab');
-  type Tab = 'users' | 'invites' | 'feedback' | 'resets';
-  const tab: Tab = tabParam === 'invites' || tabParam === 'feedback' || tabParam === 'resets' ? tabParam : 'users';
+  type Tab = 'users' | 'invites' | 'feedback' | 'resets' | 'audit';
+  const tab: Tab = tabParam === 'invites' || tabParam === 'feedback' || tabParam === 'resets' || tabParam === 'audit'
+    ? tabParam : 'users';
   const idParam = params.get('id');
   const validId = idParam && /^\d{1,9}$/.test(idParam) && Number(idParam) > 0 ? Number(idParam) : null;
   const feedbackId = tab === 'feedback' ? validId : null;
@@ -150,7 +152,12 @@ export default function Admin() {
             )}
           </span>
         </button>
+        <button onClick={() => setTab('audit')} className={tabClass('audit')}>
+          <span className="flex items-center gap-2"><ScrollText className="w-4 h-4" /> Audit log</span>
+        </button>
       </div>
+
+      {tab === 'audit' && <AuditLog users={users} />}
 
       {tab === 'resets' && <PasswordResetRequests highlightId={resetId} onCount={onResetCount} />}
 

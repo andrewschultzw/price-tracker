@@ -18,6 +18,7 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import { z } from 'zod';
 import { authMiddleware, adminMiddleware } from '../auth/middleware.js';
 import { logger } from '../logger.js';
+import { audit } from '../audit/log.js';
 import type { FeedbackStatus } from '../feedback/queries.js';
 import { FEEDBACK_STATUSES } from '../feedback/transitions.js';
 import { changeFeedbackStatus, feedbackCounts, getFeedbackForAdmin, listFeedbackForAdmin } from '../feedback/admin-queries.js';
@@ -68,6 +69,8 @@ function createAgentKeysRouter(): Router {
       return;
     }
     logger.info({ adminId, keyId: created.id, agentKey: created.prefix }, 'feedback: agent key created');
+    // The key's id: never the key.
+    audit(req, { event: 'agent_key.created', actorUserId: adminId, targetType: 'agent_key', targetId: created.id });
     res.set('Cache-Control', 'no-store');
     res.status(201).json({ id: created.id, prefix: created.prefix, key: created.key });
   });
@@ -80,6 +83,7 @@ function createAgentKeysRouter(): Router {
       return;
     }
     logger.info({ adminId: req.user!.userId, keyId: key.id, agentKey: key.prefix }, 'feedback: agent key revoked');
+    audit(req, { event: 'agent_key.revoked', actorUserId: req.user!.userId, targetType: 'agent_key', targetId: key.id });
     res.json({ key });
   });
 

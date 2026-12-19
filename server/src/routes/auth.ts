@@ -24,6 +24,7 @@ import {
 import { getSetting } from '../db/queries.js';
 import { config } from '../config.js';
 import { logger } from '../logger.js';
+import { audit } from '../audit/log.js';
 
 const router = Router();
 
@@ -156,8 +157,15 @@ router.post('/register', asyncRoute(async (req: Request, res: Response) => {
     role: isFirstUser ? 'admin' : 'user',
   });
 
+  audit(req, {
+    event: 'user.registered', actorUserId: user.id, targetType: 'user', targetId: user.id,
+    detail: isFirstUser ? 'first user (setup), admin' : 'with an invite',
+  });
   if (!isFirstUser && invite_code) {
     markInviteUsed(invite_code, user.id);
+    // The invite's id, never its code.
+    const usedInvite = getInviteByCode(invite_code);
+    audit(req, { event: 'invite.used', actorUserId: user.id, targetType: 'invite', targetId: usedInvite?.id ?? null });
   }
 
   if (isFirstUser) {
@@ -188,6 +196,12 @@ router.post('/login', asyncRoute(async (req: Request, res: Response) => {
   const user = getUserByEmail(email);
 
   if (!user || !await verifyPassword(password, user.password_hash)) {
+    // The account when there is one; never the address typed (it may be
+    // anything, a password included) or the password.
+    audit(req, {
+      event: 'auth.login_failed', targetType: user ? 'user' : null, targetId: user?.id ?? null,
+      detail: user ? 'wrong password' : 'no such account',
+    });
     res.status(401).json({ error: 'Invalid credentials' });
     return;
   }
@@ -200,11 +214,16 @@ router.post('/login', asyncRoute(async (req: Request, res: Response) => {
   if (!current || !current.is_active
       || current.password_hash !== user.password_hash
       || current.token_version !== user.token_version) {
+    audit(req, {
+      event: 'auth.login_failed', targetType: 'user', targetId: user.id,
+      detail: 'account changed during sign-in (deactivated or password reset)',
+    });
     res.status(401).json({ error: 'Invalid credentials' });
     return;
   }
 
   startSession(res, current);
+  audit(req, { event: 'auth.login', actorUserId: current.id, targetType: 'user', targetId: current.id });
   res.json({
     id: user.id,
     email: user.email,
@@ -289,6 +308,10 @@ router.post('/logout', (req: Request, res: Response) => {
   for (const s of sessions) {
     const ended = deleteSession(s.sessionId, s.userId);
     if (ended > 0) logger.info({ userId: s.userId, ended }, 'auth: logout ended the rest of the session');
+  }
+  // Once per user whose session this named (none: nobody was signed in).
+  for (const userId of new Set(sessions.map(s => s.userId))) {
+    audit(req, { event: 'auth.logout', actorUserId: userId, targetType: 'user', targetId: userId });
   }
   if (refreshToken || accessToken) clearAuthCookies(res);
   res.json({ success: true });
@@ -470,6 +493,10 @@ router.post(
     startSession(res, getUserById(userId)!);
 
     logger.info({ userId, revokedApiTokens }, 'User changed their password');
+    audit(req, {
+      event: 'password.changed', actorUserId: userId, targetType: 'user', targetId: userId,
+      detail: `${revokedApiTokens} API key(s) revoked`,
+    });
     res.json({ success: true, revoked_api_tokens: revokedApiTokens });
   }),
 );
