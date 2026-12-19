@@ -92,7 +92,8 @@ export function initializeSchema(): void {
       -- The product key of the page last_price was read on (migration v37):
       -- the normalized final URL of the loaded page, never anything the page
       -- says about itself. Public prices count a seller's current price only
-      -- on the page for this key.
+      -- on the page for this key. '' = read on no page a public surface
+      -- counts (scheduler/cron.ts); NULL = not keyed yet (the start-up fill).
       page_key TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))

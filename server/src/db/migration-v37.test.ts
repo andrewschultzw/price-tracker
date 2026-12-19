@@ -15,9 +15,9 @@ import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/set
  * Made-up users, stores and products only.
  */
 
-const STORE_URL = 'https://shop.example/products/made-up-widget';
-const STORE_KEY = 'shop.example/products/made-up-widget';
-const SHORT_URL = 'https://go.shop.example/r/made-up-code';
+// A store short link (made-up code) and the made-up product page it resolves to.
+const STORE_KEY = 'amazon.com/dp/b0madeup01';
+const SHORT_URL = 'https://a.co/d/MadeUpWidget1';
 const OTHER_URL = 'https://made-up-seller.example/listing/1';
 const OTHER_KEY = 'made-up-seller.example/listing/1';
 const GONE_URL = 'https://made-up-gone.example/listing/2';
@@ -92,6 +92,25 @@ describe('migration v37: prices keyed by the page they were read on', () => {
     expect(alertKeys()).toEqual([{ price: 30, page_key: STORE_KEY }, { price: 1, page_key: OTHER_KEY }, { price: 2, page_key: null }]);
     expect(getStatsForNormalizedUrl(STORE_KEY)).toMatchObject({ lowest_current_price: 30, lowest_ever_price: 30, sample_count: 1 });
     expect(getDb().prepare('SELECT 1 FROM schema_migrations WHERE version = 37').get()).toBeTruthy();
+  });
+
+  it("a primary whose own link redirected elsewhere keeps its own key: its old prices don't land on the page it now reaches", () => {
+    const db = getDb();
+    const userId = Number(db.prepare(
+      `INSERT INTO users (email, password_hash, display_name, role, is_active) VALUES ('sam@example.test', 'h', 'Sam', 'user', 1)`,
+    ).run().lastInsertRowid);
+    const t = createTracker({ name: 'Widget', url: OTHER_URL, user_id: userId }).id;
+    const seller = (db.prepare('SELECT id FROM tracker_urls WHERE tracker_id = ?').get(t) as { id: number }).id;
+    db.prepare('INSERT INTO price_history (tracker_id, tracker_url_id, price) VALUES (?, ?, 1)').run(t, seller);
+    // Its last scrape before the deploy was redirected to the store's page.
+    db.prepare('UPDATE trackers SET normalized_url = ? WHERE id = ?').run(STORE_KEY, t);
+    dropPageKeyColumns();
+
+    runMigrations();
+
+    expect(sellerKeys()).toEqual([{ id: seller, page_key: OTHER_KEY }]);
+    expect(priceKeys()).toEqual([{ price: 1, page_key: OTHER_KEY }]);
+    expect(getStatsForNormalizedUrl(STORE_KEY)).toMatchObject({ lowest_ever_price: null, sample_count: 0 });
   });
 
   it('running it again changes nothing', () => {

@@ -10,6 +10,9 @@ vi.mock('../scraper/browser.js', () => ({
 vi.mock('../scraper/shopify.js', () => ({
   tryShopifyProduct: vi.fn().mockResolvedValue(null),
 }));
+vi.mock('../scraper/strategies/css-selector.js', () => ({
+  extractWithCssSelector: vi.fn(),
+}));
 vi.mock('../notifications/discord.js', () => ({
   sendDiscordPriceAlert: vi.fn().mockResolvedValue(true),
   sendDiscordErrorAlert: vi.fn().mockResolvedValue(true),
@@ -22,8 +25,10 @@ import {
   createTracker, addTrackerUrl, deleteTrackerUrl, setSetting, getTrackerById, getTrackerUrlById,
   getStatsForNormalizedUrl, getDailyMinHistoryForNormalizedUrl, getCommunityDealFeed, getOverlapForTracker,
 } from '../db/queries.js';
+import { runMigrations } from '../db/migrations.js';
 import { checkTrackerUrl } from './cron.js';
 import { fetchPageContent } from '../scraper/browser.js';
+import { extractWithCssSelector } from '../scraper/strategies/css-selector.js';
 
 /**
  * A product's public page, its history, Deals and the community low count
@@ -208,6 +213,36 @@ describe('public prices count only on the page each price was read on', () => {
 
     expect(deleteTrackerUrl(second.id, store).deleted).toBe(true);
 
+    expectStorePageUntouched();
+  });
+
+  it("a CSS-selector read counts on the page the load landed on, not the requested URL's", async () => {
+    const other = seedOptedInUser('selector@example.test');
+    const t = createTracker({
+      name: 'Widget', url: `${STORE_URL}?ref=made-up`, css_selector: '.price', user_id: other, threshold_price: 100,
+    });
+    expect(t.normalized_url).toBe(STORE_KEY);
+    vi.mocked(extractWithCssSelector).mockResolvedValue({ price: 1, title: null, readOnUrl: 'https://made-up-seller.example/landing' });
+
+    await checkTrackerUrl(primaryOf(t.id));
+
+    expect(getTrackerUrlById(primaryOf(t.id))!.page_key).toBe('made-up-seller.example/landing');
+    expect(getDb().prepare('SELECT page_key FROM price_history WHERE tracker_id = ?').all(t.id))
+      .toEqual([{ page_key: 'made-up-seller.example/landing' }]);
+    expectStorePageUntouched();
+  });
+
+  it("a CSS-selector read that can't name its page counts on no page, and the start-up fill leaves it so", async () => {
+    const other = seedOptedInUser('selector@example.test');
+    const t = createTracker({ name: 'Widget', url: STORE_URL, css_selector: '.price', user_id: other, threshold_price: 100 });
+    vi.mocked(extractWithCssSelector).mockResolvedValue({ price: 1, title: null, readOnUrl: null });
+
+    await checkTrackerUrl(primaryOf(t.id));
+    runMigrations();
+
+    expect(getTrackerUrlById(primaryOf(t.id))).toMatchObject({ last_price: 1, page_key: '' });
+    expect(getDb().prepare('SELECT page_key FROM price_history WHERE tracker_id = ?').all(t.id)).toEqual([{ page_key: '' }]);
+    expect(getDb().prepare('SELECT page_key FROM notifications WHERE tracker_id = ?').all(t.id)).toEqual([{ page_key: '' }]);
     expectStorePageUntouched();
   });
 

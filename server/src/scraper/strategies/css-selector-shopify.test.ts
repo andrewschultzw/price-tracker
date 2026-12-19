@@ -86,7 +86,7 @@ describe('extractWithCssSelector reads the product title from the same page', ()
     const ctx = fakeContext(200);
     createContext.mockResolvedValue(ctx);
     expect(await extractWithCssSelector('https://plain.example/item', '.price'))
-      .toEqual({ price: 12.34, title: 'Made-up Carbon Rod 7ft' });
+      .toEqual({ price: 12.34, title: 'Made-up Carbon Rod 7ft', readOnUrl: 'https://plain.example/item' });
     expect(createContext).toHaveBeenCalledTimes(1);
     expect(ctx.page.goto).toHaveBeenCalledTimes(1);
   });
@@ -103,13 +103,13 @@ describe('extractWithCssSelector reads the product title from the same page', ()
     const ctx = fakeContext(200, {}, undefined, undefined, () => urls.shift() ?? 'https://plain.example/region-picker');
     createContext.mockResolvedValue(ctx);
     expect(await extractWithCssSelector('https://plain.example/item', '.price'))
-      .toEqual({ price: 12.34, title: null });
+      .toEqual({ price: 12.34, title: null, readOnUrl: null });
   });
 
   it('a page with no usable title gives a null title and keeps the price', async () => {
     createContext.mockResolvedValue(fakeContext(200, {}, async () => '<html><body>$12.34</body></html>'));
     expect(await extractWithCssSelector('https://plain.example/item', '.price'))
-      .toEqual({ price: 12.34, title: null });
+      .toEqual({ price: 12.34, title: null, readOnUrl: 'https://plain.example/item' });
   });
 
   // Review of #134: a first title names the public page for good, so it may
@@ -123,7 +123,7 @@ describe('extractWithCssSelector reads the product title from the same page', ()
     const ctx = fakeContext(404, {}, async () => wrongPage("<title>Sorry, we couldn't find that page - Store.example</title>"));
     createContext.mockResolvedValue(ctx);
     expect(await extractWithCssSelector('https://plain.example/item', '.price'))
-      .toEqual({ price: 12.34, title: null });
+      .toEqual({ price: 12.34, title: null, readOnUrl: null });
     expect(ctx.page.content).not.toHaveBeenCalled();
   });
 
@@ -133,7 +133,7 @@ describe('extractWithCssSelector reads the product title from the same page', ()
       <body><div class="recs"><span class="price">$12.34</span></div></body></html>`;
     createContext.mockResolvedValue(fakeContext(200, {}, async () => html));
     expect(await extractWithCssSelector('https://plain.example/item', '.price'))
-      .toEqual({ price: 12.34, title: null });
+      .toEqual({ price: 12.34, title: null, readOnUrl: 'https://plain.example/item' });
   });
 
   it('a "no longer available" page answering 200 whose only Product is a recommendation gives no title', async () => {
@@ -143,14 +143,14 @@ describe('extractWithCssSelector reads the product title from the same page', ()
       '</script></head><body><div class="recs"><span class="price">$12.34</span></div></body></html>';
     createContext.mockResolvedValue(fakeContext(200, {}, async () => html));
     expect(await extractWithCssSelector('https://plain.example/item', '.price'))
-      .toEqual({ price: 12.34, title: null });
+      .toEqual({ price: 12.34, title: null, readOnUrl: 'https://plain.example/item' });
   });
 
   it("Amazon's own title element names the product", async () => {
     const html = '<html><head><title>Amazon.com: Made-up Reel : Sports</title></head><body><span id="productTitle"> Made-up Spinning Reel 3000 </span></body></html>';
     createContext.mockResolvedValue(fakeContext(200, {}, async () => html));
     expect(await extractWithCssSelector('https://plain.example/item', '.price'))
-      .toEqual({ price: 12.34, title: 'Made-up Spinning Reel 3000' });
+      .toEqual({ price: 12.34, title: 'Made-up Spinning Reel 3000', readOnUrl: 'https://plain.example/item' });
   });
 
   it('no response from the load gives no title, keeps the price', async () => {
@@ -158,26 +158,26 @@ describe('extractWithCssSelector reads the product title from the same page', ()
     ctx.page.goto.mockResolvedValue(null);
     createContext.mockResolvedValue(ctx);
     expect(await extractWithCssSelector('https://plain.example/item', '.price'))
-      .toEqual({ price: 12.34, title: null });
+      .toEqual({ price: 12.34, title: null, readOnUrl: null });
   });
 
   it('a bot-check page gives no title', async () => {
     createContext.mockResolvedValue(fakeContext(200, {}, async () => wrongPage('<title>Robot Check</title>')));
     expect(await extractWithCssSelector('https://plain.example/item', '.price'))
-      .toEqual({ price: 12.34, title: null });
+      .toEqual({ price: 12.34, title: null, readOnUrl: 'https://plain.example/item' });
   });
 
   it('a load redirected to another page (a category) gives no title for the requested product', async () => {
     const html = wrongPage('<meta property="og:title" content="Made-up Fishing Rods">');
     createContext.mockResolvedValue(fakeContext(200, {}, async () => html, undefined, () => 'https://plain.example/c/fishing-rods'));
     expect(await extractWithCssSelector('https://plain.example/p/discontinued-rod', '.price'))
-      .toEqual({ price: 12.34, title: null });
+      .toEqual({ price: 12.34, title: null, readOnUrl: 'https://plain.example/c/fishing-rods' });
   });
 
   it('a load that lands on the same product under another form of its address keeps the title', async () => {
     createContext.mockResolvedValue(fakeContext(200, {}, undefined, undefined, () => 'https://plain.example/item/'));
     expect(await extractWithCssSelector('https://plain.example/item?utm_source=made-up', '.price'))
-      .toEqual({ price: 12.34, title: 'Made-up Carbon Rod 7ft' });
+      .toEqual({ price: 12.34, title: 'Made-up Carbon Rod 7ft', readOnUrl: 'https://plain.example/item/' });
   });
 
   it('a navigation while the price is read gives no title', async () => {
@@ -186,7 +186,7 @@ describe('extractWithCssSelector reads the product title from the same page', ()
     const html = wrongPage('<title>Choose your region | Store</title>');
     createContext.mockResolvedValue(fakeContext(200, {}, async () => html, element, () => current));
     expect(await extractWithCssSelector('https://plain.example/item', '.price'))
-      .toEqual({ price: 12.34, title: null });
+      .toEqual({ price: 12.34, title: null, readOnUrl: null });
   });
 
   it('a navigation while the price is read is caught even when it stays on the same product key', async () => {
@@ -197,7 +197,7 @@ describe('extractWithCssSelector reads the product title from the same page', ()
     const html = wrongPage('<title>Choose your region | Store</title>');
     createContext.mockResolvedValue(fakeContext(200, {}, async () => html, element, () => current));
     expect(await extractWithCssSelector('https://plain.example/item', '.price'))
-      .toEqual({ price: 12.34, title: null });
+      .toEqual({ price: 12.34, title: null, readOnUrl: null });
   });
 
   it('a navigation while the selector runs is caught (the landed address is read before it)', async () => {
@@ -207,7 +207,7 @@ describe('extractWithCssSelector reads the product title from the same page', ()
     ctx.page.$.mockImplementation(async () => { current = 'https://plain.example/item?utm_source=made-up-geo'; return element; });
     createContext.mockResolvedValue(ctx);
     expect(await extractWithCssSelector('https://plain.example/item', '.price'))
-      .toEqual({ price: 12.34, title: null });
+      .toEqual({ price: 12.34, title: null, readOnUrl: null });
   });
 
   it('selector text that is not a price returns null and reads no title', async () => {
@@ -227,7 +227,7 @@ describe('extractWithCssSelector reads the product title from the same page', ()
   it('a failed title read keeps the price and logs a warning', async () => {
     createContext.mockResolvedValue(fakeContext(200, {}, async () => { throw new Error('made-up page closed'); }));
     expect(await extractWithCssSelector('https://plain.example/item', '.price'))
-      .toEqual({ price: 12.34, title: null });
+      .toEqual({ price: 12.34, title: null, readOnUrl: 'https://plain.example/item' });
     expect(logger.warn).toHaveBeenCalledTimes(1);
     expect(vi.mocked(logger.warn).mock.calls[0][1]).toBe('CSS selector page title read failed');
     expect(logger.error).not.toHaveBeenCalled();

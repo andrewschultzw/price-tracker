@@ -559,7 +559,10 @@ export async function checkTrackerUrl(
       // says about itself (a canonical link, og:url, JSON-LD url). Public
       // prices, history and Deals count this price on that page only, so a
       // seller on another site can't put its prices on a product's page.
-      const pageKey = normalizeTrackerUrl(result.finalUrl);
+      // '' when the read can't name its page (no public page counts it, and
+      // the start-up fill, which keys only NULLs, leaves it so).
+      const readOn = result.readOnUrl === undefined ? result.finalUrl : result.readOnUrl;
+      const pageKey = (readOn === null ? null : normalizeTrackerUrl(readOn)) ?? '';
       addPriceRecord(tracker.id, result.price, result.currency, seller.id, result.strategy, pageKey);
 
       // A successfully priced page is an in-stock signal (phase 4). The

@@ -1,7 +1,7 @@
 import { getDb } from './connection.js';
 import { logger } from '../logger.js';
 import { encrypt, isEncrypted, slugRedirectKey, SLUG_REDIRECT_KEY_PREFIX } from '../crypto/settings-crypto.js';
-import { normalizeTrackerUrl, normalizeAmazonUrl, publicProductKey } from '../lib/normalize-url.js';
+import { normalizeTrackerUrl, normalizeAmazonUrl, publicProductKey, isShortLinkUrl } from '../lib/normalize-url.js';
 import { buildSlug } from '../lib/build-slug.js';
 import { untitledSlug } from '../lib/public-name.js';
 import { movePagesToKey } from './queries.js';
@@ -1400,8 +1400,12 @@ const migrations: Migration[] = [
 /**
  * Give every seller, price row and alert with no page_key one (v37). Rows
  * only; idempotent (rows that have one are skipped).
- * - A seller: its tracker's key if it is the primary (the key its last
- *   scrape resolved to: a short link's full URL), else its own URL's key.
+ * - A seller: its own URL's key. A primary on a store short link (a.co,
+ *   amzn.to) gets its tracker's key instead: the full URL its scrapes
+ *   resolved it to. Any other primary whose last scrape landed elsewhere
+ *   (its link redirects) keeps its own key, so its earlier prices, which may
+ *   have been read on its own site, never land on the page it now reaches;
+ *   its next scrape keys its new prices by the page they are read on.
  *   The page's own markup never counts, only the URL.
  * - A price row or alert: its seller's key. One whose seller was deleted
  *   (tracker_url_id NULL) gets none, and no public surface counts it.
@@ -1421,7 +1425,7 @@ function fillPageKeys(): { sellers: number; prices: number; alerts: number } {
   const setSeller = d.prepare('UPDATE tracker_urls SET page_key = ? WHERE id = ?');
   let filled = 0;
   for (const s of sellers) {
-    const key = s.position === 0 ? s.tracker_key : normalizeTrackerUrl(s.url);
+    const key = s.position === 0 && isShortLinkUrl(s.url) ? s.tracker_key : normalizeTrackerUrl(s.url);
     if (key) filled += setSeller.run(key, s.id).changes;
   }
   const fromSeller = (table: 'price_history' | 'notifications'): number => d.prepare(
