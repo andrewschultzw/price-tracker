@@ -22,6 +22,7 @@ import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
 import { authMiddleware } from '../auth/middleware.js';
 import { logger } from '../logger.js';
+import { asyncRoute } from '../lib/http-errors.js';
 import { FEEDBACK_LIMITS as L } from '../feedback/limits.js';
 import { FeedbackInputError, parseSubmission } from '../feedback/validate.js';
 import { processScreenshot, type ProcessedImage } from '../feedback/images.js';
@@ -106,7 +107,7 @@ export function createFeedbackRouter(limits: FeedbackRateLimits = DEFAULT_RATE_L
     bodySizeGuard,
     attemptsLimit(limits.attemptsPerHour),
     express.json({ limit: L.bodyMaxBytes }),
-    async (req: Request, res: Response, next: NextFunction) => {
+    asyncRoute(async (req: Request, res: Response, next: NextFunction) => {
       const userId = req.user!.userId;
       try {
         checkAccepted(userId, limits); // early, before any image work
@@ -150,7 +151,7 @@ export function createFeedbackRouter(limits: FeedbackRateLimits = DEFAULT_RATE_L
       } catch (err) {
         next(err);
       }
-    },
+    }),
   );
 
   router.get('/', (req: Request, res: Response) => {

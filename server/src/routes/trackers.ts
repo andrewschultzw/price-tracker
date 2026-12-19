@@ -397,7 +397,7 @@ router.delete('/:id', (req: Request, res: Response) => {
 });
 
 // Trigger immediate check
-router.post('/:id/check', async (req: Request, res: Response) => {
+router.post('/:id/check', asyncRoute(async (req: Request, res: Response) => {
   const tracker = getTrackerById(Number(req.params.id), req.user!.userId);
   if (!tracker) {
     res.status(404).json({ error: 'Tracker not found' });
@@ -414,7 +414,7 @@ router.post('/:id/check', async (req: Request, res: Response) => {
     logger.error({ err, trackerId: tracker.id, userId: req.user!.userId }, 'Manual check failed');
     res.status(500).json({ error: 'Something went wrong running the check. Please try again.' });
   }
-});
+}));
 
 router.get('/:id/overlap', (req: Request, res: Response) => {
   const overlap = getOverlapForTracker(Number(req.params.id), req.user!.userId);

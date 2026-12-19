@@ -92,6 +92,27 @@ describe('POST /api/trackers/:id/check — the check itself failing', () => {
     }
   });
 
+  it("a failure in the route's own error handling still answers (asyncRoute), not a crash", async () => {
+    const { checkTracker } = await import('../scheduler/cron.js');
+    const { logger } = await import('../logger.js');
+    const { appErrorHandler } = await import('../lib/http-errors.js');
+    // The route's catch logs first; that log call failing escapes the catch.
+    const logged = vi.spyOn(logger, 'error')
+      .mockImplementationOnce(() => { throw new Error('made-up log failure'); })
+      .mockImplementation((() => {}) as never);
+    vi.mocked(checkTracker).mockRejectedValueOnce(new Error('made-up check failure'));
+    try {
+      const userId = seedUser('check3@example.test');
+      const trackerId = seedTracker(userId);
+      const app = await makeApp();
+      app.use(appErrorHandler);
+      const res = await request(app).post(`/api/trackers/${trackerId}/check`).set('Cookie', authCookie(userId));
+      expect(res.status).toBe(500);
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
   it('still returns the tracker when the check works', async () => {
     const userId = seedUser('check2@example.test');
     const trackerId = seedTracker(userId);

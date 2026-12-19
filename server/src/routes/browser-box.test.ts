@@ -18,6 +18,8 @@ import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/set
 import { createTracker, getTrackerUrlById } from '../db/queries.js';
 import { _resetBrowserBoxWarningsForTests } from '../scheduler/browser-box.js';
 import browserBoxRoutes from './browser-box.js';
+import { logger } from '../logger.js';
+import { appErrorHandler } from '../lib/http-errors.js';
 
 // Made-up page with the structure of a Home Depot product page (price 42.97).
 const HD_HTML = readFileSync(join(__dirname, '../scraper/strategies/__fixtures__/homedepot-pip-madeup.html'), 'utf-8');
@@ -65,6 +67,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   for (const k of ENV_KEYS) delete process.env[k];
   _setDbForTesting(null);
@@ -174,6 +177,38 @@ describe('patient browser API jobs', () => {
     expect((await post({ html: HD_HTML, final_url: 'javascript:alert(1)' })).status).toBe(400);
     expect((await post({ html: HD_HTML, final_url: HD_URL, http_status: 'ok' })).status).toBe(400);
     expect((await request(app).post('/api/browser-box/jobs/abc/heartbeat').set('Authorization', `Bearer ${TOKEN}`)).status).toBe(400);
+  });
+
+  it("a result whose recording rejects (a database fault) is a 500 from the route's own catch", async () => {
+    enable();
+    seedDueJob();
+    const app = makeApp();
+    const claim = await request(app).post('/api/browser-box/jobs/claim').set('Authorization', `Bearer ${TOKEN}`);
+    vi.spyOn(logger, 'error').mockImplementation((() => {}) as never);
+    getDb().exec('DROP TABLE browser_jobs');
+    const res = await request(app)
+      .post(`/api/browser-box/jobs/${claim.body.job_id}/result`)
+      .set('Authorization', `Bearer ${TOKEN}`)
+      .send({ html: HD_HTML, final_url: HD_URL, http_status: 200 });
+    expect(res.status).toBe(500);
+  });
+
+  it("a failure in the route's own error handling still answers (asyncRoute), not a crash", async () => {
+    enable();
+    seedDueJob();
+    const app = makeApp();
+    app.use(appErrorHandler);
+    const claim = await request(app).post('/api/browser-box/jobs/claim').set('Authorization', `Bearer ${TOKEN}`);
+    getDb().exec('DROP TABLE browser_jobs');
+    // The route's catch logs first; that log call failing escapes the catch.
+    vi.spyOn(logger, 'error')
+      .mockImplementationOnce(() => { throw new Error('made-up log failure'); })
+      .mockImplementation((() => {}) as never);
+    const res = await request(app)
+      .post(`/api/browser-box/jobs/${claim.body.job_id}/result`)
+      .set('Authorization', `Bearer ${TOKEN}`)
+      .send({ html: HD_HTML, final_url: HD_URL, http_status: 200 });
+    expect(res.status).toBe(500);
   });
 
   it('abandon gives the job back; status reports the queue', async () => {

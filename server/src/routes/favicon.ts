@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { logger } from '../logger.js';
+import { asyncRoute } from '../lib/http-errors.js';
 
 /**
  * Favicon proxy + in-memory cache.
@@ -85,7 +86,7 @@ async function fetchUpstream(domain: string): Promise<CacheEntry> {
   }
 }
 
-faviconRouter.get('/', async (req: Request, res: Response) => {
+faviconRouter.get('/', asyncRoute(async (req: Request, res: Response) => {
   const rawDomain = String(req.query.domain || '').toLowerCase().trim();
   if (!isValidDomain(rawDomain)) {
     res.status(400).json({ error: 'Invalid domain' });
@@ -116,7 +117,7 @@ faviconRouter.get('/', async (req: Request, res: Response) => {
   res.setHeader('Content-Type', entry.contentType);
   res.setHeader('Cache-Control', `public, max-age=${Math.floor(HIT_TTL_MS / 1000)}, immutable`);
   res.status(200).end(entry.bytes);
-});
+}));
 
 // Exported for tests
 export const _test = { isValidDomain };

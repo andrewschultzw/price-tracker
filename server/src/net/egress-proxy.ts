@@ -102,6 +102,9 @@ export async function startEgressProxy(): Promise<EgressProxy> {
     }
   };
 
+  // TODO(debt): this handler and the 'connect' one below are async and not
+  // Express routes, so asyncRoute doesn't cover them; a throw after an await
+  // is an unhandled rejection, and the crash handler exits. See tasks/todo.md.
   const server = http.createServer(async (req, res) => {
     // Plain http, absolute-form: GET http://host/path
     const session = sessionOf(req);
