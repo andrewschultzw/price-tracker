@@ -15,7 +15,7 @@ import { asyncRoute } from '../lib/http-errors.js';
 import { utcTimePassed } from '../lib/utc-time.js';
 import {
   getUserByEmail, getUserById, createUser, getUserCount,
-  getInviteByCode, markInviteUsed,
+  getInviteByCode, InviteTakenError,
   storeRefreshToken, getRefreshTokenByHash, rotateRefreshToken,
   deleteRefreshToken, deleteAllRefreshTokensForUser, deleteSession, sessionIsLive, sessionReplacingToken,
   assignOrphanedTrackersToUser, assignOrphanedSettingsToUser,
@@ -153,19 +153,31 @@ router.post('/register', asyncRoute(async (req: Request, res: Response) => {
   }
 
   const passwordHash = await hashPassword(password);
-  const user = createUser({
-    email,
-    password_hash: passwordHash,
-    display_name,
-    role: isFirstUser ? 'admin' : 'user',
-  });
+  let user;
+  try {
+    // The invite is claimed with the user, in one transaction: another
+    // sign-up on the same code while this one hashed gets it first or not at all.
+    user = createUser({
+      email,
+      password_hash: passwordHash,
+      display_name,
+      role: isFirstUser ? 'admin' : 'user',
+      ...(isFirstUser ? {} : { invite_code }),
+    });
+  } catch (err) {
+    if (err instanceof InviteTakenError) {
+      logger.info({ inviteId }, 'Sign-up refused: its invite was used meanwhile');
+      res.status(400).json({ error: 'Invite code has already been used' });
+      return;
+    }
+    throw err;
+  }
 
   audit(req, {
     event: 'user.registered', actorUserId: user.id, targetType: 'user', targetId: user.id,
     detail: isFirstUser ? 'first user (setup), admin' : 'with an invite',
   });
-  if (!isFirstUser && invite_code) {
-    markInviteUsed(invite_code, user.id);
+  if (!isFirstUser) {
     audit(req, { event: 'invite.used', actorUserId: user.id, targetType: 'invite', targetId: inviteId });
   }
 
