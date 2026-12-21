@@ -260,13 +260,6 @@ export async function maybeArmPurchase(
   return true;
 }
 
-/**
- * Fire price alerts for every enabled channel that isn't currently in
- * cooldown for this (tracker, seller, channel). Cooldown duration is
- * resolved per-channel from user settings, falling back to
- * config.notificationCooldownHours when unset. `bypassCooldown=true`
- * skips the gate entirely (manual "Check Now" path).
- */
 /** How checkTrackerUrl runs, beyond where its outcome comes from. */
 export interface CheckOptions {
   /**
@@ -302,7 +295,14 @@ export interface LowAlert {
   context: string;
 }
 
-/** The owner's alerts go only where the owner may send (net/egress.ts). */
+/**
+ * Fire price alerts for every enabled channel that isn't currently in
+ * cooldown for this (tracker, seller, channel). Cooldown duration is
+ * resolved per-channel from user settings, falling back to
+ * config.notificationCooldownHours when unset. `bypassCooldown=true`
+ * skips the gate entirely (manual "Check Now" path). The owner's alerts go
+ * only where the owner may send (net/egress.ts).
+ */
 function firePriceAlerts(
   alertTracker: Tracker,
   currentPrice: number,

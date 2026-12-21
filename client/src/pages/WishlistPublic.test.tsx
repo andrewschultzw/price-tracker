@@ -55,6 +55,22 @@ describe('WishlistPublic', () => {
     expect(screen.getByText(/A Wishlist/)).toBeInTheDocument();
   });
 
+  it("shows each item's price in its store's currency", async () => {
+    const item = (tracker_id: number, name: string, url: string, last_price: number) => ({
+      tracker_id, name, url, last_price, ai_verdict_tier: null, ai_verdict_reason: null, is_claimed: false,
+    });
+    vi.spyOn(api, 'getPublicWishlist').mockResolvedValue({
+      display_name: null,
+      items: [
+        item(1, 'Made-up Kettle', 'https://www.amazon.co.uk/dp/B0MADEUP01', 24.5),
+        item(2, 'Made-up Lamp', 'https://store.example/lamp', 30),
+      ],
+    } as Awaited<ReturnType<typeof api.getPublicWishlist>>);
+    renderAtToken('wl_x');
+    expect(await screen.findByText('£24.50')).toBeInTheDocument();
+    expect(screen.getByText('$30.00')).toBeInTheDocument();
+  });
+
   it('renders "Already claimed" on items the visitor has not claimed', async () => {
     vi.spyOn(api, 'getPublicWishlist').mockResolvedValue({
       display_name: 'Alice',

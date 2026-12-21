@@ -63,6 +63,24 @@ describe('CommunityDeals', () => {
     expect(screen.getByText('$10.00')).toBeInTheDocument();
   });
 
+  it("shows each deal in its own store's currency", async () => {
+    const entry = (slug: string, normalized_url: string, current_price: number) => ({
+      slug, display_name: slug, current_price, threshold_price: 100, drop_pct: 0.2, hours_ago: 1, normalized_url,
+    });
+    vi.spyOn(api, 'getCommunityDeals').mockResolvedValue({
+      entries: [
+        entry('made-up-uk', 'amazon.co.uk/dp/B0MADEUP01', 41.5),
+        entry('made-up-jp', 'amazon.co.jp/dp/B0MADEUP02', 4150),
+        entry('made-up-us', 'shop.example/products/widget', 12),
+      ],
+      generated_at: '2026-05-06T12:00:00.000Z',
+    });
+    renderAt('/deals');
+    expect(await screen.findByText('£41.50')).toBeInTheDocument();
+    expect(screen.getByText('¥4150')).toBeInTheDocument();
+    expect(screen.getByText('$12.00')).toBeInTheDocument();
+  });
+
   it('renders the drop percentage and hours-ago text on each card', async () => {
     vi.spyOn(api, 'getCommunityDeals').mockResolvedValue({
       entries: [

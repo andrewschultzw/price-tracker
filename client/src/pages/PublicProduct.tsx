@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { getPublicProduct, type PublicProduct } from '../api';
 import { SafeLink } from '../components/SafeLink';
+import { currencyFor, formatMoney } from '../lib/money';
 
 // Lazy-load PriceChart so the recharts bundle doesn't pull into the
 // public-page initial paint until the data arrives.
@@ -27,9 +28,9 @@ function setMeta(name: string, content: string): void {
   el.setAttribute('content', content);
 }
 
-function formatPrice(value: number | null): string {
+function formatPrice(value: number | null, currency: string): string {
   if (value === null) return '—';
-  return `$${value.toFixed(2)}`;
+  return formatMoney(value, currency);
 }
 
 function formatDate(value: string | null): string {
@@ -121,13 +122,16 @@ export default function PublicProductPage() {
 function ProductView({ product }: { product: PublicProduct }) {
   const { pathname, search } = useLocation();
   const { user, loading } = useAuth();
+  // The page's store (its key's domain) says the currency: a regional
+  // store's prices are pounds, euros, Canadian dollars...
+  const currency = currencyFor(product.normalized_url);
   // Adapt server's { date, price } shape to the PriceRecord shape PriceChart
   // expects (it uses `scraped_at` and ignores ids/currency for our needs).
   const chartData = product.price_history.map((row, i) => ({
     id: i,
     tracker_id: 0,
     price: row.price,
-    currency: 'USD',
+    currency,
     // Treat the date as start-of-day UTC; PriceChart adds 'Z' if missing.
     scraped_at: `${row.date} 00:00:00`,
   }));
@@ -144,8 +148,8 @@ function ProductView({ product }: { product: PublicProduct }) {
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <StatCard label="Current low" value={formatPrice(product.lowest_current_price)} />
-        <StatCard label="All-time low" value={formatPrice(product.lowest_ever_price)} />
+        <StatCard label="Current low" value={formatPrice(product.lowest_current_price, currency)} />
+        <StatCard label="All-time low" value={formatPrice(product.lowest_ever_price, currency)} />
         <StatCard label="Samples" value={String(product.sample_count)} />
         <StatCard label="First seen" value={formatDate(product.first_observed)} />
       </div>
@@ -153,7 +157,7 @@ function ProductView({ product }: { product: PublicProduct }) {
       <div className="bg-surface border border-border rounded-xl p-4">
         <h2 className="text-sm font-semibold text-text-muted mb-3">Price history (daily)</h2>
         <Suspense fallback={<div className="flex items-center justify-center h-64 text-text-muted text-sm">Loading chart…</div>}>
-          <PriceChart data={chartData} />
+          <PriceChart data={chartData} currency={currency} />
         </Suspense>
       </div>
 

@@ -64,6 +64,33 @@ describe('TrackerCard: the seller message', () => {
   })
 })
 
+describe("TrackerCard: prices in the store's currency", () => {
+  it('a US store keeps "$"', () => {
+    renderCard(tracker())
+    expect(screen.getByText('$1299.99')).toBeInTheDocument()
+    expect(screen.getByText('$1000.00')).toBeInTheDocument()
+  })
+
+  it('a regional store shows its own currency for the price and the target', () => {
+    render(
+      <MemoryRouter>
+        <TrackerCard tracker={tracker({ url: 'https://www.amazon.co.uk/dp/B0MADEUP01' })} sparklineData={[]} minPrice={1200} onUpdate={() => {}} />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText('£1299.99')).toBeInTheDocument()
+    expect(screen.getByText('£1000.00')).toBeInTheDocument()
+    expect(screen.getByText('£1200.00')).toBeInTheDocument()
+    expect(screen.queryByText(/\$/)).toBeNull()
+  })
+})
+
+describe("TrackerCard: a share link's currency comes from where it led", () => {
+  it('amzn.eu/d/... keyed to amazon.co.uk shows pounds', () => {
+    renderCard(tracker({ url: 'https://amzn.eu/d/madeUp1', normalized_url: 'amazon.co.uk/dp/b0madeup01' } as Partial<Tracker>))
+    expect(screen.getByText('£1299.99')).toBeInTheDocument()
+  })
+})
+
 describe('TrackerCard: links', () => {
   const linked = () => tracker({
     seller_count: 2,

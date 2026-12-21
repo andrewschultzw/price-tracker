@@ -174,7 +174,9 @@ describe('POST /api/auth/change-password', () => {
     expect((await change(undefined, { current_password: 'old-pass-123', new_password: 'new-pass-456' })).status).toBe(401);
   });
 
-  it(`limits attempts per user (${CHANGE_PASSWORD_LIMIT} per 15 minutes), from any address, and then ends every session`, async () => {
+  // Several real password hashes: about 2.5 s alone, and past vitest's 5 s
+  // default under a full parallel run (seen 2026-12-21).
+  it(`limits attempts per user (${CHANGE_PASSWORD_LIMIT} per 15 minutes), from any address, and then ends every session`, { timeout: 20_000 }, async () => {
     // The guesser sends no refresh cookie, so it can't pick what gets ended.
     storeRefreshToken(userId, 'guessing-refresh', new Date(Date.now() + 86_400_000).toISOString(), newSessionId());
     storeRefreshToken(userId, 'real-user-refresh', new Date(Date.now() + 86_400_000).toISOString(), newSessionId());
@@ -206,7 +208,7 @@ describe('POST /api/auth/change-password', () => {
     expect(other.status).toBe(200);
   });
 
-  it(`limits attempts per address (${CHANGE_PASSWORD_LIMIT} per 15 minutes), across users`, async () => {
+  it(`limits attempts per address (${CHANGE_PASSWORD_LIMIT} per 15 minutes), across users`, { timeout: 20_000 }, async () => {
     for (let i = 0; i < CHANGE_PASSWORD_LIMIT; i++) {
       const who = i % 2 === 0 ? userId : adminId;
       expect((await change(cookieFor(who), { current_password: 'wrong-pass-x', new_password: 'new-pass-456' })).status).toBe(400);

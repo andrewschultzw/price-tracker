@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { TrendingDown } from 'lucide-react'
 import { getTrackerPriceStats, updateTracker } from '../api'
 import type { Tracker, TrackerPriceStats } from '../types'
+import { currencyFor, formatMoney } from '../lib/money'
 
 interface Props {
   tracker: Tracker
@@ -15,8 +16,8 @@ const MODE_LABELS: Record<'all' | 'record_only' | 'off', string> = {
   off: 'Off',
 }
 
-function money(v: number | null): string {
-  return v === null ? '—' : `$${v.toFixed(2)}`
+function money(v: number | null, currency: string): string {
+  return v === null ? '—' : formatMoney(v, currency)
 }
 
 /**
@@ -41,6 +42,9 @@ export function PriceContextCard({ tracker, onTrackerUpdated }: Props) {
   if (!stats || stats.span_days === 0) return null
 
   const { windows } = stats
+  // The tracker's store says the currency: its key (where the link led),
+  // else the link as typed.
+  const currency = currencyFor(tracker.normalized_url ?? tracker.url)
   const suggestionApplies =
     stats.suggested_threshold !== null &&
     stats.suggested_threshold !== tracker.threshold_price
@@ -77,8 +81,8 @@ export function PriceContextCard({ tracker, onTrackerUpdated }: Props) {
           ([label, w]) => (
             <div key={label} className="bg-background rounded-lg p-3">
               <div className="text-xs text-muted mb-1">{label}</div>
-              <div className="font-semibold">{money(w.min)}</div>
-              <div className="text-xs text-muted">median {money(w.median)}</div>
+              <div className="font-semibold">{money(w.min, currency)}</div>
+              <div className="text-xs text-muted">median {money(w.median, currency)}</div>
             </div>
           ),
         )}
@@ -92,13 +96,13 @@ export function PriceContextCard({ tracker, onTrackerUpdated }: Props) {
 
       {stats.threshold_staleness === 'stale_low' && (
         <p className="text-sm text-amber-600 dark:text-amber-400 mb-3">
-          Your target of {money(tracker.threshold_price)} is below anything seen in{' '}
+          Your target of {money(tracker.threshold_price, currency)} is below anything seen in{' '}
           {stats.span_days} days of tracking — it may never fire.
         </p>
       )}
       {stats.threshold_staleness === 'stale_high' && (
         <p className="text-sm text-amber-600 dark:text-amber-400 mb-3">
-          Your target of {money(tracker.threshold_price)} is at or above the typical price — it
+          Your target of {money(tracker.threshold_price, currency)} is at or above the typical price — it
           fires on ordinary days, not deals.
         </p>
       )}
@@ -106,7 +110,7 @@ export function PriceContextCard({ tracker, onTrackerUpdated }: Props) {
       {suggestionApplies && (
         <div className="flex items-center gap-3 mb-3">
           <span className="text-sm">
-            Suggested target: <span className="font-semibold">{money(stats.suggested_threshold)}</span>
+            Suggested target: <span className="font-semibold">{money(stats.suggested_threshold, currency)}</span>
             <span className="text-xs text-muted ml-1">(10th percentile of recent daily lows)</span>
           </span>
           <button

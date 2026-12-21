@@ -38,7 +38,6 @@ function fakeContext(
   url: () => string = () => 'https://plain.example/item',
 ) {
   const page = {
-    setDefaultTimeout: vi.fn(),
     route: vi.fn(),
     goto: vi.fn().mockResolvedValue({ status: () => status, headers: () => headers }),
     waitForTimeout: vi.fn(),

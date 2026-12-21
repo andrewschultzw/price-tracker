@@ -52,6 +52,22 @@ describe('PublicProduct', () => {
     expect(screen.getByText('612')).toBeInTheDocument();
   });
 
+  it.each([
+    ['amazon.co.uk/dp/B0MADEUP01', '£279.00', '£259.00'],
+    ['amazon.de/dp/B0MADEUP01', '€279.00', '€259.00'],
+    ['amazon.ca/dp/B0MADEUP01', 'CA$279.00', 'CA$259.00'],
+  ])('a regional store (%s) shows its prices in its own currency, not "$"', async (key, current, ever) => {
+    vi.spyOn(api, 'getPublicProduct').mockResolvedValue({
+      slug: 'made-up-widget-a1', display_name: 'Made-up Widget', normalized_url: key, product_url: null,
+      lowest_current_price: 279, lowest_ever_price: 259, sample_count: 3, first_observed: '2026-01-15',
+      price_history: [],
+    });
+    renderAt('/p/made-up-widget-a1');
+    expect(await screen.findByText(current)).toBeInTheDocument();
+    expect(screen.getByText(ever)).toBeInTheDocument();
+    expect(screen.queryByText('$279.00')).toBeNull();
+  });
+
   it("links the product to the store (a community deal's URL is clickable)", async () => {
     vi.spyOn(api, 'getPublicProduct').mockResolvedValue({
       slug: 'widget-bbbbbb',

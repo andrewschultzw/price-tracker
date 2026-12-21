@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react'
 import { localizeTimes } from '../lib/local-time'
 import { isErrored } from '../lib/dashboard-sort'
 import { SafeLink, LinkedText } from './SafeLink'
+import { currencyFor, formatMoney } from '../lib/money'
 
 /**
  * Mirrors the server-side isDoorbusterActive() helper in queries.ts. The
@@ -123,6 +124,9 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
   // (an outline, not a ring: .bit-border-glow's unlayered box-shadow would
   // override a ring on below-target cards).
   const trackerPath = `/tracker/${tracker.id}`
+  // The tracker's store says the currency: its key (where the link led),
+  // else the link as typed.
+  const currency = currencyFor(tracker.normalized_url ?? tracker.url)
   const openCard = (e: React.MouseEvent<HTMLDivElement>, newTab: boolean) => {
     const control = (e.target as Element).closest('a, button')
     if (control && e.currentTarget.contains(control)) return
@@ -183,7 +187,7 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
         <div className="min-w-0">
           <div className="flex items-baseline gap-2 flex-wrap">
             <div className={`text-3xl font-bold tracking-tight ${belowThreshold ? 'text-success' : 'text-text'}`}>
-              {tracker.last_price != null ? `$${tracker.last_price.toFixed(2)}` : '--'}
+              {tracker.last_price != null ? formatMoney(tracker.last_price, currency) : '--'}
             </div>
             <VerdictPill tier={tracker.ai_verdict_tier ?? null} reason={tracker.ai_verdict_reason ?? null} />
           </div>
@@ -195,13 +199,13 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
           <div className="text-xs text-text-muted mt-0.5 flex items-center gap-2 flex-wrap">
             {tracker.threshold_price && (
               <span>
-                Target: <span className="text-warning">${tracker.threshold_price.toFixed(2)}</span>
+                Target: <span className="text-warning">{formatMoney(tracker.threshold_price, currency)}</span>
               </span>
             )}
             {minPrice != null && (
               <span title="All-time low recorded for this tracker">
                 Low: <span className={atHistoricalLow ? 'text-success font-semibold' : 'text-text'}>
-                  ${minPrice.toFixed(2)}
+                  {formatMoney(minPrice, currency)}
                 </span>
               </span>
             )}
