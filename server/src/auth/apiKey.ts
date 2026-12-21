@@ -10,21 +10,49 @@ import { PASSWORD_CHANGE_REQUIRED } from './middleware.js';
 /** At most one warn and one audit row per user in this window for a refused shared key. */
 export const SHARED_REFUSAL_LOG_WINDOW_MS = 5 * 60 * 1000;
 
-const sharedRefusals = new Map<number, { loggedAt: number; suppressed: number }>();
+/**
+ * Per user: when a refusal was last logged, how many since were not, and the
+ * password they were refused under (token_version: every password change,
+ * admin reset included, bumps it). The shared key names one user, so this
+ * holds one entry.
+ */
+const sharedRefusals = new Map<number, { loggedAt: number; suppressed: number; tokenVersion: number }>();
+
+function logSharedRefusal(req: Request, userId: number, suppressed: number): void {
+  logger.warn({ userId, suppressed }, 'Shared API key refused: its user must change their password');
+  audit(req, {
+    event: 'api_key.shared_refused', targetType: 'user', targetId: userId,
+    detail: suppressed > 0
+      ? `its user must change their password (${suppressed} more refused since the last entry)`
+      : 'its user must change their password',
+  });
+}
 
 /**
- * Count a refusal. Returns how many were left unlogged since the last
- * logged one when this one should be logged, or null to stay quiet.
+ * Count a refusal, logging one per window. A refusal under a new password
+ * (another admin reset) is news: it's logged at once, after any left
+ * unlogged under the old one.
  */
-function noteSharedRefusal(userId: number, now: number): number | null {
-  const seen = sharedRefusals.get(userId);
+function noteSharedRefusal(req: Request, userId: number, tokenVersion: number, now: number): void {
+  let seen = sharedRefusals.get(userId);
+  if (seen && seen.tokenVersion !== tokenVersion) {
+    endSharedRefusals(req, userId);
+    seen = undefined;
+  }
   if (seen && now - seen.loggedAt < SHARED_REFUSAL_LOG_WINDOW_MS) {
     seen.suppressed++;
-    return null;
+    return;
   }
-  // The shared key names one user, so this map holds one entry.
-  sharedRefusals.set(userId, { loggedAt: now, suppressed: 0 });
-  return seen?.suppressed ?? 0;
+  sharedRefusals.set(userId, { loggedAt: now, suppressed: 0, tokenVersion });
+  logSharedRefusal(req, userId, seen?.suppressed ?? 0);
+}
+
+/** The key works again (the password was changed): report any refusals left unlogged, and forget them. */
+function endSharedRefusals(req: Request, userId: number): void {
+  const seen = sharedRefusals.get(userId);
+  if (!seen) return;
+  sharedRefusals.delete(userId);
+  if (seen.suppressed > 0) logSharedRefusal(req, userId, seen.suppressed);
 }
 
 export function _resetSharedRefusalsForTests(): void {
@@ -71,19 +99,11 @@ export function apiKeyMiddleware(req: Request, res: Response, next: NextFunction
         // A client that keeps retrying would otherwise write a warn and an
         // audit row on every request: one of each per user per window, with
         // how many were refused since the last.
-        const suppressed = noteSharedRefusal(user.id, Date.now());
-        if (suppressed !== null) {
-          logger.warn({ userId: user.id, suppressed }, 'Shared API key refused: its user must change their password');
-          audit(req, {
-            event: 'api_key.shared_refused', targetType: 'user', targetId: user.id,
-            detail: suppressed > 0
-              ? `its user must change their password (${suppressed} more refused since the last entry)`
-              : 'its user must change their password',
-          });
-        }
+        noteSharedRefusal(req, user.id, user.token_version, Date.now());
         res.status(403).json(PASSWORD_CHANGE_REQUIRED);
         return;
       }
+      endSharedRefusals(req, user.id);
       req.user = { userId: user.id, email: user.email, role: user.role };
       logger.info(
         { source: 'api-key', path: loggablePath(req), method: req.method, userId: user.id },

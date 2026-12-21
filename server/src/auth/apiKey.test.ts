@@ -195,6 +195,70 @@ describe('apiKeyMiddleware — global PRICE_TRACKER_API_KEY', () => {
     }
   });
 
+  it('a password change starts afresh: a new admin reset is logged at once, after the refusals left unlogged', async () => {
+    const userId = Number(process.env.PRICE_TRACKER_API_KEY_USER_ID);
+    setUserPassword(userId, 'admin-picked-hash', { revokeApiTokens: true, mustChange: true });
+    const warn = vi.spyOn(logger, 'warn').mockImplementation((() => {}) as never);
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => 1_800_000_000_000);
+    const suppressedCounts = () => warn.mock.calls
+      .filter(c => c[1] === 'Shared API key refused: its user must change their password')
+      .map(c => (c[0] as { suppressed: number }).suppressed);
+    try {
+      const app = makeApp();
+      for (let i = 0; i < 3; i++) await request(app).get('/').set('X-API-Key', 'test-api-key-123456');
+      expect(suppressedCounts()).toEqual([0]);
+
+      // Another reset within the window: the 2 left unlogged, then the new one.
+      setUserPassword(userId, 'second-admin-hash', { revokeApiTokens: true, mustChange: true });
+      await request(app).get('/').set('X-API-Key', 'test-api-key-123456');
+      expect(suppressedCounts()).toEqual([0, 2, 0]);
+    } finally {
+      warn.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
+  it('refusals at the end of a burst are reported once the key works again, and never twice', async () => {
+    const userId = Number(process.env.PRICE_TRACKER_API_KEY_USER_ID);
+    setUserPassword(userId, 'admin-picked-hash', { revokeApiTokens: true, mustChange: true });
+    const warn = vi.spyOn(logger, 'warn').mockImplementation((() => {}) as never);
+    const suppressedCounts = () => warn.mock.calls
+      .filter(c => c[1] === 'Shared API key refused: its user must change their password')
+      .map(c => (c[0] as { suppressed: number }).suppressed);
+    try {
+      const app = makeApp();
+      for (let i = 0; i < 3; i++) await request(app).get('/').set('X-API-Key', 'test-api-key-123456');
+      setUserPassword(userId, 'user-picked-hash', { revokeApiTokens: false, mustChange: false });
+      expect((await request(app).get('/').set('X-API-Key', 'test-api-key-123456')).status).toBe(200);
+      expect((await request(app).get('/').set('X-API-Key', 'test-api-key-123456')).status).toBe(200);
+      expect(suppressedCounts()).toEqual([0, 2]);
+      const details = (getDb().prepare("SELECT detail FROM audit_log WHERE event = 'api_key.shared_refused' ORDER BY id")
+        .all() as { detail: string }[]).map(r => r.detail);
+      expect(details).toEqual([
+        'its user must change their password',
+        'its user must change their password (2 more refused since the last entry)',
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('a key that works again after one logged refusal writes no further refusal', async () => {
+    const userId = Number(process.env.PRICE_TRACKER_API_KEY_USER_ID);
+    setUserPassword(userId, 'admin-picked-hash', { revokeApiTokens: true, mustChange: true });
+    const warn = vi.spyOn(logger, 'warn').mockImplementation((() => {}) as never);
+    try {
+      const app = makeApp();
+      expect((await request(app).get('/').set('X-API-Key', 'test-api-key-123456')).status).toBe(403);
+      setUserPassword(userId, 'user-picked-hash', { revokeApiTokens: false, mustChange: false });
+      expect((await request(app).get('/').set('X-API-Key', 'test-api-key-123456')).status).toBe(200);
+      expect(warn.mock.calls.filter(c => c[1] === 'Shared API key refused: its user must change their password')).toHaveLength(1);
+      expect(getDb().prepare("SELECT COUNT(*) AS n FROM audit_log WHERE event = 'api_key.shared_refused'").get()).toEqual({ n: 1 });
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('a user both flagged and deactivated gets the deactivated answer (401), with no refusal logged', async () => {
     const userId = Number(process.env.PRICE_TRACKER_API_KEY_USER_ID);
     setUserPassword(userId, 'admin-picked-hash', { revokeApiTokens: true, mustChange: true });
