@@ -151,6 +151,10 @@ describe("TrackerDetail: prices in the store's currency", () => {
       { id: 1, tracker_id: 7, seller_url: 'https://www.amazon.de/dp/B0MADEUP01', price: 47.25, currency: 'USD', scraped_at: '2026-01-02 13:00:00' },
       { id: 2, tracker_id: 7, seller_url: null, price: 43.1, currency: 'USD', scraped_at: '2026-01-02 14:00:00' },
     ] as PriceRecord[])
+    vi.mocked(api.getNotificationHistory).mockResolvedValue([
+      { id: 1, tracker_id: 7, tracker_url_id: 2, tracker_name: 'Acme Log Splitter', tracker_url: UK,
+        seller_url: 'https://www.amazon.de/dp/B0MADEUP01', price: 39.9, threshold_price: 45, sent_at: '2026-01-02 12:00:00', channel: 'ntfy' },
+    ])
     renderPage()
     expect(await screen.findByText('£45.00')).toBeInTheDocument()
     // The tracker's price, and the UK seller's row.
@@ -159,6 +163,9 @@ describe("TrackerDetail: prices in the store's currency", () => {
     expect(screen.getAllByText('€47.25').length).toBeGreaterThanOrEqual(2)
     // A reading with no seller goes by the tracker's store.
     expect(screen.getByText('£43.10')).toBeInTheDocument()
+    // An alert goes by its seller's store: its price and the saving.
+    expect(screen.getByText('€39.90')).toBeInTheDocument()
+    expect(screen.getByText('€5.10')).toBeInTheDocument()
     expect(screen.queryByText(/\$\d/)).toBeNull()
   })
 })
