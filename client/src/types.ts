@@ -158,6 +158,10 @@ export interface User {
   updated_at: string;
   // Only present when returned from the admin users endpoint.
   tracker_count?: number;
+  /** UTC "YYYY-MM-DD HH:MM:SS" of their newest signed-in day; null if never since it was recorded. */
+  last_seen_at?: string | null;
+  /** Set while paused for inactivity: their trackers aren't checked until they're back. */
+  paused_at?: string | null;
 }
 
 export interface InviteCode {

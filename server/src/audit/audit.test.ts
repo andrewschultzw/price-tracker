@@ -173,6 +173,10 @@ async function runEverything() {
     .run('store.example', Date.now() + 86_400_000);
   expect((await asAdmin(request(app).post('/api/admin/browser-box/hosts/store.example/resume')).send({})).status).toBe(200);
 
+  // The admin, paused for inactivity, is back on their next request.
+  getDb().prepare(`UPDATE users SET paused_at = datetime('now'), paused_reason = 'inactive' WHERE id = ?`).run(adminId);
+  expect((await asAdmin(request(app).get('/api/trackers'))).status).toBe(200);
+
   // Admin changes to the account, then its deletion.
   for (const body of [{ is_active: 0 }, { is_active: 1 }, { role: 'admin' }]) {
     expect((await asAdmin(request(app).patch(`/api/admin/users/${patId}`)).send(body)).status).toBe(200);
@@ -198,7 +202,7 @@ describe('the audit log', { timeout: 20_000 }, () => {
       'auth.login_failed', 'auth.login_failed', 'auth.login',
       'api_token.created', 'api_token.revoked', 'password.changed', 'password.admin_reset', 'api_key.shared_refused',
       'password_reset.approved', 'password_reset.link_used', 'password_reset.denied',
-      'agent_key.created', 'agent_key.revoked', 'browser_box.store_resumed',
+      'agent_key.created', 'agent_key.revoked', 'browser_box.store_resumed', 'user.unpaused',
       'user.deactivated', 'user.reactivated', 'user.role_changed', 'user.deleted', 'auth.logout',
     ]);
     // The scenario covers the whole list.
@@ -208,6 +212,7 @@ describe('the audit log', { timeout: 20_000 }, () => {
     const one = (event: string, n = 0) => all.filter(r => r.event === event)[n];
     expect(one('user.registered')).toMatchObject({ actor_user_id: adminId, target_type: 'user', target_id: adminId, ip, detail: 'first user (setup), admin' });
     expect(one('user.registered', 1)).toMatchObject({ actor_user_id: patId, target_id: patId, detail: 'with an invite' });
+    expect(one('user.unpaused')).toMatchObject({ actor_user_id: adminId, target_type: 'user', target_id: adminId, ip: expect.any(String), detail: 'inactive' });
     expect(one('invite.created', 1)).toMatchObject({ actor_user_id: adminId, target_type: 'invite', target_id: userInviteId });
     expect(one('invite.used')).toMatchObject({ actor_user_id: patId, target_type: 'invite', target_id: adminInviteId });
     expect(one('auth.login_failed')).toMatchObject({ actor_user_id: null, target_type: 'user', target_id: patId, detail: 'wrong password' });

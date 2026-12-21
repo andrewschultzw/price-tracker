@@ -511,8 +511,32 @@ export interface DueTrackerUrl extends TrackerUrl {
 }
 
 /**
+ * SQL condition on a query that names the tracker `t`: its owner is neither
+ * deactivated by an admin (is_active = 0) nor paused for inactivity
+ * (paused_at, v46). A tracker with no owner still runs, as before.
+ */
+export const OWNER_RUNS_SQL = `NOT EXISTS (
+      SELECT 1 FROM users ou WHERE ou.id = t.user_id AND (ou.is_active = 0 OR ou.paused_at IS NOT NULL))`;
+
+/**
+ * Why a tracker owner's checks are held, or null when they run: 'deactivated'
+ * (an admin turned the account off) or 'paused' (inactive, v46). The same
+ * rule as OWNER_RUNS_SQL, for one owner; no owner, or one since deleted, runs.
+ */
+export function ownerCheckHold(userId: number | null): 'deactivated' | 'paused' | null {
+  if (userId === null) return null;
+  const row = getDb().prepare('SELECT is_active, paused_at FROM users WHERE id = ?').get(userId) as
+    { is_active: number; paused_at: string | null } | undefined;
+  if (!row) return null;
+  if (!row.is_active) return 'deactivated';
+  return row.paused_at !== null ? 'paused' : null;
+}
+
+/**
  * Find all seller rows that are due for a check. The parent tracker must not
- * be paused (Andy's manual pause, never auto-retried) or purchased. Then:
+ * be paused (Andy's manual pause, never auto-retried) or purchased, and its
+ * owner must not be deactivated or paused for inactivity (OWNER_RUNS_SQL).
+ * Then:
  *   - active / error sellers are due when never scraped or when
  *     check_interval_minutes (+ jitter, or the doorbuster interval) has
  *     passed since the last check;
@@ -534,6 +558,7 @@ export function getDueTrackerUrls(): DueTrackerUrl[] {
     FROM tracker_urls tu
     INNER JOIN trackers t ON t.id = tu.tracker_id
     WHERE t.status NOT IN ('paused', 'purchased')
+    AND ${OWNER_RUNS_SQL}
     -- Patient-browser sellers are planned by scheduler/browser-box.ts.
     AND tu.fetch_via = 'server'
     AND (

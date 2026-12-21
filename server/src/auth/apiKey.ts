@@ -6,6 +6,7 @@ import { logger } from '../logger.js';
 import { loggablePath } from '../lib/log-path.js';
 import { audit } from '../audit/log.js';
 import { PASSWORD_CHANGE_REQUIRED } from './middleware.js';
+import { noteUserSeen } from './last-seen.js';
 
 /** At most one warn and one audit row per user in this window for a refused shared key. */
 export const SHARED_REFUSAL_LOG_WINDOW_MS = 5 * 60 * 1000;
@@ -106,6 +107,7 @@ export function apiKeyMiddleware(req: Request, res: Response, next: NextFunction
       }
       endSharedRefusals(req, user.id);
       req.user = { userId: user.id, email: user.email, role: user.role };
+      noteUserSeen(req, user);
       logger.info(
         { source: 'api-key', path: loggablePath(req), method: req.method, userId: user.id },
         'API key auth succeeded',
@@ -140,6 +142,7 @@ export function apiKeyMiddleware(req: Request, res: Response, next: NextFunction
     }
     touchTokenLastUsed(token.id);
     req.user = { userId: user.id, email: user.email, role: user.role };
+    noteUserSeen(req, user);
     logger.info(
       { source: 'user-token', path: loggablePath(req), method: req.method, userId: user.id, tokenId: token.id },
       'API key auth succeeded',

@@ -191,9 +191,36 @@ describe('planning', () => {
     browserBoxTick(at2130, zero);
     expect(jobsFor(sellerId)[0].not_before_ms).toBe(T10 - 2 * HOUR + 24 * HOUR);
   });
+
+  it("plans nothing for an owner who is paused or deactivated, and resumes when they're back", () => {
+    enable();
+    const admin = seedUser('admin', 'a@example.com');
+    const sellerId = seedSeller(admin);
+    for (const held of [`paused_at = '2026-12-01 03:00:00', paused_reason = 'inactive'`, 'is_active = 0']) {
+      getDb().prepare(`UPDATE users SET ${held} WHERE id = ?`).run(admin);
+      browserBoxTick(T10, zero);
+      expect(jobsFor(sellerId)).toEqual([]);
+      getDb().prepare(`UPDATE users SET is_active = 1, paused_at = NULL, paused_reason = NULL WHERE id = ?`).run(admin);
+    }
+    browserBoxTick(T10, zero);
+    expect(jobsFor(sellerId).map(j => j.state)).toEqual(['queued']);
+  });
 });
 
 describe('claiming and pacing', () => {
+  it('skips a queued job whose owner was paused or deactivated since', () => {
+    enable();
+    const admin = seedUser('admin', 'a@example.com');
+    seedSeller(admin);
+    browserBoxTick(T10, zero);
+    for (const held of [`paused_at = '2026-12-01 03:00:00', paused_reason = 'inactive'`, 'is_active = 0']) {
+      getDb().prepare(`UPDATE users SET ${held} WHERE id = ?`).run(admin);
+      expect(claimBrowserJob(T10, zero)).toBeNull();
+      getDb().prepare(`UPDATE users SET is_active = 1, paused_at = NULL, paused_reason = NULL WHERE id = ?`).run(admin);
+    }
+    expect(claimBrowserJob(T10, zero)).not.toBeNull();
+  });
+
   it('hands out a due job with its URL and a lease', () => {
     enable();
     const sellerId = seedSeller(seedUser('admin', 'a@example.com'));

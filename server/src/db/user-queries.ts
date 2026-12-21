@@ -16,6 +16,13 @@ export interface User {
   token_version: number;
   /** 1 after an admin reset, until the user picks their own password. */
   must_change_password: number;
+  /** UTC "YYYY-MM-DD HH:MM:SS" of their first signed-in request on their newest day (v46); null until one. */
+  last_seen_at: string | null;
+  /** Set while paused for inactivity (v46): their trackers aren't checked. */
+  paused_at: string | null;
+  paused_reason: 'inactive' | 'link' | null;
+  /** When the 60-day inactivity reminder went out (v46). */
+  inactivity_reminded_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -32,6 +39,8 @@ export interface SafeUser {
 
 export interface AdminUserRow extends SafeUser {
   tracker_count: number;
+  last_seen_at: string | null;
+  paused_at: string | null;
 }
 
 export interface InviteCode {
@@ -110,7 +119,7 @@ export function getAllUsersForAdmin(): AdminUserRow[] {
   return getDb().prepare(`
     SELECT
       u.id, u.email, u.display_name, u.role, u.is_active,
-      u.created_at, u.updated_at,
+      u.created_at, u.updated_at, u.last_seen_at, u.paused_at,
       COUNT(t.id) as tracker_count
     FROM users u
     LEFT JOIN trackers t ON t.user_id = u.id
@@ -164,11 +173,17 @@ export interface AuthState {
   is_active: number;
   token_version: number;
   must_change_password: number;
+  /** For noteUserSeen (auth/last-seen.ts). */
+  last_seen_at: string | null;
+  paused_at: string | null;
+  paused_reason: string | null;
 }
 
 export function getAuthStateById(id: number): AuthState | undefined {
   return getDb().prepare(
-    'SELECT id, email, role, is_active, token_version, must_change_password FROM users WHERE id = ?'
+    `SELECT id, email, role, is_active, token_version, must_change_password,
+            last_seen_at, paused_at, paused_reason
+     FROM users WHERE id = ?`
   ).get(id) as AuthState | undefined;
 }
 
