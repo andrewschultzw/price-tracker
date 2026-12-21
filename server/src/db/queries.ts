@@ -424,7 +424,10 @@ export function updateTracker(id: number, data: Partial<{
     const changed = db.prepare(`UPDATE trackers SET ${fields.join(', ')} ${where}`).run(values).changes > 0;
     // A new link may be another product: its public page stays with the old
     // one. No page is made for the new link: the scheduler scrapes the
-    // primary seller row, which this doesn't change (tasks/todo.md).
+    // primary seller row, which this doesn't change.
+    // TODO(debt): no route passes `url` any more (PUT /api/trackers/:id
+    // refuses it); drop `url` from updateTracker and this branch, with the
+    // tests that call it directly (tasks/todo.md).
     if (changed && data.url !== undefined) releasePagesOffKey(id, data.url);
   })();
   return getTrackerById(id, userId);

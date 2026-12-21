@@ -345,6 +345,9 @@ extracts. Off unless `BROWSER_BOX_ENABLED=true`.
 - #167 review (BigBoss, Lows, not built):
   - The audit test (`audit/audit.test.ts`) can time out under load; give it a longer timeout.
   - An existing race in sign-up lets two people use one invite code at once (the check and `markInviteUsed` aren't one atomic step).
+- `fix/client-auth-and-put-url` review (round 1, Lows, not built):
+  - `updateTracker` (`db/queries.ts`) still takes `url` and releases public pages on a link change, but no route passes `url` now. Drop it, and the tests in `migration-v24.test.ts`, `public-duplicates.test.ts` and `public-titled-pages.test.ts` that call it with `url`, so a future caller can't bring back the link-versus-seller split.
+  - No test pins that a sign-in made while a retried page-load check is running survives that check (login bumps the auth generation after `apiLogin` resolves; moving that before the await would go unnoticed).
 - #168 review (BigBoss, Lows, not built):
   - More secret spellings to redact: `cookies`, `rawHeaders` name/value pairs, `secretKey`, `vapidPrivateKey`, `pass` (overlaps the round-1 list above).
   - scrubValue walks every getter of a crash reason with no limit on how many (pre-existing).
