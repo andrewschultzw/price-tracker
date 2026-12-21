@@ -150,4 +150,18 @@ describe('a rate-limited sign-in is audited', () => {
     expect((await register()).status).toBe(429);
     expect(rows()).toEqual([]);
   });
+
+  it('a sign-in refused after a refused sign-up is still audited, once', async () => {
+    const login = () => request(app).post('/api/auth/login').set('X-Forwarded-For', A)
+      .send({ email: 'pat@example.test', password: 'wrong-password' });
+    for (let i = 0; i < 5; i++) expect((await login()).status).toBe(401);
+    // The first refusal is a sign-up (they share the counter).
+    expect((await request(app).post('/api/auth/register').set('X-Forwarded-For', A)
+      .send({ email: 'sam@example.test', password: 'made-up-password', display_name: 'Sam' })).status).toBe(429);
+    expect(rows()).toEqual([]);
+    for (let i = 0; i < 5; i++) expect((await login()).status).toBe(429);
+    expect(rows()).toEqual([
+      { event: 'auth.login_failed', ip: A, detail: 'rate limited (5 attempts per 15 minutes)', actor_user_id: null, target_id: null },
+    ]);
+  });
 });

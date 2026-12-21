@@ -48,19 +48,27 @@ let limitedSinceLog = 0;
  *   (auth/refresh-grace.ts).
  */
 export function mountAuthRateLimits(app: Express): void {
+  const authWindowMs = 15 * 60 * 1000;
+  // Addresses whose refused sign-in has been audited, until their window
+  // ends. Sign-ups share the counter, so "the first refusal" may not be a
+  // sign-in: this, not the count, says whether one was audited.
+  const loginRefusalAudited = new Map<string, number>();
   const authLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
+    windowMs: authWindowMs,
     max: 5,
     message: { error: 'Too many attempts, please try again later' },
     standardHeaders: true,
     legacyHeaders: false,
     handler: (req, res, _next, options) => {
       // A refused sign-in never reaches the login route, so it is audited
-      // here: once per address per window (the first refusal), not once per
-      // request, so a flood of guesses writes one row. The address is the
-      // row's IP; the account isn't named (the body isn't read here).
-      const info = (req as Request & { rateLimit?: { used: number; limit: number } }).rateLimit;
-      if (routePath(req) === '/login' && info && info.used === info.limit + 1) {
+      // here: once per address per window (its first refused sign-in), not
+      // once per request, so a flood of guesses writes one row. The address
+      // is the row's IP; the account isn't named (the body isn't read here).
+      const info = (req as Request & { rateLimit?: { limit: number; key: string; resetTime?: Date } }).rateLimit;
+      const now = Date.now();
+      if (routePath(req) === '/login' && info && (loginRefusalAudited.get(info.key) ?? 0) <= now) {
+        for (const [key, until] of loginRefusalAudited) if (until <= now) loginRefusalAudited.delete(key);
+        loginRefusalAudited.set(info.key, info.resetTime?.getTime() ?? now + authWindowMs);
         audit(req, { event: 'auth.login_failed', detail: `rate limited (${info.limit} attempts per 15 minutes)` });
       }
       res.status(options.statusCode).json(options.message);
