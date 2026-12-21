@@ -61,8 +61,10 @@ export function installCrashHandlers(
 
 /**
  * A crash's cause as text, for a non-Error reason or when the logger can't
- * serialize it. Scrubbed as the logger scrubs an error: URLs reduced, and
- * `body` and `input` fields (what a client sent) dropped. Never throws.
+ * serialize it. Scrubbed as the logger scrubs an error: URLs reduced,
+ * `body` and `input` fields (what a client sent) dropped, fields named as
+ * secrets (authorization, cookie, ...token) redacted, and binary data
+ * logged as its size (scrubValue). Never throws.
  */
 function describeCause(err: unknown): string {
   try {

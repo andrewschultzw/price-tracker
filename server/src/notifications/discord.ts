@@ -78,9 +78,9 @@ export async function sendDiscordPriceAlert(
     });
 
     if (!response.ok) {
-      // TODO(debt): the receiver's reply can echo the payload (tracker name); log status and length only. See tasks/todo.md.
+      // Status and reply length only: a receiver can echo the payload (tracker name, a buy link).
       logger.error(
-        { status: response.status, body: await response.text(), trackerId: tracker.id },
+        { status: response.status, replyLength: (await response.text()).length, trackerId: tracker.id },
         'Discord webhook failed',
       );
       return false;

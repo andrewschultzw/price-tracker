@@ -73,10 +73,10 @@ router.post('/subscribe', asyncRoute(async (req: Request, res: Response) => {
     return res.status(409).json({ error: 'Push is set up on this browser for another account. Reload the page, then turn it on again.' });
   }
   const sub = getWebPushSubscriptionById(id);
+  // Ids and host only: the device label is the user's own name for it.
   logger.info({
     user_id: userId,
     subscription_id: id,
-    device_label: label,
     endpoint_host: endpointHost(parsed.data.endpoint),
   }, 'web_push_subscribe');
   res.status(201).json({
