@@ -29,6 +29,13 @@ describe("PriceContextCard: prices in the tracker's store's currency", () => {
     expect(screen.queryByText(/\$\d/)).toBeNull()
   })
 
+  it("a share link's key decides: amzn.eu keyed to amazon.de is in euros", async () => {
+    vi.spyOn(api, 'getTrackerPriceStats').mockResolvedValue(STATS)
+    const t = { ...tracker('https://amzn.eu/d/madeUp1'), normalized_url: 'amazon.de/dp/b0madeup01' } as Tracker
+    render(<PriceContextCard tracker={t} onTrackerUpdated={() => {}} />)
+    expect(await screen.findByText('€40.00')).toBeInTheDocument()
+  })
+
   it('a US tracker keeps "$"', async () => {
     vi.spyOn(api, 'getTrackerPriceStats').mockResolvedValue(STATS)
     render(<PriceContextCard tracker={tracker('https://shop.example/products/widget')} onTrackerUpdated={() => {}} />)

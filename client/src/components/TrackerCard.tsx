@@ -124,8 +124,9 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
   // (an outline, not a ring: .bit-border-glow's unlayered box-shadow would
   // override a ring on below-target cards).
   const trackerPath = `/tracker/${tracker.id}`
-  // The tracker's store (its link's domain) says the currency.
-  const currency = currencyFor(tracker.url)
+  // The tracker's store says the currency: its key (where the link led),
+  // else the link as typed.
+  const currency = currencyFor(tracker.normalized_url ?? tracker.url)
   const openCard = (e: React.MouseEvent<HTMLDivElement>, newTab: boolean) => {
     const control = (e.target as Element).closest('a, button')
     if (control && e.currentTarget.contains(control)) return

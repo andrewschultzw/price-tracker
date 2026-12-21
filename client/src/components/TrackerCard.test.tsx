@@ -84,6 +84,13 @@ describe("TrackerCard: prices in the store's currency", () => {
   })
 })
 
+describe("TrackerCard: a share link's currency comes from where it led", () => {
+  it('amzn.eu/d/... keyed to amazon.co.uk shows pounds', () => {
+    renderCard(tracker({ url: 'https://amzn.eu/d/madeUp1', normalized_url: 'amazon.co.uk/dp/b0madeup01' } as Partial<Tracker>))
+    expect(screen.getByText('£1299.99')).toBeInTheDocument()
+  })
+})
+
 describe('TrackerCard: links', () => {
   const linked = () => tracker({
     seller_count: 2,

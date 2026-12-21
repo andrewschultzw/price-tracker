@@ -170,6 +170,15 @@ describe("TrackerDetail: prices in the store's currency", () => {
   })
 })
 
+describe("TrackerDetail: a share link's currency comes from where it led", () => {
+  it('amzn.eu/d/... keyed to amazon.co.uk: the page in pounds', async () => {
+    vi.mocked(api.getTracker).mockResolvedValue({ ...TRACKER, url: 'https://amzn.eu/d/madeUp1', normalized_url: 'amazon.co.uk/dp/b0madeup01' } as Tracker)
+    renderPage()
+    expect(await screen.findByText('£1299.99')).toBeInTheDocument()
+    expect(screen.getByText('£1000.00')).toBeInTheDocument()
+  })
+})
+
 describe('TrackerDetail: public page link', () => {
   it('links to the public page once the slug loads', async () => {
     vi.mocked(api.getTrackerPublicSlug).mockResolvedValue('made-up-widget')

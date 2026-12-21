@@ -360,9 +360,11 @@ export default function TrackerDetail() {
   if (loading || !tracker) {
     return <div className="flex items-center justify-center h-64 text-text-muted">Loading...</div>
   }
-  // The tracker's store (its link's domain) says the currency; each seller,
-  // reading and alert goes by its own seller's store when it has one.
-  const currency = currencyFor(tracker.url)
+  // The tracker's store says the currency: its key (the page the store
+  // actually served, so a share link like amzn.eu/d/... counts as the store
+  // it led to), else the link as typed. Each seller, reading and alert goes
+  // by its own seller's store when it has one.
+  const currency = currencyFor(tracker.normalized_url ?? tracker.url)
 
   return (
     <div>
@@ -935,7 +937,7 @@ export default function TrackerDetail() {
                     <td className="py-2 text-text-muted">
                       {new Date(p.scraped_at.includes('Z') ? p.scraped_at : p.scraped_at + 'Z').toLocaleString()}
                     </td>
-                    <td className="py-2 text-right font-medium">{formatMoney(p.price, currencyFor(p.seller_url ?? tracker.url))}</td>
+                    <td className="py-2 text-right font-medium">{formatMoney(p.price, p.seller_url ? currencyFor(p.seller_url) : currency)}</td>
                   </tr>
                 ))}
               </tbody>

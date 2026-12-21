@@ -51,6 +51,11 @@ describe('formatMoney', () => {
     }
   });
 
+  it('a negative amount puts the sign first ("-$5.00", was "$-5.00")', () => {
+    expect(formatMoney(-5)).toBe('-$5.00');
+    expect(formatMoney(-5, 'GBP')).toBe('-£5.00');
+  });
+
   it.each([
     ['GBP', 12.34, '£12.34'],
     ['EUR', 1234.5, '€1234.50'],

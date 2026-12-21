@@ -365,6 +365,11 @@ extracts. Off unless `BROWSER_BOX_ENABLED=true`.
 - `fix/background-alerts-and-css-timeout` review (round 1, Lows, not built):
   - If the tracker or seller is deleted while its background alert is being sent, recording the alert fails its foreign key and logs "Price alert sent in the background failed" though the alert went out. Skip (info) when the seller is gone, or log the recording failure apart from the send.
   - `recycleBrowser` closes the shared browser, so other scrapes in flight fail (and are retried); two near-simultaneous timeouts can close a browser a third scrape just launched. Pre-existing on `fetchPageContent`; the CSS path is now a second caller. A browser generation would let a recycle close only the instance that timed out.
+- `fix/regional-currency` review (round 1, Lows, not built; its Medium, a share link such as `amzn.eu/d/...` shown in "$", is fixed: the tracker's currency comes from its key, `normalized_url`, before the typed link):
+  - The card's and page's lowest price can come from a seller in another store, but shows in the tracker's currency (see the mixed-currency debt above). The card could use `best_seller_url ?? normalized_url ?? url` for that one figure.
+  - The chart's tooltip and the all-time low use the tracker's currency for every seller's reading.
+  - A negative amount now reads "-$5.00" (was "$-5.00"; a test pins it), and an infinite one "$∞"; neither is expected from the server.
+  - Alert rows go by `seller_url ?? tracker_url`, the typed link, so an alert on a share link with no seller shows "$".
 - #168 review (BigBoss, Lows, not built):
   - More secret spellings to redact: `cookies`, `rawHeaders` name/value pairs, `secretKey`, `vapidPrivateKey`, `pass` (overlaps the round-1 list above).
   - scrubValue walks every getter of a crash reason with no limit on how many (pre-existing).

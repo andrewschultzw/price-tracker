@@ -42,8 +42,9 @@ export function PriceContextCard({ tracker, onTrackerUpdated }: Props) {
   if (!stats || stats.span_days === 0) return null
 
   const { windows } = stats
-  // The tracker's store (its link's domain) says the currency.
-  const currency = currencyFor(tracker.url)
+  // The tracker's store says the currency: its key (where the link led),
+  // else the link as typed.
+  const currency = currencyFor(tracker.normalized_url ?? tracker.url)
   const suggestionApplies =
     stats.suggested_threshold !== null &&
     stats.suggested_threshold !== tracker.threshold_price
