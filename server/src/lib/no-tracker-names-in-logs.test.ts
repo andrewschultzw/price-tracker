@@ -183,10 +183,34 @@ describe('tracker names stay out of the logs', () => {
     expect(text).toContain('Discord purchase-arm failed');
     expect(text).toContain('ntfy purchase-arm failed');
     expect(text).toContain('Generic webhook purchase arm failed');
-    expect(text.match(/"status":400,"replyLength":\d+/g)).toHaveLength(2); // ntfy, webhook
+    expect(text.match(/"status":400,"replyLength":\d+/g)).toHaveLength(3); // Discord, ntfy, webhook
     expect(text).not.toMatch(PRIVATE);
     expect(text).not.toContain('MadeUpCapabilityT0ken');
     expect(text).not.toContain('refused:');
+  });
+
+  it("Discord's refusal: its own error code is logged, never its message or the fields it echoes", async () => {
+    vi.mocked(notifyFetch).mockImplementation(async () => new Response(JSON.stringify({
+      message: `Invalid Form Body: ${LABEL}`, code: 50035, errors: { embeds: { 0: { title: { _errors: [{ message: LABEL }] } } } },
+    }), { status: 400 }));
+    const text = await loggedDuring(() => firePurchaseArm(
+      LABEL, 80, 100, 'https://prices.example/buy/made-up', { discord: ARM_CHANNELS.discord } as never, userId, 42,
+    ));
+    expect(text).toMatch(/"status":400,"replyLength":\d+,"discordCode":50035,"trackerId":42/);
+    expect(text).not.toMatch(PRIVATE);
+    expect(text).not.toContain('Invalid Form Body');
+  });
+
+  it("a refusal that isn't Discord's JSON (a proxy's page, a code that isn't a number) logs no code", async () => {
+    for (const body of ['<html>made-up gateway page</html>', JSON.stringify({ code: 'made-up text code' })]) {
+      vi.mocked(notifyFetch).mockImplementation(async () => new Response(body, { status: 502 }));
+      const text = await loggedDuring(() => firePurchaseArm(
+        LABEL, 80, 100, 'https://prices.example/buy/made-up', { discord: ARM_CHANNELS.discord } as never, userId, 42,
+      ));
+      expect(text).toContain('Discord purchase-arm failed');
+      expect(text).not.toContain('discordCode');
+      expect(text).not.toContain('made-up');
+    }
   });
 
   it("a webhook price alert a receiver refuses logs its status and reply length, not the echoed name", async () => {
