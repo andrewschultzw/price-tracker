@@ -152,9 +152,31 @@ export function totalsByCurrency<T>(
  * Totals in their currencies, dollars first, then the largest:
  * "$40.00 + £12.00". Empty when there are none.
  */
-export function formatTotals(totals: MoneyTotals): string {
+export function formatTotals(totals: MoneyTotals, opts: { grouped?: boolean } = {}): string {
   return [...totals.entries()]
     .sort(([a, x], [b, y]) => (a === 'USD' ? -1 : b === 'USD' ? 1 : y - x))
-    .map(([currency, value]) => formatMoney(value, currency))
+    .map(([currency, value]) => (opts.grouped ? formatMoneyGrouped(value, currency) : formatMoney(value, currency)))
     .join(' + ');
+}
+
+const groupedFormatters = new Map<string, Intl.NumberFormat>();
+
+/** As formatMoney, with thousands separators, for a headline figure: "$1,247.83", "£1,200.00". */
+export function formatMoneyGrouped(value: number, currency: string = 'USD'): string {
+  if (!Number.isFinite(value)) return '—';
+  let f = groupedFormatters.get(currency);
+  if (!f) {
+    f = new Intl.NumberFormat('en-US', { style: 'currency', currency });
+    groupedFormatters.set(currency, f);
+  }
+  return f.format(value);
+}
+
+/**
+ * The public savings rollup's figures by currency, above zero only. An
+ * older server sends only total_saved (dollars).
+ */
+export function savingsTotals(s: { total_saved: number; totals?: Array<{ currency: string; saved: number }> }): MoneyTotals {
+  const list = s.totals ?? [{ currency: 'USD', saved: s.total_saved }];
+  return new Map(list.filter(t => t.saved > 0).map(t => [t.currency, t.saved]));
 }

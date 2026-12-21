@@ -250,11 +250,12 @@ export async function sendNtfyBasketAlert(
     logger.error({ err, projectId: project.id }, 'Invalid ntfy URL');
     return false;
   }
-  const savings = (project.target_total - basket.total).toFixed(2);
+  // Every amount in the basket's currency (one per basket; projects/basket.ts).
+  const c = basket.currency ?? 'USD';
   const memberLines = members
-    .map(m => `• ${m.tracker_name} — $${(m.last_price ?? 0).toFixed(2)}`)
+    .map(m => `• ${m.tracker_name} — ${formatMoney(m.last_price ?? 0, c)}`)
     .join('\n');
-  const baseBody = `Total: $${basket.total.toFixed(2)} (target $${project.target_total.toFixed(2)}, savings $${savings})\n\n${memberLines}`;
+  const baseBody = `Total: ${formatMoney(basket.total, c)} (target ${formatMoney(project.target_total, c)}, savings ${formatMoney(project.target_total - basket.total, c)})\n\n${memberLines}`;
   const message = aiCommentary ? `${baseBody}\n\n${aiCommentary}` : baseBody;
 
   const result = await publish(target.base, {

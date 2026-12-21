@@ -6,9 +6,10 @@ vi.mock('../net/egress.js', async importOriginal => ({
   ...(await importOriginal<typeof import('../net/egress.js')>()),
   notifyFetch: (url: string, init: RequestInit) => globalThis.fetch(url, init),
 }));
-import { sendDiscordPriceAlert } from './discord.js';
-import { sendNtfyPriceAlert } from './ntfy.js';
-import { sendGenericPriceAlert } from './webhook.js';
+import { sendDiscordPriceAlert, sendDiscordBasketAlert } from './discord.js';
+import { sendNtfyPriceAlert, sendNtfyBasketAlert } from './ntfy.js';
+import { sendGenericPriceAlert, sendGenericBasketAlert } from './webhook.js';
+import { buildBasketAlertCopyPrompt } from '../ai/prompts.js';
 import { buildPriceAlertEmail, buildCombinedPriceAlertEmail, type CombinedAlertItem } from './email.js';
 import { formatPriceWithCondition } from './condition-label.js';
 import type { Tracker } from '../db/queries.js';
@@ -97,6 +98,44 @@ describe("price alerts state every amount in the store's currency", () => {
   it('email: dollars by default (a row queued before this change)', () => {
     const email = buildPriceAlertEmail(makeTracker({ url: 'https://shop.example/p/1' }), 41.5, null, null, null, null)!;
     expect(email.subject).toContain('$41.50');
+  });
+});
+
+describe("basket alerts in the basket's currency", () => {
+  const project = { id: 1, user_id: 1, name: 'Made-up kitchen', target_total: 100, status: 'active' as const, created_at: '', updated_at: '' };
+  const member = (id: number, price: number) => ({
+    tracker_id: id, tracker_name: `Made-up item ${id}`, last_price: price, tracker_status: 'active' as const,
+    per_item_ceiling: null, position: id, ai_verdict_tier: null, ai_verdict_reason: null, currency: 'GBP',
+  });
+  const basket = { currency: 'GBP', total: 80, target_total: 100, item_count: 2, items_with_price: 2, items_below_ceiling: 2, eligible: true, ineligible_reason: null };
+  const members = [member(1, 30), member(2, 50)];
+
+  it('Discord: total, target, savings and items in pounds; no dollar sign', async () => {
+    const fetchMock = mockFetch(204);
+    expect(await sendDiscordBasketAlert(project, basket, members, 'https://discord.example/api/webhooks/1/x')).toBe(true);
+    const wire = sent(fetchMock);
+    for (const s of ['£80.00', '£100.00', '£20.00', '£30.00', '£50.00']) expect(wire).toContain(s);
+    expect(wire).not.toContain('$');
+  });
+
+  it('ntfy: the same, in pounds', async () => {
+    const fetchMock = mockFetch(200);
+    expect(await sendNtfyBasketAlert(project, basket, members, 'https://ntfy.example/topic')).toBe(true);
+    const wire = sent(fetchMock);
+    expect(wire).toContain('Total: £80.00 (target £100.00, savings £20.00)');
+    expect(wire).not.toContain('$');
+  });
+
+  it('webhook: an additive currency on the basket', async () => {
+    const fetchMock = mockFetch(200);
+    expect(await sendGenericBasketAlert(project, basket, members, 'https://hooks.example/in')).toBe(true);
+    const payload = JSON.parse(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body));
+    expect(payload.basket).toMatchObject({ total: 80, currency: 'GBP' });
+  });
+
+  it('the AI basket prompt carries the currency', () => {
+    const p = buildBasketAlertCopyPrompt({ project, basket, members });
+    expect(p.user).toContain('"currency": "GBP"');
   });
 });
 

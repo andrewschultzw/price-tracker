@@ -13,7 +13,7 @@ vi.mock('../notifications/discord.js', () => ({
 import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
-import { createTracker, setSetting, updateTracker } from '../db/queries.js';
+import { addTrackerUrl, createTracker, setSetting, updateTracker } from '../db/queries.js';
 import { checkTrackerUrl } from './cron.js';
 import { extractPrice } from '../scraper/extractor.js';
 import { sendDiscordPriceAlert } from '../notifications/discord.js';
@@ -38,13 +38,13 @@ function seedTestUser(): number {
 }
 
 /** Insert one price_history row per day: `days` rows ending yesterday. */
-function seedDailyHistory(trackerId: number, trackerUrlId: number, price: number, days: number): void {
+function seedDailyHistory(trackerId: number, trackerUrlId: number, price: number, days: number, currency = 'USD'): void {
   const stmt = getDb().prepare(`
     INSERT INTO price_history (tracker_id, tracker_url_id, price, currency, scraped_at)
-    VALUES (?, ?, ?, 'USD', datetime('now', ?))
+    VALUES (?, ?, ?, ?, datetime('now', ?))
   `);
   for (let i = 1; i <= days; i++) {
-    stmt.run(trackerId, trackerUrlId, price, `-${i} days`);
+    stmt.run(trackerId, trackerUrlId, price, currency, `-${i} days`);
   }
 }
 
@@ -118,7 +118,7 @@ describe('record-low alerts (phase 1)', () => {
     const url = 'https://www.amazon.de/dp/B0MADEUP02';
     const tracker = createTracker({ name: 'Made-up toaster', url, threshold_price: null, user_id: userId });
     const sellerId = primarySellerId(tracker.id);
-    seedDailyHistory(tracker.id, sellerId, 50, 100);
+    seedDailyHistory(tracker.id, sellerId, 50, 100, 'EUR');
 
     mockScrape(49.4, url);
     await checkTrackerUrl(sellerId);
@@ -127,6 +127,21 @@ describe('record-low alerts (phase 1)', () => {
     const call = vi.mocked(sendDiscordPriceAlert).mock.calls[0];
     expect((call[6] as { context: string }).context).toContain('prev. €50.00');
     expect(call[7]).toBe('EUR');
+  });
+
+  it("a seller in another store's currency never fires a record low, scrape after scrape", async () => {
+    const { id, sellerId } = makeTracker(null);
+    seedDailyHistory(id, sellerId, 50, 100);
+    const ukUrl = 'https://www.amazon.co.uk/dp/B0MADEUP03';
+    const uk = addTrackerUrl(id, ukUrl).id;
+
+    // £24 is lower in number than every dollar day, but can't be compared with them.
+    mockScrape(24, ukUrl);
+    await checkTrackerUrl(uk);
+    await checkTrackerUrl(uk);
+
+    expect(sendDiscordPriceAlert).not.toHaveBeenCalled();
+    expect(lastNotification(id)).toBeUndefined();
   });
 
   it('stays silent on a young tracker (coverage gate)', async () => {

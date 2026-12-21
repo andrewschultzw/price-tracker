@@ -153,6 +153,8 @@ export async function sendGenericBasketAlert(
         target_total: basket.target_total,
         savings: project.target_total - basket.total,
         item_count: basket.item_count,
+        // Additive: the ISO 4217 code of every amount here (all the items').
+        currency: basket.currency ?? 'USD',
       },
       members: members.map(m => ({
         tracker_id: m.tracker_id,

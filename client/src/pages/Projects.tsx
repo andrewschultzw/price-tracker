@@ -89,7 +89,7 @@ export default function ProjectsPage() {
           />
           <input
             type="number" step="0.01" min="0.01"
-            placeholder="Target total ($)"
+            placeholder="Target total (in your items' currency)"
             value={newTarget}
             onChange={e => setNewTarget(e.target.value)}
             className="w-full bg-bg border border-border rounded px-3 py-2"

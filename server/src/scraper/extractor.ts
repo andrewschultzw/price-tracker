@@ -25,6 +25,8 @@ import {
 export interface ExtractionResult {
   price: number;
   currency: string;
+  /** An AI-fallback read only: the currency code the model gave, or null when it gave none. */
+  modelCurrency?: string | null;
   strategy: string;
   finalUrl: string;
   /**
@@ -312,7 +314,10 @@ export async function extractFromHtml(
   if (ai?.accepted) {
     return {
       price: ai.price,
-      currency: ai.currency,
+      currency: ai.currency ?? 'USD',
+      // What the model said, if anything: the store decides (cron.ts), and a
+      // disagreement is logged there.
+      modelCurrency: ai.currency,
       strategy: AI_FALLBACK_SOURCE,
       finalUrl,
       ...readOn,

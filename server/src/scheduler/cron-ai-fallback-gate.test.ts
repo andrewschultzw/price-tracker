@@ -162,16 +162,18 @@ describe('the AI gate', () => {
     seedHistory(t.id, s, 99, null, 5);
     const warn = vi.spyOn(logger, 'warn');
 
-    vi.mocked(extractPrice).mockResolvedValueOnce({ price: 95, currency: 'CAD', strategy: 'ai_fallback', finalUrl: ASIN_URL });
+    vi.mocked(extractPrice).mockResolvedValueOnce({ price: 95, currency: 'CAD', modelCurrency: 'CAD', strategy: 'ai_fallback', finalUrl: ASIN_URL });
     await checkTrackerUrl(s);
     expect(getDb().prepare("SELECT currency FROM price_history WHERE source = 'ai_fallback'").pluck().all()).toEqual(['USD']);
     const mismatch = warn.mock.calls.filter(c => String(c[1]).startsWith('ai_fallback_currency_mismatch'));
     expect(mismatch).toHaveLength(1);
     expect(mismatch[0][0]).toEqual({ trackerId: t.id, trackerUrlId: s, storeCurrency: 'USD', modelCurrency: 'CAD' });
 
-    // The model agreeing, or a structured read, logs nothing.
+    // The model agreeing, the model giving no code, or a structured read, logs nothing.
     warn.mockClear();
-    mockScrape(94, 'ai_fallback');
+    vi.mocked(extractPrice).mockResolvedValueOnce({ price: 94, currency: 'USD', modelCurrency: 'USD', strategy: 'ai_fallback', finalUrl: ASIN_URL });
+    await checkTrackerUrl(s);
+    vi.mocked(extractPrice).mockResolvedValueOnce({ price: 94, currency: 'USD', modelCurrency: null, strategy: 'ai_fallback', finalUrl: ASIN_URL });
     await checkTrackerUrl(s);
     vi.mocked(extractPrice).mockResolvedValueOnce({ price: 93, currency: 'EUR', strategy: 'json-ld', finalUrl: ASIN_URL });
     await checkTrackerUrl(s);

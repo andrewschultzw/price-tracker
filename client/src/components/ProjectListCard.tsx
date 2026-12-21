@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import type { Project, BasketMember } from '../types';
-import { deriveBasketTotal, deriveCompositeVerdict } from '../lib/basket';
+import { basketCurrency, deriveBasketTotal, deriveCompositeVerdict, formatBasketMoney } from '../lib/basket';
 import { VerdictPill } from './VerdictPill';
 
 interface Props {
@@ -20,6 +20,7 @@ function formatRelative(iso: string): string {
 
 export function ProjectListCard({ project, members, lastAlertAt }: Props) {
   const total = deriveBasketTotal(members);
+  const currency = basketCurrency(members);
   const verdict = deriveCompositeVerdict(project, members);
   const pct = total !== null ? Math.min(100, Math.round((total / project.target_total) * 100)) : 0;
 
@@ -34,7 +35,8 @@ export function ProjectListCard({ project, members, lastAlertAt }: Props) {
       </div>
       <div className="text-sm text-text-muted mb-2">
         {members.length} {members.length === 1 ? 'item' : 'items'} ·{' '}
-        {total !== null ? `$${total.toFixed(2)}` : '—'} / ${project.target_total.toFixed(2)} target
+        {total !== null ? formatBasketMoney(total, currency) : '—'} / {formatBasketMoney(project.target_total, currency)} target
+        {currency === null && ' · items in different currencies'}
       </div>
       <div className="w-full h-2 bg-bg rounded overflow-hidden mb-2">
         <div

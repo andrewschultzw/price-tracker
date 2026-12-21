@@ -28,15 +28,24 @@ export interface BasketMember {
   // Surfaced for the project detail view (set by AI Buyer's Assistant).
   ai_verdict_tier: 'BUY' | 'WAIT' | 'HOLD' | null;
   ai_verdict_reason: string | null;
+  /** Its tracker's store's currency (lib/currency.ts); last_price is in it. */
+  currency: string;
 }
 
 export type IneligibleReason =
   | 'no_items'
   | 'item_missing_price'
   | 'item_errored'
-  | 'over_target';
+  | 'over_target'
+  // Its items are in different currencies: their prices can't be added up.
+  | 'mixed_currency';
 
 export interface BasketState {
+  /**
+   * The currency of total and target_total: every item's. Null when the
+   * items are in different currencies (then total is null too).
+   */
+  currency: string | null;
   total: number | null;
   target_total: number;
   item_count: number;
