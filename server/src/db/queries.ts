@@ -238,6 +238,25 @@ export function storeCurrency(key: string | null | undefined, url: string | null
   return currencyFor(key || url);
 }
 
+/** A tracker's currency (storeCurrency of its key, else its link); USD if there's no such tracker. */
+function currencyOfTracker(trackerId: number): string {
+  const t = getDb().prepare('SELECT url, normalized_url FROM trackers WHERE id = ?').get(trackerId) as
+    | { url: string; normalized_url: string | null }
+    | undefined;
+  return t ? storeCurrency(t.normalized_url, t.url) : 'USD';
+}
+
+/**
+ * `tc`: each of a user's trackers (binds the user id) with its currency,
+ * worked out once per tracker, never per price row: store_currency() parses
+ * a URL in JS, and the dashboard queries read every price row a user has
+ * (about 4x slower per row, review of #174). MATERIALIZED so SQLite can't
+ * fold it back into the join and call it per row again.
+ */
+const USER_TRACKER_CURRENCIES = `WITH tc AS MATERIALIZED (
+      SELECT id, store_currency(COALESCE(NULLIF(normalized_url, ''), url)) AS cur FROM trackers WHERE user_id = ?
+    )`;
+
 // Caller-supplied fields when logging a purchase. The route layer fills
 // in `purchase_price` from tracker.last_price if omitted; `purchased_at`
 // defaults to now; `quantity` defaults to 1; `tracker_url_id` is optional.
@@ -1118,10 +1137,10 @@ export function getPriceHistoryWithSeller(
 
 export function getRecentPricesForAllTrackers(userId: number, limit: number = 10): Record<number, number[]> {
   const rows = getDb().prepare(`
+    ${USER_TRACKER_CURRENCIES}
     SELECT ph.tracker_id, ph.price FROM (
       SELECT p.tracker_id, p.price, ROW_NUMBER() OVER (PARTITION BY p.tracker_id ORDER BY p.scraped_at DESC) as rn
-      FROM price_history p JOIN trackers t ON t.id = p.tracker_id
-      WHERE t.user_id = ? AND p.currency = store_currency(COALESCE(NULLIF(t.normalized_url, ''), t.url))
+      FROM tc JOIN price_history p ON p.tracker_id = tc.id AND p.currency = tc.cur
     ) ph WHERE ph.rn <= ?
     ORDER BY ph.tracker_id, ph.rn DESC
   `).all(userId, limit) as { tracker_id: number; price: number }[];
@@ -1149,10 +1168,10 @@ export function getTrackerStats(userId: number, sparklineLimit: number = 10): Re
   const db = getDb();
 
   const sparkRows = db.prepare(`
+    ${USER_TRACKER_CURRENCIES}
     SELECT ph.tracker_id, ph.price FROM (
       SELECT p.tracker_id, p.price, ROW_NUMBER() OVER (PARTITION BY p.tracker_id ORDER BY p.scraped_at DESC) as rn
-      FROM price_history p JOIN trackers t ON t.id = p.tracker_id
-      WHERE t.user_id = ? AND p.currency = store_currency(COALESCE(NULLIF(t.normalized_url, ''), t.url))
+      FROM tc JOIN price_history p ON p.tracker_id = tc.id AND p.currency = tc.cur
     ) ph WHERE ph.rn <= ?
     ORDER BY ph.tracker_id, ph.rn DESC
   `).all(userId, sparklineLimit) as { tracker_id: number; price: number }[];
@@ -1162,14 +1181,14 @@ export function getTrackerStats(userId: number, sparklineLimit: number = 10): Re
   // tracker, ties broken by earliest scrape time. Both count only readings in
   // the tracker's currency: another store's prices can't be compared.
   const lowRows = db.prepare(`
+    ${USER_TRACKER_CURRENCIES}
     SELECT tracker_id, min_price, min_price_at FROM (
       SELECT
         p.tracker_id,
         p.price as min_price,
         p.scraped_at as min_price_at,
         ROW_NUMBER() OVER (PARTITION BY p.tracker_id ORDER BY p.price ASC, p.scraped_at ASC) as rn
-      FROM price_history p JOIN trackers t ON t.id = p.tracker_id
-      WHERE t.user_id = ? AND p.currency = store_currency(COALESCE(NULLIF(t.normalized_url, ''), t.url))
+      FROM tc JOIN price_history p ON p.tracker_id = tc.id AND p.currency = tc.cur
     ) WHERE rn = 1
   `).all(userId) as { tracker_id: number; min_price: number; min_price_at: string }[];
 
@@ -1558,12 +1577,11 @@ export function getRecentSuccessfulPricesForTracker(
   const sinceIso = new Date(sinceMs).toISOString();
   const rows = getDb().prepare(`
     SELECT ph.price, ph.scraped_at FROM price_history ph
-    JOIN trackers t ON t.id = ph.tracker_id
     WHERE ph.tracker_id = ? AND ph.scraped_at >= ?
       -- The tracker's currency only, as its last_price (refreshTrackerAggregates).
-      AND ph.currency = store_currency(COALESCE(NULLIF(t.normalized_url, ''), t.url))
+      AND ph.currency = ?
     ORDER BY ph.scraped_at ASC
-  `).all(trackerId, sinceIso) as Array<{ price: number; scraped_at: string }>;
+  `).all(trackerId, sinceIso, currencyOfTracker(trackerId)) as Array<{ price: number; scraped_at: string }>;
   return rows.map(r => ({ price: r.price, recorded_at: new Date(r.scraped_at).getTime() }));
 }
 
@@ -2109,16 +2127,15 @@ export function getDailyMinHistoryForTracker(
   return getDb().prepare(`
     SELECT DATE(ph.scraped_at) AS date, MIN(ph.price) AS price
     FROM price_history ph
-    JOIN trackers t ON t.id = ph.tracker_id
     LEFT JOIN tracker_urls tu ON tu.id = ph.tracker_url_id
     WHERE ph.tracker_id = ?
       AND ph.price > 0
       -- The tracker's currency only: another store's prices can't be compared.
-      AND ph.currency = store_currency(COALESCE(NULLIF(t.normalized_url, ''), t.url))
+      AND ph.currency = ?
       AND (ph.tracker_url_id IS NULL OR tu.condition = 'new')
     GROUP BY DATE(ph.scraped_at)
     ORDER BY DATE(ph.scraped_at) ASC
-  `).all(trackerId) as Array<{ date: string; price: number }>;
+  `).all(trackerId, currencyOfTracker(trackerId)) as Array<{ date: string; price: number }>;
 }
 
 /**

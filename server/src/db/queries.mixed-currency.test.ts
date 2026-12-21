@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import Database from 'better-sqlite3';
 import { randomBytes } from 'crypto';
 import { _setDbForTesting, getDb } from './connection.js';
+import { currencyFor } from '../lib/currency.js';
 import { initializeSchema } from './schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
 import {
@@ -117,5 +118,68 @@ describe("a tracker's minimums stay in its own currency", () => {
     });
     expect(s.purchase_count).toBe(4);
     expect(s.since).toBe('2026-01-05T00:00:00Z');
+  });
+});
+
+/**
+ * store_currency() parses a URL in JS: per price row it made the dashboard
+ * about 4x slower (getTrackerStats 127 ms to 504 ms on 150k rows, review of
+ * #174), and these queries block the server while they run. Each tracker's
+ * currency is worked out once, so the calls follow the trackers, never the
+ * rows: counted, not timed, so the guard doesn't depend on the machine.
+ */
+describe('the currency is worked out per tracker, never per price row', () => {
+  let user: number;
+  let calls: number;
+  const ids: number[] = [];
+
+  beforeEach(() => {
+    resetCrypto();
+    initSettingsCrypto(randomBytes(32).toString('hex'));
+    _setDbForTesting(new Database(':memory:'));
+    initializeSchema();
+    user = Number(getDb().prepare(
+      `INSERT INTO users (email, password_hash, display_name, role, is_active) VALUES ('z@example.test', 'h', 'Z', 'user', 1)`,
+    ).run().lastInsertRowid);
+    ids.length = 0;
+    for (const url of ['https://shop.example/products/a', 'https://www.amazon.co.uk/dp/B0MADEUP06', 'https://www.amazon.de/dp/B0MADEUP07']) {
+      ids.push(createTracker({ name: 'Made-up item', url, user_id: user }).id);
+    }
+    const add = getDb().prepare(
+      `INSERT INTO price_history (tracker_id, price, currency, source, scraped_at) VALUES (?, ?, ?, 'json-ld', datetime('now', ?))`,
+    );
+    getDb().transaction(() => {
+      for (let i = 0; i < 2000; i++) {
+        ids.forEach((id, k) => add.run(id, 10 + (i % 7), ['USD', 'GBP', 'EUR'][k], `-${i} minutes`));
+      }
+    })();
+    // The same function, counted.
+    calls = 0;
+    getDb().function('store_currency', { deterministic: true }, (key: unknown) => {
+      calls++;
+      return currencyFor(typeof key === 'string' ? key : null);
+    });
+  });
+
+  afterEach(() => {
+    _setDbForTesting(null);
+    resetCrypto();
+  });
+
+  it('the dashboard queries: about one call per tracker for 6,000 rows, with every row still counted', () => {
+    const stats = getTrackerStats(user);
+    expect(calls).toBeLessThanOrEqual(2 * ids.length);
+    expect(ids.map(id => stats[id].min_price)).toEqual([10, 10, 10]);
+    expect(ids.map(id => stats[id].sparkline.length)).toEqual([10, 10, 10]);
+
+    calls = 0;
+    expect(Object.keys(getRecentPricesForAllTrackers(user))).toHaveLength(3);
+    expect(calls).toBeLessThanOrEqual(ids.length);
+  });
+
+  it('the one-tracker queries (each scrape, each AI read): no per-row call at all', () => {
+    expect(getDailyMinHistoryForTracker(ids[1]).length).toBeGreaterThan(0);
+    expect(getRecentSuccessfulPricesForTracker(ids[2], 0)).toHaveLength(2000);
+    expect(calls).toBe(0);
   });
 });
