@@ -395,6 +395,12 @@ extracts. Off unless `BROWSER_BOX_ENABLED=true`.
   - A claim that answers after an in-app move to another wishlist adds its item id to the new list's in-memory claims (`setMyClaims` keeps `prev.token`; pre-existing race, localStorage is keyed right, and ids rarely match across lists).
   - ProjectDetail never clears `error` after a reload that works (pre-existing).
   - AuditLog keeps showing the earlier rows when an "Older" page fails (pre-existing).
+- #178 review (BigBoss, round 1, Lows, not built):
+  - Two new lint errors, `react-hooks/globals`, in `WishlistPublic.test.tsx` (lines 44 and 71: the tests' `Nav` assigns `go = useNavigate()` to an outer variable). Main had 19 lint errors before #178.
+  - The `fix-client-lows` release note overstates `filename*`: the server still sends plain ASCII names, so users see no change. Reword it in a later note.
+  - `filename*` with a language tag (`UTF-8'en'...`) or a charset other than UTF-8 falls back to the plain name.
+  - PausedStoresCard and ProjectDetail use `.then(ok, fail)`: an error thrown while handling a successful load no longer reaches the failure branch.
+  - The wishlist claim race (filed above under the `fix/client-lows` review).
 - #177 review (BigBoss, round 2, Lows, not built):
   - Shutdown can wait up to 30 s longer if it lands during a launch (`closeBrowser` waits for Playwright's launch timeout).
   - A scrape that starts after shutdown's close can still launch a browser (the process exit kills it).
