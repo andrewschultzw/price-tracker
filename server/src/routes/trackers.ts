@@ -57,7 +57,7 @@ const createSchema = z.object({
 const updateSchema = z
   .object({
     name: z.string().min(1).max(200).optional(),
-    url: z.string().url().optional(),
+    // No url: the route refuses it (PUT_URL_REFUSED).
     threshold_price: z.number().positive().nullable().optional(),
     check_interval_minutes: z.number().int().min(5).optional(),
     css_selector: z.string().nullable().optional(),
@@ -361,13 +361,27 @@ router.get('/:id/public-slug', (req: Request, res: Response) => {
   res.json({ slug });
 });
 
+/**
+ * The answer to a PUT that sends `url`. What gets checked is the tracker's
+ * sellers (tracker_urls), so a new link is a seller: changing trackers.url
+ * here would show the new link while the old one kept being checked.
+ */
+export const PUT_URL_REFUSED = {
+  error: "A tracker's link can't be changed here. Add the new link as a seller with POST /api/trackers/:id/urls, "
+    + 'then remove the old one with DELETE /api/trackers/:id/urls/:urlId.',
+  code: 'url_not_editable',
+} as const;
+
 router.put('/:id', asyncRoute(async (req: Request, res: Response) => {
+  if (req.body && typeof req.body === 'object' && 'url' in req.body) {
+    res.status(400).json(PUT_URL_REFUSED);
+    return;
+  }
   const parsed = updateSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.flatten() });
     return;
   }
-  if (await urlRefused(req, res, parsed.data.url)) return;
   // is_wishlisted and buy_armed come in as booleans from the client but are
   // stored as 0/1 in SQLite; coerce at the boundary so the rest of the data
   // shape passes through to updateTracker unchanged.

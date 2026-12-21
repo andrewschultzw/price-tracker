@@ -81,6 +81,52 @@ describe('TrackerDetail: Check Now', () => {
   })
 })
 
+describe('TrackerDetail: price history download', () => {
+  it('shows the buttons only once the tracker has loaded', async () => {
+    let finish: (t: Tracker) => void = () => {}
+    vi.mocked(api.getTracker).mockReturnValueOnce(new Promise(r => { finish = r }))
+    renderPage()
+    expect(screen.queryByRole('button', { name: 'CSV' })).toBeNull()
+    finish(TRACKER)
+    expect(await screen.findByRole('button', { name: 'CSV' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'JSON' })).toBeEnabled()
+    // No plain links left that would save a 401 on an expired session.
+    expect(document.querySelector('a[href*="/export"]')).toBeNull()
+  })
+
+  it('downloads through the API helper, and disables both buttons while it runs', async () => {
+    let finish: () => void = () => {}
+    vi.mocked(api.downloadPriceHistory).mockReturnValueOnce(new Promise<void>(r => { finish = r }))
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'JSON' }))
+    expect(api.downloadPriceHistory).toHaveBeenCalledWith(7, 'json')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'CSV' })).toBeDisabled())
+    expect(screen.getByRole('button', { name: 'JSON' })).toBeDisabled()
+
+    finish()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'CSV' })).toBeEnabled())
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('says so when the download fails, logs why, and clears it on a retry that works', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.mocked(api.downloadPriceHistory).mockRejectedValueOnce(new Error('Request failed: 500'))
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'CSV' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't download the price history. Please try again.")
+    expect(screen.queryByText(/Request failed/)).toBeNull()
+    expect(logged).toHaveBeenCalledWith('tracker detail: export failed', {
+      trackerId: 7, format: 'csv', error: 'Request failed: 500',
+    })
+    expect(screen.getByRole('button', { name: 'CSV' })).toBeEnabled()
+
+    vi.mocked(api.downloadPriceHistory).mockResolvedValueOnce(undefined)
+    fireEvent.click(screen.getByRole('button', { name: 'CSV' }))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(api.downloadPriceHistory).toHaveBeenCalledTimes(2)
+  })
+})
+
 describe('TrackerDetail: public page link', () => {
   it('links to the public page once the slug loads', async () => {
     vi.mocked(api.getTrackerPublicSlug).mockResolvedValue('made-up-widget')
