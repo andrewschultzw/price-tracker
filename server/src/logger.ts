@@ -9,22 +9,52 @@ import { logUrl, redactUrls } from './lib/log-url.js';
  */
 const DROPPED_FIELDS = ['body', 'input'];
 const MAX_DEPTH = 5;
+/**
+ * At most this many values are read from one value given to scrubValue (a
+ * crash reason): each field can be a getter that runs code, and a wide
+ * object nested a few levels deep would otherwise mean thousands of reads.
+ */
+const MAX_VALUES = 1000;
 
 /**
  * Field names that hold a secret (credentials, cookies, keys), compared in
  * lower case with "-" and "_" taken out: a value under one of them is
- * logged as "[redacted]". Also any name ending in token, secret or password
- * (resetToken, client_secret, newPassword).
+ * logged as "[redacted]". Also any name ending in token, secret, password,
+ * secretkey or privatekey (resetToken, client_secret, newPassword,
+ * vapidPrivateKey). `pass` is nodemailer's `auth.pass`.
  */
 const SECRET_FIELDS = new Set([
-  'authorization', 'proxyauthorization', 'cookie', 'setcookie', 'apikey', 'xapikey', 'agentkey', 'xagentkey',
-  'sessionid', 'privatekey', 'credentials', 'passwd',
+  'authorization', 'proxyauthorization', 'cookie', 'cookies', 'setcookie', 'apikey', 'xapikey', 'agentkey', 'xagentkey',
+  'sessionid', 'sid', 'privatekey', 'credential', 'credentials', 'passwd', 'pass', 'pwd', 'passphrase', 'jwt', 'bearer',
 ]);
 
 export function isSecretField(name: string): boolean {
   const k = name.toLowerCase().replace(/[-_]/g, '');
-  return SECRET_FIELDS.has(k) || /(token|secret|password)$/.test(k);
+  return SECRET_FIELDS.has(k) || /(token|secret|password|secretkey|privatekey)$/.test(k);
 }
+
+/**
+ * The logged form of a value under a secret field's name: "[redacted]",
+ * except true, false and null, which say only whether there is one
+ * (`hasToken: true`), never what it is.
+ */
+function redacted(value: unknown): unknown {
+  return typeof value === 'boolean' || value === null || value === undefined ? value : '[redacted]';
+}
+
+/**
+ * Node's `rawHeaders`: names and values in turn (['Authorization', 'Bearer
+ * x', 'Host', 'h']). The value after a secret's name is redacted; the rest
+ * go through `walk`.
+ */
+function scrubRawHeaders(list: unknown[], walk: (v: unknown) => unknown): unknown[] {
+  return list.map((v, i) => {
+    const name = i % 2 === 1 ? list[i - 1] : undefined;
+    return typeof name === 'string' && isSecretField(name) ? redacted(v) : walk(v);
+  });
+}
+
+const isRawHeaders = (key: string, v: unknown): v is unknown[] => key.toLowerCase() === 'rawheaders' && Array.isArray(v);
 
 /**
  * Binary data (a Buffer, a typed array, an ArrayBuffer) as its size: its
@@ -53,13 +83,18 @@ function scrub(value: unknown, depth = 0): unknown {
   if (typeof value === 'string') return redactUrls(value);
   if (value instanceof URL) return logUrl(value.href);
   if (!value || typeof value !== 'object') return value;
+  // A Buffer's toJSON lists every byte: its size instead.
+  const binary = binarySize(value);
+  if (binary) return binary;
   if (typeof (value as { toJSON?: unknown }).toJSON === 'function') return value;
   if (depth > MAX_DEPTH) return '[too deep to log]';
   if (Array.isArray(value)) return value.map((v) => scrub(v, depth + 1));
   const out: Record<string, unknown> = {};
   for (const [key, v] of Object.entries(value)) {
     if (DROPPED_FIELDS.includes(key)) continue;
-    out[key] = isSecretField(key) ? '[redacted]' : scrub(v, depth + 1);
+    if (isSecretField(key)) out[key] = redacted(v);
+    else if (isRawHeaders(key, v)) out[key] = scrubRawHeaders(v, (x) => scrub(x, depth + 2));
+    else out[key] = scrub(v, depth + 1);
   }
   return out;
 }
@@ -69,28 +104,42 @@ function scrub(value: unknown, depth = 0): unknown {
  * object a promise was rejected with, say). An Error anywhere inside goes
  * through errSerializer, so its message and stack survive (they aren't
  * enumerable, so a plain copy would lose them). A value with its own
- * toJSON is logged as what toJSON returns, scrubbed in turn. A Map or Set
- * logs as its entries. DROPPED_FIELDS are dropped, SECRET_FIELDS redacted,
- * binary data logged as its size and URLs reduced, at every level.
- * Never throws: what can't be read is logged as "[unreadable]", at the
- * smallest level it can be (a field, else the value).
+ * toJSON is logged as what toJSON returns, scrubbed in turn (if toJSON
+ * throws, the value's own fields). A Map or Set logs as its entries.
+ * DROPPED_FIELDS are dropped, SECRET_FIELDS redacted, binary data logged as
+ * its size, functions left out and URLs reduced, at every level; at most
+ * MAX_VALUES values are read. Never throws: what can't be read is logged as
+ * "[unreadable]", at the smallest level it can be (a field, else the value).
  */
 export function scrubValue(value: unknown, depth = 0): unknown {
+  return walk(value, depth, { left: MAX_VALUES });
+}
+
+function walk(value: unknown, depth: number, budget: { left: number }): unknown {
+  if (budget.left <= 0) return '[too much to log]';
+  budget.left--;
   try {
-    return scrubAny(value, depth);
+    return scrubAny(value, depth, budget);
   } catch {
     // E.g. a Proxy whose every trap throws: nothing of it can be read.
     return '[unreadable]';
   }
 }
 
-function scrubAny(value: unknown, depth: number): unknown {
+function scrubAny(value: unknown, depth: number, budget: { left: number }): unknown {
   if (value instanceof Error) return errSerializer(value);
+  if (typeof value === 'function') return '[function]';
   if (typeof value === 'string' || value instanceof URL || !value || typeof value !== 'object') return scrub(value);
   const binary = binarySize(value);
   if (binary) return binary;
   if (depth > MAX_DEPTH) return '[too deep to log]';
-  const toJSON = (value as { toJSON?: unknown }).toJSON;
+  let toJSON: unknown;
+  try {
+    toJSON = (value as { toJSON?: unknown }).toJSON;
+  } catch {
+    // A toJSON getter that throws: the value's own fields, as below.
+    toJSON = undefined;
+  }
   if (typeof toJSON === 'function') {
     let json: unknown;
     let read = true;
@@ -100,20 +149,21 @@ function scrubAny(value: unknown, depth: number): unknown {
       // A toJSON that throws: log the value's own fields instead.
       read = false;
     }
-    if (read) return scrubValue(json, depth + 1);
+    if (read) return walk(json, depth + 1, budget);
   }
-  if (value instanceof Map) return scrubValue(Object.fromEntries(value), depth + 1);
-  if (value instanceof Set) return scrubValue([...value], depth + 1);
-  if (Array.isArray(value)) return value.map((v) => scrubValue(v, depth + 1));
+  if (value instanceof Map) return walk(Object.fromEntries(value), depth + 1, budget);
+  if (value instanceof Set) return walk([...value], depth + 1, budget);
+  if (Array.isArray(value)) return value.map((v) => walk(v, depth + 1, budget));
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(value)) {
-    if (DROPPED_FIELDS.includes(key)) continue;
-    if (isSecretField(key)) {
-      out[key] = '[redacted]';
-      continue;
-    }
+    // toJSON (if it's here, it threw) is how to log the value, not part of it.
+    if (DROPPED_FIELDS.includes(key) || key === 'toJSON') continue;
     try {
-      out[key] = scrubValue((value as Record<string, unknown>)[key], depth + 1);
+      const v = (value as Record<string, unknown>)[key];
+      if (typeof v === 'function') continue;
+      if (isSecretField(key)) out[key] = redacted(v);
+      else if (isRawHeaders(key, v)) out[key] = scrubRawHeaders(v, (x) => walk(x, depth + 2, budget));
+      else out[key] = walk(v, depth + 1, budget);
     } catch {
       // A getter that throws loses only its own field, not the rest.
       out[key] = '[unreadable]';

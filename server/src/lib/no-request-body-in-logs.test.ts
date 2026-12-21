@@ -115,16 +115,32 @@ describe('errSerializer', () => {
     expect(JSON.stringify(errSerializer(deep))).not.toContain('secret stuff');
   });
 
-  it('keeps fields that are not plain objects as they would log (Date, URL, Buffer)', () => {
+  it('keeps fields that are not plain objects as they would log (Date, URL); binary data as its size', () => {
     const err = Object.assign(new Error('x'), {
       until: new Date(0),
       url: new URL('https://x.test/a'),
       bytes: Buffer.from('hi'),
+      nested: { view: new Uint8Array(4096) },
     });
     const out = JSON.parse(JSON.stringify(errSerializer(err)));
     expect(out.until).toBe('1970-01-01T00:00:00.000Z');
     expect(out.url).toBe('https://x.test/a');
-    expect(out.bytes).toEqual({ type: 'Buffer', data: [104, 105] });
+    expect(out.bytes).toBe('[Buffer 2 bytes]');
+    expect(out.nested.view).toBe('[Uint8Array 4096 bytes]');
+  });
+
+  it("redacts more secret spellings in an error (nodemailer's auth.pass, rawHeaders pairs), keeps flags", () => {
+    const err = Object.assign(new Error('made-up send failure'), {
+      auth: { user: 'pat@example.test', pass: 'SECRETA' },
+      passphrase: 'SECRETB', secretKey: 'SECRETC', vapidPrivateKey: 'SECRETD', cookies: 'SECRETE',
+      rawHeaders: ['Host', 'shop.example', 'authorization', 'Bearer SECRETF'],
+      hasToken: false,
+    });
+    const out = errSerializer(err) as Record<string, unknown>;
+    const text = JSON.stringify(out);
+    for (const s of 'ABCDEF') expect(text).not.toContain(`SECRET${s}`);
+    expect(out.rawHeaders).toEqual(['Host', 'shop.example', 'authorization', '[redacted]']);
+    expect(out.hasToken).toBe(false);
   });
 
   it('hides a parse failure wrapped in another error, message included', () => {

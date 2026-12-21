@@ -141,13 +141,60 @@ describe('crashHandler', () => {
     expect(reason).not.toContain('SECRET9');
   });
 
-  it('a top-level toJSON that throws: the reason is logged as its own fields, not lost', () => {
+  it('a top-level toJSON that throws: the reason is logged as its own fields, not lost, and without the function', () => {
     const { logger, fatal } = fakeLogger();
     crashHandler(logger, vi.fn())('unhandledRejection')({
-      code: 'E_MADE_UP', toJSON() { throw new Error('toJSON blew up'); },
+      code: 'E_MADE_UP', toJSON() { throw new Error('toJSON blew up'); }, retry: () => 1,
     });
     const reason = fatal.mock.calls[0][0].reason as string;
     expect(reason).toContain('E_MADE_UP');
+    expect(reason).not.toMatch(/toJSON|Function|retry/);
+  });
+
+  it('a toJSON getter that throws: the reason is logged as its own fields, not as unreadable', () => {
+    const { logger, fatal } = fakeLogger();
+    const reason = { code: 'E_MADE_UP' };
+    Object.defineProperty(reason, 'toJSON', { enumerable: true, get: () => { throw new Error('getter blew up'); } });
+    crashHandler(logger, vi.fn())('unhandledRejection')(reason);
+    const text = fatal.mock.calls[0][0].reason as string;
+    expect(text).toContain('E_MADE_UP');
+    expect(text).not.toContain('[unreadable]');
+  });
+
+  it('more secret spellings are redacted (pass, pwd, passphrase, cookies, secretKey, vapidPrivateKey, rawHeaders pairs); flags are kept', () => {
+    const { logger, fatal } = fakeLogger();
+    crashHandler(logger, vi.fn())('unhandledRejection')({
+      code: 'E_MADE_UP',
+      auth: { user: 'pat@example.test', pass: 'SECRETA' },
+      pwd: 'SECRETB', passphrase: 'SECRETC', cookies: { sid: 'SECRETD' }, secretKey: 'SECRETE', vapidPrivateKey: 'SECRETF',
+      rawHeaders: ['Host', 'shop.example', 'Authorization', 'Bearer SECRETG', 'Cookie', 'sid=SECRETH'],
+      hasToken: true, token: null,
+    });
+    const reason = fatal.mock.calls[0][0].reason as string;
+    for (const s of 'ABCDEFGH') expect(reason).not.toContain(`SECRET${s}`);
+    expect(reason).toContain("'shop.example'");
+    expect(reason).toContain("'Authorization'");
+    // Whether there is one, never what it is.
+    expect(reason).toContain('hasToken: true');
+    expect(reason).toContain('token: null');
+  });
+
+  it('a reason with very many fields reads at most a bounded number of them', () => {
+    const { logger, fatal } = fakeLogger();
+    let reads = 0;
+    const wide = (n: number) => {
+      const o: Record<string, unknown> = {};
+      for (let i = 0; i < n; i++) Object.defineProperty(o, `f${i}`, { enumerable: true, get: () => { reads++; return { a: 1, b: 2 }; } });
+      return o;
+    };
+    // 50 x 50 getters, each returning an object: thousands of values unbounded.
+    const reason: Record<string, unknown> = { code: 'E_MADE_UP' };
+    for (let i = 0; i < 50; i++) reason[`g${i}`] = wide(50);
+    crashHandler(logger, vi.fn())('unhandledRejection')(reason);
+    expect(reads).toBeLessThanOrEqual(1000);
+    const text = fatal.mock.calls[0][0].reason as string;
+    expect(text).toContain('E_MADE_UP');
+    expect(text).toContain('[too much to log]');
   });
 
   it('a value nothing of which can be read is logged as unreadable, and the process still exits', () => {
