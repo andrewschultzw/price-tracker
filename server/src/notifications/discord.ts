@@ -4,6 +4,7 @@ import { logger } from '../logger.js';
 import { notifyFetch, sendFailureMessage } from '../net/egress.js';
 import { conditionLabel, formatPriceWithCondition } from './condition-label.js';
 import { formatMoney } from '../lib/currency.js';
+import { HELD_READ_DISCORD_PREFIX, HELD_READ_LABEL, HELD_READ_LINE } from './held-read.js';
 
 function discordTitlePrefix(level: Confidence['level']): string {
   if (level === 'HIGH') return '🟢 STRONG BUY — ';
@@ -29,15 +30,19 @@ export async function sendDiscordPriceAlert(
   low?: { tier: string; context: string } | null,
   // The price's store's currency (lib/currency.ts); every amount here is in it.
   currency: string = 'USD',
+  // A held read (notifications/held-read.ts): marked "check the page", no deal badge.
+  held: boolean = false,
 ): Promise<boolean> {
   // Record-low alerts (phase 1) fire without a threshold; all others need one.
   if (!tracker.threshold_price && !low) return false;
 
-  const titlePrefix = confidence ? discordTitlePrefix(confidence.level) : '';
+  const titlePrefix = held ? HELD_READ_DISCORD_PREFIX : confidence ? discordTitlePrefix(confidence.level) : '';
 
-  const fields: Record<string, unknown>[] = [
+  const fields: Record<string, unknown>[] = [];
+  if (held) fields.push({ name: HELD_READ_LABEL, value: HELD_READ_LINE, inline: false });
+  fields.push(
     { name: 'Current Price', value: formatPriceWithCondition(currentPrice, condition, currency), inline: true },
-  ];
+  );
   if (tracker.threshold_price) {
     fields.push(
       { name: 'Threshold', value: formatMoney(tracker.threshold_price, currency), inline: true },

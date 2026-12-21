@@ -46,6 +46,22 @@ describe('sendGenericPriceAlert', () => {
     expect(body.ai_commentary).toBe('12-month low.');
   });
 
+  it('price_unconfirmed is false unless the read was held, and nothing else changes', async () => {
+    const fetchSpy = mockFetch();
+    await sendGenericPriceAlert(makeTracker(), 30, 'https://hooks.example/x', null);
+    await sendGenericPriceAlert(makeTracker(), 30, 'https://hooks.example/x', null, null, null, null, 'USD', true);
+    const plain = JSON.parse(fetchSpy.mock.calls[0][1].body as string);
+    const held = JSON.parse(fetchSpy.mock.calls[1][1].body as string);
+    expect(plain.price_unconfirmed).toBe(false);
+    expect(held.price_unconfirmed).toBe(true);
+    expect(held.event).toBe('price_drop');
+    const rest = (b: Record<string, unknown>) => {
+      const { price_unconfirmed: _p, timestamp: _t, ...others } = b;
+      return others;
+    };
+    expect(rest(held)).toEqual(rest(plain));
+  });
+
   it('confidence is null when not passed', async () => {
     const fetchSpy = mockFetch();
     await sendGenericPriceAlert(makeTracker(), 30, 'https://hooks.example/x', null);

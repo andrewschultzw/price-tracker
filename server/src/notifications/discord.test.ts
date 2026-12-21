@@ -124,6 +124,29 @@ describe('sendDiscordPriceAlert', () => {
     expect(body.embeds[0].description).toBe('12-month low · typically holds ~5 days');
   });
 
+  it('a held read: "Check the page" instead of the deal badge, and a Check first field on top', async () => {
+    const fetchSpy = mockFetch();
+    await sendDiscordPriceAlert(makeTracker(), 30, 'https://example/wh', null, {
+      level: 'HIGH', reasons: ['12-month low'],
+    }, null, null, 'USD', true);
+    const embed = JSON.parse(fetchSpy.mock.calls[0][1].body as string).embeds[0];
+    expect(embed.title).toBe('Check the page — Price Drop Alert: Test Product');
+    expect(embed.fields[0]).toEqual({
+      name: 'Check first',
+      value: "Check the page before you buy: this price was read from the whole page and is far from the store's usual listed price, so the page may no longer show this product.",
+      inline: false,
+    });
+    expect(embed.fields[1].name).toBe('Current Price');
+  });
+
+  it('a held record low keeps its kind after the check-the-page prefix', async () => {
+    const fetchSpy = mockFetch();
+    await sendDiscordPriceAlert(makeTracker({ threshold_price: null }), 30, 'https://example/wh', null, null, null,
+      { tier: 'record_low', context: 'Lowest in 90 days' }, 'USD', true);
+    const embed = JSON.parse(fetchSpy.mock.calls[0][1].body as string).embeds[0];
+    expect(embed.title).toBe('Check the page — Record Low: Test Product');
+  });
+
   it('renders MEDIUM confidence prefix', async () => {
     const fetchSpy = mockFetch();
     await sendDiscordPriceAlert(makeTracker(), 30, 'https://example/wh', null, {

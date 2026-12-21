@@ -5,6 +5,7 @@ import type { Tracker, TrackerUrlCondition } from '../db/queries.js';
 import type { Confidence } from '../ai/confidence.js';
 import { conditionLabel, formatPriceWithCondition } from './condition-label.js';
 import { formatMoney } from '../lib/currency.js';
+import { HELD_READ_EMAIL_ROW, HELD_READ_LABEL, HELD_READ_TAG } from './held-read.js';
 
 function emailSubjectPrefix(level: Confidence['level']): string {
   if (level === 'HIGH') return '[Strong Buy] ';
@@ -70,11 +71,13 @@ function priceAlertText(
   condition: TrackerUrlCondition | null | undefined,
   low: { tier: string; context: string } | null | undefined,
   currency: string,
+  held: boolean,
 ): string {
-  const lines = [
+  const lines = held ? [`${HELD_READ_LABEL}: ${HELD_READ_EMAIL_ROW}`, ''] : [];
+  lines.push(
     `${tracker.name} dropped to ${formatPriceWithCondition(price, condition, currency)}`,
     '',
-  ];
+  );
   if (tracker.threshold_price) {
     lines.push(
       `Target: ${money(tracker.threshold_price, currency)}`,
@@ -95,6 +98,7 @@ function priceAlertHtml(
   condition: TrackerUrlCondition | null | undefined,
   low: { tier: string; context: string } | null | undefined,
   currency: string,
+  held: boolean,
 ): string {
   const host = hostOf(tracker.url);
   const condLabel = conditionLabel(condition);
@@ -113,11 +117,15 @@ function priceAlertHtml(
   const conditionRow = condLabel
     ? `<tr><td style="color: #6b7280;">Condition</td><td style="font-weight: 600;">${escapeHtml(condLabel)}</td></tr>`
     : '';
+  const heldRow = held
+    ? `<tr><td style="color: #92400e; font-weight: 600; vertical-align: top;">${HELD_READ_LABEL}</td><td style="color: #92400e;">${escapeHtml(HELD_READ_EMAIL_ROW)}</td></tr>`
+    : '';
   return `<!doctype html>
 <html><body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #1a1a1a; max-width: 520px; margin: 0 auto; padding: 24px;">
   <h2 style="margin: 0 0 8px 0; font-size: 18px;">${escapeHtml(tracker.name)}</h2>
   <div style="font-size: 28px; font-weight: 700; color: #16a34a; margin: 8px 0 16px 0;">${priceHeadline}</div>
   <table style="border-collapse: collapse; margin-bottom: 20px;" cellpadding="4">
+    ${heldRow}
     ${targetRows}
     ${recordRow}
     <tr><td style="color: #6b7280;">Seller</td><td>${escapeHtml(host)}</td></tr>
@@ -189,11 +197,13 @@ export function buildPriceAlertEmail(
   low?: LowInfo | null,
   // The price's store's currency (lib/currency.ts); every amount is in it.
   currency: string = 'USD',
+  // A held read (notifications/held-read.ts): "Check first", no deal badge.
+  held: boolean = false,
 ): EmailContent | null {
   // Record-low alerts (phase 1) fire without a threshold; all others need one.
   if (!tracker.threshold_price && !low) return null;
-  const baseText = priceAlertText(tracker, currentPrice, condition, low, currency);
-  const baseHtml = priceAlertHtml(tracker, currentPrice, condition, low, currency);
+  const baseText = priceAlertText(tracker, currentPrice, condition, low, currency, held);
+  const baseHtml = priceAlertHtml(tracker, currentPrice, condition, low, currency, held);
 
   // Plaintext: aiCommentary then "About this deal" line.
   const textParts: string[] = [baseText];
@@ -223,7 +233,9 @@ export function buildPriceAlertEmail(
   // before opening — formatPriceWithCondition() returns plain "$X" for 'new'
   // (no parens) so today's subject lines stay identical when winning URL is new.
   const priceTagged = formatPriceWithCondition(currentPrice, condition, currency);
-  const subject = `${subjectPrefix}${alertKind(tracker.threshold_price, low)}: ${tracker.name} is ${priceTagged}`;
+  const subject = held
+    ? `${HELD_READ_LABEL}: ${tracker.name} is ${priceTagged}`
+    : `${subjectPrefix}${alertKind(tracker.threshold_price, low)}: ${tracker.name} is ${priceTagged}`;
   return { subject, text, html };
 }
 
@@ -243,6 +255,8 @@ export interface CombinedAlertItem {
   low: LowInfo | null;
   /** The store's currency; every amount of this item is in it. Dollars if absent. */
   currency?: string;
+  /** A held read (notifications/held-read.ts): tagged "check the page", no deal label. */
+  held?: boolean;
 }
 
 const CONFIDENCE_RANK: Record<Confidence['level'], number> = { LOW: 0, MEDIUM: 1, HIGH: 2 };
@@ -256,6 +270,11 @@ function dealLabel(confidence: Confidence | null): string {
   if (confidence?.level === 'HIGH') return 'Strong Buy';
   if (confidence?.level === 'MEDIUM') return 'Good Deal';
   return '';
+}
+
+/** A held read has no deal score: its confidence came from the price in doubt. */
+function dealConfidence(it: CombinedAlertItem): Confidence | null {
+  return it.held ? null : it.confidence;
 }
 
 /** Products in the order they first appear; each product's sites lowest price first. */
@@ -277,8 +296,9 @@ export function buildCombinedPriceAlertEmail(items: CombinedAlertItem[]): EmailC
   const ordered = orderItems(items);
   let strongest: Confidence | null = null;
   for (const it of ordered) {
-    if (it.confidence && (!strongest || CONFIDENCE_RANK[it.confidence.level] > CONFIDENCE_RANK[strongest.level])) {
-      strongest = it.confidence;
+    const c = dealConfidence(it);
+    if (c && (!strongest || CONFIDENCE_RANK[c.level] > CONFIDENCE_RANK[strongest.level])) {
+      strongest = c;
     }
   }
   const prefix = strongest ? emailSubjectPrefix(strongest.level) : '';
@@ -303,7 +323,7 @@ export function buildCombinedPriceAlertEmail(items: CombinedAlertItem[]): EmailC
     it.oldPrice !== null && it.oldPrice > it.price ? it.oldPrice : null;
 
   const textBlocks = ordered.map(it => {
-    const label = dealLabel(it.confidence);
+    const label = it.held ? HELD_READ_TAG : dealLabel(it.confidence);
     const was = wasPrice(it);
     const lines = [
       `${it.productName} @ ${hostOf(it.url)}: ${formatPriceWithCondition(it.price, it.condition, it.currency)}` +
@@ -330,9 +350,11 @@ export function buildCombinedPriceAlertEmail(items: CombinedAlertItem[]): EmailC
     if (it.confidence && it.confidence.reasons.length > 0) {
       details.push(it.confidence.reasons.map(r => escapeHtml(r)).join(' &middot; '));
     }
-    const badge = label
-      ? ` <span style="background: #dcfce7; color: #166534; border-radius: 4px; padding: 1px 6px; font-size: 12px;">${label}</span>`
-      : '';
+    const badge = it.held
+      ? ` <span style="background: #fef3c7; color: #92400e; border-radius: 4px; padding: 1px 6px; font-size: 12px;">${HELD_READ_TAG}</span>`
+      : label
+        ? ` <span style="background: #dcfce7; color: #166534; border-radius: 4px; padding: 1px 6px; font-size: 12px;">${label}</span>`
+        : '';
     const wasHtml = was !== null
       ? ` <span style="color: #6b7280; text-decoration: line-through; font-size: 14px; font-weight: 400;">${money(was, it.currency)}</span>`
       : '';
