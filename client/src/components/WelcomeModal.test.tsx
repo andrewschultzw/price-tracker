@@ -75,4 +75,13 @@ describe('WelcomeModal', () => {
     expect(settingsLink).toHaveAttribute('href', '/settings');
     expect(dealsLink).toHaveAttribute('href', '/deals');
   });
+
+  it('opens once the trackers turn out to be none, and stays open if one arrives before it is dismissed', () => {
+    const { rerender } = renderWithRouter(<WelcomeModal hasNoTrackers={false} />);
+    expect(screen.queryByText('Welcome to Price Tracker')).toBeNull();
+    rerender(<BrowserRouter><WelcomeModal hasNoTrackers={true} /></BrowserRouter>);
+    expect(screen.getByText('Welcome to Price Tracker')).toBeInTheDocument();
+    rerender(<BrowserRouter><WelcomeModal hasNoTrackers={false} /></BrowserRouter>);
+    expect(screen.getByText('Welcome to Price Tracker')).toBeInTheDocument();
+  });
 });

@@ -129,6 +129,27 @@ describe('AuditLog', () => {
     fireEvent.change(screen.getByLabelText('User'), { target: { value: '2' } });
     await screen.findByText('1–3 of 3');
     expect(screen.getByRole('button', { name: 'Older' })).toBeDisabled();
+    // The failed filter's message went with it.
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it("a failed page's message goes when another page is asked for", async () => {
+    list.mockResolvedValueOnce({ total: 120, items: [entry()] });
+    render(<AuditLog users={users} />);
+    await screen.findByText('1–50 of 120');
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    list.mockRejectedValueOnce(new Error('boom'));
+    fireEvent.click(screen.getByRole('button', { name: 'Older' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the audit log.');
+    expect(err).toHaveBeenCalled();
+
+    let answer!: (r: { items: ReturnType<typeof entry>[] }) => void;
+    list.mockReturnValueOnce(new Promise(r => { answer = r; }));
+    fireEvent.click(screen.getByRole('button', { name: 'Newer' }));
+    // Cleared as soon as it is asked for, not once it arrives.
+    expect(screen.queryByRole('alert')).toBeNull();
+    answer({ items: [entry()] });
+    await screen.findByText('1–50 of 120');
   });
 
   it('has no control that changes or deletes an entry', async () => {

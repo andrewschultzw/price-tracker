@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { getPublicProduct, type PublicProduct } from '../api';
@@ -45,19 +45,27 @@ type LoadState =
   | { kind: 'loading' }
   | { kind: 'not-found' }
   | { kind: 'error'; message: string }
-  // `requested`: the slug this product was fetched for.
-  | { kind: 'ready'; product: PublicProduct; requested: string };
+  | { kind: 'ready'; product: PublicProduct };
 
 export default function PublicProductPage() {
   const { slug } = useParams<{ slug: string }>();
-  const [state, setState] = useState<LoadState>({ kind: 'loading' });
+  // The answer for a slug, kept with the slug it was fetched for: until the
+  // address's own answer arrives, the page shows as loading (never the
+  // previous product's, right after an in-app move to another /p/ page).
+  const [loaded, setLoaded] = useState<{ slug: string; state: LoadState } | null>(null);
+  // A product also answers for its own current slug: after the address bar
+  // is moved to it (below), the page keeps showing it while that reloads.
+  const state = useMemo<LoadState>(() => (!slug
+    ? { kind: 'not-found' }
+    : loaded && (loaded.slug === slug || (loaded.state.kind === 'ready' && loaded.state.product.slug === slug))
+      ? loaded.state
+      : { kind: 'loading' }), [slug, loaded]);
   const navigate = useNavigate();
 
   // An old slug is answered (through a redirect) with the page's current
   // one: show that in the address bar, so it's the one copied and shared.
-  // Only for the answer to the address now shown: right after an in-app move
-  // to another /p/ page, the previous product is still in state.
-  const currentSlug = state.kind === 'ready' && state.requested === slug ? state.product.slug : null;
+  // Only for the answer to the address now shown (`state` is never another's).
+  const currentSlug = state.kind === 'ready' ? state.product.slug : null;
   useEffect(() => {
     if (currentSlug && slug && currentSlug !== slug) {
       navigate(`/p/${encodeURIComponent(currentSlug)}`, { replace: true });
@@ -65,20 +73,17 @@ export default function PublicProductPage() {
   }, [currentSlug, slug, navigate]);
 
   useEffect(() => {
-    if (!slug) {
-      setState({ kind: 'not-found' });
-      return;
-    }
+    // No slug: not found, worked out as the page renders.
+    if (!slug) return;
     let cancelled = false;
-    setState({ kind: 'loading' });
     getPublicProduct(slug)
-      .then(product => { if (!cancelled) setState({ kind: 'ready', product, requested: slug }); })
+      .then(product => { if (!cancelled) setLoaded({ slug, state: { kind: 'ready', product } }); })
       .catch(err => {
         if (cancelled) return;
         if (err instanceof Error && err.message === 'NOT_FOUND') {
-          setState({ kind: 'not-found' });
+          setLoaded({ slug, state: { kind: 'not-found' } });
         } else {
-          setState({ kind: 'error', message: err instanceof Error ? err.message : 'Unknown error' });
+          setLoaded({ slug, state: { kind: 'error', message: err instanceof Error ? err.message : 'Unknown error' } });
         }
       });
     return () => { cancelled = true; };

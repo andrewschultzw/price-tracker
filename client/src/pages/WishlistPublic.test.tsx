@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import WishlistPublic from './WishlistPublic';
 import * as api from '../api';
 
@@ -30,6 +30,30 @@ describe('WishlistPublic', () => {
       await screen.findByText(/No items yet — the owner hasn't added anything/i),
     ).toBeInTheDocument();
     expect(screen.getByText(/Alice's Wishlist/)).toBeInTheDocument();
+  });
+
+  it("moving to another wishlist shows it as loading, never the first one's items or claims", async () => {
+    vi.spyOn(api, 'getPublicWishlist').mockImplementation(token => token === 'wl_first'
+      ? Promise.resolve({ display_name: 'Alice', items: [{
+        tracker_id: 1, name: 'First Thing', url: 'https://store.example/first', last_price: 5,
+        ai_verdict_tier: null, ai_verdict_reason: null, is_claimed: true,
+      }] } as Awaited<ReturnType<typeof api.getPublicWishlist>>)
+      : new Promise(() => {}));
+    localStorage.setItem('wishlist_claim_wl_first_1', 'made-up-claim');
+    let go: (to: string) => void = () => {};
+    function Nav() { go = useNavigate(); return null; }
+    render(
+      <MemoryRouter initialEntries={['/wishlist/wl_first']}>
+        <Routes>
+          <Route path="/wishlist/:token" element={<><WishlistPublic /><Nav /></>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('First Thing')).toBeInTheDocument();
+    expect(screen.getByText(/You claimed this/)).toBeInTheDocument();
+    act(() => go('/wishlist/wl_second'));
+    expect(screen.queryByText('First Thing')).toBeNull();
+    expect(screen.queryByText(/You claimed this/)).toBeNull();
   });
 
   it('renders items + Claim button on un-claimed items', async () => {
