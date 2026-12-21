@@ -4,6 +4,7 @@ import type { Tracker } from '../types'
 import { getTier, pickSaying, type SavingsTier } from '../lib/savings-tiers'
 import type { DashboardFilter } from '../lib/dashboard-filter'
 import CountUp from './bits/CountUp'
+import { currencyFor, formatMoney, formatTotals, totalsByCurrency } from '../lib/money'
 
 // SavingsCelebration pulls in canvas-confetti (~4 KB gzipped but bigger
 // raw). Lazy load so the Dashboard's initial render doesn't pay the cost
@@ -30,14 +31,22 @@ export default function StatCards({ trackers, counts, onSelectFilter }: Props) {
   const trackersWithSavings = trackers.filter(
     t => t.threshold_price && t.last_price && t.last_price < t.threshold_price
   )
-  const totalSavings = trackersWithSavings.reduce(
-    (sum, t) => sum + (t.threshold_price! - t.last_price!), 0
+  // Each tracker's savings are in its store's currency; pounds and dollars
+  // aren't added, so trackers in several currencies show one figure each.
+  const savingsTotals = totalsByCurrency(
+    trackersWithSavings,
+    t => t.threshold_price! - t.last_price!,
+    t => currencyFor(t.normalized_url ?? t.url),
   )
+  const savingsCurrencies = [...savingsTotals.keys()]
+  // The celebration tiers go by the largest single figure, never a sum
+  // across currencies.
+  const totalSavings = Math.max(0, ...savingsTotals.values())
 
   // Celebration state for the Potential Savings card. Null = no
   // celebration currently playing. Throttled so spam-clicking can't stack
   // multiple overlapping effects.
-  const [celebration, setCelebration] = useState<{ tier: SavingsTier; saying: string; amount: number } | null>(null)
+  const [celebration, setCelebration] = useState<{ tier: SavingsTier; saying: string; text: string } | null>(null)
   const lastClickRef = useRef(0)
 
   const handleSavingsClick = useCallback(() => {
@@ -50,9 +59,9 @@ export default function StatCards({ trackers, counts, onSelectFilter }: Props) {
     setCelebration({
       tier,
       saying: pickSaying(tier),
-      amount: totalSavings,
+      text: formatTotals(savingsTotals),
     })
-  }, [totalSavings])
+  }, [totalSavings, savingsTotals])
 
   const savingsClickable = getTier(totalSavings) !== null
 
@@ -122,7 +131,10 @@ export default function StatCards({ trackers, counts, onSelectFilter }: Props) {
               <div>
                 <div className="text-xl font-bold">
                   {s.isSavings
-                    ? (totalSavings > 0 ? <CountUp value={totalSavings} prefix="$" decimals={2} /> : '--')
+                    ? (totalSavings <= 0 ? '--'
+                      : savingsCurrencies.length === 1
+                        ? <CountUp value={totalSavings} format={n => formatMoney(n, savingsCurrencies[0])} />
+                        : formatTotals(savingsTotals))
                     : <CountUp value={s.count} />}
                 </div>
                 <div className="text-xs text-text-muted">{s.label}</div>
@@ -156,7 +168,7 @@ export default function StatCards({ trackers, counts, onSelectFilter }: Props) {
           <SavingsCelebration
             tier={celebration.tier}
             saying={celebration.saying}
-            savingsAmount={celebration.amount}
+            savingsText={celebration.text}
             onDismiss={() => setCelebration(null)}
           />
         </Suspense>

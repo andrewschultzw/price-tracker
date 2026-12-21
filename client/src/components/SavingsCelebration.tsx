@@ -6,7 +6,8 @@ import type { SavingsTier } from '../lib/savings-tiers'
 interface Props {
   tier: SavingsTier
   saying: string
-  savingsAmount: number
+  /** The savings, formatted in their currency or currencies (lib/money.ts). */
+  savingsText: string
   onDismiss: () => void
 }
 
@@ -25,7 +26,7 @@ interface Props {
  * Dismissal: auto after 5s (7s for tier 6 which has bigger effects to
  * finish playing), or click/tap anywhere to skip early.
  */
-export default function SavingsCelebration({ tier, saying, savingsAmount, onDismiss }: Props) {
+export default function SavingsCelebration({ tier, saying, savingsText, onDismiss }: Props) {
   useEffect(() => {
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     if (!reducedMotion) {
@@ -84,7 +85,7 @@ export default function SavingsCelebration({ tier, saying, savingsAmount, onDism
             {saying}
           </div>
           <div className={`mt-3 ${tier >= 6 ? 'text-2xl sm:text-3xl text-success font-extrabold' : 'text-lg text-success font-semibold'}`}>
-            ${savingsAmount.toFixed(2)} in potential savings
+            {savingsText} in potential savings
           </div>
           <div className="text-[11px] text-text-muted mt-4">
             Click anywhere to dismiss

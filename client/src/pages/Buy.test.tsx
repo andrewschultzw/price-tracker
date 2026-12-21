@@ -24,6 +24,20 @@ function renderBuy(token = 'tok') {
 }
 
 describe('Buy confirmation page', () => {
+  it("shows the price and limit in the buy link's store's currency", async () => {
+    vi.mocked(api.getBuyIntent).mockResolvedValue({
+      intent: {
+        status: 'approved', asin: 'B0MADEUP01', price_at_arm: 49.99, threshold_at_arm: 55,
+        quantity: 1, expires_at: '2026-06-01T00:00:00Z',
+      },
+      tracker: { id: 7, name: 'Made-up Widget' },
+      buyUrl: 'https://www.amazon.co.uk/dp/B0MADEUP01',
+    });
+    renderBuy();
+    expect(await screen.findByText('£49.99')).toBeInTheDocument();
+    expect(screen.getByText(/Your limit: £55\.00/)).toBeInTheDocument();
+  });
+
   it('renders price and Approve button for an armed intent', async () => {
     vi.mocked(api.getBuyIntent).mockResolvedValue({
       intent: {

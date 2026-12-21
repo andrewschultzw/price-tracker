@@ -139,6 +139,23 @@ describe('getPublicWishlistByToken', () => {
     const data = getPublicWishlistByToken(token)!;
     expect(Object.keys(data.items[0])).not.toContain('threshold_price');
   });
+
+  it("gives each item its store's currency, from its key before its typed link", () => {
+    const u = seedUser('a@x.com');
+    const uk = createTracker({ name: 'A', url: 'https://www.amazon.co.uk/dp/B0MADEUP01', user_id: u });
+    const share = createTracker({ name: 'B', url: 'https://amzn.eu/d/madeUp1', user_id: u });
+    const us = createTracker({ name: 'C', url: 'https://shop.example/products/widget', user_id: u });
+    // A share link's key is the page it led to.
+    getDb().prepare('UPDATE trackers SET normalized_url = ? WHERE id = ?').run('amazon.de/dp/b0madeup02', share.id);
+    for (const t of [uk, share, us]) setTrackerWishlistFlag(t.id, u, true);
+    const data = getPublicWishlistByToken(generateOrGetWishlistShareToken(u))!;
+    const currency = (id: number) => data.items.find(i => i.tracker_id === id)!.currency;
+    expect(currency(uk.id)).toBe('GBP');
+    expect(currency(share.id)).toBe('EUR');
+    expect(currency(us.id)).toBe('USD');
+    // The key itself isn't sent.
+    expect(Object.keys(data.items[0])).not.toContain('normalized_url');
+  });
 });
 
 describe('claims', () => {

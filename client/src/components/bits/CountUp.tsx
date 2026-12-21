@@ -6,6 +6,8 @@ interface Props {
   value: number
   prefix?: string
   decimals?: number
+  /** Formats each frame's number (prefix and decimals are then unused). */
+  format?: (n: number) => string
   durationMs?: number
   className?: string
 }
@@ -13,7 +15,7 @@ interface Props {
 const prefersReducedMotion = () =>
   typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches
 
-export default function CountUp({ value, prefix = '', decimals = 0, durationMs = 600, className }: Props) {
+export default function CountUp({ value, prefix = '', decimals = 0, format, durationMs = 600, className }: Props) {
   const [display, setDisplay] = useState(() => (prefersReducedMotion() ? value : 0))
   const frame = useRef<number | null>(null)
 
@@ -37,5 +39,5 @@ export default function CountUp({ value, prefix = '', decimals = 0, durationMs =
     return () => { if (frame.current) cancelAnimationFrame(frame.current) }
   }, [value, durationMs])
 
-  return <span className={className}>{prefix}{display.toFixed(decimals)}</span>
+  return <span className={className}>{format ? format(display) : `${prefix}${display.toFixed(decimals)}`}</span>
 }

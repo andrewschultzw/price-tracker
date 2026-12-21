@@ -671,6 +671,8 @@ export interface PublicWishlistItem {
   ai_verdict_tier: 'BUY' | 'WAIT' | 'HOLD' | null;
   ai_verdict_reason: string | null;
   is_claimed: boolean;
+  /** The store's currency, from where the link led (older servers: absent). */
+  currency?: string;
 }
 
 export interface PublicWishlist {

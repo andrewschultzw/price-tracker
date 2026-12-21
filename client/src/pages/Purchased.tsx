@@ -4,6 +4,7 @@ import { Trash2 } from 'lucide-react';
 import { listPurchases, deletePurchase as apiDeletePurchase } from '../api';
 import type { PurchaseWithTracker } from '../types';
 import { savedAmount } from '../types';
+import { formatMoney, formatTotals, purchaseCurrency, totalsByCurrency } from '../lib/money';
 import useTitle from '../useTitle';
 import { SafeLink } from '../components/SafeLink';
 
@@ -52,8 +53,10 @@ export default function Purchased() {
     );
   }
 
-  const totalSaved = rows.reduce((acc, r) => acc + savedAmount(r), 0);
-  const avg = rows.length === 0 ? 0 : totalSaved / rows.length;
+  // Purchases in several stores' currencies are totalled apart: "$40.00 + £12.00".
+  const totalSaved = totalsByCurrency(rows, savedAmount, purchaseCurrency);
+  const counts = totalsByCurrency(rows, () => 1, purchaseCurrency);
+  const avg = new Map([...totalSaved].map(([c, total]) => [c, total / counts.get(c)!]));
 
   async function onDelete(id: number) {
     if (!confirm('Delete this purchase? If it was the only one for its tracker, the tracker will be re-activated.')) return;
@@ -70,9 +73,9 @@ export default function Purchased() {
       <h1 className="text-2xl font-bold mb-6">Purchased</h1>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
-        <Stat label="TOTAL SAVED" value={`$${totalSaved.toFixed(2)}`} valueClass="text-success" />
+        <Stat label="TOTAL SAVED" value={formatTotals(totalSaved)} valueClass="text-success" />
         <Stat label="PURCHASES" value={String(rows.length)} />
-        <Stat label="AVG PER PURCHASE" value={`$${avg.toFixed(2)}`} />
+        <Stat label="AVG PER PURCHASE" value={formatTotals(avg)} />
       </div>
 
       <div className="bg-surface border border-border rounded-xl overflow-hidden">
@@ -101,9 +104,9 @@ export default function Purchased() {
                   <td className="py-2 px-3 text-text-muted">
                     <SafeLink href={r.seller_label} className="hover:text-primary hover:underline">{sellerDisplay(r.seller_label)}</SafeLink>
                   </td>
-                  <td className="py-2 px-3 text-right font-medium">${r.purchase_price.toFixed(2)}</td>
-                  <td className="py-2 px-3 text-right text-text-muted">${r.first_price.toFixed(2)}</td>
-                  <td className="py-2 px-3 text-right text-success font-medium">${savedAmount(r).toFixed(2)}</td>
+                  <td className="py-2 px-3 text-right font-medium">{formatMoney(r.purchase_price, purchaseCurrency(r))}</td>
+                  <td className="py-2 px-3 text-right text-text-muted">{formatMoney(r.first_price, purchaseCurrency(r))}</td>
+                  <td className="py-2 px-3 text-right text-success font-medium">{formatMoney(savedAmount(r), purchaseCurrency(r))}</td>
                   <td className="py-2 px-3 text-right">{r.quantity}</td>
                   <td className="py-2 px-3 text-text-muted whitespace-nowrap">
                     {new Date(r.purchased_at).toLocaleDateString()}

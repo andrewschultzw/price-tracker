@@ -2,6 +2,7 @@ import { getDb } from './connection.js';
 import { normalizeTrackerUrl, canonicalSellerUrl, publicProductKey, isShortLinkUrl } from '../lib/normalize-url.js';
 import { publicSourceSql, STRUCTURED_PRICE_SOURCES } from '../lib/public-sources.js';
 import { untitledSlug } from '../lib/public-name.js';
+import { currencyFor } from '../lib/currency.js';
 import { slugRedirectKey } from '../crypto/settings-crypto.js';
 import { randomBytes, createHash } from 'crypto';
 import { logger } from '../logger.js';
@@ -218,6 +219,18 @@ export interface PurchaseWithTracker extends Purchase {
   tracker_name: string;
   tracker_url: string;
   seller_label: string | null;
+  /** The store's currency (lib/currency.ts): its seller's, else its tracker's. */
+  currency: string;
+}
+
+/**
+ * The currency of a seller's or tracker's prices: the store of the page its
+ * price was read on (a seller's page_key) or its key (a tracker's
+ * normalized_url), so a share link counts as the store it led to; else its
+ * link as typed.
+ */
+export function storeCurrency(key: string | null | undefined, url: string | null | undefined): string {
+  return currencyFor(key || url);
 }
 
 // Caller-supplied fields when logging a purchase. The route layer fills
@@ -2290,6 +2303,8 @@ export interface PublicWishlistItem {
   ai_verdict_tier: 'BUY' | 'WAIT' | 'HOLD' | null;
   ai_verdict_reason: string | null;
   is_claimed: boolean;
+  /** The store's currency (lib/currency.ts), from the item's key, else its link. */
+  currency: string;
 }
 
 /**
@@ -2306,12 +2321,16 @@ export function getPublicWishlistByToken(
   const rows = getDb().prepare(`
     SELECT t.id AS tracker_id, t.name, t.url, t.last_price,
            t.ai_verdict_tier, t.ai_verdict_reason,
-           CASE WHEN c.id IS NOT NULL THEN 1 ELSE 0 END AS is_claimed
+           CASE WHEN c.id IS NOT NULL THEN 1 ELSE 0 END AS is_claimed,
+           t.normalized_url
     FROM trackers t
     LEFT JOIN wishlist_claims c ON c.tracker_id = t.id
     WHERE t.user_id = ? AND t.is_wishlisted = 1
     ORDER BY t.name
-  `).all(owner.id) as Array<Omit<PublicWishlistItem, 'is_claimed'> & { is_claimed: number }>;
+  `).all(owner.id) as Array<Omit<PublicWishlistItem, 'is_claimed' | 'currency'> & {
+    is_claimed: number;
+    normalized_url: string | null;
+  }>;
   // share_display_name is a per-user setting (the same one that gates
   // overlap-name visibility). Reuse it here so users have one consistent
   // "show my name in public surfaces" toggle.
@@ -2319,7 +2338,12 @@ export function getPublicWishlistByToken(
   return {
     display_name: owner.display_name,
     share_display_name_on: shareSetting === 'true',
-    items: rows.map(r => ({ ...r, is_claimed: r.is_claimed === 1 })),
+    // The key isn't sent (the page shows the link); only its currency is.
+    items: rows.map(({ normalized_url, ...r }) => ({
+      ...r,
+      is_claimed: r.is_claimed === 1,
+      currency: storeCurrency(normalized_url, r.url),
+    })),
   };
 }
 
@@ -2463,7 +2487,8 @@ export function listPurchases(args: {
   const db = getDb();
 
   const rows = db.prepare(
-    `SELECT p.*, t.name AS tracker_name, t.url AS tracker_url, tu.url AS seller_label
+    `SELECT p.*, t.name AS tracker_name, t.url AS tracker_url, tu.url AS seller_label,
+            tu.page_key AS seller_key, t.normalized_url AS tracker_key
      FROM purchases p
      JOIN trackers t ON t.id = p.tracker_id
      -- Only a seller of the purchase's own tracker is shown; a row saved
@@ -2472,7 +2497,10 @@ export function listPurchases(args: {
      WHERE t.user_id = ?
      ORDER BY p.purchased_at DESC, p.id DESC
      LIMIT ? OFFSET ?`,
-  ).all(args.user_id, limit, offset) as PurchaseWithTracker[];
+  ).all(args.user_id, limit, offset) as Array<Omit<PurchaseWithTracker, 'currency'> & {
+    seller_key: string | null;
+    tracker_key: string | null;
+  }>;
 
   const { total } = db.prepare(
     `SELECT COUNT(*) AS total
@@ -2481,7 +2509,15 @@ export function listPurchases(args: {
       WHERE t.user_id = ?`,
   ).get(args.user_id) as { total: number };
 
-  return { purchases: rows, total };
+  return {
+    purchases: rows.map(({ seller_key, tracker_key, ...r }) => ({
+      ...r,
+      currency: r.seller_label !== null
+        ? storeCurrency(seller_key, r.seller_label)
+        : storeCurrency(tracker_key, r.tracker_url),
+    })),
+    total,
+  };
 }
 
 /**

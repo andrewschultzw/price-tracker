@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { currencyFor, formatMoney, formatMoneyShort, STORE_CURRENCIES } from './money';
+import { currencyFor, currencySymbol, formatMoney, formatMoneyShort, formatTotals, totalsByCurrency, STORE_CURRENCIES } from './money';
 
 describe('currencyFor', () => {
   it.each([
@@ -71,5 +71,44 @@ describe('formatMoney', () => {
     expect(formatMoneyShort(19.5)).toBe('$19.5');
     expect(formatMoneyShort(19.99)).toBe('$19.99');
     expect(formatMoneyShort(20, 'GBP')).toBe('£20');
+  });
+
+  it('a value that is not finite reads "—", not "$∞" or "$NaN"', () => {
+    expect(formatMoney(Infinity)).toBe('—');
+    expect(formatMoney(-Infinity, 'GBP')).toBe('—');
+    expect(formatMoney(NaN)).toBe('—');
+    expect(formatMoneyShort(Infinity)).toBe('—');
+  });
+});
+
+describe('currencySymbol', () => {
+  it.each([['USD', '$'], ['GBP', '£'], ['EUR', '€'], ['CAD', 'CA$'], ['JPY', '¥']])('%s is %s', (c, sign) => {
+    expect(currencySymbol(c)).toBe(sign);
+  });
+});
+
+describe('totals by currency', () => {
+  const items = [
+    { v: 10, c: 'GBP' },
+    { v: 5, c: 'USD' },
+    { v: 2.5, c: 'GBP' },
+    { v: 100, c: 'EUR' },
+  ];
+
+  it('sums each currency apart', () => {
+    const totals = totalsByCurrency(items, i => i.v, i => i.c);
+    expect(Object.fromEntries(totals)).toEqual({ GBP: 12.5, USD: 5, EUR: 100 });
+  });
+
+  it('shows dollars first, then the largest', () => {
+    expect(formatTotals(totalsByCurrency(items, i => i.v, i => i.c))).toBe('$5.00 + €100.00 + £12.50');
+  });
+
+  it('one currency is one figure, as before', () => {
+    expect(formatTotals(new Map([['USD', 12.3]]))).toBe('$12.30');
+  });
+
+  it('none is empty', () => {
+    expect(formatTotals(new Map())).toBe('');
   });
 });

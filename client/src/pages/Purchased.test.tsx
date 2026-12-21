@@ -32,6 +32,33 @@ describe('Purchased admin page', () => {
     expect(screen.getByText('amazon.com')).toBeInTheDocument();
   });
 
+  it("shows each purchase in its store's currency, and totals each currency apart", async () => {
+    const row = (id: number, purchase_price: number, first_price: number, extra: Record<string, unknown>) => ({
+      id, tracker_id: id, tracker_name: `Made-up ${id}`, tracker_url: 'https://shop.example/w', seller_label: null,
+      purchase_price, first_price, quantity: 1, purchased_at: '2026-05-12T00:00:00Z', created_at: '2026-05-12T00:00:00Z',
+      tracker_url_id: null, ...extra,
+    });
+    vi.mocked(api.listPurchases).mockResolvedValue({
+      purchases: [
+        // The server says the currency (a share link's store)...
+        row(1, 20, 30, { tracker_url: 'https://amzn.eu/d/madeUp1', currency: 'GBP' }),
+        // ...an older server doesn't: the seller's link decides.
+        row(2, 15, 17, { seller_label: 'https://www.amazon.co.uk/dp/B0MADEUP02' }),
+        row(3, 40, 50, {}),
+      ],
+      total: 3,
+    });
+    render(<MemoryRouter><Purchased /></MemoryRouter>);
+    await screen.findByText('Made-up 1');
+    expect(screen.getByText('£20.00')).toBeInTheDocument();
+    expect(screen.getByText('£30.00')).toBeInTheDocument();
+    expect(screen.getByText('£17.00')).toBeInTheDocument();
+    expect(screen.getByText('$40.00')).toBeInTheDocument();
+    // Saved: £10 + £2 and $10; averages £6 and $10.
+    expect(screen.getByText('$10.00 + £12.00')).toBeInTheDocument();
+    expect(screen.getByText('$10.00 + £6.00')).toBeInTheDocument();
+  });
+
   it('renders an empty state when there are no purchases', async () => {
     vi.mocked(api.listPurchases).mockResolvedValue({ purchases: [], total: 0 });
     render(<MemoryRouter><Purchased /></MemoryRouter>);

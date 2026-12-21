@@ -71,6 +71,18 @@ describe('WishlistPublic', () => {
     expect(screen.getByText('$30.00')).toBeInTheDocument();
   });
 
+  it("goes by the server's currency for an item on a share link", async () => {
+    vi.spyOn(api, 'getPublicWishlist').mockResolvedValue({
+      display_name: null,
+      items: [{
+        tracker_id: 1, name: 'Made-up Kettle', url: 'https://amzn.eu/d/madeUp1', last_price: 24.5,
+        ai_verdict_tier: null, ai_verdict_reason: null, is_claimed: false, currency: 'EUR',
+      }],
+    } as Awaited<ReturnType<typeof api.getPublicWishlist>>);
+    renderAtToken('wl_x');
+    expect(await screen.findByText('€24.50')).toBeInTheDocument();
+  });
+
   it('renders "Already claimed" on items the visitor has not claimed', async () => {
     vi.spyOn(api, 'getPublicWishlist').mockResolvedValue({
       display_name: 'Alice',

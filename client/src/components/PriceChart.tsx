@@ -6,8 +6,10 @@ import { formatMoney, formatMoneyShort } from '../lib/money'
 interface Props {
   data: PriceRecord[]
   threshold?: number | null
-  /** The store's currency (lib/money.ts currencyFor); US dollars if left out. */
+  /** The tracker's currency (lib/money.ts currencyFor); US dollars if left out. */
   currency?: string
+  /** A seller's currency, by its link; the tracker's if left out. */
+  currencyOfSeller?: (sellerUrl: string) => string
 }
 
 function formatDate(dateStr: string): string {
@@ -20,7 +22,7 @@ function formatTime(dateStr: string): string {
   return d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 }
 
-export default function PriceChart({ data, threshold, currency = 'USD' }: Props) {
+export default function PriceChart({ data, threshold, currency = 'USD', currencyOfSeller }: Props) {
   if (data.length === 0) {
     return (
       <div className="flex items-center justify-center h-64 text-text-muted text-sm">
@@ -30,6 +32,12 @@ export default function PriceChart({ data, threshold, currency = 'USD' }: Props)
   }
 
   const { rows, sellers, isSingleSeller } = buildChartData(data)
+  const currencyOf = (sellerUrl: string | undefined) =>
+    sellerUrl && currencyOfSeller ? currencyOfSeller(sellerUrl) : currency
+  // The axis carries a currency only when every line is in it; sellers in
+  // several stores' currencies share an axis of plain numbers.
+  const lineCurrencies = new Set(sellers.length ? sellers.map(s => currencyOf(s.url)) : [currency])
+  const axisCurrency = lineCurrencies.size === 1 ? [...lineCurrencies][0] : null
 
   // Attach display-friendly fields to each row without mutating the original.
   // recharts reads these via dataKey so they need to live on the row object.
@@ -77,7 +85,7 @@ export default function PriceChart({ data, threshold, currency = 'USD' }: Props)
           stroke="#64748b"
           fontSize={12}
           tickLine={false}
-          tickFormatter={(v: number) => formatMoneyShort(v, currency)}
+          tickFormatter={(v: number) => (axisCurrency ? formatMoneyShort(v, axisCurrency) : String(v))}
         />
         <Tooltip
           contentStyle={{
@@ -92,7 +100,7 @@ export default function PriceChart({ data, threshold, currency = 'USD' }: Props)
             // the friendly hostname label for the tooltip.
             const seller = sellers.find(s => s.key === name)
             const label = seller?.label || 'Price'
-            return [formatMoney(Number(value), currency), label]
+            return [formatMoney(Number(value), currencyOf(seller?.url)), label]
           }}
           labelFormatter={(_label: unknown, payload: unknown) => {
             const items = payload as Array<{ payload: { time: string } }> | undefined

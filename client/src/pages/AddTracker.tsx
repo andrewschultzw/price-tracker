@@ -4,6 +4,7 @@ import { Loader2, CheckCircle, ChevronDown, ChevronRight, Info, RotateCw } from 
 import { createTracker, testScrape } from '../api'
 import { localizeTimes } from '../lib/local-time'
 import { LinkedText } from '../components/SafeLink'
+import { currencyFor, currencySymbol, formatMoney } from '../lib/money'
 import type { ScrapeResult, TrackerUrlCondition } from '../types'
 import useTitle from '../useTitle'
 import {
@@ -62,6 +63,9 @@ export default function AddTracker() {
     detectResult && !detectResult.outOfStock && detectResult.price != null
       ? detectResult.price
       : null
+  // The store's currency: the preview's (the page it read, so a share link
+  // counts as where it led), else the link as typed.
+  const currency = detectResult?.currency ?? currencyFor(url)
 
   const intervalErr = intervalError(interval)
   const advancedHasError = Boolean(intervalErr || advancedServerError)
@@ -251,7 +255,7 @@ export default function AddTracker() {
           ) : (
             <div className="mt-2 flex items-center gap-2 text-sm text-success bg-success/10 rounded-lg px-3 py-2">
               <CheckCircle className="w-4 h-4" />
-              Found: ${detectResult.price!.toFixed(2)} (via {detectResult.strategy})
+              Found: {formatMoney(detectResult.price!, currency)} (via {detectResult.strategy})
             </div>
           ))}
           {detectError && (
@@ -312,7 +316,7 @@ export default function AddTracker() {
 
         <div>
           <label htmlFor="add-target" className="block text-sm font-medium text-text-muted mb-1.5">
-            Target Price ($)
+            Target Price ({currencySymbol(currency)})
           </label>
           <input
             id="add-target"

@@ -27,6 +27,16 @@ describe('AddTrackerModal', () => {
     expect(api.getTrackers).toHaveBeenCalledTimes(1);
   });
 
+  it("shows each tracker's price in its store's currency", async () => {
+    vi.mocked(api.getTrackers).mockResolvedValue([
+      { id: 1, name: 'Made-up Kettle', last_price: 24.5, url: 'https://amzn.eu/d/madeUp1', normalized_url: 'amazon.co.uk/dp/b0madeup01' },
+      { id: 2, name: 'Made-up Lamp', last_price: 30, url: 'https://shop.example/lamp', normalized_url: null },
+    ] as unknown as Tracker[]);
+    renderModal();
+    expect(await screen.findByText('£24.50')).toBeInTheDocument();
+    expect(screen.getByText('$30.00')).toBeInTheDocument();
+  });
+
   it('shows the error when the list fails to load', async () => {
     vi.mocked(api.getTrackers).mockRejectedValue(new Error('Request failed: 500'));
     renderModal();
