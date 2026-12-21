@@ -447,7 +447,29 @@ describe('a new tracker whose preview price already meets its target', () => {
     expect(notifications(res.body.id)).toBe(0);
     expect(error).not.toHaveBeenCalled();
     expect(info).toHaveBeenCalledWith(
-      { trackerId: res.body.id, trackerUrlId: sellerId, channels: ['discord'] },
+      { trackerId: res.body.id, trackerUrlId: sellerId, channels: ['discord'], err: expect.any(Error) },
+      'Price alert sent in the background; its seller was deleted meanwhile, so it is not recorded',
+    );
+  });
+
+  it('a seller deleted while its alert is sent (its tracker kept): nothing to record, no error', async () => {
+    const t = createTracker({ user_id: userId, name: 'Widget', url: URL, threshold_price: 60 });
+    let answer!: (ok: boolean) => void;
+    vi.mocked(sendDiscordPriceAlert).mockImplementationOnce(() => new Promise<boolean>(r => { answer = r; }));
+    const error = vi.spyOn(logger, 'error');
+    const info = vi.spyOn(logger, 'info');
+    const res = await request(app).post(`/api/trackers/${t.id}/urls`).set('Cookie', cookie)
+      .send({ url: 'https://other-shop.example/p/widget' });
+    expect(res.status).toBe(201);
+    const added = (res.body as Array<{ id: number; url: string }>).find(s => s.url.includes('other-shop'))!;
+    getDb().prepare('DELETE FROM tracker_urls WHERE id = ?').run(added.id);
+
+    answer(true);
+    await waitForBackgroundAlerts();
+    expect(notifications(t.id)).toBe(0);
+    expect(error).not.toHaveBeenCalled();
+    expect(info).toHaveBeenCalledWith(
+      expect.objectContaining({ trackerId: t.id, trackerUrlId: added.id, channels: ['discord'] }),
       'Price alert sent in the background; its seller was deleted meanwhile, so it is not recorded',
     );
   });

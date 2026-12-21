@@ -558,7 +558,8 @@ export async function checkTrackerUrl(
           // missing. A seller deleted meanwhile leaves nothing to record
           // it against, and nothing to cool down.
           if (!getTrackerUrlById(seller.id)) {
-            logger.info({ trackerId: tracker.id, trackerUrlId: seller.id, channels: sent }, 'Price alert sent in the background; its seller was deleted meanwhile, so it is not recorded');
+            // err kept: it is the foreign key's, unless something else failed too.
+            logger.info({ trackerId: tracker.id, trackerUrlId: seller.id, channels: sent, err }, 'Price alert sent in the background; its seller was deleted meanwhile, so it is not recorded');
             return;
           }
           logger.error({ trackerId: tracker.id, trackerUrlId: seller.id, channels: sent, err }, 'Price alert sent in the background, but recording it failed');
