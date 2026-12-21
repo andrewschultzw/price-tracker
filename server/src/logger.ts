@@ -20,8 +20,9 @@ const MAX_VALUES = 1000;
  * Field names that hold a secret (credentials, cookies, keys), compared in
  * lower case with "-" and "_" taken out: a value under one of them is
  * logged as "[redacted]". Also any name ending in token, secret, password,
- * secretkey or privatekey (resetToken, client_secret, newPassword,
- * vapidPrivateKey). `pass` is nodemailer's `auth.pass`.
+ * passwordhash, secretkey or privatekey (resetToken, client_secret,
+ * newPassword, password_hash, vapidPrivateKey). `pass` is nodemailer's
+ * `auth.pass`.
  */
 const SECRET_FIELDS = new Set([
   'authorization', 'proxyauthorization', 'cookie', 'cookies', 'setcookie', 'apikey', 'xapikey', 'agentkey', 'xagentkey',
@@ -30,7 +31,7 @@ const SECRET_FIELDS = new Set([
 
 export function isSecretField(name: string): boolean {
   const k = name.toLowerCase().replace(/[-_]/g, '');
-  return SECRET_FIELDS.has(k) || /(token|secret|password|secretkey|privatekey)$/.test(k);
+  return SECRET_FIELDS.has(k) || /(token|secret|password|passwordhash|secretkey|privatekey)$/.test(k);
 }
 
 /**
@@ -43,7 +44,7 @@ function redacted(value: unknown): unknown {
 }
 
 /**
- * Node's `rawHeaders`: names and values in turn (['Authorization', 'Bearer
+ * Node's `rawHeaders` (or `rawTrailers`): names and values in turn (['Authorization', 'Bearer
  * x', 'Host', 'h']). The value after a secret's name is redacted; the rest
  * go through `walk`.
  */
@@ -54,7 +55,8 @@ function scrubRawHeaders(list: unknown[], walk: (v: unknown) => unknown): unknow
   });
 }
 
-const isRawHeaders = (key: string, v: unknown): v is unknown[] => key.toLowerCase() === 'rawheaders' && Array.isArray(v);
+const isRawHeaders = (key: string, v: unknown): v is unknown[] =>
+  (key.toLowerCase() === 'rawheaders' || key.toLowerCase() === 'rawtrailers') && Array.isArray(v);
 
 /**
  * Binary data (a Buffer, a typed array, an ArrayBuffer) as its size: its
@@ -115,8 +117,23 @@ export function scrubValue(value: unknown, depth = 0): unknown {
   return walk(value, depth, { left: MAX_VALUES });
 }
 
+const TOO_MUCH = '[too much to log]';
+/** The key that stands for an object's fields left unread. */
+const MORE_FIELDS = '[more fields]';
+
+/** The first `n` items of a Map's entries or a Set, without reading the rest. */
+function firstOf<T>(items: Iterable<T>, n: number): T[] {
+  const out: T[] = [];
+  if (n <= 0) return out;
+  for (const item of items) {
+    out.push(item);
+    if (out.length >= n) break;
+  }
+  return out;
+}
+
 function walk(value: unknown, depth: number, budget: { left: number }): unknown {
-  if (budget.left <= 0) return '[too much to log]';
+  if (budget.left <= 0) return TOO_MUCH;
   budget.left--;
   try {
     return scrubAny(value, depth, budget);
@@ -151,17 +168,38 @@ function scrubAny(value: unknown, depth: number, budget: { left: number }): unkn
     }
     if (read) return walk(json, depth + 1, budget);
   }
-  if (value instanceof Map) return walk(Object.fromEntries(value), depth + 1, budget);
-  if (value instanceof Set) return walk([...value], depth + 1, budget);
-  if (Array.isArray(value)) return value.map((v) => walk(v, depth + 1, budget));
+  // A Map or Set is copied only as far as the budget could walk it.
+  if (value instanceof Map) return walk(Object.fromEntries(firstOf(value, budget.left + 1)), depth + 1, budget);
+  if (value instanceof Set) return walk(firstOf(value, budget.left + 1), depth + 1, budget);
+  if (Array.isArray(value)) {
+    const items: unknown[] = [];
+    for (let i = 0; i < value.length; i++) {
+      // Checked before the item is read: once spent, the rest aren't.
+      if (budget.left <= 0) {
+        items.push(TOO_MUCH);
+        break;
+      }
+      items.push(walk(value[i], depth + 1, budget));
+    }
+    return items;
+  }
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(value)) {
     // toJSON (if it's here, it threw) is how to log the value, not part of it.
     if (DROPPED_FIELDS.includes(key) || key === 'toJSON') continue;
+    // Checked before the field (maybe a getter) is read: once spent, the
+    // rest aren't, and one marker stands for them.
+    if (budget.left <= 0) {
+      out[MORE_FIELDS] = TOO_MUCH;
+      break;
+    }
     try {
       const v = (value as Record<string, unknown>)[key];
       if (typeof v === 'function') continue;
-      if (isSecretField(key)) out[key] = redacted(v);
+      if (isSecretField(key)) {
+        budget.left--;
+        out[key] = redacted(v);
+      }
       else if (isRawHeaders(key, v)) out[key] = scrubRawHeaders(v, (x) => walk(x, depth + 2, budget));
       else out[key] = walk(v, depth + 1, budget);
     } catch {

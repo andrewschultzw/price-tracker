@@ -7,6 +7,10 @@ import express from 'express';
 import request from 'supertest';
 import pino, { type Logger } from 'pino';
 import { crashHandler, createCrashLogger, rememberRequest } from './crash-handlers.js';
+import { scrubValue } from '../logger.js';
+
+// Getter reads, counted by the budget tests.
+let reads = 0;
 
 function fakeLogger(flushes = true) {
   const fatal = vi.fn();
@@ -195,6 +199,48 @@ describe('crashHandler', () => {
     const text = fatal.mock.calls[0][0].reason as string;
     expect(text).toContain('E_MADE_UP');
     expect(text).toContain('[too much to log]');
+  });
+
+  it.each([
+    ['one wide object', () => {
+      const o: Record<string, unknown> = {};
+      for (let i = 0; i < 5000; i++) Object.defineProperty(o, `f${i}`, { enumerable: true, get: () => { reads++; return i; } });
+      return o;
+    }],
+    ['one long array', () => Array.from({ length: 5000 }, (_, i) => ({ get v() { reads++; return i; } }))],
+    ['one big Map', () => new Map(Array.from({ length: 5000 }, (_, i) => [`k${i}`, { get v() { reads++; return i; } }]))],
+    ['one big Set', () => new Set(Array.from({ length: 5000 }, (_, i) => ({ get v() { reads++; return i; } })))],
+  ])('%s: the fields past the limit are not read, and one marker stands for them', (_label, make) => {
+    reads = 0;
+    const out = scrubValue(make());
+    expect(reads).toBeLessThanOrEqual(1000);
+    const values = Array.isArray(out) ? out : Object.values(out as object);
+    expect(values.length).toBeLessThanOrEqual(1001);
+    expect(values.at(-1)).toBe('[too much to log]');
+  });
+
+  it('a big Map or Set is not iterated past the limit', () => {
+    let steps = 0;
+    class CountingMap<K, V> extends Map<K, V> {
+      *[Symbol.iterator](): MapIterator<[K, V]> { for (const e of super[Symbol.iterator]()) { steps++; yield e; } return undefined; }
+    }
+    class CountingSet<T> extends Set<T> {
+      *[Symbol.iterator](): SetIterator<T> { for (const e of super[Symbol.iterator]()) { steps++; yield e; } return undefined; }
+    }
+    scrubValue(new CountingMap(Array.from({ length: 100_000 }, (_, i) => [i, i])));
+    expect(steps).toBeLessThanOrEqual(1001);
+    steps = 0;
+    scrubValue(new CountingSet(Array.from({ length: 100_000 }, (_, i) => i)));
+    expect(steps).toBeLessThanOrEqual(1001);
+  });
+
+  it('password hashes and rawTrailers pairs are redacted', () => {
+    const out = JSON.stringify(scrubValue({
+      password_hash: 'SECRETA', passwordHash: 'SECRETB',
+      rawTrailers: ['X-Made-Up', 'ok', 'Authorization', 'Bearer SECRETC'],
+    }));
+    for (const s of 'ABC') expect(out).not.toContain(`SECRET${s}`);
+    expect(out).toContain('X-Made-Up');
   });
 
   it('a value nothing of which can be read is logged as unreadable, and the process still exits', () => {
