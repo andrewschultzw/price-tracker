@@ -82,8 +82,10 @@ describe('a page load that cannot tell who is signed in', () => {
     expect(alert.textContent).toContain("Couldn't check whether you're signed in.");
     expect(alert.querySelector('button')).toBeNull();
     const first = screen.getByRole('button', { name: /try again/i });
-    // The panel focuses its button in an effect, which can run just after the
-    // alert is on screen: wait for it, as for the retry below.
+    // The panel focuses its button in an effect, which React runs in a later
+    // task than the one that shows the alert, and findByRole can return
+    // before it (which comes first depends on load): wait for it, as for the
+    // retry below.
     await waitFor(() => expect(document.activeElement).toBe(first));
 
     fireEvent.click(first);
@@ -101,6 +103,9 @@ describe('a page load that cannot tell who is signed in', () => {
       elsewhere.focus();
       renderAt('/settings');
       await screen.findByRole('button', { name: /try again/i });
+      // The panel's focus effect can run just after the button appears: give
+      // it time, so a late grab fails here too.
+      await new Promise(resolve => setTimeout(resolve, 50));
       expect(document.activeElement).toBe(elsewhere);
     } finally {
       elsewhere.remove();
