@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 import { getPublicSavings } from '../api';
 import type { SavingsSummary } from '../types';
+import { currencySymbol, formatMoney, formatTotals, savingsTotals } from '../lib/money';
 import useTitle from '../useTitle';
 
 /**
@@ -44,19 +45,37 @@ export default function Savings() {
     month: 'long',
     year: 'numeric',
   });
-  // Cumulative running total per month for the area chart. Keeps the
-  // shape monotonically non-decreasing so the chart reads as "growth
-  // over time" rather than "monthly burst".
-  let running = 0;
-  const series = data.monthly.map(m => ({
-    month: m.month,
-    cumulative: (running += m.saved),
-  }));
+  // A figure per currency: pounds and dollars can't be added. An older
+  // server sends dollars only.
+  const totals = savingsTotals(data);
+  const byCurrency: Record<string, Array<{ month: string; saved: number }>> = { USD: data.monthly, ...data.monthly_by_currency };
+  // Nothing saved yet in any currency: a flat dollar line, as before.
+  const currencies = totals.size === 0
+    ? ['USD']
+    : [...totals.keys()].sort((a, b) => (a === 'USD' ? -1 : b === 'USD' ? 1 : (totals.get(b) ?? 0) - (totals.get(a) ?? 0)));
+  // Cumulative running total per month and currency for the area chart, one
+  // area each. Keeps the shape monotonically non-decreasing so the chart
+  // reads as "growth over time" rather than "monthly burst".
+  const months = [...new Set(currencies.flatMap(c => (byCurrency[c] ?? []).map(m => m.month)))].sort();
+  const running = new Map<string, number>();
+  const series = months.map(month => {
+    const row: Record<string, string | number> = { month };
+    for (const c of currencies) {
+      const saved = (byCurrency[c] ?? []).find(m => m.month === month)?.saved ?? 0;
+      running.set(c, (running.get(c) ?? 0) + saved);
+      row[c] = running.get(c)!;
+    }
+    return row;
+  });
+  // One currency: its sign on the axis. Several: plain numbers there, and
+  // each in its own currency in the tooltip.
+  const axisCurrency = currencies.length === 1 ? currencies[0] : null;
+  const COLORS = ['#22c55e', '#38bdf8', '#f59e0b', '#a78bfa'];
 
   return (
     <div className="max-w-3xl mx-auto px-4 py-12 text-center">
       <div className="text-5xl sm:text-6xl font-bold text-success tracking-tight">
-        ${data.total_saved.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+        {formatTotals(totals, { grouped: true }) || formatMoney(0)}
       </div>
       <div className="text-text-muted mt-3">
         saved across {data.purchase_count} purchases since {since}
@@ -70,7 +89,7 @@ export default function Savings() {
               stroke="#64748b"
               fontSize={12}
               tickLine={false}
-              tickFormatter={(v: number) => `$${v}`}
+              tickFormatter={(v: number) => (axisCurrency ? `${currencySymbol(axisCurrency)}${v}` : String(v))}
             />
             <Tooltip
               contentStyle={{
@@ -80,9 +99,14 @@ export default function Savings() {
                 color: '#f1f5f9',
                 fontSize: '13px',
               }}
-              formatter={(v: unknown) => [`$${Number(v).toFixed(2)}`, 'Cumulative']}
+              formatter={(v: unknown, name: unknown) => [
+                formatMoney(Number(v), String(name)),
+                currencies.length > 1 ? `Cumulative (${String(name)})` : 'Cumulative',
+              ]}
             />
-            <Area type="monotone" dataKey="cumulative" stroke="#22c55e" fill="#22c55e33" strokeWidth={2} />
+            {currencies.map((c, i) => (
+              <Area key={c} type="monotone" dataKey={c} name={c} stroke={COLORS[i % COLORS.length]} fill={`${COLORS[i % COLORS.length]}33`} strokeWidth={2} />
+            ))}
           </AreaChart>
         </ResponsiveContainer>
       </div>

@@ -168,9 +168,10 @@ export async function sendDiscordBasketAlert(
   aiCommentary?: string | null,
 ): Promise<boolean> {
   if (basket.total === null) return false;
-  const savings = (project.target_total - basket.total).toFixed(2);
+  // Every amount in the basket's currency (one per basket; projects/basket.ts).
+  const c = basket.currency ?? 'USD';
   const memberLines = members
-    .map(m => `• ${m.tracker_name} — $${(m.last_price ?? 0).toFixed(2)}`)
+    .map(m => `• ${m.tracker_name} — ${formatMoney(m.last_price ?? 0, c)}`)
     .join('\n');
   const baseDescription = `${memberLines}`;
   const description = aiCommentary
@@ -182,9 +183,9 @@ export async function sendDiscordBasketAlert(
     color: 0x00c853,
     description,
     fields: [
-      { name: 'Total', value: `$${basket.total.toFixed(2)}`, inline: true },
-      { name: 'Target', value: `$${project.target_total.toFixed(2)}`, inline: true },
-      { name: 'Savings', value: `$${savings}`, inline: true },
+      { name: 'Total', value: formatMoney(basket.total, c), inline: true },
+      { name: 'Target', value: formatMoney(project.target_total, c), inline: true },
+      { name: 'Savings', value: formatMoney(project.target_total - basket.total, c), inline: true },
       { name: 'Items', value: String(basket.item_count), inline: true },
     ],
   };

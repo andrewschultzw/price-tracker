@@ -7,6 +7,7 @@ import { BasketTotalCard } from '../components/BasketTotalCard';
 import { BasketMembersTable } from '../components/BasketMembersTable';
 import { AddTrackerModal } from '../components/AddTrackerModal';
 import { RecentAlertsSection } from '../components/RecentAlertsSection';
+import { basketCurrency, formatBasketMoney } from '../lib/basket';
 
 export default function ProjectDetailPage() {
   const { id: idParam } = useParams<{ id: string }>();
@@ -113,7 +114,7 @@ export default function ProjectDetailPage() {
                 />
               ) : (
                 <span className="cursor-pointer" onClick={() => setEditingTarget(true)}>
-                  ${data.project.target_total.toFixed(2)}
+                  {formatBasketMoney(data.project.target_total, basketCurrency(data.members))}
                 </span>
               )}
             </div>
@@ -146,7 +147,7 @@ export default function ProjectDetailPage() {
 
       <div className="bg-surface border border-border rounded-xl p-4 sm:p-6">
         <h2 className="font-semibold mb-3">Recent alerts</h2>
-        <RecentAlertsSection notifications={data.recent_notifications} />
+        <RecentAlertsSection notifications={data.recent_notifications} currency={basketCurrency(data.members)} />
       </div>
 
       {showAddModal && (

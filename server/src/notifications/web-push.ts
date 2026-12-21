@@ -157,7 +157,8 @@ export async function sendWebPushBasketAlert(
   if (basket.total === null) return false;
 
   const title = `Bundle Ready: ${project.name}`;
-  const baseBody = `$${basket.total.toFixed(2)} / $${project.target_total.toFixed(2)} target (${basket.item_count} items)`;
+  const c = basket.currency ?? 'USD';
+  const baseBody = `${formatMoney(basket.total, c)} / ${formatMoney(project.target_total, c)} target (${basket.item_count} items)`;
   const body = aiCommentary ? `${baseBody} — ${aiCommentary}` : baseBody;
 
   return dispatchToAllSubs(userId, {

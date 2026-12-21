@@ -32,6 +32,20 @@ function makeMembers(): BasketMember[] {
   ];
 }
 
+describe("sendEmailBasketAlert: the basket's currency", () => {
+  it('subject, text and HTML in pounds; no dollar sign', async () => {
+    sentMessages.length = 0;
+    const members = makeMembers().map(m => ({ ...m, currency: 'GBP' }));
+    await sendEmailBasketAlert(makeProject(), { ...makeBasket(), currency: 'GBP' }, members, 'user@example.com');
+    const msg = sentMessages[sentMessages.length - 1];
+    expect(msg.subject).toContain('£80.00');
+    expect(msg.text).toContain('Total: £80.00 (target £100.00, savings £20.00)');
+    expect(msg.text).toContain('£30.00');
+    expect(msg.html).toContain('£50.00');
+    expect(`${msg.subject}${msg.text}${msg.html}`).not.toContain('$');
+  });
+});
+
 describe('sendEmailBasketAlert', () => {
   beforeEach(() => { sentMessages.length = 0; });
 

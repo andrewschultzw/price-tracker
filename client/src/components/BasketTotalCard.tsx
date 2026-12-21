@@ -1,5 +1,6 @@
 import type { Project, BasketMember } from '../types';
-import { deriveBasketTotal, deriveCompositeVerdict } from '../lib/basket';
+import { basketCurrency, deriveBasketTotal, deriveCompositeVerdict, formatBasketMoney } from '../lib/basket';
+import { formatTotals, totalsByCurrency } from '../lib/money';
 import { VerdictPill } from './VerdictPill';
 
 interface Props {
@@ -9,6 +10,12 @@ interface Props {
 
 export function BasketTotalCard({ project, members }: Props) {
   const total = deriveBasketTotal(members);
+  const currency = basketCurrency(members);
+  // Items in different currencies: a figure per currency, no single total.
+  const priced = members.filter(m => m.last_price !== null);
+  const mixed = currency === null
+    ? formatTotals(totalsByCurrency(priced, m => m.last_price as number, m => m.currency ?? 'USD'))
+    : null;
   const verdict = deriveCompositeVerdict(project, members);
   const gap = total !== null ? total - project.target_total : null;
   const pct = total !== null ? Math.min(100, Math.round((total / project.target_total) * 100)) : 0;
@@ -18,15 +25,18 @@ export function BasketTotalCard({ project, members }: Props) {
       <div className="flex flex-wrap items-center gap-3 mb-3">
         <VerdictPill tier={verdict} reason={null} size="md" />
         <div className="text-2xl font-bold">
-          {total !== null ? `$${total.toFixed(2)}` : '—'}{' '}
+          {total !== null ? formatBasketMoney(total, currency) : (mixed || '—')}{' '}
           <span className="text-base font-normal text-text-muted">
-            / ${project.target_total.toFixed(2)}
+            / {formatBasketMoney(project.target_total, currency)}
           </span>
         </div>
         {gap !== null && (
           <div className={`text-sm font-medium ${gap > 0 ? 'text-warning' : 'text-success'}`}>
-            {gap > 0 ? `▲ $${gap.toFixed(2)} over target` : `▼ $${Math.abs(gap).toFixed(2)} under target`}
+            {gap > 0 ? `▲ ${formatBasketMoney(gap, currency)} over target` : `▼ ${formatBasketMoney(Math.abs(gap), currency)} under target`}
           </div>
+        )}
+        {mixed !== null && (
+          <div className="text-sm text-text-muted">Items in different currencies: no single total, and no bundle alert.</div>
         )}
       </div>
       <div className="w-full h-2 bg-bg rounded overflow-hidden">

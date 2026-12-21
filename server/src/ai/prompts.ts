@@ -140,6 +140,7 @@ ${HALLUCINATION_GUARD}`;
 
   const userText = `${JSON.stringify({
     project_name: ctx.project.name,
+    currency: ctx.basket.currency ?? 'USD',
     basket_total: ctx.basket.total,
     target_total: ctx.basket.target_total,
     savings: ctx.basket.total !== null ? ctx.basket.target_total - ctx.basket.total : null,

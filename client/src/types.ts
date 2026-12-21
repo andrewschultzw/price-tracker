@@ -187,7 +187,9 @@ export type IneligibleReason =
   | 'no_items'
   | 'item_missing_price'
   | 'item_errored'
-  | 'over_target';
+  | 'over_target'
+  // Its items are in different currencies: their prices can't be added up.
+  | 'mixed_currency';
 
 export interface Project {
   id: number;
@@ -208,6 +210,8 @@ export interface BasketMember {
   position: number;
   ai_verdict_tier: 'BUY' | 'WAIT' | 'HOLD' | null;
   ai_verdict_reason: string | null;
+  /** Its tracker's store's currency; last_price is in it (absent from older servers: dollars). */
+  currency?: string;
 }
 
 export interface ProjectNotificationRecord {
@@ -271,10 +275,16 @@ export interface PurchaseWithTracker extends Purchase {
 }
 
 export interface SavingsSummary {
+  /** Dollars only (purchases in US stores). */
   total_saved: number;
   purchase_count: number;
   since: string | null;
+  /** Dollars only, as total_saved. */
   monthly: Array<{ month: string; saved: number }>;
+  /** Saved in each currency, dollars first (absent from older servers). */
+  totals?: Array<{ currency: string; saved: number }>;
+  /** Each currency's monthly savings (absent from older servers). */
+  monthly_by_currency?: Record<string, Array<{ month: string; saved: number }>>;
 }
 
 /**
