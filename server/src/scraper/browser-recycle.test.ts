@@ -33,12 +33,14 @@ vi.mock('playwright', () => ({ chromium: { launch: async () => fakeBrowser() } }
 
 import { closeBrowser, fetchPageContent, SCRAPE_HARD_TIMEOUT_MS } from './browser.js';
 import { ADMIN_POLICY } from '../net/egress.js';
+import { logger } from '../logger.js';
 
 describe('a recycle after a hard timeout closes only the browser that timed out', () => {
   afterEach(async () => {
     vi.useRealTimers();
     await closeBrowser();
     launched.length = 0;
+    vi.mocked(logger.info).mockClear();
   });
 
   it('a second timeout on an already recycled browser leaves the newer one, and the scrape on it, alone', async () => {
@@ -88,6 +90,23 @@ describe('a recycle after a hard timeout closes only the browser that timed out'
     expect(launched).toHaveLength(2);
   });
 
+  it('a browser already recycled is closed once: a later timeout on it does not wait on its close again', async () => {
+    vi.useFakeTimers();
+    await fetchPageContent('https://ok.example/item', ADMIN_POLICY);
+    launched[0].close.mockImplementation(() => new Promise(() => {}));
+    const first = fetchPageContent('https://wedge.example/a', ADMIN_POLICY).catch(e => e);
+    await vi.advanceTimersByTimeAsync(1_000);
+    let secondDone = false;
+    const second = fetchPageContent('https://wedge.example/b', ADMIN_POLICY).catch(e => e).finally(() => { secondDone = true; });
+    // First times out, its close hangs (bounded at 10 s); second times out 1 s later.
+    await vi.advanceTimersByTimeAsync(SCRAPE_HARD_TIMEOUT_MS);
+    expect(secondDone).toBe(true);
+    expect(await second).toMatchObject({ kind: 'timeout' });
+    expect(launched[0].close).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await first).toMatchObject({ kind: 'timeout' });
+  });
+
   it('a browser that went away on its own and was relaunched: a timeout on the old one leaves the new one', async () => {
     vi.useFakeTimers();
     const wedged = fetchPageContent('https://wedge.example/a', ADMIN_POLICY).catch(e => e);
@@ -111,5 +130,9 @@ describe('a recycle after a hard timeout closes only the browser that timed out'
     expect(launched).toHaveLength(2);
     expect(launched[0].close).toHaveBeenCalled();
     expect(launched[1].close).toHaveBeenCalled();
+    // One was the shared browser, one wasn't: each logged as what it was.
+    const lines = vi.mocked(logger.info).mock.calls.map(c => c[0]);
+    expect(lines.filter(l => l === 'Recycled wedged Playwright browser')).toHaveLength(1);
+    expect(lines.filter(l => l === 'Closed a timed-out browser that was no longer the shared one')).toHaveLength(1);
   });
 });

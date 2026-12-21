@@ -77,6 +77,8 @@ const proxySessions = new WeakMap<BrowserContext, EgressProxySession>();
 // The browser each context was opened on, so a recycle after its timeout
 // closes that browser only (recycleBrowser).
 const contextBrowsers = new WeakMap<BrowserContext, Browser>();
+// Browsers a recycle has closed or is closing (one close each).
+const recycled = new WeakSet<Browser>();
 
 /**
  * A fresh context. A public-only one (every non-admin scrape) sends all its
@@ -134,16 +136,24 @@ export async function closeContextSafely(context: BrowserContext): Promise<void>
  * recycled after another scrape on it timed out, closed at shutdown, or
  * left behind by two launches at once), the shared browser is a newer one,
  * which other scrapes are using and which hasn't timed out, so it stays.
- * The timed-out one is closed either way (a no-op if it already was).
+ * The timed-out one is closed either way, once: a later timeout on a
+ * browser already closed (or being closed) here doesn't wait on it again.
  */
 export async function recycleBrowser(context: BrowserContext): Promise<void> {
   const b = contextBrowsers.get(context);
-  if (!b) return;
+  if (!b) {
+    // Every context comes from createContext, which records its browser.
+    logger.warn('A timed-out scrape ran on a browser that was never recorded; nothing recycled');
+    return;
+  }
+  if (recycled.has(b)) return;
+  recycled.add(b);
+  const shared = b === browser;
   // Swap out first so getBrowser() relaunches a clean instance.
-  if (b === browser) browser = null;
+  if (shared) browser = null;
   try {
     await withTimeout(b.close(), BROWSER_CLOSE_TIMEOUT_MS, 'browser.close');
-    logger.info('Recycled wedged Playwright browser');
+    logger.info(shared ? 'Recycled wedged Playwright browser' : 'Closed a timed-out browser that was no longer the shared one');
   } catch (err) {
     logger.warn({ err: String(err) }, 'browser recycle close failed/timed out; abandoning instance');
   }
