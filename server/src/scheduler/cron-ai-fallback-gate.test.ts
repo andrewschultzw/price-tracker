@@ -19,6 +19,7 @@ import {
 import { checkTrackerUrl } from './cron.js';
 import { extractPrice } from '../scraper/extractor.js';
 import { sendDiscordPriceAlert } from '../notifications/discord.js';
+import { logger } from '../logger.js';
 
 /**
  * The AI gate. An AI-fallback price on a seller with no deterministic price
@@ -153,6 +154,29 @@ describe('the AI gate', () => {
     expect(getTrackerUrlById(s)!.last_price).toBe(95);
     // Armed trackers arm a purchase instead of a plain alert.
     expect(count('SELECT COUNT(*) AS n FROM purchase_intents WHERE tracker_id = ?', t.id)).toBe(1);
+  });
+
+  it("an AI read stores the store's currency, and logs when the model said another", async () => {
+    const t = createTracker({ name: 'Widget', url: ASIN_URL, threshold_price: 10, user_id: userId });
+    const s = primarySellerId(t.id);
+    seedHistory(t.id, s, 99, null, 5);
+    const warn = vi.spyOn(logger, 'warn');
+
+    vi.mocked(extractPrice).mockResolvedValueOnce({ price: 95, currency: 'CAD', strategy: 'ai_fallback', finalUrl: ASIN_URL });
+    await checkTrackerUrl(s);
+    expect(getDb().prepare("SELECT currency FROM price_history WHERE source = 'ai_fallback'").pluck().all()).toEqual(['USD']);
+    const mismatch = warn.mock.calls.filter(c => String(c[1]).startsWith('ai_fallback_currency_mismatch'));
+    expect(mismatch).toHaveLength(1);
+    expect(mismatch[0][0]).toEqual({ trackerId: t.id, trackerUrlId: s, storeCurrency: 'USD', modelCurrency: 'CAD' });
+
+    // The model agreeing, or a structured read, logs nothing.
+    warn.mockClear();
+    mockScrape(94, 'ai_fallback');
+    await checkTrackerUrl(s);
+    vi.mocked(extractPrice).mockResolvedValueOnce({ price: 93, currency: 'EUR', strategy: 'json-ld', finalUrl: ASIN_URL });
+    await checkTrackerUrl(s);
+    expect(warn.mock.calls.filter(c => String(c[1]).startsWith('ai_fallback_currency_mismatch'))).toHaveLength(0);
+    warn.mockRestore();
   });
 
   it('AI-only history does not open the gate', async () => {

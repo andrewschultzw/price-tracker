@@ -279,6 +279,18 @@ describe('sendWebPushPriceAlert', () => {
     expect(payload.title).not.toContain('(Warehouse)');
     expect(payload.title).not.toContain('(New)');
   });
+
+  it("shows every amount in the price's store's currency", async () => {
+    const u = seedUser();
+    upsertWebPushSubscription({ user_id: u, endpoint: 'https://fcm.googleapis.com/fcm/send/E', p256dh_key: 'P', auth_key: 'A', device_label: null, user_agent: null });
+    sendNotificationMock.mockResolvedValue({ statusCode: 201 });
+
+    await sendWebPushPriceAlert(makeTracker(u, { last_price: 300 }), 279, u, null, null, 'warehouse', null, 'GBP');
+
+    const payload = JSON.parse(sendNotificationMock.mock.calls[0][1]);
+    expect(payload.title).toContain('£279.00 (Warehouse)');
+    expect(JSON.stringify(payload)).not.toContain('$');
+  });
 });
 
 describe('sendWebPushBasketAlert', () => {

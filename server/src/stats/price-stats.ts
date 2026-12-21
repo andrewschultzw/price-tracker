@@ -11,6 +11,8 @@
  * unit-testable; callers pass `nowMs` explicitly.
  */
 
+import { formatMoney } from '../lib/currency.js';
+
 export type LowTier = 'low_30d' | 'low_90d' | 'low_all_time';
 export type LowAlertMode = 'all' | 'record_only' | 'off';
 export type ThresholdStaleness = 'stale_low' | 'stale_high' | null;
@@ -207,11 +209,11 @@ export function lowTierLabel(tier: LowTier): string {
  * Human context line appended to alert bodies, e.g.
  * "Lowest price ever seen (prev. $429.00 · 289 days tracked)".
  */
-export function formatLowContext(tier: LowTier, stats: PriceStats): string {
+export function formatLowContext(tier: LowTier, stats: PriceStats, currency: string = 'USD'): string {
   const prev =
     tier === 'low_all_time' ? stats.all.min :
     tier === 'low_90d' ? stats.w90.min :
     stats.w30.min;
-  const prevPart = prev !== null ? `prev. $${prev.toFixed(2)} · ` : '';
+  const prevPart = prev !== null ? `prev. ${formatMoney(prev, currency)} · ` : '';
   return `${TIER_LABEL[tier]} (${prevPart}${stats.spanDays} days tracked)`;
 }

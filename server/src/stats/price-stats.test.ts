@@ -166,4 +166,11 @@ describe('formatLowContext', () => {
       'Lowest price ever seen (prev. $429.00 · 289 days tracked)',
     );
   });
+
+  it("states the previous record in the store's currency", () => {
+    const s = computePriceStats(flat(429, 289), NOW);
+    expect(formatLowContext('low_all_time', s, 'GBP')).toBe(
+      'Lowest price ever seen (prev. £429.00 · 289 days tracked)',
+    );
+  });
 });

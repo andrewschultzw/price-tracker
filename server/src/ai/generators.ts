@@ -13,6 +13,7 @@ import {
   updateTrackerAIVerdict,
   updateTrackerAISummary,
   incrementAIFailureCount,
+  storeCurrency,
 } from '../db/queries.js';
 import { logger } from '../logger.js';
 
@@ -46,6 +47,9 @@ async function loadSignalsForTracker(trackerId: number) {
     communityLow,
   );
   if (!signals) return null;
+  // The tracker's store's currency, so the model and the confidence reasons
+  // write its prices with the right sign.
+  signals.currency = storeCurrency(tracker.normalized_url, tracker.url);
 
   return { tracker, signals, observations };
 }

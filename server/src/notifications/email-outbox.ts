@@ -11,6 +11,7 @@ import {
   type CombinedAlertItem,
   type EmailContent,
 } from './email.js';
+import { currencyFor } from '../lib/currency.js';
 
 /**
  * Email price alerts go through this outbox instead of straight to SMTP,
@@ -53,9 +54,16 @@ export interface EnqueueEmailAlertInput {
   confidence: Confidence | null;
   condition: TrackerUrlCondition | null;
   low: { tier: string; context: string } | null;
+  /** The store's currency (lib/currency.ts). Rows queued before it: their link's store's. */
+  currency?: string;
 }
 
 type Payload = Omit<EnqueueEmailAlertInput, 'userId' | 'trackerId' | 'trackerUrlId'>;
+
+/** A queued alert's currency; a row queued before it was stored goes by its link's store. */
+function payloadCurrency(p: Payload): string {
+  return p.currency ?? currencyFor(p.url);
+}
 
 interface OutboxRow {
   id: number;
@@ -281,7 +289,7 @@ function render(rows: OutboxRow[]): EmailContent {
     const { p } = kept[0];
     const single = buildPriceAlertEmail(
       { name: p.name, url: p.url, threshold_price: p.thresholdPrice },
-      p.price, p.aiCommentary, p.confidence, p.condition, p.low,
+      p.price, p.aiCommentary, p.confidence, p.condition, p.low, payloadCurrency(p),
     );
     if (!single) throw new Error('alert has neither a target nor a record-low reason');
     return single;
@@ -298,6 +306,7 @@ function render(rows: OutboxRow[]): EmailContent {
     aiCommentary: p.aiCommentary,
     condition: p.condition,
     low: p.low,
+    currency: payloadCurrency(p),
   }));
   return buildCombinedPriceAlertEmail(items);
 }

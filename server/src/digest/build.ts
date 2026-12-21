@@ -7,6 +7,8 @@
  * scheduling in cron.ts.
  */
 
+import { formatMoney } from '../lib/currency.js';
+
 export const DIGEST_TZ = 'America/Chicago';
 
 export interface DigestSettings {
@@ -70,6 +72,8 @@ export interface DigestData {
   staleThresholds: DigestStaleThreshold[];
   unclaimedWins: DigestUnclaimedWin[];
   footer: { active: number; paused: number; problem: number; checksThisWeek: number };
+  /** Each tracker's store's currency, by tracker id (lib/currency.ts); dollars if absent. */
+  currencies?: Record<number, string>;
 }
 
 export function isDigestEmpty(d: DigestData): boolean {
@@ -128,7 +132,9 @@ const TIER_SHORT: Record<string, string> = {
   low_all_time: 'ALL-TIME low',
 };
 
-const money = (v: number): string => `$${v.toFixed(2)}`;
+/** An amount in its tracker's store's currency. */
+const moneyFor = (d: DigestData) => (id: number, v: number): string =>
+  formatMoney(v, d.currencies?.[id] ?? 'USD');
 
 /**
  * Plain-text/markdown-ish rendering for ntfy, Discord, and the generic
@@ -136,23 +142,24 @@ const money = (v: number): string => `$${v.toFixed(2)}`;
  */
 export function renderDigestText(d: DigestData, publicUrl: string): { title: string; body: string } {
   const lines: string[] = [];
+  const money = moneyFor(d);
 
   if (d.drops.length > 0) {
     lines.push('📉 Biggest drops this week');
     for (const x of d.drops) {
-      lines.push(`  • ${x.name}: ${money(x.from)} → ${money(x.to)} (−${x.pct.toFixed(1)}%)`);
+      lines.push(`  • ${x.name}: ${money(x.tracker_id, x.from)} → ${money(x.tracker_id, x.to)} (−${x.pct.toFixed(1)}%)`);
     }
   }
   if (d.recordLows.length > 0) {
     lines.push('', '🏆 Record lows hit');
     for (const x of d.recordLows) {
-      lines.push(`  • ${x.name}: ${money(x.price)} — ${TIER_SHORT[x.tier] ?? x.tier}`);
+      lines.push(`  • ${x.name}: ${money(x.tracker_id, x.price)} — ${TIER_SHORT[x.tier] ?? x.tier}`);
     }
   }
   if (d.restocks.length > 0) {
     lines.push('', '📦 Back in stock');
     for (const x of d.restocks) {
-      lines.push(`  • ${x.name}: ${money(x.price)}`);
+      lines.push(`  • ${x.name}: ${money(x.tracker_id, x.price)}`);
     }
   }
   if (d.attention.length > 0) {
@@ -167,15 +174,15 @@ export function renderDigestText(d: DigestData, publicUrl: string): { title: str
     for (const x of d.staleThresholds) {
       lines.push(
         x.kind === 'stale_low'
-          ? `  • ${x.name}: target ${money(x.threshold)} is below anything ever seen`
-          : `  • ${x.name}: target ${money(x.threshold)} is at/above the typical price`,
+          ? `  • ${x.name}: target ${money(x.tracker_id, x.threshold)} is below anything ever seen`
+          : `  • ${x.name}: target ${money(x.tracker_id, x.threshold)} is at/above the typical price`,
       );
     }
   }
   if (d.unclaimedWins.length > 0) {
     lines.push('', '🛒 Hit your target, never bought');
     for (const x of d.unclaimedWins) {
-      lines.push(`  • ${x.name}: saw ${money(x.bestPrice)} (target ${money(x.threshold)}) ${x.daysAgo}d ago`);
+      lines.push(`  • ${x.name}: saw ${money(x.tracker_id, x.bestPrice)} (target ${money(x.tracker_id, x.threshold)}) ${x.daysAgo}d ago`);
     }
   }
 
@@ -194,6 +201,7 @@ function esc(s: string): string {
 
 /** Minimal HTML rendering for the email channel. */
 export function renderDigestHtml(d: DigestData, publicUrl: string): string {
+  const money = moneyFor(d);
   const section = (title: string, rows: string[]): string =>
     rows.length === 0
       ? ''
@@ -206,19 +214,19 @@ export function renderDigestHtml(d: DigestData, publicUrl: string): string {
 
   const html = [
     section('📉 Biggest drops this week', d.drops.map(x =>
-      `${link(x.tracker_id, x.name)}: ${money(x.from)} → <strong>${money(x.to)}</strong> (−${x.pct.toFixed(1)}%)`)),
+      `${link(x.tracker_id, x.name)}: ${money(x.tracker_id, x.from)} → <strong>${money(x.tracker_id, x.to)}</strong> (−${x.pct.toFixed(1)}%)`)),
     section('🏆 Record lows hit', d.recordLows.map(x =>
-      `${link(x.tracker_id, x.name)}: <strong>${money(x.price)}</strong> — ${TIER_SHORT[x.tier] ?? esc(x.tier)}`)),
+      `${link(x.tracker_id, x.name)}: <strong>${money(x.tracker_id, x.price)}</strong> — ${TIER_SHORT[x.tier] ?? esc(x.tier)}`)),
     section('📦 Back in stock', d.restocks.map(x =>
-      `${link(x.tracker_id, x.name)}: <strong>${money(x.price)}</strong>`)),
+      `${link(x.tracker_id, x.name)}: <strong>${money(x.tracker_id, x.price)}</strong>`)),
     section('⚠️ Needs attention', d.attention.map(x =>
       `${link(x.tracker_id, x.name)}: ${esc(x.status)}${x.daysSince !== null ? `, ${x.daysSince}d since last check` : ''} — ${esc(x.detail)}`)),
     section('🎯 Targets worth revisiting', d.staleThresholds.map(x =>
       x.kind === 'stale_low'
-        ? `${link(x.tracker_id, x.name)}: target ${money(x.threshold)} is below anything ever seen`
-        : `${link(x.tracker_id, x.name)}: target ${money(x.threshold)} is at/above the typical price`)),
+        ? `${link(x.tracker_id, x.name)}: target ${money(x.tracker_id, x.threshold)} is below anything ever seen`
+        : `${link(x.tracker_id, x.name)}: target ${money(x.tracker_id, x.threshold)} is at/above the typical price`)),
     section('🛒 Hit your target, never bought', d.unclaimedWins.map(x =>
-      `${link(x.tracker_id, x.name)}: saw <strong>${money(x.bestPrice)}</strong> (target ${money(x.threshold)}) ${x.daysAgo}d ago`)),
+      `${link(x.tracker_id, x.name)}: saw <strong>${money(x.tracker_id, x.bestPrice)}</strong> (target ${money(x.tracker_id, x.threshold)}) ${x.daysAgo}d ago`)),
   ].join('');
 
   return `<!doctype html>

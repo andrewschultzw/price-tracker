@@ -358,6 +358,9 @@ export interface NotificationHistoryRow {
   threshold_price: number
   sent_at: string
   channel: string | null
+  // The price's store's currency, from the page it was read on (older
+  // servers: absent; lib/money.ts alertCurrency then goes by the links).
+  currency?: string
   // Read-state (server migration v22). Null = unread.
   read_at?: string | null
 }

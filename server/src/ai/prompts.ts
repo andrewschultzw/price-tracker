@@ -6,7 +6,9 @@ import type { Project, BasketState, BasketMember } from '../projects/types.js';
 
 const TONE_BLOCK = `You are the deal-advisor inside a price-tracking app. Your tone is terse, factual, and helpful — like a knowledgeable friend texting a one-liner. Never use marketing language ("amazing deal!", "incredible savings!"). Never use exclamation points. Never reference yourself or the LLM nature of your output.`;
 
-const HALLUCINATION_GUARD = `STRICT RULE: Every quantitative claim in your output (percentile rankings, day counts, dollar amounts, "X-month low" phrases) must correspond to a value present in the signals object you are given. Do not invent percentiles, time windows, or comparisons not provided. If a signal is null, do not reference it. Only use values present in the signals object.`;
+const HALLUCINATION_GUARD = `STRICT RULE: Every quantitative claim in your output (percentile rankings, day counts, money amounts, "X-month low" phrases) must correspond to a value present in the signals object you are given. Do not invent percentiles, time windows, or comparisons not provided. If a signal is null, do not reference it. Only use values present in the signals object.
+
+Money amounts are in the ISO 4217 currency given as "currency" (US dollars when it is absent). Write each amount with that currency's sign (for example £ for GBP, € for EUR, CA$ for CAD); never write "$" for a currency other than USD.`;
 
 const REASON_KEY_GLOSSARY = `reasonKey meanings:
 - gathering_data: not enough history yet
@@ -89,12 +91,14 @@ export interface AlertCopyContext {
   // ("Strong buy — 12-month low, first time in 4 months."). Zero new
   // tokens at runtime since the block is ephemeral-cached.
   confidence?: Confidence | null;
+  /** The alert's price's currency (its store's); else the signals', else USD. */
+  currency?: string;
 }
 
 export function buildAlertCopyPrompt(ctx: AlertCopyContext): ClaudePromptInput {
   const systemText = `${TONE_BLOCK}
 
-You are composing a one-sentence punchy line to append to a price-drop alert. Reference the most striking signal (e.g., "12-month low", "matches February's drop", "first time below $X"). Length: max 120 characters. Output the sentence only.
+You are composing a one-sentence punchy line to append to a price-drop alert. Reference the most striking signal (e.g., "12-month low", "matches February's drop", "first time below <price>"). Length: max 120 characters. Output the sentence only.
 
 ${REASON_KEY_GLOSSARY}
 
@@ -102,6 +106,7 @@ ${HALLUCINATION_GUARD}`;
 
   const userText = `${JSON.stringify({
     tracker: ctx.trackerName,
+    currency: ctx.currency ?? ctx.signals.currency ?? 'USD',
     old_price: ctx.oldPrice,
     new_price: ctx.newPrice,
     reasonKey: ctx.reasonKey,

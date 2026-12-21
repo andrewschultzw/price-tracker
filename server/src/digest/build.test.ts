@@ -94,6 +94,31 @@ describe('renderDigestText', () => {
   });
 });
 
+describe("digest amounts in each tracker's store's currency", () => {
+  const data = (): DigestData => ({
+    ...fullData(),
+    currencies: { 1: 'GBP', 2: 'EUR', 4: 'CAD', 5: 'GBP', 6: 'USD' },
+  });
+
+  it('text: every section uses its tracker\'s currency; unknown trackers stay dollars', () => {
+    const { body } = renderDigestText(data(), 'https://x.test');
+    expect(body).toContain('Widget: £100.00 → £80.00 (−20.0%)');
+    expect(body).toContain('Gadget: €49.40 — ALL-TIME low');
+    expect(body).toContain('Whatsit: $199.00');
+    expect(body).toContain('Gizmo: target CA$10.00 is below anything ever seen');
+    expect(body).toContain('Thingamajig: saw £44.00 (target £50.00) 12d ago');
+  });
+
+  it('HTML: the same amounts', () => {
+    const html = renderDigestHtml(data(), 'https://x.test');
+    for (const s of ['£100.00', '£80.00', '€49.40', 'CA$10.00', '£44.00', '£50.00', '$199.00']) {
+      expect(html).toContain(s);
+    }
+    expect(html).not.toContain('$100.00');
+    expect(html).not.toContain('$49.40');
+  });
+});
+
 describe('renderDigestHtml', () => {
   it('links trackers and escapes HTML in names', () => {
     const data = fullData();

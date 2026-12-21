@@ -114,6 +114,21 @@ describe('record-low alerts (phase 1)', () => {
     expect(lastNotification(id)).toEqual({ alert_type: 'low_all_time', threshold_price: 0 });
   });
 
+  it("a euro store's record low: the previous record and the sender in euros", async () => {
+    const url = 'https://www.amazon.de/dp/B0MADEUP02';
+    const tracker = createTracker({ name: 'Made-up toaster', url, threshold_price: null, user_id: userId });
+    const sellerId = primarySellerId(tracker.id);
+    seedDailyHistory(tracker.id, sellerId, 50, 100);
+
+    mockScrape(49.4, url);
+    await checkTrackerUrl(sellerId);
+
+    expect(sendDiscordPriceAlert).toHaveBeenCalledTimes(1);
+    const call = vi.mocked(sendDiscordPriceAlert).mock.calls[0];
+    expect((call[6] as { context: string }).context).toContain('prev. €50.00');
+    expect(call[7]).toBe('EUR');
+  });
+
   it('stays silent on a young tracker (coverage gate)', async () => {
     const { id, sellerId } = makeTracker(null);
     seedDailyHistory(id, sellerId, 50, 5);

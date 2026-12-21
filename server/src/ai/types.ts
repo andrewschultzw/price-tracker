@@ -23,6 +23,10 @@ export interface PriceObservation {
 }
 
 export interface Signals {
+  // The ISO 4217 currency every price here is in (the tracker's store,
+  // lib/currency.ts). Absent on signals stored before it: dollars.
+  currency?: string;
+
   // data sufficiency
   data_days: number;
   data_points: number;

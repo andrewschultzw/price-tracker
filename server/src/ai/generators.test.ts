@@ -8,6 +8,7 @@ import {
   generateVerdictForTracker,
   generateSummaryForTracker,
   generateAlertCopy,
+  computeSignalsAndVerdictForTracker,
   _setClientForTesting,
 } from './generators.js';
 import type { ClaudeResponse } from './client.js';
@@ -43,6 +44,26 @@ beforeEach(() => {
   _setClientForTesting(mockCall);
 });
 afterEach(() => _setDbForTesting(null));
+
+describe("signals carry the tracker's store's currency", () => {
+  it('a pound tracker: the signals, and so the verdict prompt, say GBP', async () => {
+    const id = seedTrackerWithHistory();
+    getDb().prepare('UPDATE trackers SET url = ? WHERE id = ?').run('https://www.amazon.co.uk/dp/B0MADEUP01', id);
+    expect((await computeSignalsAndVerdictForTracker(id))!.signals.currency).toBe('GBP');
+
+    mockCall.mockResolvedValueOnce({ text: 'At the low.', inputTokens: 1, outputTokens: 1, cachedTokens: 0, latencyMs: 1 });
+    await generateVerdictForTracker(id);
+    expect(mockCall.mock.calls[0][0].user).toContain('"currency": "GBP"');
+  });
+
+  it('a share link goes by its resolved key; a US store is USD', async () => {
+    const id = seedTrackerWithHistory();
+    expect((await computeSignalsAndVerdictForTracker(id))!.signals.currency).toBe('USD');
+    getDb().prepare('UPDATE trackers SET url = ?, normalized_url = ? WHERE id = ?')
+      .run('https://amzn.eu/d/madeup1', 'amazon.de/dp/B0MADEUP02', id);
+    expect((await computeSignalsAndVerdictForTracker(id))!.signals.currency).toBe('EUR');
+  });
+});
 
 describe('generateVerdictForTracker', () => {
   it('writes tier, reason, signals_json on success', async () => {

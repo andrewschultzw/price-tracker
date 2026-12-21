@@ -32,4 +32,16 @@ describe("Notifications: each alert in its store's currency (loading, then loade
     expect(screen.getByText('$40.00')).toBeInTheDocument()
     expect(screen.getByText('$10.00')).toBeInTheDocument()
   })
+
+  it("the server's currency (the page the price was read on) beats the links", async () => {
+    // The seller link is a US one, but the price was read on a euro page
+    // after a redirect: the server sends that page's currency.
+    vi.spyOn(api, 'getNotificationHistory').mockResolvedValue([
+      { ...row(4, 'https://shop.example/products/thing', 'https://shop.example/products/thing', 40), currency: 'EUR' },
+    ])
+    render(<MemoryRouter><Notifications /></MemoryRouter>)
+    expect(await screen.findByText('€40.00')).toBeInTheDocument()
+    expect(screen.getByText('€50.00')).toBeInTheDocument()
+    expect(screen.queryByText('$40.00')).not.toBeInTheDocument()
+  })
 })

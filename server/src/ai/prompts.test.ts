@@ -63,6 +63,30 @@ describe('buildSummaryPrompt', () => {
   });
 });
 
+describe("buildAlertCopyPrompt: the price's currency", () => {
+  const base = {
+    trackerName: 'Made-up kettle',
+    oldPrice: 60, newPrice: 41.5,
+    reasonKey: 'at_all_time_low' as const,
+  };
+  const userJson = (p: { user: string }) => JSON.parse(p.user.slice(0, p.user.lastIndexOf('}') + 1));
+
+  it("sends the alert's currency, which beats the signals'", () => {
+    const p = buildAlertCopyPrompt({ ...base, signals: { ...sampleSignals, currency: 'EUR' }, currency: 'GBP' });
+    expect(userJson(p).currency).toBe('GBP');
+  });
+
+  it("falls back to the signals' currency, then to USD", () => {
+    expect(userJson(buildAlertCopyPrompt({ ...base, signals: { ...sampleSignals, currency: 'EUR' } })).currency).toBe('EUR');
+    expect(userJson(buildAlertCopyPrompt({ ...base, signals: sampleSignals })).currency).toBe('USD');
+  });
+
+  it('tells the model to write amounts with that currency\'s sign', () => {
+    const p = buildAlertCopyPrompt({ ...base, signals: sampleSignals, currency: 'GBP' });
+    expect(JSON.stringify(p.system)).toContain('never write \\"$\\" for a currency other than USD');
+  });
+});
+
 describe('buildAlertCopyPrompt', () => {
   it('promptName is "alert" and limit is 120 chars', () => {
     const p = buildAlertCopyPrompt({

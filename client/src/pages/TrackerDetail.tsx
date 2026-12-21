@@ -1004,8 +1004,8 @@ export default function TrackerDetail() {
                         <SafeLink href={a.seller_url} className="hover:text-primary hover:underline">{sellerHost}</SafeLink>
                       </td>
                       <td className="py-2 pl-4 text-text-muted capitalize">{a.channel || 'unknown'}</td>
-                      <td className="py-2 text-right font-medium">{formatMoney(a.price, a.seller_url ? currencyOfSeller(a.seller_url) : currency)}</td>
-                      <td className="py-2 text-right text-success">{formatMoney(a.threshold_price - a.price, a.seller_url ? currencyOfSeller(a.seller_url) : currency)}</td>
+                      <td className="py-2 text-right font-medium">{formatMoney(a.price, a.currency ?? (a.seller_url ? currencyOfSeller(a.seller_url) : currency))}</td>
+                      <td className="py-2 text-right text-success">{formatMoney(a.threshold_price - a.price, a.currency ?? (a.seller_url ? currencyOfSeller(a.seller_url) : currency))}</td>
                     </tr>
                   )
                 })}

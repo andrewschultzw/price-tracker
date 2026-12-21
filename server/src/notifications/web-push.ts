@@ -10,6 +10,7 @@ import type { Tracker, TrackerUrlCondition } from '../db/queries.js';
 import type { Confidence } from '../ai/confidence.js';
 import type { Project, BasketState, BasketMember } from '../projects/types.js';
 import { formatPriceWithCondition } from './condition-label.js';
+import { formatMoney } from '../lib/currency.js';
 import { currentEgressPolicy } from '../net/egress.js';
 import { sendPush } from './web-push-send.js';
 
@@ -102,13 +103,15 @@ export async function sendWebPushPriceAlert(
   confidence?: Confidence | null,
   condition?: TrackerUrlCondition | null,
   low?: { tier: string; context: string } | null,
+  // The price's store's currency (lib/currency.ts); every amount here is in it.
+  currency: string = 'USD',
 ): Promise<boolean> {
   // Tag both the title and the body so the condition is visible whether
   // the user only sees the lock-screen preview (title) or expands.
-  const title = `${formatPriceWithCondition(currentPrice, condition)} — ${tracker.name}`;
+  const title = `${formatPriceWithCondition(currentPrice, condition, currency)} — ${tracker.name}`;
   const baseBody = tracker.last_price !== null && tracker.last_price > currentPrice
-    ? `Down from $${tracker.last_price.toFixed(2)}`
-    : `Now at ${formatPriceWithCondition(currentPrice, condition)}`;
+    ? `Down from ${formatMoney(tracker.last_price, currency)}`
+    : `Now at ${formatPriceWithCondition(currentPrice, condition, currency)}`;
 
   const prefix = confidence ? webPushBodyPrefix(confidence.level) : '';
   // Existing format keeps ` — ` between baseBody and aiCommentary so today's
@@ -138,7 +141,7 @@ export async function sendWebPushPurchaseArm(
 ): Promise<boolean> {
   return dispatchToAllSubs(userId, {
     title: `🛒 Ready to buy: ${trackerName}`,
-    body: `Hit $${currentPrice.toFixed(2)} (limit $${threshold.toFixed(2)}). Tap to review & buy.`,
+    body: `Hit ${formatMoney(currentPrice)} (limit ${formatMoney(threshold)}). Tap to review & buy.`,
     url: buyUrl,
     tag: `purchase-arm-${userId}`,
   });

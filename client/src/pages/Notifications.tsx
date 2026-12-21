@@ -5,7 +5,7 @@ import { getNotificationHistory, markNotificationsRead, type NotificationHistory
 import { NOTIFICATIONS_READ_EVENT } from '../useNotificationCount'
 import useTitle from '../useTitle'
 import { SafeLink } from '../components/SafeLink'
-import { currencyFor, formatMoney } from '../lib/money'
+import { alertCurrency, formatMoney } from '../lib/money'
 
 function formatDateTime(s: string): string {
   const d = new Date(s.includes('Z') ? s : s + 'Z')
@@ -121,9 +121,9 @@ export default function NotificationsPage() {
                         <SafeLink href={r.seller_url} className="hover:text-primary hover:underline">{sellerHost}</SafeLink>
                       </td>
                       <td className="px-4 py-3"><ChannelBadge channel={r.channel} /></td>
-                      <td className="px-4 py-3 text-right font-semibold">{formatMoney(r.price, currencyFor(r.seller_url ?? r.tracker_url))}</td>
-                      <td className="px-4 py-3 text-right text-text-muted">{formatMoney(r.threshold_price, currencyFor(r.seller_url ?? r.tracker_url))}</td>
-                      <td className="px-4 py-3 text-right text-success">{formatMoney(savings, currencyFor(r.seller_url ?? r.tracker_url))}</td>
+                      <td className="px-4 py-3 text-right font-semibold">{formatMoney(r.price, alertCurrency(r))}</td>
+                      <td className="px-4 py-3 text-right text-text-muted">{formatMoney(r.threshold_price, alertCurrency(r))}</td>
+                      <td className="px-4 py-3 text-right text-success">{formatMoney(savings, alertCurrency(r))}</td>
                     </tr>
                   )
                 })}

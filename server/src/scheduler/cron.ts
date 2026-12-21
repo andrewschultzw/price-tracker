@@ -61,7 +61,7 @@ import { computeConfidence } from '../ai/confidence.js';
 import type { Confidence } from '../ai/confidence.js';
 import { evaluateAndFireForProject } from '../projects/firer.js';
 import { EgressBlockedError, policyForUser, withEgressPolicy } from '../net/egress.js';
-import { currencyFor } from '../lib/currency.js';
+import { currencyFor, formatMoney } from '../lib/currency.js';
 
 const PUBLIC_ORIGIN = 'https://prices.schultzsolutions.tech';
 
@@ -315,9 +315,11 @@ function firePriceAlerts(
   // Required, so a new call site can't forget it and arm on a held read.
   // TODO(debt): the alert doesn't tell the owner the read was held (tasks/todo.md).
   held: boolean,
+  // The price's store's currency (lib/currency.ts): every channel's amounts.
+  currency: string,
 ): Promise<string[]> {
   return withEgressPolicy(policyForUser(alertTracker.user_id), () =>
-    firePriceAlertsForOwner(alertTracker, currentPrice, channels, seller, bypassCooldown, low, held));
+    firePriceAlertsForOwner(alertTracker, currentPrice, channels, seller, bypassCooldown, low, held, currency));
 }
 
 async function firePriceAlertsForOwner(
@@ -328,6 +330,7 @@ async function firePriceAlertsForOwner(
   bypassCooldown: boolean,
   low: LowAlert | null,
   held: boolean,
+  currency: string,
 ): Promise<string[]> {
   // Buy-on-trigger: an eligible armed tracker arms a purchase instead of a
   // price alert. Returning [] means the caller's addNotification loop records
@@ -368,6 +371,7 @@ async function firePriceAlertsForOwner(
             signals: sv.signals,
             reasonKey: sv.verdict.reasonKey,
             confidence,
+            currency,
           }),
           new Promise<null>(resolve => setTimeout(() => resolve(null), 3000)),
         ]);
@@ -440,13 +444,13 @@ async function firePriceAlertsForOwner(
     let promise: Promise<boolean>;
     switch (name) {
       case 'discord':
-        promise = sendDiscordPriceAlert(alertTracker, currentPrice, channels.discord!, aiCommentary, confidence, sellerCondition, low);
+        promise = sendDiscordPriceAlert(alertTracker, currentPrice, channels.discord!, aiCommentary, confidence, sellerCondition, low, currency);
         break;
       case 'ntfy':
-        promise = sendNtfyPriceAlert(alertTracker, currentPrice, channels.ntfy!, channels.ntfyToken, aiCommentary, confidence, sellerCondition, low);
+        promise = sendNtfyPriceAlert(alertTracker, currentPrice, channels.ntfy!, channels.ntfyToken, aiCommentary, confidence, sellerCondition, low, currency);
         break;
       case 'webhook':
-        promise = sendGenericPriceAlert(alertTracker, currentPrice, channels.webhook!, aiCommentary, confidence, sellerCondition, low);
+        promise = sendGenericPriceAlert(alertTracker, currentPrice, channels.webhook!, aiCommentary, confidence, sellerCondition, low, currency);
         break;
       case 'email':
         // Queued, not sent: the outbox batches a user's alerts that land
@@ -465,10 +469,11 @@ async function firePriceAlertsForOwner(
           confidence,
           condition: sellerCondition ?? null,
           low,
+          currency,
         }));
         break;
       case 'web_push':
-        promise = sendWebPushPriceAlert(alertTracker, currentPrice, userId, aiCommentary, confidence, sellerCondition, low);
+        promise = sendWebPushPriceAlert(alertTracker, currentPrice, userId, aiCommentary, confidence, sellerCondition, low, currency);
         break;
     }
     tasks.push({ name, promise });
@@ -634,8 +639,18 @@ export async function checkTrackerUrl(
       // for its key (a share link counts as where it led; on the CSS-selector
       // path finalUrl is the link as asked for, readOnUrl where it landed),
       // not what a strategy assumed ('USD' for every structured read) or the
-      // model said.
-      addPriceRecord(tracker.id, result.price, currencyFor(readOn || result.finalUrl || seller.url), seller.id, source, pageKey);
+      // model said. Its alerts and their record-low or restock lines too.
+      const currency = currencyFor(readOn || result.finalUrl || seller.url);
+      // The model's currency is page text it read, so it never decides; but
+      // a store outside the table (lib/currency.ts) that prices in another
+      // currency only shows up here, so a disagreement is logged.
+      if (result.strategy === AI_FALLBACK_SOURCE && result.currency && result.currency !== currency) {
+        logger.warn(
+          { trackerId: tracker.id, trackerUrlId: seller.id, storeCurrency: currency, modelCurrency: result.currency },
+          'ai_fallback_currency_mismatch: stored the store\'s currency, not the model\'s',
+        );
+      }
+      addPriceRecord(tracker.id, result.price, currency, seller.id, source, pageKey);
 
       // A successfully priced page is an in-stock signal (phase 4). The
       // prior state decides whether this scrape is a restock transition;
@@ -735,7 +750,7 @@ export async function checkTrackerUrl(
         const stats = computePriceStats(priorDailyMins, Date.now());
         const tier = evaluateLowTier(result.price, stats, tracker.low_alert_mode);
         if (tier) {
-          low = { tier, context: formatLowContext(tier, stats) };
+          low = { tier, context: formatLowContext(tier, stats, currency) };
           logger.info(
             { trackerId: tracker.id, trackerUrlId: seller.id, price: result.price, tier, spanDays: stats.spanDays },
             'Record-low price detected',
@@ -765,10 +780,10 @@ export async function checkTrackerUrl(
               : '';
           const restockInfo: LowAlert = {
             tier: 'back_in_stock',
-            context: `Back in stock at $${result.price.toFixed(2)}${targetNote}`,
+            context: `Back in stock at ${formatMoney(result.price, currency)}${targetNote}`,
           };
           await deliver(
-            () => firePriceAlerts(restockTracker, result.price, channels, seller, bypassCooldown, restockInfo, held),
+            () => firePriceAlerts(restockTracker, result.price, channels, seller, bypassCooldown, restockInfo, held, currency),
             sentChannels => {
               for (const channel of sentChannels) {
                 addNotification(tracker.id, result.price, tracker.threshold_price ?? 0, channel, seller.id, 'back_in_stock', pageKey, source);
@@ -815,7 +830,7 @@ export async function checkTrackerUrl(
           const hadPending = seller.pending_confirmation_at !== null;
 
           const fireThresholdAlert = () => deliver(
-            () => firePriceAlerts(buildAlertTracker(tracker, seller, result.price), result.price, channels, seller, bypassCooldown, low, held),
+            () => firePriceAlerts(buildAlertTracker(tracker, seller, result.price), result.price, channels, seller, bypassCooldown, low, held, currency),
             sentChannels => {
               for (const channel of sentChannels) {
                 // threshold_price 0 = "no threshold" (column is NOT NULL);
