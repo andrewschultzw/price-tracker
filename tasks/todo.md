@@ -369,6 +369,13 @@ extracts. Off unless `BROWSER_BOX_ENABLED=true`.
   - [x] (`fix/regional-currency-rest`) The chart's tooltip goes by each seller's currency (the axis drops its sign when the lines are in several). Still: the all-time low (server stats, with the mixed-currency minimum above).
   - [x] (`fix/regional-currency-rest`) A value that isn't finite reads "—" (was "$∞"). A negative amount reads "-$5.00" (was "$-5.00"; a test pins it).
   - Alert rows: on the tracker page they go by the seller's page (`page_key`), else the tracker's key (done in `fix/regional-currency-rest`); the alert history page (`Notifications.tsx`) still goes by `seller_url ?? tracker_url`, the typed links.
+- `fix/regional-currency-rest` review (round 1, Lows, not built; its CSS-selector Low, a share link's reading stored as 'USD', is fixed: the currency comes from where the load landed, `readOnUrl`, as the key does):
+  - No test renders `PriceChart` (recharts draws nothing in jsdom): the per-seller tooltip and the sign-less mixed axis are covered only by the real-browser smoke.
+  - The purchase modal's per-seller currency wiring in `TrackerDetail.tsx` has no page-level test (the modal's own test checks the prop).
+  - A purchase's "first seen" is the tracker's first reading, possibly from a seller in another currency, shown in the purchase's currency (Purchased and the modal's estimate). Goes with the mixed-currency minimum.
+  - The savings celebration's tier goes by the largest single figure whatever its currency, so ¥3,000 reaches a top tier.
+  - `handleSavingsClick`'s `useCallback` depends on a Map made each render (no effect; harmless).
+  - A seller's currency follows its latest `page_key`: if a share link later leads to another store, its past purchases show in the new currency.
 - #171 review (BigBoss, Lows, not built):
   - [x] (`fix/regional-currency-rest`) Seller rows and wishlist items on an `amzn.eu` share link still show "$" (they go by the typed link, not its key). Sellers now go by their `page_key` (the page read); wishlist items by a `currency` the server sends (from the key).
   - eslint reports setState-in-effect errors.

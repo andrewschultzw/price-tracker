@@ -10,6 +10,9 @@ vi.mock('../scraper/browser.js', () => ({
 vi.mock('../scraper/shopify.js', () => ({
   tryShopifyProduct: vi.fn().mockResolvedValue(null),
 }));
+vi.mock('../scraper/strategies/css-selector.js', () => ({
+  extractWithCssSelector: vi.fn(),
+}));
 vi.mock('../notifications/discord.js', () => ({
   sendDiscordPriceAlert: vi.fn().mockResolvedValue(true),
   sendDiscordErrorAlert: vi.fn().mockResolvedValue(true),
@@ -21,6 +24,7 @@ import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/set
 import { createTracker } from '../db/queries.js';
 import { checkTrackerUrl } from './cron.js';
 import { fetchPageContent } from '../scraper/browser.js';
+import { extractWithCssSelector } from '../scraper/strategies/css-selector.js';
 
 /** A product page whose JSON-LD offer says dollars, whatever store it is on. */
 function productHtml(price: string): string {
@@ -85,6 +89,17 @@ describe("a reading is stored in its store's currency", () => {
     const t = createTracker({ name: 'Widget', url, user_id: user });
     await checkTrackerUrl(primaryOf(t.id));
     expect(storedCurrencies(t.id)).toEqual(['EUR']);
+  });
+
+  it("a CSS-selector read: the currency of where the load landed, not the link asked for", async () => {
+    const url = 'https://go.example/r/made-up-2';
+    vi.mocked(extractWithCssSelector).mockResolvedValue({
+      price: 30, readOnUrl: 'https://www.ebay.co.uk/itm/123456789', title: null,
+    } as Awaited<ReturnType<typeof extractWithCssSelector>>);
+    const t = createTracker({ name: 'Widget', url, user_id: user, css_selector: '.made-up-price' });
+    await checkTrackerUrl(primaryOf(t.id));
+    expect(extractWithCssSelector).toHaveBeenCalled();
+    expect(storedCurrencies(t.id)).toEqual(['GBP']);
   });
 
   it('a US store: dollars, as before', async () => {

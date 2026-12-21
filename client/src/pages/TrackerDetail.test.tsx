@@ -203,6 +203,24 @@ describe("TrackerDetail: a share link's currency comes from where it led", () =>
     expect(screen.getAllByText('$30.00').length).toBeGreaterThanOrEqual(1)
   })
 
+  it("the purchased banner goes by its purchase's seller's currency", async () => {
+    vi.mocked(api.getTracker).mockResolvedValue({ ...TRACKER, url: 'https://shop.example/w', status: 'purchased' } as Tracker)
+    vi.mocked(api.getTrackerUrls).mockResolvedValue([
+      { id: 2, tracker_id: 7, url: 'https://amzn.eu/d/madeUp2', position: 1, last_price: 29, last_checked_at: null, last_error: null,
+        consecutive_failures: 0, status: 'active', condition: 'new', created_at: '2026-01-01 00:00:00', updated_at: '2026-01-01 00:00:00',
+        page_key: 'amazon.de/dp/b0madeup02' },
+    ] as TrackerUrl[])
+    vi.mocked(api.listPurchases).mockResolvedValue({
+      purchases: [{ id: 1, tracker_id: 7, tracker_url_id: 2, purchase_price: 40, quantity: 1, first_price: 52.5,
+        purchased_at: '2026-01-02T12:00:00Z', created_at: '2026-01-02T12:00:00Z',
+        tracker_name: 'Acme Log Splitter', tracker_url: 'https://shop.example/w', seller_label: 'https://amzn.eu/d/madeUp2' }],
+      total: 1,
+    })
+    renderPage()
+    expect(await screen.findByText('€12.50')).toBeInTheDocument()
+    expect(screen.getByText(/1 × €40\.00/)).toBeInTheDocument()
+  })
+
   it('a seller in another currency is never marked the lowest', async () => {
     const DE = 'https://www.amazon.de/dp/B0MADEUP01'
     // The tracker's price (30) equals the German seller's euros, not its own seller's dollars.

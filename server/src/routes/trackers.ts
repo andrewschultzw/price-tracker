@@ -572,8 +572,9 @@ router.post('/test-scrape', asyncRoute(async (req: Request, res: Response) => {
   }
   try {
     const read = await extractPrice(target, css_selector, { policy: policyForRole(req.user?.role) });
-    // The price is in its store's currency (the page read), as stored on a check.
-    const result = 'price' in read ? { ...read, currency: currencyFor(read.finalUrl || target) } : read;
+    // The price is in its store's currency (the page read: where a CSS-selector
+    // load landed, readOnUrl), as stored on a check.
+    const result = 'price' in read ? { ...read, currency: currencyFor(read.readOnUrl || read.finalUrl || target) } : read;
     // Keyed on the page actually read, as is the lookup on create.
     rememberPreview(req.user!.userId, target, css_selector, result);
     res.json(result);

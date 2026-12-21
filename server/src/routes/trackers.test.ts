@@ -790,6 +790,15 @@ describe("POST /api/trackers/test-scrape — the price's currency is its store's
     expect(res.body).toMatchObject({ price: 24.5, currency: 'GBP' });
   });
 
+  it('a CSS-selector read: where its load landed (readOnUrl) decides', async () => {
+    vi.mocked(extractPrice).mockResolvedValueOnce({
+      price: 24.5, currency: 'USD', strategy: 'css-selector', finalUrl: 'https://go.example/r/made-up-2',
+      readOnUrl: 'https://www.ebay.de/itm/987654321', title: null,
+    });
+    const res = await preview('https://go.example/r/made-up-2');
+    expect(res.body).toMatchObject({ price: 24.5, currency: 'EUR' });
+  });
+
   it('a US store stays in dollars', async () => {
     vi.mocked(extractPrice).mockResolvedValueOnce({
       price: 24.5, currency: 'USD', strategy: 'json-ld', finalUrl: 'https://shop.example/p/1', title: null,
