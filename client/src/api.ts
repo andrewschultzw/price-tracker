@@ -972,7 +972,8 @@ export interface AuditEntry {
   detail: string | null;
 }
 
-export function listAudit(opts: { event?: AuditEvent; userId?: number; limit?: number; offset?: number } = {}): Promise<{ total: number; items: AuditEntry[] }> {
+/** total comes with the first page (offset 0) only; later pages send null. */
+export function listAudit(opts: { event?: AuditEvent; userId?: number; limit?: number; offset?: number } = {}): Promise<{ total: number | null; items: AuditEntry[] }> {
   const q = new URLSearchParams();
   if (opts.event) q.set('event', opts.event);
   if (opts.userId !== undefined) q.set('user_id', String(opts.userId));

@@ -25,6 +25,7 @@ const { _drainResetQueueForTests, _resetPerEmailCountsForTests } = await import(
 const { _resetResetPushCountsForTests } = await import('../auth/reset-notify.js');
 const { sendEmail } = await import('../notifications/email.js');
 const { logger } = await import('../logger.js');
+const { _resetSharedRefusalsForTests } = await import('../auth/apiKey.js');
 const { AUDIT_EVENTS, AUDIT_RETENTION_DAYS, audit, listAudit, pruneAudit } = await import('./log.js');
 const { runBackfillSweep } = await import('../ai/backfill-cron.js');
 
@@ -71,6 +72,7 @@ beforeEach(() => {
   initializeSchema();
   _resetPerEmailCountsForTests();
   _resetResetPushCountsForTests();
+  _resetSharedRefusalsForTests();
   vi.mocked(sendEmail).mockReset();
   vi.mocked(sendEmail).mockResolvedValue(undefined);
   delete process.env.PRICE_TRACKER_API_KEY;
@@ -175,23 +177,18 @@ async function runEverything() {
   for (const body of [{ is_active: 0 }, { is_active: 1 }, { role: 'admin' }]) {
     expect((await asAdmin(request(app).patch(`/api/admin/users/${patId}`)).send(body)).status).toBe(200);
   }
-  // Deleted: a user who did not sign up with an invite. (Deleting one who
-  // did fails today: invite_codes.used_by has no ON DELETE. Tracked in
-  // tasks/todo.md.)
-  const samId = Number(getDb().prepare(
-    "INSERT INTO users (email, password_hash, display_name, role, is_active) VALUES ('sam@example.test', 'h', 'Sam', 'user', 1)",
-  ).run().lastInsertRowid);
-  expect((await asAdmin(request(app).delete(`/api/admin/users/${samId}`))).status).toBe(204);
+  // Deleted: Pat, who signed up with an invite (v43 lets that go through).
+  expect((await asAdmin(request(app).delete(`/api/admin/users/${patId}`))).status).toBe(204);
 
   // The admin signs out.
   expect((await request(app).post('/api/auth/logout').set('Cookie', adminCookie).set('X-Forwarded-For', ip)).status).toBe(200);
 
-  return { adminId, patId, samId, adminCookie, produced: produced.filter(Boolean), ip, userInviteId: userInvite.body.id as number };
+  return { adminId, patId, adminCookie, produced: produced.filter(Boolean), ip, userInviteId: userInvite.body.id as number, adminInviteId: invite.body.id as number };
 }
 
 describe('the audit log', () => {
   it('records every event, once each, with who, whom and from where', async () => {
-    const { adminId, patId, samId, ip, userInviteId } = await runEverything();
+    const { adminId, patId, ip, userInviteId, adminInviteId } = await runEverything();
 
     expect(eventsOf()).toEqual([
       'user.registered', 'auth.login', 'invite.created', 'invite.created', 'user.registered', 'invite.used',
@@ -209,7 +206,7 @@ describe('the audit log', () => {
     expect(one('user.registered')).toMatchObject({ actor_user_id: adminId, target_type: 'user', target_id: adminId, ip, detail: 'first user (setup), admin' });
     expect(one('user.registered', 1)).toMatchObject({ actor_user_id: patId, target_id: patId, detail: 'with an invite' });
     expect(one('invite.created', 1)).toMatchObject({ actor_user_id: adminId, target_type: 'invite', target_id: userInviteId });
-    expect(one('invite.used')).toMatchObject({ actor_user_id: patId, target_type: 'invite' });
+    expect(one('invite.used')).toMatchObject({ actor_user_id: patId, target_type: 'invite', target_id: adminInviteId });
     expect(one('auth.login_failed')).toMatchObject({ actor_user_id: null, target_type: 'user', target_id: patId, detail: 'wrong password' });
     expect(one('auth.login_failed', 1)).toMatchObject({ actor_user_id: null, target_type: null, target_id: null, detail: 'no such account' });
     expect(one('password.changed')).toMatchObject({ actor_user_id: patId, target_id: patId });
@@ -219,7 +216,7 @@ describe('the audit log', () => {
     expect(one('password_reset.link_used')).toMatchObject({ actor_user_id: null, target_id: patId });
     expect(one('browser_box.store_resumed')).toMatchObject({ actor_user_id: adminId, target_type: 'store', detail: 'store.example' });
     expect(one('user.role_changed')).toMatchObject({ actor_user_id: adminId, target_id: patId, detail: 'user -> admin' });
-    expect(one('user.deleted')).toMatchObject({ actor_user_id: adminId, target_type: 'user', target_id: samId });
+    expect(one('user.deleted')).toMatchObject({ actor_user_id: adminId, target_type: 'user', target_id: patId });
     expect(one('auth.logout')).toMatchObject({ actor_user_id: adminId, target_id: adminId, ip });
     for (const r of all) expect(r.created_at).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/);
   });
@@ -272,6 +269,34 @@ describe('the audit log', () => {
   });
 });
 
+describe('the shared key, through the full app', () => {
+  it('a flagged user\'s key is refused on /api/trackers (mounted three times) once per request, then works after a change', async () => {
+    const patId = Number(getDb().prepare(
+      "INSERT INTO users (email, password_hash, display_name, role, is_active, must_change_password) VALUES ('pat@example.test', 'h', 'Pat', 'user', 1, 1)",
+    ).run().lastInsertRowid);
+    process.env.PRICE_TRACKER_API_KEY = SECRET.sharedKey;
+    process.env.PRICE_TRACKER_API_KEY_USER_ID = String(patId);
+    const warn = vi.spyOn(logger, 'warn');
+    let now = 1_800_000_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const get = () => request(app).get('/api/trackers').set('X-API-Key', SECRET.sharedKey).set('X-Forwarded-For', nextIp());
+
+    const first = await get();
+    expect(first.status).toBe(403);
+    expect(first.body.code).toBe('password_change_required');
+    // A second request past the window: had the first run the middleware more
+    // than once, the extra refusals would show as suppressed here.
+    now += 10 * 60 * 1000;
+    expect((await get()).status).toBe(403);
+    const lines = warn.mock.calls.filter(c => c[1] === 'Shared API key refused: its user must change their password');
+    expect(lines.map(c => c[0])).toEqual([{ userId: patId, suppressed: 0 }, { userId: patId, suppressed: 0 }]);
+    expect(eventsOf()).toEqual(['api_key.shared_refused', 'api_key.shared_refused']);
+
+    getDb().prepare('UPDATE users SET must_change_password = 0 WHERE id = ?').run(patId);
+    expect((await get()).status).toBe(200);
+  });
+});
+
 describe('GET /api/admin/audit', () => {
   async function adminAndUserCookies() {
     await request(app).post('/api/auth/register').set('X-Forwarded-For', nextIp()).send({
@@ -286,12 +311,27 @@ describe('GET /api/admin/audit', () => {
     return { adminCookie, userCookie };
   }
 
-  it('is admin-only: 403 for a user, 401 for nobody, and a user key cannot read it', async () => {
+  it('is admin-only: 403 for a user, 401 for nobody', async () => {
     const { userCookie } = await adminAndUserCookies();
     expect((await request(app).get('/api/admin/audit').set('Cookie', userCookie)).status).toBe(403);
     expect((await request(app).get('/api/admin/audit')).status).toBe(401);
-    const tok = await request(app).post('/api/settings/api-tokens').set('Cookie', userCookie).send({ name: 'M' });
-    expect((await request(app).get('/api/admin/audit').set('X-API-Key', tok.body.token)).status).toBe(403);
+  });
+
+  it('takes a session only: no API key reads it, an admin\'s own or the shared key mapped to an admin', async () => {
+    const { adminCookie } = await adminAndUserCookies();
+    const adminKey = await request(app).post('/api/settings/api-tokens').set('Cookie', adminCookie).send({ name: 'M' });
+    expect(adminKey.status).toBe(201);
+    // The same key does reach the other admin routes.
+    expect((await request(app).get('/api/admin/users').set('X-API-Key', adminKey.body.token)).status).toBe(200);
+    expect((await request(app).get('/api/admin/audit').set('X-API-Key', adminKey.body.token)).status).toBe(401);
+    // A key sent with the admin's cookie is refused too (cookieOnly).
+    expect((await request(app).get('/api/admin/audit').set('Cookie', adminCookie).set('X-API-Key', adminKey.body.token)).status).toBe(401);
+    const adminId = (getDb().prepare("SELECT id FROM users WHERE email = 'admin@example.test'").get() as { id: number }).id;
+    process.env.PRICE_TRACKER_API_KEY = SECRET.sharedKey;
+    process.env.PRICE_TRACKER_API_KEY_USER_ID = String(adminId);
+    expect((await request(app).get('/api/admin/users').set('X-API-Key', SECRET.sharedKey)).status).toBe(200);
+    expect((await request(app).get('/api/admin/audit').set('X-API-Key', SECRET.sharedKey)).status).toBe(401);
+    expect((await request(app).get('/api/admin/audit').set('Cookie', adminCookie)).status).toBe(200);
   });
 
   it('pages newest first and filters by event and by user (as actor or as target)', async () => {
@@ -303,8 +343,9 @@ describe('GET /api/admin/audit', () => {
     expect(ids).toEqual([...ids].sort((a, b) => b - a));
     expect(all.body.total).toBe(rows().length);
 
+    // Later pages bring no total (no count over the table on every page).
     const page = await get('?limit=2&offset=1');
-    expect(page.body.total).toBe(all.body.total);
+    expect(page.body.total).toBeNull();
     expect(page.body.items.map((r: Row) => r.id)).toEqual(ids.slice(1, 3));
 
     const logins = await get('?event=auth.login');
@@ -322,7 +363,7 @@ describe('GET /api/admin/audit', () => {
 
   it('refuses a bad query, and has no way to change or delete a row', async () => {
     const { adminCookie } = await adminAndUserCookies();
-    for (const q of ['?limit=0', '?limit=101', '?offset=-1', '?event=auth.made_up', '?user_id=x']) {
+    for (const q of ['?limit=0', '?limit=101', '?offset=-1', '?offset=1e20', '?offset=9007199254740993', '?event=auth.made_up', '?user_id=x', '?user_id=1e20']) {
       expect((await request(app).get(`/api/admin/audit${q}`).set('Cookie', adminCookie)).status).toBe(400);
     }
     const before = rows().length;
@@ -333,6 +374,10 @@ describe('GET /api/admin/audit', () => {
       expect(id1.status === 404 || id1.headers['content-type']?.startsWith('text/html')).toBe(true);
     }
     expect(rows().length).toBe(before);
+    // The largest offset it takes is answered, not a 500.
+    const far = await request(app).get(`/api/admin/audit?offset=${Number.MAX_SAFE_INTEGER}`).set('Cookie', adminCookie);
+    expect(far.status).toBe(200);
+    expect(far.body).toEqual({ total: null, items: [] });
   });
 });
 

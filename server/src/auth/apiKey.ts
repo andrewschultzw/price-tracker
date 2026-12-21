@@ -7,6 +7,30 @@ import { loggablePath } from '../lib/log-path.js';
 import { audit } from '../audit/log.js';
 import { PASSWORD_CHANGE_REQUIRED } from './middleware.js';
 
+/** At most one warn and one audit row per user in this window for a refused shared key. */
+export const SHARED_REFUSAL_LOG_WINDOW_MS = 5 * 60 * 1000;
+
+const sharedRefusals = new Map<number, { loggedAt: number; suppressed: number }>();
+
+/**
+ * Count a refusal. Returns how many were left unlogged since the last
+ * logged one when this one should be logged, or null to stay quiet.
+ */
+function noteSharedRefusal(userId: number, now: number): number | null {
+  const seen = sharedRefusals.get(userId);
+  if (seen && now - seen.loggedAt < SHARED_REFUSAL_LOG_WINDOW_MS) {
+    seen.suppressed++;
+    return null;
+  }
+  // The shared key names one user, so this map holds one entry.
+  sharedRefusals.set(userId, { loggedAt: now, suppressed: 0 });
+  return seen?.suppressed ?? 0;
+}
+
+export function _resetSharedRefusalsForTests(): void {
+  sharedRefusals.clear();
+}
+
 export function apiKeyMiddleware(req: Request, res: Response, next: NextFunction): void {
   const headerValue = req.header('x-api-key');
 
@@ -44,11 +68,19 @@ export function apiKeyMiddleware(req: Request, res: Response, next: NextFunction
       // means the account may be compromised, so the key is refused until
       // the password is changed, as a session or per-user key would be.
       if (user.must_change_password) {
-        logger.warn({ userId: user.id }, 'Shared API key refused: its user must change their password');
-        audit(req, {
-          event: 'api_key.shared_refused', targetType: 'user', targetId: user.id,
-          detail: 'its user must change their password',
-        });
+        // A client that keeps retrying would otherwise write a warn and an
+        // audit row on every request: one of each per user per window, with
+        // how many were refused since the last.
+        const suppressed = noteSharedRefusal(user.id, Date.now());
+        if (suppressed !== null) {
+          logger.warn({ userId: user.id, suppressed }, 'Shared API key refused: its user must change their password');
+          audit(req, {
+            event: 'api_key.shared_refused', targetType: 'user', targetId: user.id,
+            detail: suppressed > 0
+              ? `its user must change their password (${suppressed} more refused since the last entry)`
+              : 'its user must change their password',
+          });
+        }
         res.status(403).json(PASSWORD_CHANGE_REQUIRED);
         return;
       }
