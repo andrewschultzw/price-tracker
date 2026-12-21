@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Plus, Settings, Zap } from 'lucide-react';
 
@@ -7,21 +7,17 @@ interface Props {
 }
 
 export default function WelcomeModal({ hasNoTrackers }: Props) {
-  const [isOpen, setIsOpen] = useState(false);
-
-  useEffect(() => {
-    const isDismissed = localStorage.getItem('welcome_modal_dismissed');
-    if (hasNoTrackers && !isDismissed) {
-      setIsOpen(true);
-    }
-  }, [hasNoTrackers]);
+  // Once shown, it stays until dismissed (even if a tracker arrives meanwhile).
+  const [shown, setShown] = useState(false);
+  const [dismissed, setDismissed] = useState(() => !!localStorage.getItem('welcome_modal_dismissed'));
+  if (hasNoTrackers && !dismissed && !shown) setShown(true);
 
   const handleDismiss = () => {
     localStorage.setItem('welcome_modal_dismissed', 'true');
-    setIsOpen(false);
+    setDismissed(true);
   };
 
-  if (!isOpen) return null;
+  if (!shown || dismissed) return null;
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">

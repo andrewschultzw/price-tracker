@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { BarChart3, Gift, ExternalLink, Check, X } from 'lucide-react';
 import { SafeLink, LinkedText } from '../components/SafeLink';
@@ -41,6 +41,26 @@ type LoadState =
   | { kind: 'ready'; data: PublicWishlist };
 
 /**
+ * The claim tokens this browser holds for a wishlist's items (tracker id ->
+ * claim token), from localStorage, so "you claimed this" survives reloads.
+ */
+function storedClaims(token: string | undefined): Record<number, string> {
+  const claims: Record<number, string> = {};
+  if (!token) return claims;
+  const prefix = `wishlist_claim_${token}_`;
+  for (const key of Object.keys(localStorage)) {
+    if (key.startsWith(prefix)) {
+      const trackerId = Number(key.slice(prefix.length));
+      const claimToken = localStorage.getItem(key);
+      if (Number.isFinite(trackerId) && claimToken) {
+        claims[trackerId] = claimToken;
+      }
+    }
+  }
+  return claims;
+}
+
+/**
  * Anonymous public view of a user's wishlist. Reachable only via the share
  * token in the URL. Gift-givers can:
  *   - see name/price/AI-pill/retailer link for each item
@@ -55,48 +75,42 @@ type LoadState =
  */
 export default function WishlistPublic() {
   const { token } = useParams<{ token: string }>();
-  const [state, setState] = useState<LoadState>({ kind: 'loading' });
-  // Map of tracker_id → claim_token from localStorage (i.e. items THIS
-  // visitor has claimed and can un-claim).
-  const [myClaims, setMyClaims] = useState<Record<number, string>>({});
+  // The answer for a token, kept with the token it was fetched for: until
+  // the address's own answer arrives, the page shows as loading.
+  const [loaded, setLoaded] = useState<{ token: string; state: LoadState } | null>(null);
+  const state = useMemo<LoadState>(() => (!token
+    ? { kind: 'not-found' }
+    : loaded?.token === token ? loaded.state : { kind: 'loading' }), [token, loaded]);
+  const showWishlist = (forToken: string, data: PublicWishlist) =>
+    setLoaded({ token: forToken, state: { kind: 'ready', data } });
+  // Map of tracker_id → claim_token (i.e. items THIS visitor has claimed and
+  // can un-claim), read again from localStorage when the token changes.
+  const [claims, setClaims] = useState(() => ({ token, map: storedClaims(token) }));
+  if (claims.token !== token) setClaims({ token, map: storedClaims(token) });
+  const myClaims = claims.map;
+  const setMyClaims = (update: (prev: Record<number, string>) => Record<number, string>) =>
+    setClaims(prev => ({ token: prev.token, map: update(prev.map) }));
   const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!token) {
-      setState({ kind: 'not-found' });
-      return;
-    }
+    // No token: not found, worked out as the page renders.
+    if (!token) return;
     let cancelled = false;
-    setState({ kind: 'loading' });
     getPublicWishlist(token)
       .then(data => {
-        if (!cancelled) setState({ kind: 'ready', data });
+        if (!cancelled) showWishlist(token, data);
       })
       .catch(err => {
         if (cancelled) return;
         if (err instanceof Error && err.message === 'NOT_FOUND') {
-          setState({ kind: 'not-found' });
+          setLoaded({ token, state: { kind: 'not-found' } });
         } else {
-          setState({
-            kind: 'error',
-            message: err instanceof Error ? err.message : 'Unknown error',
+          setLoaded({
+            token,
+            state: { kind: 'error', message: err instanceof Error ? err.message : 'Unknown error' },
           });
         }
       });
-    // Hydrate per-token claim tokens from localStorage so the "you claimed
-    // this" affordance survives reloads.
-    const claims: Record<number, string> = {};
-    for (const key of Object.keys(localStorage)) {
-      const prefix = `wishlist_claim_${token}_`;
-      if (key.startsWith(prefix)) {
-        const trackerId = Number(key.slice(prefix.length));
-        const claimToken = localStorage.getItem(key);
-        if (Number.isFinite(trackerId) && claimToken) {
-          claims[trackerId] = claimToken;
-        }
-      }
-    }
-    setMyClaims(claims);
     return () => {
       cancelled = true;
     };
@@ -125,13 +139,13 @@ export default function WishlistPublic() {
       localStorage.setItem(`wishlist_claim_${token}_${trackerId}`, claim_token);
       setMyClaims(prev => ({ ...prev, [trackerId]: claim_token }));
       const fresh = await getPublicWishlist(token);
-      setState({ kind: 'ready', data: fresh });
+      showWishlist(token, fresh);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (msg === 'ALREADY_CLAIMED') {
         setActionError('Someone else just claimed this. Refreshing…');
         const fresh = await getPublicWishlist(token).catch(() => null);
-        if (fresh) setState({ kind: 'ready', data: fresh });
+        if (fresh) showWishlist(token, fresh);
       } else {
         setActionError(msg);
       }
@@ -152,7 +166,7 @@ export default function WishlistPublic() {
         return next;
       });
       const fresh = await getPublicWishlist(token);
-      setState({ kind: 'ready', data: fresh });
+      showWishlist(token, fresh);
     } catch (e) {
       setActionError(e instanceof Error ? e.message : String(e));
     }

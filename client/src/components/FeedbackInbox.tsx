@@ -75,22 +75,24 @@ export default function FeedbackInbox({ selectedId, onSelect, onCounts }: Props)
     return () => { mounted.current = false }
   }, [])
 
-  const loadList = useCallback(async () => {
+  // State is set only once the list arrives (or fails), never as the load starts.
+  const loadList = useCallback((): Promise<void> => {
     const mine = ++latest.current
-    try {
-      const data = await listAdminFeedback({ status: filter ?? undefined })
-      if (mine !== latest.current) return
-      // The counts go up even after unmount: the Admin page is still there and
-      // its badge wants them (e.g. a move's reload that outlives a tab switch).
-      onCounts(data.counts)
-      if (!mounted.current) return
-      setList(data)
-      setLoadedFilter(filter)
-      setListFailed(false)
-    } catch (err) {
-      console.error('Failed to load feedback inbox', err)
-      if (mounted.current && mine === latest.current) setListFailed(true)
-    }
+    return listAdminFeedback({ status: filter ?? undefined })
+      .then(data => {
+        if (mine !== latest.current) return
+        // The counts go up even after unmount: the Admin page is still there and
+        // its badge wants them (e.g. a move's reload that outlives a tab switch).
+        onCounts(data.counts)
+        if (!mounted.current) return
+        setList(data)
+        setLoadedFilter(filter)
+        setListFailed(false)
+      })
+      .catch(err => {
+        console.error('Failed to load feedback inbox', err)
+        if (mounted.current && mine === latest.current) setListFailed(true)
+      })
   }, [filter, onCounts])
 
   // On a filter change the chips stay usable and the list shows as loading until the new one arrives.

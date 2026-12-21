@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { downloadPriceHistory, type HttpError } from './api';
+import { dispositionFilename, downloadPriceHistory, SessionExpiredError, type HttpError } from './api';
 
 // A fake server: every call is answered by `route`, and each path is recorded.
 let paths: string[];
@@ -74,6 +74,15 @@ describe('downloadPriceHistory', () => {
     expect(revoked).toEqual(['blob:made-up/1']);
   });
 
+  it("prefers the header's filename* (UTF-8, percent-encoded) over its plain filename", async () => {
+    route = () => new Response('a,b\n', {
+      status: 200,
+      headers: { 'Content-Disposition': `attachment; filename="caf-prices.csv"; filename*=UTF-8''caf%C3%A9-prices.csv` },
+    });
+    await downloadPriceHistory(7, 'csv');
+    expect(saved.map(s => s.name)).toEqual(['café-prices.csv']);
+  });
+
   it('falls back to a name of its own when the server gives none', async () => {
     route = () => csv(null);
     await downloadPriceHistory(12, 'json');
@@ -96,7 +105,8 @@ describe('downloadPriceHistory', () => {
 
   it('sends the user to sign in, and saves nothing, when the renewal is refused', async () => {
     route = path => (path === '/auth/refresh' ? json(401, { error: 'no' }) : json(401, { error: 'expired' }));
-    await expect(downloadPriceHistory(7, 'csv')).rejects.toThrow();
+    // Its own kind of error, so the page shows no failure on its way out.
+    await expect(downloadPriceHistory(7, 'csv')).rejects.toBeInstanceOf(SessionExpiredError);
     expect(saved).toEqual([]);
     expect(window.location.href).not.toBe(START);
   });
@@ -108,5 +118,23 @@ describe('downloadPriceHistory', () => {
     expect((err as HttpError).status).toBe(404);
     expect(saved).toEqual([]);
     expect(made).toEqual([]);
+  });
+});
+
+describe('dispositionFilename', () => {
+  it.each([
+    [`attachment; filename="plain.csv"`, 'plain.csv'],
+    [`attachment; filename=bare.csv`, 'bare.csv'],
+    [`attachment; filename*=UTF-8''%E2%82%AC-prices.json`, '€-prices.json'],
+    [`attachment; FILENAME*=utf-8''upper.csv; filename="other.csv"`, 'upper.csv'],
+    [`attachment`, null],
+    [null, null],
+  ])('%s gives %s', (header, name) => {
+    expect(dispositionFilename(header)).toBe(name);
+  });
+
+  it('a filename* that is not valid percent-encoding falls back to the plain name', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(dispositionFilename(`attachment; filename*=UTF-8''bad%E2.csv; filename="good.csv"`)).toBe('good.csv');
   });
 });

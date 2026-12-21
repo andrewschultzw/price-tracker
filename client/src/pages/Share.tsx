@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Share2 } from 'lucide-react'
 import { matchTrackerByUrl } from '../api'
@@ -15,18 +15,16 @@ import { cleanSharedTitle, extractSharedUrl } from '../lib/share-url'
 export default function Share() {
   const [params] = useSearchParams()
   const navigate = useNavigate()
-  const [noLink, setNoLink] = useState(false)
+  // The link in the share, if any: worked out as the page renders, so a
+  // share with none shows its dead-end at once.
+  const sharedUrl = useMemo(() => extractSharedUrl({
+    url: params.get('url'),
+    text: params.get('text'),
+    title: params.get('title'),
+  }), [params])
 
   useEffect(() => {
-    const sharedUrl = extractSharedUrl({
-      url: params.get('url'),
-      text: params.get('text'),
-      title: params.get('title'),
-    })
-    if (!sharedUrl) {
-      setNoLink(true)
-      return
-    }
+    if (!sharedUrl) return
     let cancelled = false
     ;(async () => {
       let existingId: number | null = null
@@ -47,9 +45,9 @@ export default function Share() {
       }
     })()
     return () => { cancelled = true }
-  }, [params, navigate])
+  }, [sharedUrl, params, navigate])
 
-  if (noLink) {
+  if (!sharedUrl) {
     return (
       <div className="max-w-md mx-auto text-center py-16">
         <Share2 className="w-10 h-10 mx-auto text-text-muted mb-4" />
