@@ -31,7 +31,9 @@ export default function AuditLog({ users }: { users: User[] }) {
       limit: AUDIT_PAGE_SIZE,
       offset,
     })
-      .then(r => { if (current) setPage(r); })
+      // A later page comes without a total: keep the one the first page of
+      // these filters brought (any filter change goes back to offset 0).
+      .then(r => { if (current) setPage(prev => ({ items: r.items, total: r.total ?? prev?.total ?? 0 })); })
       .catch(err => {
         console.error('Failed to load the audit log', err);
         if (current) setError('Could not load the audit log.');

@@ -4,7 +4,7 @@ import express from 'express';
 import request from 'supertest';
 import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
-import { apiKeyMiddleware } from './apiKey.js';
+import { apiKeyMiddleware, SHARED_REFUSAL_LOG_WINDOW_MS, _resetSharedRefusalsForTests } from './apiKey.js';
 import { PASSWORD_CHANGE_REQUIRED } from './middleware.js';
 import { createUserApiToken } from '../db/queries.js';
 import { setUserPassword } from '../db/user-queries.js';
@@ -28,6 +28,7 @@ function makeApp(): express.Express {
 beforeEach(() => {
   _setDbForTesting(new Database(':memory:'));
   initializeSchema();
+  _resetSharedRefusalsForTests();
   delete process.env.PRICE_TRACKER_API_KEY;
   delete process.env.PRICE_TRACKER_API_KEY_USER_ID;
 });
@@ -149,7 +150,7 @@ describe('apiKeyMiddleware — global PRICE_TRACKER_API_KEY', () => {
       // Once, at warn, with the user id only.
       const lines = warn.mock.calls.filter(c => c[1] === 'Shared API key refused: its user must change their password');
       expect(lines).toHaveLength(1);
-      expect(lines[0][0]).toEqual({ userId });
+      expect(lines[0][0]).toEqual({ userId, suppressed: 0 });
     } finally {
       warn.mockRestore();
     }
@@ -159,6 +160,55 @@ describe('apiKeyMiddleware — global PRICE_TRACKER_API_KEY', () => {
     const accepted = await request(makeApp()).get('/').set('X-API-Key', 'test-api-key-123456');
     expect(accepted.status).toBe(200);
     expect(accepted.body.userId).toBe(userId);
+  });
+
+  it('a refused key is logged and audited once per user per window, then with how many went unlogged', async () => {
+    const userId = Number(process.env.PRICE_TRACKER_API_KEY_USER_ID);
+    setUserPassword(userId, 'admin-picked-hash', { revokeApiTokens: true, mustChange: true });
+    const warn = vi.spyOn(logger, 'warn').mockImplementation((() => {}) as never);
+    let now = 1_800_000_000_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const refusedLines = () => warn.mock.calls.filter(c => c[1] === 'Shared API key refused: its user must change their password');
+    const auditRows = () => getDb().prepare("SELECT detail FROM audit_log WHERE event = 'api_key.shared_refused' ORDER BY id")
+      .all() as { detail: string }[];
+    try {
+      const app = makeApp();
+      for (let i = 0; i < 4; i++) {
+        expect((await request(app).get('/').set('X-API-Key', 'test-api-key-123456')).status).toBe(403);
+        now += 1000;
+      }
+      expect(refusedLines()).toHaveLength(1);
+      expect(auditRows()).toEqual([{ detail: 'its user must change their password' }]);
+
+      // Just inside the window: still quiet. Past it: one more, with the count.
+      now = 1_800_000_000_000 + SHARED_REFUSAL_LOG_WINDOW_MS - 1;
+      expect((await request(app).get('/').set('X-API-Key', 'test-api-key-123456')).status).toBe(403);
+      expect(refusedLines()).toHaveLength(1);
+      now = 1_800_000_000_000 + SHARED_REFUSAL_LOG_WINDOW_MS;
+      expect((await request(app).get('/').set('X-API-Key', 'test-api-key-123456')).status).toBe(403);
+      expect(refusedLines()).toHaveLength(2);
+      expect(refusedLines()[1][0]).toEqual({ userId, suppressed: 4 });
+      expect(auditRows()[1]).toEqual({ detail: 'its user must change their password (4 more refused since the last entry)' });
+    } finally {
+      warn.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
+  it('a user both flagged and deactivated gets the deactivated answer (401), with no refusal logged', async () => {
+    const userId = Number(process.env.PRICE_TRACKER_API_KEY_USER_ID);
+    setUserPassword(userId, 'admin-picked-hash', { revokeApiTokens: true, mustChange: true });
+    getDb().prepare('UPDATE users SET is_active = 0 WHERE id = ?').run(userId);
+    const warn = vi.spyOn(logger, 'warn').mockImplementation((() => {}) as never);
+    try {
+      const res = await request(makeApp()).get('/').set('X-API-Key', 'test-api-key-123456');
+      expect(res.status).toBe(401);
+      expect(res.body).toEqual({ error: 'Invalid API key' });
+      expect(warn.mock.calls.map(c => c[1])).toEqual(['API key matched but its user is deactivated']);
+      expect(getDb().prepare('SELECT COUNT(*) AS n FROM audit_log').get()).toEqual({ n: 0 });
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('empty header → next() without req.user (treated as absent)', async () => {

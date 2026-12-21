@@ -99,10 +99,12 @@ export interface AuditQuery {
   event?: AuditEvent;
   /** Rows this user did, or that were about them. */
   userId?: number;
+  /** Count every matching row (a scan); otherwise total is null. Default true. */
+  withTotal?: boolean;
 }
 
-/** A page of the log, newest first, with the total matching the filters. */
-export function listAudit(q: AuditQuery): { total: number; items: AuditRow[] } {
+/** A page of the log, newest first, with the total matching the filters when asked. */
+export function listAudit(q: AuditQuery): { total: number | null; items: AuditRow[] } {
   const where: string[] = [];
   const params: (string | number)[] = [];
   if (q.event) {
@@ -115,12 +117,14 @@ export function listAudit(q: AuditQuery): { total: number; items: AuditRow[] } {
   }
   const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const db = getDb();
-  const { n } = db.prepare(`SELECT COUNT(*) AS n FROM audit_log ${clause}`).get(...params) as { n: number };
+  const total = q.withTotal === false
+    ? null
+    : (db.prepare(`SELECT COUNT(*) AS n FROM audit_log ${clause}`).get(...params) as { n: number }).n;
   const items = db.prepare(
     `SELECT id, created_at, actor_user_id, event, target_type, target_id, ip, detail
      FROM audit_log ${clause} ORDER BY id DESC LIMIT ? OFFSET ?`,
   ).all(...params, q.limit, q.offset) as AuditRow[];
-  return { total: n, items };
+  return { total, items };
 }
 
 /** Delete rows older than AUDIT_RETENTION_DAYS. Returns how many went. */

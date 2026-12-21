@@ -20,17 +20,24 @@ One PR each, in this order, each with its own review. Each item's full debt line
 
 Decided by Andy 2026-12-19, built (one PR each):
 - the shared API key is refused while its user must change their password ("`PRICE_TRACKER_API_KEY` still works"): PR #165, merged;
-- an audit log ("no audit log"): `feat/audit-log`.
+- an audit log ("no audit log"): PR #166, merged.
 
-Small follow-ups from these reviews (Lows, not built):
-- #165: a refused shared-key request logs a warn on every request, unthrottled (and, with the audit log, writes an `api_key.shared_refused` row each time). A client retrying in a loop fills the log and the table. Throttle both, e.g. once per user per minute.
-- #165: the refusal test calls `apiKeyMiddleware` directly, not the full app; an app-level test on `/api/trackers` (mounted three times) would pin down that the warn is logged once per request.
-- #165: nothing tests a user who is both flagged (must change password) and deactivated; the shared key should get the deactivated answer.
+Small follow-ups from these reviews (Lows, not built unless marked):
+- [x] (`fix/audit-followups`) #165: a refused shared-key request logged a warn and wrote an audit row on every request. Now one of each per user per 5 minutes, with how many were refused since.
+- [x] (`fix/audit-followups`) #165: a full-app test of the shared-key refusal on `/api/trackers` (mounted three times): once per request.
+- [x] (`fix/audit-followups`) #165: a test for a user both flagged and deactivated (the deactivated 401, no refusal logged).
 - Audit log: a rate-limited sign-in (429) is not recorded; only attempts that reach the login route are.
-- Audit log: deleting a user who signed up with an invite fails with a 500 (pre-existing: `invite_codes.used_by` and `created_by` have no ON DELETE, and foreign keys are on). Found by the audit test, which deletes a user without an invite. Needs a migration (SET NULL) and a test.
+- [x] (`fix/audit-followups`) Deleting a user who made or used an invite failed with a 500. Migration 43: `created_by` ON DELETE SET NULL, `used_by` ON DELETE CASCADE (SET NULL would reopen a used code); `deleteUser` also removes the user's unused invites.
+- [x] (`fix/audit-followups`) #166: the `getInviteByCode` lookup after `markInviteUsed` sat outside `audit()`'s try; the invite's id now comes from the check before it.
+- [x] (`fix/audit-followups`) #166: the unfiltered page counted the whole table on every request; the total now comes with the first page only.
+- `fix/audit-followups` review (round 1, Lows):
+  - The audit page keeps the old filter's total if "Older" is clicked before the new filter's first page arrives (or after it failed): "No entries." under "51–100 of 500". Reset the total when a filter changes.
+  - The refusal throttle isn't cleared by a password change: a new admin reset within 5 minutes of the last logged refusal is quiet until the window ends, and refusals at the end of a burst are never reported if none follows.
+- `fix/audit-followups` review (round 2, Low): an unused invite whose inviter was deleted by hand before migration 43 is kept (with no inviter), so it can still sign someone up until it expires. It could already before; `deleteUser` removes such invites only from now on. Drop them in a later migration if wanted.
+- #166: eslint `react-hooks/set-state-in-effect` in AuditLog.tsx (CI doesn't lint; 9 other hits in the repo).
 - Audit log review (round 1, Lows):
-  - `GET /api/admin/audit?offset=1e20` gives a 500 (SQLite refuses the number); cap `offset` in the zod schema.
-  - The route is on the general admin mount, so an admin's API key (or the shared key mapped to an admin) can read it, IPs included. Same as the other `/api/admin` reads today; mount it behind `cookieOnly` if keys shouldn't.
+  - [x] (`fix/audit-followups`) `GET /api/admin/audit?offset=1e20` gave a 500; `offset` and `user_id` are capped.
+  - [x] (`fix/audit-followups`) An admin's API key could read the log, IPs included. The route is now session-only (`cookieOnly`, like the feedback inbox and the admin reset): it holds every user's sign-in history and IPs, and no script or the extension needs it.
   - Logout writes `auth.logout` when the access cookie names a session that already ended (a replay); record it only when something ended.
   - A deactivated account signing in with the right password is recorded as "account changed during sign-in (deactivated or password reset)"; say "deactivated" when it is.
   - Pre-existing: `PATCH /api/admin/users/:id` accepts `is_active: 0.5` (no `.int()`), stores it, and now also records `user.reactivated`.
