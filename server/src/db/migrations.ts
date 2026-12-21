@@ -1590,6 +1590,28 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    // 45, not 44: fix/currency-totals adds 44. The runner applies any version
+    // not yet applied, in order, so either can be merged first.
+    version: 45,
+    description: 'invite_codes: drop unused invites whose inviter is gone',
+    up: () => {
+      // deleteUser removes a user's unused invites, but only since v43. One
+      // whose inviter was deleted before that (by hand, foreign keys off) was
+      // kept with no inviter, or with a link to no one, and can still sign
+      // someone up until it expires. Every invite has an inviter when made
+      // (createInviteCode), so these are only such leftovers. Used ones stay:
+      // they record a sign-up.
+      const db = getDb();
+      // No table: a migration test's partial schema.
+      if ((db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'invite_codes'").get() as { n: number }).n === 0) return;
+      const removed = db.prepare(
+        `DELETE FROM invite_codes
+         WHERE used_by IS NULL AND (created_by IS NULL OR created_by NOT IN (SELECT id FROM users))`,
+      ).run().changes;
+      logger.info({ removed }, 'Unused invites whose inviter is gone removed');
+    },
+  },
 ];
 
 /**
