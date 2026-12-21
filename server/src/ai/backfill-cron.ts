@@ -4,6 +4,7 @@ import { getTrackersWithStaleSummary, getTrackersWithStaleOrMissingVerdict } fro
 import { generateSummaryForTracker, generateVerdictForTracker } from './generators.js';
 import { expireStaleIntents } from '../db/purchase-intents.js';
 import { pruneAudit, AUDIT_RETENTION_DAYS } from '../audit/log.js';
+import { runInactivitySweep } from '../inactivity/sweep.js';
 import { config } from '../config.js';
 import { logger } from '../logger.js';
 
@@ -63,6 +64,14 @@ export async function runBackfillSweep(): Promise<{ attempted: number }> {
     logger.info({ pruned, retentionDays: AUDIT_RETENTION_DAYS }, 'nightly_audit_prune');
   } catch (err) {
     logger.error({ err }, 'nightly_audit_prune_failed');
+  }
+
+  // Inactive accounts: the 60-day reminder and the 90-day pause. Its own
+  // failures are handled per user inside; this catches anything else.
+  try {
+    await runInactivitySweep();
+  } catch (err) {
+    logger.error({ err }, 'nightly_inactivity_sweep_failed');
   }
 
   return { attempted: verdict.attempted + summary.attempted };

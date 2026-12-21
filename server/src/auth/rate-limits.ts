@@ -17,6 +17,8 @@ export const CHANGE_PASSWORD_LIMIT = 5;
 export const RESET_REQUESTS_PER_HOUR = 5;
 /** Reset link checks and uses per client IP per 15 minutes. */
 export const RESET_LINK_ATTEMPTS = 10;
+/** Pause-link checks and uses per client IP per 15 minutes. */
+export const PAUSE_LINK_ATTEMPTS = 10;
 
 /**
  * The path as Express's router matches it: case-insensitive, an optional
@@ -40,6 +42,8 @@ let limitedSinceLog = 0;
  * - Change password: its own 5 per 15 minutes (CHANGE_PASSWORD_LIMIT).
  * - Password reset: asking, 5 an hour; checking or using a link, 10 per 15
  *   minutes (routes/password-reset.ts).
+ * - The inactivity reminder's pause link: checking or using it, 10 per 15
+ *   minutes (routes/account-pause.ts).
  * - Renewal: lenient. A signed-in tab renews once per 15-minute expiry (one
  *   renewal per tab, client/src/api.ts), and any full page load without a
  *   valid access cookie, visitors' included, tries one renewal. 60 a minute
@@ -121,12 +125,23 @@ export function mountAuthRateLimits(app: Express): void {
     legacyHeaders: false,
   });
 
+  // Checking and using an inactivity reminder's pause link: per IP, the same
+  // allowance as a reset link, its own counter.
+  const pauseLinkLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: PAUSE_LINK_ATTEMPTS,
+    message: { error: 'Too many attempts, please try again later' },
+    standardHeaders: true,
+    legacyHeaders: false,
+  });
+
   app.use('/api/auth', (req, res, next) => {
     const path = routePath(req);
     if (path === '/login' || path === '/register') return authLimiter(req, res, next);
     if (path === '/change-password') return changePasswordLimiter(req, res, next);
     if (path === '/password-reset/request') return resetRequestLimiter(req, res, next);
     if (path === '/password-reset/check' || path === '/password-reset/complete') return resetLinkLimiter(req, res, next);
+    if (path === '/account-pause/check' || path === '/account-pause/confirm') return pauseLinkLimiter(req, res, next);
     if (path === '/refresh') return refreshLimiter(req, res, next);
     next();
   });

@@ -162,6 +162,8 @@ export interface User {
   last_seen_at?: string | null;
   /** Set while paused for inactivity: their trackers aren't checked until they're back. */
   paused_at?: string | null;
+  /** Why: 'inactive' (90 days unused) or 'link' (they chose it from the reminder email). */
+  paused_reason?: 'inactive' | 'link' | null;
 }
 
 export interface InviteCode {

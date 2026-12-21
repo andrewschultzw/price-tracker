@@ -394,6 +394,22 @@ describe('results', () => {
     expect(await sendDueVerifyPings(T10 + 22.5 * HOUR)).toBe(1); // 08:30 next day
   });
 
+  it('no ping for a waiting check whose owner is paused or deactivated', async () => {
+    enable();
+    const admin = seedUser('admin', 'a@example.com');
+    setSetting('ntfy_url', 'https://ntfy.example/made-up-topic', admin);
+    seedSeller(admin);
+    const claimed = claimNow(T10 + 11 * HOUR); // 21:00
+    getDb().prepare(`UPDATE browser_jobs SET state = 'waiting_human', challenge_at_ms = ? WHERE id = ?`).run(T10 + 11 * HOUR, claimed.job_id);
+    const setUser = (sql: string) => getDb().prepare(`UPDATE users SET ${sql} WHERE id = ?`).run(admin);
+    setUser(`paused_at = '2026-12-14 03:00:00', paused_reason = 'inactive'`);
+    expect(await sendDueVerifyPings(T10 + 22.5 * HOUR)).toBe(0);
+    setUser('paused_at = NULL, paused_reason = NULL, is_active = 0');
+    expect(await sendDueVerifyPings(T10 + 22.5 * HOUR)).toBe(0);
+    setUser('is_active = 1');
+    expect(await sendDueVerifyPings(T10 + 22.5 * HOUR)).toBe(1);
+  });
+
   it('an outright denial pauses the host on a growing backoff', async () => {
     enable();
     const sellerId = seedSeller(seedUser('admin', 'a@example.com'));

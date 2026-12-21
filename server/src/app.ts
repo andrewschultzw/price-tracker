@@ -8,6 +8,7 @@ import { getDb } from './db/connection.js';
 import { apiKeyMiddleware } from './auth/apiKey.js';
 import authRoutes from './routes/auth.js';
 import passwordResetRoutes from './routes/password-reset.js';
+import accountPauseRoutes from './routes/account-pause.js';
 import { mountAdminPasswordResets } from './routes/admin-password-resets.js';
 import { mountAuthRateLimits } from './auth/rate-limits.js';
 import adminRoutes, { mountResetPassword, mountAdminAudit } from './routes/admin.js';
@@ -96,6 +97,8 @@ export function createApp(): express.Express {
   // Auth routes (public - middleware applied per-route inside)
   // Admin-approved password resets: request, check and use a link (public).
   app.use('/api/auth/password-reset', passwordResetRoutes);
+  // The inactivity reminder's "I don't need my account" link (public).
+  app.use('/api/auth/account-pause', accountPauseRoutes);
   app.use('/api/auth', authRoutes);
 
   // Public favicon proxy (intentionally no auth — favicons aren't sensitive

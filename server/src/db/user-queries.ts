@@ -41,6 +41,7 @@ export interface AdminUserRow extends SafeUser {
   tracker_count: number;
   last_seen_at: string | null;
   paused_at: string | null;
+  paused_reason: 'inactive' | 'link' | null;
 }
 
 export interface InviteCode {
@@ -119,7 +120,7 @@ export function getAllUsersForAdmin(): AdminUserRow[] {
   return getDb().prepare(`
     SELECT
       u.id, u.email, u.display_name, u.role, u.is_active,
-      u.created_at, u.updated_at, u.last_seen_at, u.paused_at,
+      u.created_at, u.updated_at, u.last_seen_at, u.paused_at, u.paused_reason,
       COUNT(t.id) as tracker_count
     FROM users u
     LEFT JOIN trackers t ON t.user_id = u.id

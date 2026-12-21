@@ -12,6 +12,14 @@ import {
 } from './backfill-cron.js';
 import { createIntent } from '../db/purchase-intents.js';
 import type { ClaudeResponse } from './client.js';
+import { runInactivitySweep } from '../inactivity/sweep.js';
+import { logger } from '../logger.js';
+
+// The inactivity job has its own tests (inactivity/sweep.test.ts); here, only
+// that the nightly sweep runs it.
+vi.mock('../inactivity/sweep.js', () => ({
+  runInactivitySweep: vi.fn(async () => ({ reminded: 0, paused: 0, failed: 0 })),
+}));
 
 const mockClient = vi.fn<[unknown], Promise<ClaudeResponse>>();
 
@@ -283,5 +291,22 @@ describe('runBackfillSweep (combined)', () => {
     // Whatever the prompt content, verdict must be invoked at least once
     // before summary on the same tracker. Two calls total.
     expect(mockClient).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('runBackfillSweep — inactive accounts', () => {
+  it('runs the inactivity job each night', async () => {
+    vi.mocked(runInactivitySweep).mockClear();
+    await runBackfillSweep();
+    expect(runInactivitySweep).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failure in it is logged, and the sweep still finishes', async () => {
+    const error = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    vi.mocked(runInactivitySweep).mockRejectedValueOnce(new Error('made-up failure'));
+    process.env.AI_ENABLED = 'false';
+    await expect(runBackfillSweep()).resolves.toEqual({ attempted: 0 });
+    expect(error).toHaveBeenCalledWith(expect.objectContaining({ err: expect.any(Error) }), 'nightly_inactivity_sweep_failed');
+    error.mockRestore();
   });
 });

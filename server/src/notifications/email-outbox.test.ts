@@ -455,6 +455,25 @@ describe('email outbox', () => {
     expect(rows()[0].last_error).toBe('no email recipient');
   });
 
+  it('alerts queued before their owner was paused or deactivated are dropped; others still go', async () => {
+    const paused = seedUser('p@example.com', 'p@example.com');
+    const off = seedUser('o@example.com', 'o@example.com');
+    const ok = seedUser('k@example.com', 'k@example.com');
+    for (const u of [paused, off, ok]) {
+      const p = seedProduct(u);
+      enqueueEmailAlert(input(u, p.tracker.id, p.sellerA), T0);
+    }
+    getDb().prepare(`UPDATE users SET paused_at = '2026-12-14 12:01:00', paused_reason = 'link' WHERE id = ?`).run(paused);
+    getDb().prepare('UPDATE users SET is_active = 0 WHERE id = ?').run(off);
+    await flushEmailOutbox(T0 + EMAIL_BATCH_WINDOW_MS);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].to).toBe('k@example.com');
+    const byUser = new Map(rows().map(r => [r.user_id, r]));
+    expect(byUser.get(paused)).toMatchObject({ last_error: 'owner paused', failed_at_ms: T0 + EMAIL_BATCH_WINDOW_MS });
+    expect(byUser.get(off)).toMatchObject({ last_error: 'owner deactivated', failed_at_ms: T0 + EMAIL_BATCH_WINDOW_MS });
+    expect(byUser.get(ok)!.sent_at_ms).not.toBeNull();
+  });
+
   it('deleting the tracker removes its queued alerts', async () => {
     const u = seedUser('a@example.com', 'a@example.com');
     const p = seedProduct(u);

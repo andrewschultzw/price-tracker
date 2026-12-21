@@ -1,0 +1,1 @@
+If you don't use Price Tracker for 60 days, we'll email you a reminder; after 90 days we'll pause your account (nothing is deleted, and signing in turns it back on). No reminder can arrive before 20 February 2027, 60 days after we started counting.

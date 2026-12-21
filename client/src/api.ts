@@ -324,6 +324,12 @@ export const checkResetLink = (token: string) =>
 export const completePasswordReset = (token: string, new_password: string) =>
   publicRequest<{ ok: true }>('/auth/password-reset/complete', { token, new_password });
 
+/** The inactivity reminder's "I don't need my account" link: check it, then pause. */
+export const checkPauseLink = (token: string) =>
+  publicRequest<{ valid: boolean }>('/auth/account-pause/check', { token });
+export const confirmAccountPause = (token: string) =>
+  publicRequest<{ ok: true }>('/auth/account-pause/confirm', { token });
+
 // Trackers
 export const getTrackers = () => request<Tracker[]>('/trackers');
 
@@ -1013,7 +1019,7 @@ export const AUDIT_EVENTS = [
   'api_token.created', 'api_token.revoked', 'api_key.shared_refused',
   'user.registered', 'invite.created', 'invite.used',
   'user.deactivated', 'user.reactivated', 'user.role_changed', 'user.deleted',
-  'user.unpaused',
+  'user.inactivity_reminded', 'user.paused', 'user.unpaused',
   'agent_key.created', 'agent_key.revoked', 'browser_box.store_resumed',
 ] as const;
 export type AuditEvent = typeof AUDIT_EVENTS[number];

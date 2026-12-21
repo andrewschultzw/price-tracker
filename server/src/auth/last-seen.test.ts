@@ -138,7 +138,7 @@ describe('the admin users list', () => {
     set(`last_seen_at = '2026-08-01 09:00:00'`);
     pause();
     expect(getAllUsersForAdmin()).toEqual([expect.objectContaining({
-      id: userId, last_seen_at: '2026-08-01 09:00:00', paused_at: '2026-10-01 03:00:00',
+      id: userId, last_seen_at: '2026-08-01 09:00:00', paused_at: '2026-10-01 03:00:00', paused_reason: 'inactive',
     })]);
   });
 });
@@ -183,12 +183,23 @@ describe('unpausing', () => {
     expect(row().paused_at).toBeNull();
   });
 
-  it('two requests at once unpause and audit once', async () => {
+  it('two requests that both read the row while it was paused unpause and audit once', () => {
+    // One process runs each request's read and write together, so this race
+    // needs two readers of one database; the same stale snapshot stands in.
     pause();
-    const c = cookie();
-    const results = await Promise.all([1, 2, 3].map(() => request(app).get('/api/thing').set('Cookie', c)));
-    expect(results.map(r => r.status)).toEqual([200, 200, 200]);
+    const stale = { id: userId, last_seen_at: null, paused_at: '2026-10-01 03:00:00', paused_reason: 'inactive' };
+    noteUserSeen({ ip: undefined }, stale);
+    noteUserSeen({ ip: undefined }, stale);
+    expect(row().paused_at).toBeNull();
     expect(unpausedAudits()).toHaveLength(1);
+  });
+
+  it('never unpauses a deactivated user, even from a read that missed the deactivation', () => {
+    pause();
+    set('is_active = 0');
+    noteUserSeen({ ip: undefined }, { id: userId, last_seen_at: null, paused_at: '2026-10-01 03:00:00', paused_reason: 'inactive' });
+    expect(row()).toEqual({ last_seen_at: null, paused_at: '2026-10-01 03:00:00', paused_reason: 'inactive' });
+    expect(unpausedAudits()).toEqual([]);
   });
 });
 

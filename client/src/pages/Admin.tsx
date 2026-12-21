@@ -200,7 +200,9 @@ export default function Admin() {
                   </td>
                   <td className="px-4 py-3">
                     {/* Deactivated wins: an admin's choice, and it holds even while paused. */}
-                    <span title={user.is_active && user.paused_at ? "Paused for inactivity: their trackers aren't checked until they next sign in" : undefined}
+                    <span title={user.is_active && user.paused_at
+                      ? `${user.paused_reason === 'link' ? 'They paused it from the reminder email' : 'Paused after 90 days unused'}: their trackers aren't checked until they next sign in`
+                      : undefined}
                       className={`text-xs font-medium px-2 py-1 rounded ${
                       !user.is_active ? 'bg-danger/20 text-danger'
                         : user.paused_at ? 'bg-warning/15 text-warning' : 'bg-success/20 text-success'
