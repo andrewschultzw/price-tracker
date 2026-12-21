@@ -82,7 +82,9 @@ describe('a page load that cannot tell who is signed in', () => {
     expect(alert.textContent).toContain("Couldn't check whether you're signed in.");
     expect(alert.querySelector('button')).toBeNull();
     const first = screen.getByRole('button', { name: /try again/i });
-    expect(document.activeElement).toBe(first);
+    // The panel focuses its button in an effect, which can run just after the
+    // alert is on screen: wait for it, as for the retry below.
+    await waitFor(() => expect(document.activeElement).toBe(first));
 
     fireEvent.click(first);
     await waitFor(() => expect(screen.queryByRole('button', { name: /try again/i })).toBeNull());
