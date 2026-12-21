@@ -362,6 +362,10 @@ extracts. Off unless `BROWSER_BOX_ENABLED=true`.
 - `fix/log-crash-lows` review (round 1, Lows, not built):
   - Secret spellings still logged in full: the plurals `tokens`, `secrets`, `passwords` (left out on purpose: `tokens` is also an AI token count), `accessKey`/`secretAccessKey`, `signingKey`, `encryptionKey`, `connect.sid`, `password_confirmation`, `pw_fingerprint` (a SHA-256 of the password hash; round 2), and headers given as `[name, value]` pairs rather than a flat `rawHeaders` list.
   - Errors themselves (the `err` serializer) have a depth limit but no limit on how many values are read (pre-existing; crash reasons have one).
+- #176 review (BigBoss, Lows, not built):
+  - `tokenHash` and `token_hash` aren't redacted (the suffix rule doesn't reach a name ending in "hash").
+  - Pruning the rate-limited sign-in audit map walks every entry on each new address (O(n) per insert).
+  - In a crash reason, a secret field's getter is read before it is redacted (the value is never logged, but the getter runs).
 - #174 review (round 2, Lows, not built):
   - A share-link tracker with a custom CSS selector is never re-keyed (the CSS-selector path's finalUrl is the link as typed; `TODO(debt)` in `scraper/extractor.ts`), so a tracker added as an amzn.eu link counts as USD while its readings are EUR: since #174 it shows no price, where before it showed a euro price behind a "$".
   - Threshold alerts compare a seller's price with the tracker's target across currencies: a £24 amazon.co.uk seller on a tracker with a $30 target fires one (pre-existing).
@@ -371,12 +375,22 @@ extracts. Off unless `BROWSER_BOX_ENABLED=true`.
   - [x] (`fix/client-lows`: authedFetch throws a SessionExpiredError once it has sent the page to sign in, and the export shows nothing for it) On an expired session whose renewal is refused, the export's failure alert shows briefly before the redirect to sign in.
   - [x] (`fix/client-lows`: `filename*=UTF-8''...` first, then the quoted or bare `filename`) `downloadPriceHistory` reads only `filename="..."`, not `filename*=` (RFC 5987).
 - #170 review (BigBoss, Lows, not built):
-  - A check can recycle the browser more than once (a CSS-path timeout, then the page pipeline's own).
-  - The "title read failed" warning can be logged after its read already ended (the title's limit fired late).
-  - `waitForBackgroundAlerts` waits 35 s on the assumption that every sender gives up within 30 s; a sender without that deadline would be cut at shutdown.
+  - [x] (`fix/scraper-lows`: a recycle closes only the browser the timed-out scrape ran on, so a second one in a check closes only a browser that itself timed out) A check can recycle the browser more than once (a CSS-path timeout, then the page pipeline's own).
+  - [x] (`fix/scraper-lows`: once the hard limit has ended the read, a failing title read logs nothing more; the timeout is the report) The "title read failed" warning can be logged after its read already ended (the title's limit fired late).
+  - [x] (`fix/scraper-lows`: the wait is worked out from the egress request deadline and the AI line's wait, 35 s as before, and a test pins it above them) `waitForBackgroundAlerts` waits 35 s on the assumption that every sender gives up within 30 s; a sender without that deadline would be cut at shutdown.
+  - (`fix/scraper-lows`, Low, pre-existing, not built) One sender has no such deadline: a purchase arm's email goes over SMTP with nodemailer's default timeouts (minutes), so a background alert that arms a purchase can be cut at shutdown, and its cooldown row not written. Setting SMTP timeouts touches all mail, so it is left for its own change.
 - `fix/background-alerts-and-css-timeout` review (round 1, Lows, not built):
-  - If the tracker or seller is deleted while its background alert is being sent, recording the alert fails its foreign key and logs "Price alert sent in the background failed" though the alert went out. Skip (info) when the seller is gone, or log the recording failure apart from the send.
-  - `recycleBrowser` closes the shared browser, so other scrapes in flight fail (and are retried); two near-simultaneous timeouts can close a browser a third scrape just launched. Pre-existing on `fetchPageContent`; the CSS path is now a second caller. A browser generation would let a recycle close only the instance that timed out.
+  - [x] (`fix/scraper-lows`: the send and its record are logged apart; a seller gone by then is an info line, "not recorded") If the tracker or seller is deleted while its background alert is being sent, recording the alert fails its foreign key and logs "Price alert sent in the background failed" though the alert went out. Skip (info) when the seller is gone, or log the recording failure apart from the send.
+  - [x] (`fix/scraper-lows`: a browser generation: each context remembers its browser, and a recycle closes that one only while it is still the shared one (launches are single-flight, so one that isn't was already recycled, closed or replaced). Scrapes in flight on the wedged browser still fail and are retried, as that browser is closed) `recycleBrowser` closes the shared browser, so other scrapes in flight fail (and are retried); two near-simultaneous timeouts can close a browser a third scrape just launched. Pre-existing on `fetchPageContent`; the CSS path is now a second caller. A browser generation would let a recycle close only the instance that timed out.
+- `fix/scraper-lows` review (round 1, Lows, not built):
+  - [x] (`fix/scraper-lows`, BigBoss's round 1 Medium: the launch is single-flight, one `launching` promise every caller waits on, cleared when it settles, so a failed launch is tried again; `closeBrowser` waits for a launch under way and closes it too) Two scrapes that find no browser at the same moment both launch one (pre-existing, `getBrowser` isn't single-flight); only the later is shared. With 2 scrapes at once this happened on the first tick after every boot, crash or recycle, and the extra Chromium usually lived for the whole process (shutdown missed it too).
+  - The background alert's last `.catch` (the seller lookup itself failing) has no test, and the shutdown-wait test checks the sum, not a real sender's deadline.
+- #177 review (BigBoss, round 1, Lows, not built):
+  - A recycle whose bounded close times out abandons that Chromium (pre-existing; logged).
+  - A record failure that isn't the foreign key's, on a seller deleted at the same moment, logs at info (the error is kept in the line).
+  - `chromium.launch` and `newContext` in `createContext` run outside the hard timeout, so a hung launch can hold a queue slot (pre-existing).
+  - The background alert's last `.catch` reuses "recording it failed" without the channels, so it can't be told apart from a record failure.
+  - That last `.catch` has no test (as above).
 - `fix/regional-currency` review (round 1, Lows, not built; its Medium, a share link such as `amzn.eu/d/...` shown in "$", is fixed: the tracker's currency comes from its key, `normalized_url`, before the typed link):
   - [x] (`fix/currency-totals`: the lowest is the tracker's currency's now) The card's and page's lowest price can come from a seller in another store, but shows in the tracker's currency (see the mixed-currency debt above). The card could use `best_seller_url ?? normalized_url ?? url` for that one figure.
   - [x] (`fix/regional-currency-rest`) The chart's tooltip goes by each seller's currency (the axis drops its sign when the lines are in several). The all-time low too (`fix/currency-totals`: in the tracker's currency only).

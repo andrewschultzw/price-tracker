@@ -1,0 +1,1 @@
+When a store page hangs and the scraper restarts its browser, it now restarts only the browser that hung, so checks that had just started on a fresh browser are no longer cut off. Alerts that are sent after a tracker is deleted are no longer logged as failures, and a slow page's title read no longer adds a second warning after the check has already timed out.

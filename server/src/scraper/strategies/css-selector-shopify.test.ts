@@ -315,6 +315,29 @@ describe('extractWithCssSelector is bounded like any page load', () => {
     expect(recycleBrowser).not.toHaveBeenCalled();
   });
 
+  it('a title read that fails after the hard limit has ended the read logs no warning (the timeout is the report)', async () => {
+    // Only the timers are faked: the clock the title's limit is worked out
+    // from lags them, as a late timer does, so the hard limit fires while
+    // the title read is still within its own.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const ctx = fakeContext(200);
+    ctx.page.$.mockResolvedValue({ textContent: () => new Promise(r => setTimeout(() => r('$12.34'), 50_000)) });
+    // The title read ends when its page is closed under it.
+    ctx.page.content.mockReturnValue(new Promise((_, reject) => {
+      ctx.close.mockImplementation(async () => reject(new Error('made-up target closed')));
+    }));
+    createContext.mockResolvedValue(ctx);
+    vi.mocked(logger.warn).mockClear();
+    const result = extractWithCssSelector('https://plain.example/item', '.price');
+
+    await vi.advanceTimersByTimeAsync(SCRAPE_HARD_TIMEOUT_MS);
+    expect(await result).toBeNull();
+    expect(ctx.close).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(logger.warn).not.toHaveBeenCalled();
+    expect(vi.mocked(logger.error).mock.calls.map(c => c[1])).toEqual(['CSS selector page read timed out; recycling the browser']);
+  });
+
   it('an ordinary failure is not a timeout: no recycle', async () => {
     const ctx = fakeContext(200);
     ctx.page.$.mockRejectedValue(new Error('made-up target closed'));

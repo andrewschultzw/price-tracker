@@ -268,7 +268,7 @@ const DEFAULT_MAX_BYTES = 5 * 1024 * 1024;
 // A silent socket fails the request, and no request (all its redirect hops
 // together) lives longer than the deadline, whatever the far end does. Callers may also pass a signal.
 const IDLE_TIMEOUT_MS = 20_000;
-const REQUEST_DEADLINE_MS = 30_000;
+export const REQUEST_DEADLINE_MS = 30_000;
 // Node's http sends no User-Agent; some webhook hosts refuse requests without one.
 const DEFAULT_USER_AGENT = 'PriceTracker (+https://prices.schultzsolutions.tech)';
 
