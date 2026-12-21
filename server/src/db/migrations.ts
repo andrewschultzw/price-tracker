@@ -1563,8 +1563,16 @@ const migrations: Migration[] = [
           expires_at TEXT,
           created_at TEXT NOT NULL DEFAULT (datetime('now'))
         );
+        -- A link to a user who is gone (a delete made with foreign keys off,
+        -- e.g. in the sqlite3 shell) would fail the copy and stop the server
+        -- starting: treat it as the new rules would have. A gone inviter
+        -- becomes NULL; an invite used by someone gone is dropped.
         INSERT INTO invite_codes_new (id, code, created_by, used_by, expires_at, created_at)
-          SELECT id, code, created_by, used_by, expires_at, created_at FROM invite_codes;
+          SELECT id, code,
+                 CASE WHEN created_by IN (SELECT id FROM users) THEN created_by END,
+                 used_by, expires_at, created_at
+          FROM invite_codes
+          WHERE used_by IS NULL OR used_by IN (SELECT id FROM users);
         -- sqlite_sequence has no key on name: update the copy's row (made
         -- by the INSERT above when it copied any rows), else add one.
         UPDATE sqlite_sequence

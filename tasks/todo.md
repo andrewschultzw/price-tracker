@@ -30,6 +30,9 @@ Small follow-ups from these reviews (Lows, not built unless marked):
 - [x] (`fix/audit-followups`) Deleting a user who made or used an invite failed with a 500. Migration 43: `created_by` ON DELETE SET NULL, `used_by` ON DELETE CASCADE (SET NULL would reopen a used code); `deleteUser` also removes the user's unused invites.
 - [x] (`fix/audit-followups`) #166: the `getInviteByCode` lookup after `markInviteUsed` sat outside `audit()`'s try; the invite's id now comes from the check before it.
 - [x] (`fix/audit-followups`) #166: the unfiltered page counted the whole table on every request; the total now comes with the first page only.
+- `fix/audit-followups` review (round 1, Lows):
+  - The audit page keeps the old filter's total if "Older" is clicked before the new filter's first page arrives (or after it failed): "No entries." under "51–100 of 500". Reset the total when a filter changes.
+  - The refusal throttle isn't cleared by a password change: a new admin reset within 5 minutes of the last logged refusal is quiet until the window ends, and refusals at the end of a burst are never reported if none follows.
 - #166: eslint `react-hooks/set-state-in-effect` in AuditLog.tsx (CI doesn't lint; 9 other hits in the repo).
 - Audit log review (round 1, Lows):
   - [x] (`fix/audit-followups`) `GET /api/admin/audit?offset=1e20` gave a 500; `offset` and `user_id` are capped.

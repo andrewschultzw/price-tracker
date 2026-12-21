@@ -88,6 +88,33 @@ describe('migration v43: invite_codes foreign keys', () => {
     expect(getDb().prepare('PRAGMA foreign_key_check').all()).toEqual([]);
   });
 
+  it('still runs when an invite names a user who is gone (deleted with foreign keys off)', () => {
+    const admin = seedUser('admin@example.test');
+    const keep = seedUser('keep@example.test');
+    const usedByKept = createInviteCode(admin);
+    markInviteUsed(usedByKept.code, keep);
+    const fromGone = createInviteCode(admin);
+    const usedByGone = createInviteCode(admin);
+    markInviteUsed(usedByGone.code, keep);
+    restoreV1Table();
+    const db = getDb();
+    // As a hand-made delete in the sqlite3 shell would leave them.
+    db.pragma('foreign_keys = OFF');
+    db.prepare('UPDATE invite_codes SET created_by = 9001 WHERE id = ?').run(fromGone.id);
+    db.prepare('UPDATE invite_codes SET used_by = 9002 WHERE id = ?').run(usedByGone.id);
+    db.pragma('foreign_keys = ON');
+
+    runMigrations();
+
+    expect(invites()).toEqual([
+      { id: usedByKept.id, code: usedByKept.code, created_by: admin, used_by: keep },
+      { id: fromGone.id, code: fromGone.code, created_by: null, used_by: null },
+    ]);
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    // Its id is not handed out again.
+    expect(createInviteCode(admin).id).toBe(usedByGone.id + 1);
+  });
+
   it('runs on an empty table, and a second run changes nothing', () => {
     restoreV1Table();
     runMigrations();
