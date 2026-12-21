@@ -130,17 +130,17 @@ export async function closeContextSafely(context: BrowserContext): Promise<void>
  * may be wedged and leaking pages/processes, so we stop reusing it. The
  * close is itself bounded.
  *
- * Only that instance: if it was already recycled (another scrape on it
- * timed out too), the browser shared now is a newer one, which other
- * scrapes are using and which hasn't timed out, so it is left alone.
+ * Only that instance: if it is no longer the shared one (already
+ * recycled after another scrape on it timed out, closed at shutdown, or
+ * left behind by two launches at once), the shared browser is a newer one,
+ * which other scrapes are using and which hasn't timed out, so it stays.
+ * The timed-out one is closed either way (a no-op if it already was).
  */
 export async function recycleBrowser(context: BrowserContext): Promise<void> {
   const b = contextBrowsers.get(context);
-  if (!b || b !== browser) {
-    logger.info('Browser of a timed-out scrape was already recycled; the current one is kept');
-    return;
-  }
-  browser = null;   // swap out first so getBrowser() relaunches a clean instance
+  if (!b) return;
+  // Swap out first so getBrowser() relaunches a clean instance.
+  if (b === browser) browser = null;
   try {
     await withTimeout(b.close(), BROWSER_CLOSE_TIMEOUT_MS, 'browser.close');
     logger.info('Recycled wedged Playwright browser');
