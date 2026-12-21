@@ -26,7 +26,7 @@ Small follow-ups from these reviews (Lows, not built unless marked):
 - [x] (`fix/audit-followups`) #165: a refused shared-key request logged a warn and wrote an audit row on every request. Now one of each per user per 5 minutes, with how many were refused since.
 - [x] (`fix/audit-followups`) #165: a full-app test of the shared-key refusal on `/api/trackers` (mounted three times): once per request.
 - [x] (`fix/audit-followups`) #165: a test for a user both flagged and deactivated (the deactivated 401, no refusal logged).
-- Audit log: a rate-limited sign-in (429) is not recorded; only attempts that reach the login route are.
+- [x] (`fix/log-crash-lows`: audited as `auth.login_failed`, "rate limited", once per address per window, the first refusal; a refused sign-up isn't) Audit log: a rate-limited sign-in (429) is not recorded; only attempts that reach the login route are.
 - [x] (`fix/audit-followups`) Deleting a user who made or used an invite failed with a 500. Migration 43: `created_by` ON DELETE SET NULL, `used_by` ON DELETE CASCADE (SET NULL would reopen a used code); `deleteUser` also removes the user's unused invites.
 - [x] (`fix/audit-followups`) #166: the `getInviteByCode` lookup after `markInviteUsed` sat outside `audit()`'s try; the invite's id now comes from the check before it.
 - [x] (`fix/audit-followups`) #166: the unfiltered page counted the whole table on every request; the total now comes with the first page only.
@@ -343,10 +343,10 @@ extracts. Off unless `BROWSER_BOX_ENABLED=true`.
   - L4: a Buffer in a crash reason expanded to every byte; binary data in a reason is now logged as its size.
   - L5: a `Transfer-Encoding: gzip, chunked` request went on as `chunked` only; every coding is now forwarded, rebuilt as a clean list ending in `chunked`, and a request with a coding that isn't a plain token is refused with a 400.
 - `fix/crash-log-lows` review (round 1, Lows, not built):
-  - Secret spellings not redacted: `pass` (nodemailer's `auth.pass`), `pwd`, `passphrase`, `secretKey`, `vapidPrivateKey`, `apiKeys`, `tokens`, `cookies`, `sid`, `jwt`, `bearer`, `credential`; and header pairs held as values (`rawHeaders: ['Authorization', '...']`). No app path logs these today. Cheap additions: `pass`, `pwd`, `passphrase`, `cookies`, a `(secret|private)key$` suffix.
-  - A Buffer inside a logged `err` still logs byte by byte (the size-only form is for crash reasons only; pre-existing).
-  - scrubValue: when a top-level toJSON throws, the function itself stays in the output (fine for `inspect`, its only caller; `JSON.stringify` of it would throw). A toJSON that is a throwing getter makes the whole value "[unreadable]" rather than falling back to its fields.
-  - Over-redaction: a boolean such as `hasToken` is redacted.
+  - [x] (`fix/log-crash-lows`: added `pass`, `pwd`, `passphrase`, `cookies`, `credential`, `sid`, `jwt`, `bearer`, a `secretkey`/`privatekey` suffix, and `rawHeaders` pairs; not `apiKeys` or `tokens`, whose suffixes would catch AI token counts) Secret spellings not redacted: `pass` (nodemailer's `auth.pass`), `pwd`, `passphrase`, `secretKey`, `vapidPrivateKey`, `apiKeys`, `tokens`, `cookies`, `sid`, `jwt`, `bearer`, `credential`; and header pairs held as values (`rawHeaders: ['Authorization', '...']`). No app path logs these today. Cheap additions: `pass`, `pwd`, `passphrase`, `cookies`, a `(secret|private)key$` suffix.
+  - [x] (`fix/log-crash-lows`: binary data in an error logs as its size too) A Buffer inside a logged `err` still logs byte by byte (the size-only form is for crash reasons only; pre-existing).
+  - [x] (`fix/log-crash-lows`: functions and the `toJSON` field are left out; a `toJSON` getter that throws falls back to the fields) scrubValue: when a top-level toJSON throws, the function itself stays in the output (fine for `inspect`, its only caller; `JSON.stringify` of it would throw). A toJSON that is a throwing getter makes the whole value "[unreadable]" rather than falling back to its fields.
+  - [x] (`fix/log-crash-lows`: true, false and null under a secret's name are kept: they say whether there is one, not what) Over-redaction: a boolean such as `hasToken` is redacted.
 - #167 review (BigBoss, Lows, not built):
   - [x] (`fix/small-leftovers`: 20 s for each test that hashes passwords; the slowest take about 1.8 s alone) The audit test (`audit/audit.test.ts`) can time out under load; give it a longer timeout.
   - [x] (`fix/small-leftovers`: the invite is claimed in createUser's transaction, only if still unused; a sign-up that loses the race, or whose invite was revoked meanwhile, gets 400 and no user is made) An existing race in sign-up lets two people use one invite code at once (the check and `markInviteUsed` aren't one atomic step).
@@ -405,10 +405,10 @@ extracts. Off unless `BROWSER_BOX_ENABLED=true`.
   - [x] (`fix/regional-currency-rest`) Seller rows and wishlist items on an `amzn.eu` share link still show "$" (they go by the typed link, not its key). Sellers now go by their `page_key` (the page read); wishlist items by a `currency` the server sends (from the key).
   - eslint reports setState-in-effect errors.
 - #168 review (BigBoss, Lows, not built):
-  - More secret spellings to redact: `cookies`, `rawHeaders` name/value pairs, `secretKey`, `vapidPrivateKey`, `pass` (overlaps the round-1 list above).
-  - scrubValue walks every getter of a crash reason with no limit on how many (pre-existing).
-  - The egress proxy's replies: an upstream `Transfer-Encoding: gzip, chunked` reply reaches the browser with the gzip coding lost (pre-existing; requests were fixed in #168).
-  - Discord failure logs dropped Discord's own error code along with the reply text. Restore it: it is Discord's code, not user content.
+  - [x] (`fix/log-crash-lows`, as above) More secret spellings to redact: `cookies`, `rawHeaders` name/value pairs, `secretKey`, `vapidPrivateKey`, `pass` (overlaps the round-1 list above).
+  - [x] (`fix/log-crash-lows`: at most 1,000 values are read, then "[too much to log]") scrubValue walks every getter of a crash reason with no limit on how many (pre-existing).
+  - [x] (`fix/log-crash-lows`: the reply's codings go back rebuilt, ending in chunked; a list that isn't plain tokens is refused) The egress proxy's replies: an upstream `Transfer-Encoding: gzip, chunked` reply reaches the browser with the gzip coding lost (pre-existing; requests were fixed in #168).
+  - [x] (`fix/log-crash-lows`: `discordCode`, only when the reply is Discord's JSON with an integer code; never its message or errors) Discord failure logs dropped Discord's own error code along with the reply text. Restore it: it is Discord's code, not user content.
 - [ ] Note (#164 review L2, Low, not fixed): if stdout blocks for good (journald wedged), the crash logger's synchronous write blocks before the 1 s exit backstop is armed, so the process hangs instead of exiting. Arming the timer first wouldn't help: a blocked synchronous write holds the event loop, so the timer can't fire. A real fix is a watchdog outside the event loop (systemd `WatchdogSec` with sd_notify pings). Theoretical; not worth it now.
 - [ ] Note (#164 review L6, Nit, not fixed): the router-stack walk in `app.test.ts` can't see a non-async function that returns a promise, a mounted sub-app or a `router.param` callback. The test documents the last two; the app uses none today.
 - [ ] Note (#164 review L4, Nit, not fixed): a Map whose keys are objects logs them as `[object Object]`, and two such keys can collide (one is lost). Errors' Buffer fields still log in full (kept by design, see `no-request-body-in-logs.test.ts`).
