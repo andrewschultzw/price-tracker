@@ -280,9 +280,19 @@ export interface CheckOptions {
 /** Alert sends still running after their check ended (alertsInBackground). */
 const backgroundAlerts = new Set<Promise<void>>();
 
-/** For tests: wait until every alert sent in the background has ended. */
-export async function _settleBackgroundAlertsForTests(): Promise<void> {
-  while (backgroundAlerts.size > 0) await Promise.all([...backgroundAlerts]);
+/**
+ * Wait (bounded) until every alert sent in the background has ended, so
+ * shutdown doesn't cut a send or close the DB before its cooldown row is
+ * written (the next check would then send it again). Each channel's send
+ * has a 30 s deadline, hence the default.
+ */
+export async function waitForBackgroundAlerts(timeoutMs: number = 35_000): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const drained = (async () => {
+    while (backgroundAlerts.size > 0) await Promise.all([...backgroundAlerts]);
+  })();
+  await Promise.race([drained, new Promise<void>(resolve => { timer = setTimeout(resolve, timeoutMs); })]);
+  clearTimeout(timer);
 }
 
 /** Record-low or restock context threaded from checkTrackerUrl into the channel senders. */

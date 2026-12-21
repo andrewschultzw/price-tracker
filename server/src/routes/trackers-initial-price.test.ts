@@ -33,7 +33,7 @@ import { authMiddleware } from '../auth/middleware.js';
 import { sessionToken } from '../auth/sessions.test-support.js';
 import { setSetting, getDueTrackerUrls, createTracker, addTrackerUrl, addPriceRecord, deletePriceHistoryForTrackerUrl } from '../db/queries.js';
 import { logger } from '../logger.js';
-import { checkTrackerUrl, _settleBackgroundAlertsForTests } from '../scheduler/cron.js';
+import { checkTrackerUrl, waitForBackgroundAlerts } from '../scheduler/cron.js';
 import { extractPrice } from '../scraper/extractor.js';
 import { sendDiscordPriceAlert } from '../notifications/discord.js';
 import { PREVIEW_TTL_MS, _resetPreviewsForTests } from '../scraper/preview-cache.js';
@@ -411,7 +411,7 @@ describe('a new tracker whose preview price already meets its target', () => {
     const info = vi.spyOn(logger, 'info');
     await preview({ url: URL });
     const res = await create({ url: URL, threshold_price: 60 });
-    await _settleBackgroundAlertsForTests();
+    await waitForBackgroundAlerts();
     expect(res.status).toBe(201);
     expect(res.body.last_price).toBe(49.99);
     expect(priceRows(res.body.id)).toHaveLength(1);
@@ -443,7 +443,7 @@ describe('a new tracker whose preview price already meets its target', () => {
     expect(notifications(res.body.id)).toBe(0);
 
     answer(true);
-    await _settleBackgroundAlertsForTests();
+    await waitForBackgroundAlerts();
     expect(notifications(res.body.id)).toBe(1);
     // One tracker, one reading, one alert: nothing ran twice.
     expect((getDb().prepare('SELECT COUNT(*) AS n FROM trackers').get() as { n: number }).n).toBe(1);
@@ -464,8 +464,30 @@ describe('a new tracker whose preview price already meets its target', () => {
     expect(notifications(t.id)).toBe(0);
 
     answer(true);
-    await _settleBackgroundAlertsForTests();
+    await waitForBackgroundAlerts();
     expect(notifications(t.id)).toBe(1);
+  });
+
+  it('shutdown waits for an alert still being sent, so its cooldown row lands; but not for ever', async () => {
+    let answer!: (ok: boolean) => void;
+    vi.mocked(sendDiscordPriceAlert).mockImplementationOnce(() => new Promise<boolean>(r => { answer = r; }));
+    await preview({ url: URL });
+    const res = await create({ url: URL, threshold_price: 60 });
+
+    // Never answered: the wait gives up after its limit.
+    const start = Date.now();
+    await waitForBackgroundAlerts(50);
+    expect(Date.now() - start).toBeLessThan(1000);
+    expect(notifications(res.body.id)).toBe(0);
+
+    // Answered while waiting: the wait ends once the row is written.
+    let done = false;
+    const waiting = waitForBackgroundAlerts(10_000).then(() => { done = true; });
+    await new Promise(r => setTimeout(r, 20));
+    expect(done).toBe(false);
+    answer(true);
+    await waiting;
+    expect(notifications(res.body.id)).toBe(1);
   });
 
   it('a create retried after a slow reply makes no second alert for the first tracker', async () => {
@@ -476,7 +498,7 @@ describe('a new tracker whose preview price already meets its target', () => {
     // The user tries again (no preview left: it is used once).
     const again = await create({ url: URL, threshold_price: 60 });
     answer(true);
-    await _settleBackgroundAlertsForTests();
+    await waitForBackgroundAlerts();
     expect(first.status).toBe(201);
     expect(again.status).toBe(201);
     expect(priceRows(first.body.id)).toHaveLength(1);

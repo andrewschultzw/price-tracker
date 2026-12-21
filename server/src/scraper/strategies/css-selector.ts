@@ -52,7 +52,8 @@ export async function extractWithCssSelector(
     // The whole read is bounded, as fetchPageContent's is: a page that wedges
     // after domcontentloaded could otherwise hang page.$, textContent() or
     // content(), and with them the check (the scheduler sets no limit).
-    return await withTimeout(readWithSelector(context, url, selector), SCRAPE_HARD_TIMEOUT_MS, 'CSS selector page read');
+    const deadline = Date.now() + SCRAPE_HARD_TIMEOUT_MS;
+    return await withTimeout(readWithSelector(context, url, selector, deadline), SCRAPE_HARD_TIMEOUT_MS, 'CSS selector page read');
   } catch (err) {
     if (err instanceof ShopifyThrottledError) throw err; // deferral, not a selector miss
     if (err instanceof TimeoutError) {
@@ -73,13 +74,17 @@ export async function extractWithCssSelector(
   }
 }
 
+/** How long before the hard limit a title read must have ended. */
+const TITLE_DEADLINE_MARGIN_MS = 1_000;
+
 async function readWithSelector(
   context: BrowserContext,
   url: string,
   selector: string,
+  // When the caller's hard limit ends: the title read must end before it.
+  deadline: number,
 ): Promise<{ price: number; title: string | null; readOnUrl: string | null } | null> {
   const page = await context.newPage();
-  page.setDefaultTimeout(PAGE_DEFAULT_TIMEOUT_MS);
 
   await page.route('**/*', (route) => {
     const type = route.request().resourceType();
@@ -114,10 +119,14 @@ async function readWithSelector(
     // A redirect (discontinued product to a category, a region or login
     // page): its title isn't this product's. Short links land here too.
     logger.info({ url }, 'CSS selector page loaded another address; title left out');
+  } else if (deadline - Date.now() - TITLE_DEADLINE_MARGIN_MS <= 0) {
+    logger.info({ url }, 'CSS selector page read took too long to read a title; title left out');
   } else {
     try {
-      // Its own shorter limit: a title never costs the price.
-      const html = await withTimeout(page.content(), PAGE_DEFAULT_TIMEOUT_MS, 'CSS selector page title read');
+      // Its own limit, ending before the caller's: a title never costs the
+      // price.
+      const titleLimitMs = Math.min(PAGE_DEFAULT_TIMEOUT_MS, deadline - Date.now() - TITLE_DEADLINE_MARGIN_MS);
+      const html = await withTimeout(page.content(), titleLimitMs, 'CSS selector page title read');
       if (page.url() !== loadedAt) {
         logger.info({ url }, 'CSS selector page moved after it loaded; title left out');
       } else if (isBotCheckPage(html, loadedAt)) {

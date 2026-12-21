@@ -249,11 +249,30 @@ describe('extractWithCssSelector is bounded like any page load', () => {
     vi.useRealTimers();
   });
 
-  it('pages get the default action timeout', async () => {
+  it('a slow price read leaves the title only the time left: a wedged title still keeps the price', async () => {
+    vi.useFakeTimers();
     const ctx = fakeContext(200);
+    // The price takes 50 s to read; then the title read never answers.
+    ctx.page.$.mockResolvedValue({ textContent: () => new Promise(r => setTimeout(() => r('$12.34'), 50_000)) });
+    ctx.page.content.mockReturnValue(new Promise(() => {}));
     createContext.mockResolvedValue(ctx);
-    await extractWithCssSelector('https://plain.example/item', '.price');
-    expect(ctx.page.setDefaultTimeout).toHaveBeenCalledWith(PAGE_DEFAULT_TIMEOUT_MS);
+    const result = extractWithCssSelector('https://plain.example/item', '.price');
+
+    await vi.advanceTimersByTimeAsync(SCRAPE_HARD_TIMEOUT_MS);
+    expect(await result).toEqual({ price: 12.34, title: null, readOnUrl: 'https://plain.example/item' });
+    expect(recycleBrowser).not.toHaveBeenCalled();
+  });
+
+  it('no time left for a title: none is read, the price is kept', async () => {
+    vi.useFakeTimers();
+    const ctx = fakeContext(200);
+    ctx.page.$.mockResolvedValue({ textContent: () => new Promise(r => setTimeout(() => r('$12.34'), SCRAPE_HARD_TIMEOUT_MS - 500)) });
+    createContext.mockResolvedValue(ctx);
+    const result = extractWithCssSelector('https://plain.example/item', '.price');
+
+    await vi.advanceTimersByTimeAsync(SCRAPE_HARD_TIMEOUT_MS - 500);
+    expect(await result).toEqual({ price: 12.34, title: null, readOnUrl: 'https://plain.example/item' });
+    expect(ctx.page.content).not.toHaveBeenCalled();
     expect(recycleBrowser).not.toHaveBeenCalled();
   });
 
