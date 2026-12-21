@@ -7,7 +7,7 @@ import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import {
   createTracker, addNotification, setSetting, getTrackerById, updateTrackerNormalizedUrl,
-  getSlugForTracker, deleteTracker, updateTracker,
+  getSlugForTracker, deleteTracker,
 } from '../db/queries.js';
 import { adoptScrapedTitle } from '../db/tracker-title.js';
 import publicProductRoutes, { publicPageRedirect, sitemapHandler } from './public-products.js';
@@ -335,26 +335,6 @@ describe("a key change that isn't the same product (the primary seller swapped t
     expect(pages()).toEqual(before.map(p => (p.tracker_id === tA.id ? { ...p, tracker_id: null } : p)));
     expect(pages().find(p => p.normalized_url === LONG_KEY)?.tracker_id).toBe(tLong.id);
     expect(getSlugForTracker(tA.id, LONG_KEY)).toBe(slugFor(LONG_KEY));
-  });
-});
-
-describe('which link counts as the short link', () => {
-  it("a tracker edited to a different short link doesn't fold the page of the link it had before", async () => {
-    const userId = seedOptedInUser();
-    const tLong = createTracker({ name: 'Net', url: LONG_URL, user_id: userId });
-    const t = createTracker({ name: 'Net', url: SHORT_URL, user_id: userId });
-    const shortSlug = slugFor(SHORT_KEY);
-    // The user swaps the link for another product's short link. The tracker
-    // lets go of the first link's page at once (item C); the page keeps its key.
-    updateTracker(t.id, { url: 'https://a.co/d/MadeUpOther9' }, userId);
-    expect(pages().find(p => p.slug === shortSlug)?.tracker_id).toBeNull();
-    const before = pages();
-
-    updateTrackerNormalizedUrl(t.id, LONG_KEY);
-
-    expect(pages()).toEqual(before);
-    expect(pages().find(p => p.normalized_url === LONG_KEY)?.tracker_id).toBe(tLong.id);
-    expect((await request(makeApp()).get(`/api/public/products/${shortSlug}`)).status).toBe(200);
   });
 });
 

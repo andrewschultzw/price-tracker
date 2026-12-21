@@ -65,6 +65,8 @@ export function createUser(data: {
   password_hash: string;
   display_name: string;
   role?: 'admin' | 'user';
+  /** Claimed in the same transaction: if it's taken, no user is made (InviteTakenError). */
+  invite_code?: string;
 }): User {
   const db = getDb();
   const id = db.transaction(() => {
@@ -78,6 +80,9 @@ export function createUser(data: {
       role: data.role ?? 'user',
     });
     const userId = Number(result.lastInsertRowid);
+    if (data.invite_code !== undefined && !markInviteUsed(data.invite_code, userId)) {
+      throw new InviteTakenError();
+    }
     // A new user starts having "seen" the release they joined on, so the
     // What's new card never shows them notes from before they arrived
     // (see versionForNewUser for a build whose release step failed).
@@ -249,8 +254,21 @@ export function getInviteCodeById(id: number): InviteCode | undefined {
   return getDb().prepare('SELECT * FROM invite_codes WHERE id = ?').get(id) as InviteCode | undefined;
 }
 
-export function markInviteUsed(code: string, usedBy: number): void {
-  getDb().prepare('UPDATE invite_codes SET used_by = ? WHERE code = ?').run(usedBy, code);
+/**
+ * Claim an invite for a user: only an unused one, in one statement, so two
+ * sign-ups racing on one code can't both have it. False if it is gone
+ * (revoked) or already used.
+ */
+export function markInviteUsed(code: string, usedBy: number): boolean {
+  return getDb().prepare('UPDATE invite_codes SET used_by = ? WHERE code = ? AND used_by IS NULL').run(usedBy, code).changes === 1;
+}
+
+/** Thrown by createUser when its invite was claimed (or revoked) meanwhile; no user is made. */
+export class InviteTakenError extends Error {
+  constructor() {
+    super('invite already used');
+    this.name = 'InviteTakenError';
+  }
 }
 
 export function getAllInviteCodes(): InviteCode[] {

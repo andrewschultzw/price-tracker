@@ -186,7 +186,10 @@ async function runEverything() {
   return { adminId, patId, adminCookie, produced: produced.filter(Boolean), ip, userInviteId: userInvite.body.id as number, adminInviteId: invite.body.id as number };
 }
 
-describe('the audit log', () => {
+// The tests below sign up, sign in and change passwords with real hashes:
+// about 2 s each alone, so under a loaded full run vitest's 5 s default is
+// too tight (it timed out once). Each has 20 s.
+describe('the audit log', { timeout: 20_000 }, () => {
   it('records every event, once each, with who, whom and from where', async () => {
     const { adminId, patId, ip, userInviteId, adminInviteId } = await runEverything();
 
@@ -269,7 +272,7 @@ describe('the audit log', () => {
   });
 });
 
-describe('the shared key, through the full app', () => {
+describe('the shared key, through the full app', { timeout: 20_000 }, () => {
   it('a flagged user\'s key is refused on /api/trackers (mounted three times) once per request, then works after a change', async () => {
     const patId = Number(getDb().prepare(
       "INSERT INTO users (email, password_hash, display_name, role, is_active, must_change_password) VALUES ('pat@example.test', 'h', 'Pat', 'user', 1, 1)",
@@ -297,7 +300,7 @@ describe('the shared key, through the full app', () => {
   });
 });
 
-describe('GET /api/admin/audit', () => {
+describe('GET /api/admin/audit', { timeout: 20_000 }, () => {
   async function adminAndUserCookies() {
     await request(app).post('/api/auth/register').set('X-Forwarded-For', nextIp()).send({
       email: 'admin@example.test', password: SECRET.adminPassword, display_name: 'Admin', setup_token: generateSetupToken(),

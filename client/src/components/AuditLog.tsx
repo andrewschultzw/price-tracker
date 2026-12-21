@@ -41,6 +41,11 @@ export default function AuditLog({ users }: { users: User[] }) {
     return () => { current = false; };
   }, [event, userId, offset]);
 
+  // A new filter starts from its own first page: the old filter's rows and
+  // total go at once, so there's no "Older" under a total that isn't this
+  // filter's until its first page (which brings the total) arrives.
+  const newFilter = () => { setOffset(0); setPage(null); };
+
   const nameOf = (id: number | null) => {
     if (id === null) return '';
     const u = users.find(x => x.id === id);
@@ -69,7 +74,7 @@ export default function AuditLog({ users }: { users: User[] }) {
           <select
             className={select}
             value={event}
-            onChange={e => { setEvent(e.target.value as AuditEvent | ''); setOffset(0); }}
+            onChange={e => { setEvent(e.target.value as AuditEvent | ''); newFilter(); }}
           >
             <option value="">All events</option>
             {AUDIT_EVENTS.map(ev => <option key={ev} value={ev}>{ev}</option>)}
@@ -80,7 +85,7 @@ export default function AuditLog({ users }: { users: User[] }) {
           <select
             className={select}
             value={userId === '' ? '' : String(userId)}
-            onChange={e => { setUserId(e.target.value === '' ? '' : Number(e.target.value)); setOffset(0); }}
+            onChange={e => { setUserId(e.target.value === '' ? '' : Number(e.target.value)); newFilter(); }}
           >
             <option value="">All users</option>
             {users.map(u => <option key={u.id} value={u.id}>{u.display_name}</option>)}

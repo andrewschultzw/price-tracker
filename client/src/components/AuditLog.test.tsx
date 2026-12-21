@@ -104,6 +104,33 @@ describe('AuditLog', () => {
     expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0 }));
   });
 
+  it("a new filter drops the old one's total: no Older, and no old count, until its own first page arrives (or after it failed)", async () => {
+    list.mockResolvedValueOnce({ total: 500, items: [entry()] });
+    render(<AuditLog users={users} />);
+    await screen.findByText('1–50 of 500');
+
+    // The new filter's first page is slow, then fails.
+    let fail!: (e: Error) => void;
+    list.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+    fireEvent.change(screen.getByLabelText('Event'), { target: { value: 'password.admin_reset' } });
+    expect(screen.getByText('Loading...')).toBeInTheDocument();
+    expect(screen.queryByText(/of 500/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Older' })).not.toBeInTheDocument();
+
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    fail(new Error('boom'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the audit log.');
+    expect(err).toHaveBeenCalled();
+    expect(screen.queryByText(/of 500/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Older' })).not.toBeInTheDocument();
+
+    // The next filter's first page brings its own total.
+    list.mockResolvedValueOnce({ total: 3, items: [entry({ id: 9 })] });
+    fireEvent.change(screen.getByLabelText('User'), { target: { value: '2' } });
+    await screen.findByText('1–3 of 3');
+    expect(screen.getByRole('button', { name: 'Older' })).toBeDisabled();
+  });
+
   it('has no control that changes or deletes an entry', async () => {
     list.mockResolvedValue({ total: 1, items: [entry()] });
     render(<AuditLog users={users} />);
