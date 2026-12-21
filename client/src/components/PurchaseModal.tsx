@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { Tracker } from '../types';
+import { formatMoney } from '../lib/money';
 
 /**
  * Convert a raw URL string (the server aliases `tracker_urls.url AS
@@ -15,7 +16,8 @@ function toSellerDisplay(raw: string | null | undefined): string {
   }
 }
 
-type SellerOption = { id: number; label: string };
+// currency: the seller's store's (lib/money.ts sellerCurrency).
+type SellerOption = { id: number; label: string; currency?: string };
 
 interface Props {
   tracker: Tracker;
@@ -29,6 +31,8 @@ interface Props {
    */
   firstPrice: number;
   sellers?: SellerOption[];
+  /** The tracker's currency; a chosen seller's own wins. US dollars if left out. */
+  currency?: string;
   onClose: () => void;
   onSubmit: (values: {
     purchase_price: number;
@@ -39,7 +43,7 @@ interface Props {
   }) => Promise<void>;
 }
 
-export default function PurchaseModal({ tracker, firstPrice, sellers, onClose, onSubmit }: Props) {
+export default function PurchaseModal({ tracker, firstPrice, sellers, currency = 'USD', onClose, onSubmit }: Props) {
   const [price, setPrice] = useState<number>(tracker.last_price ?? 0);
   const [qty, setQty] = useState<number>(1);
   // YYYY-MM-DD local-date string for the <input type="date">. We convert
@@ -55,6 +59,7 @@ export default function PurchaseModal({ tracker, firstPrice, sellers, onClose, o
     () => Math.max(0, (firstPrice - price) * qty),
     [firstPrice, price, qty],
   );
+  const shownCurrency = sellers?.find(s => s.id === sellerId)?.currency ?? currency;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -145,7 +150,7 @@ export default function PurchaseModal({ tracker, firstPrice, sellers, onClose, o
         )}
 
         <div className="bg-bg rounded-lg px-3 py-2 my-4 text-sm text-text-muted">
-          Estimated savings: <span className="font-semibold text-success">${estimated.toFixed(2)}</span>
+          Estimated savings: <span className="font-semibold text-success">{formatMoney(estimated, shownCurrency)}</span>
         </div>
 
         <label className="flex items-center gap-2 text-sm text-text mb-4">

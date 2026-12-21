@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { getBuyIntent, approveBuyIntent, resolveBuyIntent, type BuyIntentView } from '../api';
 import { SafeLink, safeHttpUrl } from '../components/SafeLink';
+import { currencyFor, formatMoney } from '../lib/money';
 
 type State =
   | { kind: 'loading' }
@@ -84,6 +85,9 @@ function BuyIntentPage({ token }: { token: string | undefined }) {
   if (state.kind === 'error') return <div className="p-6 text-red-600">Error: {state.message}</div>;
 
   const { intent, tracker, buyUrl } = state.data;
+  // The store's currency, from its buy link (armed buys are amazon.com only
+  // today, so dollars); no link: dollars.
+  const currency = currencyFor(buyUrl);
   const isOpen = intent.status === 'armed' || intent.status === 'approved';
   const paidPrice = parsePrice(paid);
 
@@ -119,8 +123,8 @@ function BuyIntentPage({ token }: { token: string | undefined }) {
       <h1 className="text-xl font-semibold">🛒 {tracker.name}</h1>
       <div className="rounded-lg border p-4 space-y-1">
         {/* Dollars: only amazon.com sellers arm (#154); a regional arm needs its store's currency. */}
-        <div>Price: <strong>${intent.price_at_arm.toFixed(2)}</strong></div>
-        <div className="text-sm text-gray-500">Your limit: ${intent.threshold_at_arm.toFixed(2)} · Qty {intent.quantity}</div>
+        <div>Price: <strong>{formatMoney(intent.price_at_arm, currency)}</strong></div>
+        <div className="text-sm text-gray-500">Your limit: {formatMoney(intent.threshold_at_arm, currency)} · Qty {intent.quantity}</div>
         <div className="text-sm text-gray-500">Status: {intent.status}</div>
       </div>
 

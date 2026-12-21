@@ -1,0 +1,82 @@
+/**
+ * Prices in their store's currency, on the server (alert and digest text,
+ * the price history it stores, the export). Prices are stored as plain
+ * numbers; the currency comes from the store, which is the domain of a link
+ * or of a product key ("amazon.co.uk/dp/B0..."). Any store not listed here
+ * is a US store, in dollars.
+ *
+ * The client has the same table (client/src/lib/money.ts STORE_CURRENCIES);
+ * store-currencies.test.ts checks the two match and that every regional
+ * store (REGIONAL_STORES, normalize-url.ts) is in them.
+ */
+export const STORE_CURRENCIES: Record<string, string> = {
+  'amazon.ca': 'CAD',
+  'amazon.co.uk': 'GBP',
+  'amazon.de': 'EUR',
+  'amazon.fr': 'EUR',
+  'amazon.it': 'EUR',
+  'amazon.es': 'EUR',
+  'amazon.nl': 'EUR',
+  'amazon.com.be': 'EUR',
+  'amazon.ie': 'EUR',
+  'amazon.co.jp': 'JPY',
+  'amazon.com.mx': 'MXN',
+  'amazon.com.au': 'AUD',
+  'amazon.in': 'INR',
+  'amazon.com.br': 'BRL',
+  'amazon.se': 'SEK',
+  'amazon.pl': 'PLN',
+  'amazon.sg': 'SGD',
+  'amazon.ae': 'AED',
+  'amazon.sa': 'SAR',
+  'amazon.com.tr': 'TRY',
+  'ebay.co.uk': 'GBP',
+  'ebay.ca': 'CAD',
+  'ebay.de': 'EUR',
+  'newegg.ca': 'CAD',
+  'bestbuy.ca': 'CAD',
+  'walmart.ca': 'CAD',
+  'costco.ca': 'CAD',
+  'homedepot.ca': 'CAD',
+  'lowes.ca': 'CAD',
+};
+
+/** The host of a link or a product key, lowercased, or null. */
+function hostOf(urlOrKey: string): string | null {
+  const text = urlOrKey.trim();
+  if (!text) return null;
+  try {
+    // A product key has no scheme.
+    return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`)
+      .hostname.toLowerCase().replace(/\.+$/, '');
+  } catch {
+    return null;
+  }
+}
+
+/** The ISO currency of the store a link or product key is on: 'USD' unless listed. */
+export function currencyFor(urlOrKey: string | null | undefined): string {
+  const host = urlOrKey ? hostOf(urlOrKey) : null;
+  if (!host) return 'USD';
+  for (const [store, currency] of Object.entries(STORE_CURRENCIES)) {
+    if (host === store || host.endsWith(`.${store}`)) return currency;
+  }
+  return 'USD';
+}
+
+const formatters = new Map<string, Intl.NumberFormat>();
+
+/**
+ * A price in its currency: "$12.34", "£12.34", "€12.34", "CA$12.34", "¥1234".
+ * en-US with no grouping, so a dollar price reads exactly as the old
+ * `$${price.toFixed(2)}` did. A value that isn't finite reads "—".
+ */
+export function formatMoney(value: number, currency: string = 'USD'): string {
+  if (!Number.isFinite(value)) return '—';
+  let f = formatters.get(currency);
+  if (!f) {
+    f = new Intl.NumberFormat('en-US', { style: 'currency', currency, useGrouping: false });
+    formatters.set(currency, f);
+  }
+  return f.format(value);
+}

@@ -177,6 +177,64 @@ describe("TrackerDetail: a share link's currency comes from where it led", () =>
     expect(await screen.findByText('£1299.99')).toBeInTheDocument()
     expect(screen.getByText('£1000.00')).toBeInTheDocument()
   })
+
+  it("a seller on a share link: its row, readings and alerts in its page's currency", async () => {
+    const SHARE = 'https://amzn.eu/d/madeUp2'
+    vi.mocked(api.getTracker).mockResolvedValue({ ...TRACKER, url: 'https://shop.example/w', last_price: 30, threshold_price: 45 } as Tracker)
+    vi.mocked(api.getTrackerUrls).mockResolvedValue([
+      { id: 1, tracker_id: 7, url: 'https://shop.example/w', position: 0, last_price: 30, last_checked_at: null, last_error: null,
+        consecutive_failures: 0, status: 'active', condition: 'new', created_at: '2026-01-01 00:00:00', updated_at: '2026-01-01 00:00:00' },
+      { id: 2, tracker_id: 7, url: SHARE, position: 1, last_price: 29, last_checked_at: null, last_error: null,
+        consecutive_failures: 0, status: 'active', condition: 'new', created_at: '2026-01-01 00:00:00', updated_at: '2026-01-01 00:00:00',
+        page_key: 'amazon.de/dp/b0madeup02' },
+    ] as TrackerUrl[])
+    vi.mocked(api.getPriceHistory).mockResolvedValue([
+      { id: 1, tracker_id: 7, seller_url: SHARE, price: 28.75, currency: 'USD', scraped_at: '2026-01-02 13:00:00' },
+    ] as PriceRecord[])
+    vi.mocked(api.getNotificationHistory).mockResolvedValue([
+      { id: 1, tracker_id: 7, tracker_url_id: 2, tracker_name: 'Acme Log Splitter', tracker_url: 'https://shop.example/w',
+        seller_url: SHARE, price: 27.5, threshold_price: 45, sent_at: '2026-01-02 12:00:00', channel: 'ntfy' },
+    ])
+    renderPage()
+    expect(await screen.findByText('€29.00')).toBeInTheDocument()
+    expect(screen.getByText('€28.75')).toBeInTheDocument()
+    expect(screen.getByText('€27.50')).toBeInTheDocument()
+    // The tracker itself is a US store.
+    expect(screen.getAllByText('$30.00').length).toBeGreaterThanOrEqual(1)
+  })
+
+  it("the purchased banner goes by its purchase's seller's currency", async () => {
+    vi.mocked(api.getTracker).mockResolvedValue({ ...TRACKER, url: 'https://shop.example/w', status: 'purchased' } as Tracker)
+    vi.mocked(api.getTrackerUrls).mockResolvedValue([
+      { id: 2, tracker_id: 7, url: 'https://amzn.eu/d/madeUp2', position: 1, last_price: 29, last_checked_at: null, last_error: null,
+        consecutive_failures: 0, status: 'active', condition: 'new', created_at: '2026-01-01 00:00:00', updated_at: '2026-01-01 00:00:00',
+        page_key: 'amazon.de/dp/b0madeup02' },
+    ] as TrackerUrl[])
+    vi.mocked(api.listPurchases).mockResolvedValue({
+      purchases: [{ id: 1, tracker_id: 7, tracker_url_id: 2, purchase_price: 40, quantity: 1, first_price: 52.5,
+        purchased_at: '2026-01-02T12:00:00Z', created_at: '2026-01-02T12:00:00Z',
+        tracker_name: 'Acme Log Splitter', tracker_url: 'https://shop.example/w', seller_label: 'https://amzn.eu/d/madeUp2' }],
+      total: 1,
+    })
+    renderPage()
+    expect(await screen.findByText('€12.50')).toBeInTheDocument()
+    expect(screen.getByText(/1 × €40\.00/)).toBeInTheDocument()
+  })
+
+  it('a seller in another currency is never marked the lowest', async () => {
+    const DE = 'https://www.amazon.de/dp/B0MADEUP01'
+    // The tracker's price (30) equals the German seller's euros, not its own seller's dollars.
+    vi.mocked(api.getTracker).mockResolvedValue({ ...TRACKER, url: 'https://shop.example/w', last_price: 30 } as Tracker)
+    vi.mocked(api.getTrackerUrls).mockResolvedValue([
+      { id: 1, tracker_id: 7, url: 'https://shop.example/w', position: 0, last_price: 35, last_checked_at: null, last_error: null,
+        consecutive_failures: 0, status: 'active', condition: 'new', created_at: '2026-01-01 00:00:00', updated_at: '2026-01-01 00:00:00' },
+      { id: 2, tracker_id: 7, url: DE, position: 1, last_price: 30, last_checked_at: null, last_error: null,
+        consecutive_failures: 0, status: 'active', condition: 'new', created_at: '2026-01-01 00:00:00', updated_at: '2026-01-01 00:00:00' },
+    ] as TrackerUrl[])
+    renderPage()
+    expect(await screen.findByText('€30.00')).toBeInTheDocument()
+    expect(screen.queryByText('lowest')).toBeNull()
+  })
 })
 
 describe('TrackerDetail: public page link', () => {

@@ -764,3 +764,53 @@ describe('POST /api/trackers/test-scrape — hosts the patient browser reads', (
     expect(extractPrice).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("POST /api/trackers/test-scrape — the price's currency is its store's", () => {
+  beforeEach(() => {
+    resetCrypto();
+    initSettingsCrypto(randomBytes(32).toString('base64'));
+    const db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    _setDbForTesting(db);
+    initializeSchema();
+  });
+
+  async function preview(url: string) {
+    const u = seedUser('a@x.com');
+    const app = await makeApp();
+    return request(app).post('/api/trackers/test-scrape').set('Cookie', authCookie(u)).send({ url });
+  }
+
+  it('the page read decides (a link that led to a UK store is in pounds), not the reading', async () => {
+    vi.mocked(extractPrice).mockResolvedValueOnce({
+      price: 24.5, currency: 'USD', strategy: 'json-ld', finalUrl: 'https://www.ebay.co.uk/itm/123456789', title: null,
+    });
+    const res = await preview('https://go.example/r/made-up-1');
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ price: 24.5, currency: 'GBP' });
+  });
+
+  it('a CSS-selector read: where its load landed (readOnUrl) decides', async () => {
+    vi.mocked(extractPrice).mockResolvedValueOnce({
+      price: 24.5, currency: 'USD', strategy: 'css-selector', finalUrl: 'https://go.example/r/made-up-2',
+      readOnUrl: 'https://www.ebay.de/itm/987654321', title: null,
+    });
+    const res = await preview('https://go.example/r/made-up-2');
+    expect(res.body).toMatchObject({ price: 24.5, currency: 'EUR' });
+  });
+
+  it('a US store stays in dollars', async () => {
+    vi.mocked(extractPrice).mockResolvedValueOnce({
+      price: 24.5, currency: 'USD', strategy: 'json-ld', finalUrl: 'https://shop.example/p/1', title: null,
+    });
+    const res = await preview('https://shop.example/p/1');
+    expect(res.body).toMatchObject({ price: 24.5, currency: 'USD' });
+  });
+
+  it('an out-of-stock page has no price and no currency', async () => {
+    vi.mocked(extractPrice).mockResolvedValueOnce({ outOfStock: true, finalUrl: 'https://www.ebay.co.uk/itm/1', title: null });
+    const res = await preview('https://www.ebay.co.uk/itm/1');
+    expect(res.body.outOfStock).toBe(true);
+    expect(res.body.currency).toBeUndefined();
+  });
+});

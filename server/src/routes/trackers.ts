@@ -36,6 +36,7 @@ import {
 } from '../lib/serialize-affiliate.js';
 import { boxReadsUrl, hostOf } from '../scheduler/browser-box.js';
 import { assertAllowedUrl, EgressBlockedError, NOT_ALLOWED, policyForRole } from '../net/egress.js';
+import { currencyFor } from '../lib/currency.js';
 
 const router = Router();
 
@@ -570,7 +571,10 @@ router.post('/test-scrape', asyncRoute(async (req: Request, res: Response) => {
     return;
   }
   try {
-    const result = await extractPrice(target, css_selector, { policy: policyForRole(req.user?.role) });
+    const read = await extractPrice(target, css_selector, { policy: policyForRole(req.user?.role) });
+    // The price is in its store's currency (the page read: where a CSS-selector
+    // load landed, readOnUrl), as stored on a check.
+    const result = 'price' in read ? { ...read, currency: currencyFor(read.readOnUrl || read.finalUrl || target) } : read;
     // Keyed on the page actually read, as is the lookup on create.
     rememberPreview(req.user!.userId, target, css_selector, result);
     res.json(result);

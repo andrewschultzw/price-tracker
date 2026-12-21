@@ -61,6 +61,7 @@ import { computeConfidence } from '../ai/confidence.js';
 import type { Confidence } from '../ai/confidence.js';
 import { evaluateAndFireForProject } from '../projects/firer.js';
 import { EgressBlockedError, policyForUser, withEgressPolicy } from '../net/egress.js';
+import { currencyFor } from '../lib/currency.js';
 
 const PUBLIC_ORIGIN = 'https://prices.schultzsolutions.tech';
 
@@ -629,7 +630,12 @@ export async function checkTrackerUrl(
       // counts a held read; the owner's own views and alerts are unchanged.
       const source = sourceToRecord({ trackerId: tracker.id, trackerUrlId: seller.id }, result.strategy, result.price);
       const held = source !== result.strategy;
-      addPriceRecord(tracker.id, result.price, result.currency, seller.id, source, pageKey);
+      // The reading's currency is its store's: the page it was read on, as
+      // for its key (a share link counts as where it led; on the CSS-selector
+      // path finalUrl is the link as asked for, readOnUrl where it landed),
+      // not what a strategy assumed ('USD' for every structured read) or the
+      // model said.
+      addPriceRecord(tracker.id, result.price, currencyFor(readOn || result.finalUrl || seller.url), seller.id, source, pageKey);
 
       // A successfully priced page is an in-stock signal (phase 4). The
       // prior state decides whether this scrape is a restock transition;

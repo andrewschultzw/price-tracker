@@ -25,6 +25,20 @@ describe('PurchaseModal', () => {
     expect(screen.getByText(/estimated savings/i).textContent).toMatch(/\$64\.00/);
   });
 
+  it("shows the savings in the tracker's currency, then the chosen seller's", () => {
+    render(
+      <PurchaseModal
+        tracker={tracker} firstPrice={79.99} currency="GBP"
+        sellers={[{ id: 1, label: 'https://www.amazon.co.uk/dp/B0MADEUP01', currency: 'GBP' },
+          { id: 2, label: 'https://amzn.eu/d/madeUp1', currency: 'EUR' }]}
+        onClose={() => {}} onSubmit={() => Promise.resolve()}
+      />,
+    );
+    expect(screen.getByText(/estimated savings/i).textContent).toMatch(/£32\.00/);
+    fireEvent.change(screen.getByLabelText(/seller/i), { target: { value: '2' } });
+    expect(screen.getByText(/estimated savings/i).textContent).toMatch(/€32\.00/);
+  });
+
   it('clamps savings at $0 when price exceeds first_price', () => {
     render(<PurchaseModal tracker={tracker} firstPrice={79.99} onClose={() => {}} onSubmit={() => Promise.resolve()} />);
     fireEvent.change(screen.getByLabelText(/price paid/i), { target: { value: '100' } });

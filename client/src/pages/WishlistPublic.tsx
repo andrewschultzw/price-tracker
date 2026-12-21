@@ -27,9 +27,11 @@ function setMeta(name: string, content: string): void {
   el.setAttribute('content', content);
 }
 
-function formatPrice(value: number | null, url: string): string {
+// The server says the item's currency (from where its link led, so a share
+// link counts as its store); an older server doesn't, so go by the link.
+function formatPrice(value: number | null, item: { url: string; currency?: string }): string {
   if (value === null) return '—';
-  return formatMoney(value, currencyFor(url));
+  return formatMoney(value, item.currency ?? currencyFor(item.url));
 }
 
 type LoadState =
@@ -256,7 +258,7 @@ function WishlistView({
                 </h2>
                 <div className="flex items-baseline gap-3">
                   <span className="text-xl font-bold text-text">
-                    {formatPrice(item.last_price, item.url)}
+                    {formatPrice(item.last_price, item)}
                   </span>
                   {item.ai_verdict_tier && (
                     <span className="text-xs px-2 py-0.5 rounded bg-primary/15 text-primary">

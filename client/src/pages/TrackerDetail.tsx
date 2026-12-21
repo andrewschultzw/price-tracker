@@ -10,7 +10,7 @@ import {
   setTrackerArm, getTrackerPublicSlug, downloadPriceHistory,
 } from '../api'
 import type { NotificationHistoryRow } from '../api'
-import { currencyFor, formatMoney } from '../lib/money'
+import { currencyFor, formatMoney, sellerCurrency } from '../lib/money'
 import type { Tracker, TrackerUrl, TrackerUrlCondition, PriceRecord, Overlap, Purchase } from '../types'
 import { PriceContextCard } from '../components/PriceContextCard'
 import PurchaseModal from '../components/PurchaseModal'
@@ -363,8 +363,15 @@ export default function TrackerDetail() {
   // The tracker's store says the currency: its key (the page the store
   // actually served, so a share link like amzn.eu/d/... counts as the store
   // it led to), else the link as typed. Each seller, reading and alert goes
-  // by its own seller's store when it has one.
+  // by its own seller's store when it has one: the page its price was read
+  // on (page_key), else its link.
   const currency = currencyFor(tracker.normalized_url ?? tracker.url)
+  const sellerCurrencies = new Map(sellers.map(s => [s.url, sellerCurrency(s)]))
+  const currencyOfSeller = (url: string) => sellerCurrencies.get(url) ?? currencyFor(url)
+  const sellerCurrencyById = (id: number | null) => {
+    const seller = id === null ? undefined : sellers.find(s => s.id === id)
+    return seller ? sellerCurrency(seller) : currency
+  }
 
   return (
     <div>
@@ -565,8 +572,11 @@ export default function TrackerDetail() {
             <tbody>
               {sellers.map(s => {
                 const host = getHostname(s.url)
+                // The tracker's price is in its own currency; a seller in
+                // another store's can't be its lowest.
                 const isLowest =
                   tracker.last_price != null && s.last_price != null &&
+                  sellerCurrency(s) === currency &&
                   Math.abs(s.last_price - tracker.last_price) < 0.01
                 return (
                   <tr key={s.id} className="border-b border-border/50">
@@ -614,7 +624,7 @@ export default function TrackerDetail() {
                       </select>
                     </td>
                     <td className="py-2 text-right font-medium whitespace-nowrap">
-                      {s.last_price != null ? formatMoney(s.last_price, currencyFor(s.url)) : '--'}
+                      {s.last_price != null ? formatMoney(s.last_price, sellerCurrency(s)) : '--'}
                     </td>
                     <td className="py-2 pl-4 text-text-muted whitespace-nowrap">
                       {timeAgo(s.last_checked_at)}
@@ -878,6 +888,7 @@ export default function TrackerDetail() {
         <PurchasedBanner
           purchase={purchases[0]}
           totalPurchases={purchases.length}
+          currency={sellerCurrencyById(purchases[0].tracker_url_id)}
           onViewAll={() => navigate(`/purchased?tracker=${tracker.id}`)}
         />
       )}
@@ -919,7 +930,7 @@ export default function TrackerDetail() {
           </p>
         )}
         <Suspense fallback={<div className="flex items-center justify-center h-64 text-text-muted text-sm">Loading chart...</div>}>
-          <PriceChart data={prices} threshold={tracker.threshold_price} currency={currency} />
+          <PriceChart data={prices} threshold={tracker.threshold_price} currency={currency} currencyOfSeller={currencyOfSeller} />
         </Suspense>
 
         {prices.length > 0 && (
@@ -937,7 +948,7 @@ export default function TrackerDetail() {
                     <td className="py-2 text-text-muted">
                       {new Date(p.scraped_at.includes('Z') ? p.scraped_at : p.scraped_at + 'Z').toLocaleString()}
                     </td>
-                    <td className="py-2 text-right font-medium">{formatMoney(p.price, p.seller_url ? currencyFor(p.seller_url) : currency)}</td>
+                    <td className="py-2 text-right font-medium">{formatMoney(p.price, p.seller_url ? currencyOfSeller(p.seller_url) : currency)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -950,7 +961,8 @@ export default function TrackerDetail() {
         <PurchaseModal
           tracker={tracker}
           firstPrice={prices.length > 0 ? prices[0].price : (tracker.last_price ?? 0)}
-          sellers={sellers.map(s => ({ id: s.id, label: s.url }))}
+          sellers={sellers.map(s => ({ id: s.id, label: s.url, currency: sellerCurrency(s) }))}
+          currency={currency}
           onClose={() => setShowPurchaseModal(false)}
           onSubmit={async (values) => {
             const { purchase, tracker: updated } = await createPurchase(trackerId, values)
@@ -992,8 +1004,8 @@ export default function TrackerDetail() {
                         <SafeLink href={a.seller_url} className="hover:text-primary hover:underline">{sellerHost}</SafeLink>
                       </td>
                       <td className="py-2 pl-4 text-text-muted capitalize">{a.channel || 'unknown'}</td>
-                      <td className="py-2 text-right font-medium">{formatMoney(a.price, currencyFor(a.seller_url ?? a.tracker_url))}</td>
-                      <td className="py-2 text-right text-success">{formatMoney(a.threshold_price - a.price, currencyFor(a.seller_url ?? a.tracker_url))}</td>
+                      <td className="py-2 text-right font-medium">{formatMoney(a.price, a.seller_url ? currencyOfSeller(a.seller_url) : currency)}</td>
+                      <td className="py-2 text-right text-success">{formatMoney(a.threshold_price - a.price, a.seller_url ? currencyOfSeller(a.seller_url) : currency)}</td>
                     </tr>
                   )
                 })}

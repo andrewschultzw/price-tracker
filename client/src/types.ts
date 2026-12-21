@@ -109,6 +109,10 @@ export interface TrackerUrl {
   updated_at: string;
   availability?: 'unknown' | 'in_stock' | 'out_of_stock';
   availability_changed_at?: string | null;
+  // The key of the page the last price was read on (the link's own key
+  // before then), so a share link's store is the one it led to. '' when the
+  // page couldn't be keyed.
+  page_key?: string | null;
 }
 
 export interface PriceRecord {
@@ -260,6 +264,10 @@ export interface PurchaseWithTracker extends Purchase {
   tracker_name: string;
   tracker_url: string;
   seller_label: string | null;
+  // The store's currency: its seller's (the page read), else its tracker's.
+  // Absent from an older server; purchaseCurrency (lib/money.ts) then goes
+  // by the links.
+  currency?: string;
 }
 
 export interface SavingsSummary {

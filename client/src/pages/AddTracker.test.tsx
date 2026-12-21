@@ -51,6 +51,29 @@ describe('AddTracker: no manual Test button', () => {
   })
 })
 
+describe("AddTracker: the store's currency", () => {
+  it('a US link: "$", as before', () => {
+    renderPage()
+    expect(screen.getByLabelText('Target Price ($)')).toBeInTheDocument()
+  })
+
+  it('a regional link: its sign on the target before any preview', async () => {
+    vi.spyOn(api, 'testScrape').mockReturnValue(new Promise(() => {}))
+    renderPage()
+    type(urlInput(), 'https://www.amazon.co.uk/dp/B0MADEUP01')
+    expect(screen.getByLabelText('Target Price (£)')).toBeInTheDocument()
+  })
+
+  it("a share link: the preview's currency (where it led) for the price and the target", async () => {
+    vi.spyOn(api, 'testScrape').mockResolvedValue({ ...found(24.5), currency: 'EUR' })
+    renderPage()
+    type(urlInput(), 'https://amzn.eu/d/madeUp1')
+    await settle()
+    expect(screen.getByText(/Found: €24\.50/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Target Price (€)')).toBeInTheDocument()
+  })
+})
+
 describe('AddTracker: auto-detect', () => {
   it('fires once the URL has settled, not on every keystroke', async () => {
     const spy = vi.spyOn(api, 'testScrape').mockResolvedValue(found(50))

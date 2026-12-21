@@ -1,10 +1,13 @@
 import { CheckCircle } from 'lucide-react';
 import type { Purchase } from '../types';
 import { savedAmount } from '../types';
+import { formatMoney } from '../lib/money';
 
 interface Props {
   purchase: Purchase;
   totalPurchases: number;
+  /** The purchase's store's currency; US dollars if left out. */
+  currency?: string;
   onViewAll?: () => void;
 }
 
@@ -14,7 +17,7 @@ interface Props {
  * and (when more than one exists) a link to /purchased filtered to
  * this tracker.
  */
-export default function PurchasedBanner({ purchase, totalPurchases, onViewAll }: Props) {
+export default function PurchasedBanner({ purchase, totalPurchases, currency = 'USD', onViewAll }: Props) {
   const saved = savedAmount(purchase);
   const date = new Date(purchase.purchased_at).toLocaleDateString('en-US', {
     month: 'short',
@@ -27,8 +30,8 @@ export default function PurchasedBanner({ purchase, totalPurchases, onViewAll }:
         <CheckCircle className="w-4 h-4 text-success flex-shrink-0" />
         <span>
           Purchased on {date} — saved{' '}
-          <span className="font-semibold text-success">${saved.toFixed(2)}</span>{' '}
-          <span className="text-text-muted">({purchase.quantity} × ${purchase.purchase_price.toFixed(2)})</span>
+          <span className="font-semibold text-success">{formatMoney(saved, currency)}</span>{' '}
+          <span className="text-text-muted">({purchase.quantity} × {formatMoney(purchase.purchase_price, currency)})</span>
         </span>
       </div>
       {totalPurchases > 1 && onViewAll && (

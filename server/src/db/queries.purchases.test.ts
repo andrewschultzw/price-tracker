@@ -100,6 +100,35 @@ describe('purchase queries', () => {
     });
   });
 
+  describe("listPurchases: each purchase's currency", () => {
+    it("is its seller's store (the page read), else its tracker's (its key, else its link)", () => {
+      const userId = seedUser();
+      const uk = createTracker({ url: 'https://www.amazon.co.uk/dp/B0MADEUP01', user_id: userId, name: 'UK' });
+      const share = createTracker({ url: 'https://amzn.eu/d/madeUp1', user_id: userId, name: 'Share' });
+      getDb().prepare('UPDATE trackers SET normalized_url = ? WHERE id = ?').run('amazon.de/dp/b0madeup02', share.id);
+      const us = createTracker({ url: 'https://shop.example/w', user_id: userId, name: 'US' });
+      // A US tracker bought from a seller whose share link led to amazon.ca.
+      const seller = Number(getDb().prepare(
+        `INSERT INTO tracker_urls (tracker_id, url, position, page_key) VALUES (?, ?, 1, ?)`,
+      ).run(us.id, 'https://amzn.eu/d/madeUp3', 'amazon.ca/dp/b0madeup03').lastInsertRowid);
+      for (const t of [uk, share]) {
+        setLastPrice(t.id, 10);
+        createPurchase(t.id, { purchase_price: 9 }, { keep_watching: true });
+      }
+      setLastPrice(us.id, 10);
+      createPurchase(us.id, { purchase_price: 9, tracker_url_id: seller }, { keep_watching: true });
+      createPurchase(us.id, { purchase_price: 8 }, { keep_watching: true });
+      const byName = (name: string) => listPurchases({ user_id: userId }).purchases
+        .filter(p => p.tracker_name === name).map(p => p.currency).sort();
+      expect(byName('UK')).toEqual(['GBP']);
+      expect(byName('Share')).toEqual(['EUR']);
+      expect(byName('US')).toEqual(['CAD', 'USD']);
+      const row = listPurchases({ user_id: userId }).purchases[0];
+      expect(Object.keys(row)).not.toContain('seller_key');
+      expect(Object.keys(row)).not.toContain('tracker_key');
+    });
+  });
+
   describe('getSavingsSummary', () => {
     it('sums savings clamped at $0 for negative deltas', () => {
       const userId = seedUser();
