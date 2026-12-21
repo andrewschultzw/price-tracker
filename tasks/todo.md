@@ -350,7 +350,11 @@ extracts. Off unless `BROWSER_BOX_ENABLED=true`.
 - #167 review (BigBoss, Lows, not built):
   - [x] (`fix/small-leftovers`: 20 s for each test that hashes passwords; the slowest take about 1.8 s alone) The audit test (`audit/audit.test.ts`) can time out under load; give it a longer timeout.
   - [x] (`fix/small-leftovers`: the invite is claimed in createUser's transaction, only if still unused; a sign-up that loses the race, or whose invite was revoked meanwhile, gets 400 and no user is made) An existing race in sign-up lets two people use one invite code at once (the check and `markInviteUsed` aren't one atomic step).
-  - (`fix/small-leftovers` review, Low, pre-existing, not built) The claim doesn't recheck expiry: an invite that expires during the sign-up's password hash (about 200 ms) is still used.
+  - (`fix/small-leftovers` review, Low, pre-existing, not built; BigBoss's #175 review found it too) The claim doesn't recheck expiry: an invite that expires during the sign-up's password hash (about 200 ms) is still used.
+- [ ] Debt (#175 review, BigBoss, Lows, not built):
+  - `migration-v45.test.ts` turns `foreign_keys` OFF to plant dangling invites and never turns it back on, so a test added later in that file runs without foreign keys.
+  - A sign-up race on one email (pre-existing): two sign-ups with the same new email both pass the "already registered" check, and the second insert's UNIQUE failure returns 500, not 409.
+  - Two concurrent first-user setups can both pass (pre-existing): the "no users yet" check and the insert aren't one atomic step, so both can succeed.
 - `fix/client-auth-and-put-url` review (round 1, Lows, not built):
   - [x] (`fix/small-leftovers`: dropped, with the tests that called it with `url`; the other-user test now edits the name) `updateTracker` (`db/queries.ts`) still takes `url` and releases public pages on a link change, but no route passes `url` now. Drop it, and the tests in `migration-v24.test.ts`, `public-duplicates.test.ts` and `public-titled-pages.test.ts` that call it with `url`, so a future caller can't bring back the link-versus-seller split.
   - No test pins that a sign-in made while a retried page-load check is running survives that check (login bumps the auth generation after `apiLogin` resolves; moving that before the await would go unnoticed).
