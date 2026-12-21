@@ -236,7 +236,8 @@ describe('POST /api/trackers/:id/urls — condition handling', () => {
       .send({ url: 'https://newegg.com/p/Q' });
     expect(res.status).toBe(201);
     const added = (res.body as Array<{ id: number; url: string }>).find(s => s.url === 'https://newegg.com/p/Q')!;
-    expect(enqueueSellerCheck).toHaveBeenCalledWith(added.id, true);
+    // Its alerts go out after the reply (a slow receiver can't hold the add).
+    expect(enqueueSellerCheck).toHaveBeenCalledWith(added.id, true, { alertsInBackground: true });
   });
 
   it('still answers 201 when the immediate check fails', async () => {

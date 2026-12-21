@@ -193,8 +193,9 @@ router.post('/', asyncRoute(async (req: Request, res: Response) => {
   // tracker's first observation, through the same code a scheduled check
   // runs (price history, seller state, alerts and their cooldown), so the
   // tracker page shows the price right away instead of "--". A price already
-  // at the target alerts here, so the response waits for the sends (bounded,
-  // as when a seller is added below).
+  // at the target alerts, but after the reply: a slow receiver (each channel
+  // may take up to 30 s) must not make the create look failed for a tracker
+  // that exists.
   //
   // Called directly, not through enqueueSellerCheck: between createTracker
   // and checkTrackerUrl's last_checked_at write the only awaits are resolved
@@ -219,7 +220,8 @@ router.post('/', asyncRoute(async (req: Request, res: Response) => {
  *   nothing, by design; logged as info, and the seller is put back to
  *   just-created (below) so it is read on the next tick;
  * - the observation written (the seller's price or availability), then a
- *   later step failed (an alert, say): the observation is real and stays,
+ *   later step failed (the seller aggregates, say; alerts are sent after
+ *   the reply, and log their own failures): the observation is real and stays,
  *   as does the failed check, exactly as a scheduled check would leave it;
  *   re-reading at once would store the price twice and could re-send an
  *   alert whose cooldown row was the part that failed;
@@ -238,7 +240,7 @@ async function recordPreviewOnNewSeller(
   const ids = { userId, trackerId, trackerUrlId: fresh.id };
   let thrown: unknown = null;
   try {
-    await checkTrackerUrl(fresh.id, false, async () => outcome);
+    await checkTrackerUrl(fresh.id, false, async () => outcome, { alertsInBackground: true });
   } catch (err) {
     thrown = err;
   }
@@ -466,9 +468,10 @@ router.post('/:id/urls', asyncRoute(async (req: Request, res: Response) => {
   // a manual action and suppressing a below-threshold alert for a seller
   // the user just added would be surprising. Through the scrape queue, like
   // every other check, so a tick during this request can't start a second
-  // scrape of the same seller.
+  // scrape of the same seller. Its alerts go out after the reply: a slow
+  // receiver must not hold the request.
   try {
-    await enqueueSellerCheck(newSeller.id, true);
+    await enqueueSellerCheck(newSeller.id, true, { alertsInBackground: true });
   } catch (err) {
     // Don't fail the request — the seller is created, just unpopulated.
     // The scheduler will pick it up.

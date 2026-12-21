@@ -33,7 +33,7 @@ import { authMiddleware } from '../auth/middleware.js';
 import { sessionToken } from '../auth/sessions.test-support.js';
 import { setSetting, getDueTrackerUrls, createTracker, addTrackerUrl, addPriceRecord, deletePriceHistoryForTrackerUrl } from '../db/queries.js';
 import { logger } from '../logger.js';
-import { checkTrackerUrl } from '../scheduler/cron.js';
+import { checkTrackerUrl, _settleBackgroundAlertsForTests } from '../scheduler/cron.js';
 import { extractPrice } from '../scraper/extractor.js';
 import { sendDiscordPriceAlert } from '../notifications/discord.js';
 import { PREVIEW_TTL_MS, _resetPreviewsForTests } from '../scraper/preview-cache.js';
@@ -310,10 +310,10 @@ describe('a new tracker starts with the price its preview read', () => {
   });
 
   it('a check that threw after the reading was written is not logged as recorded', async () => {
-    // The price and seller are written; recording the alert fails, and so
-    // does writing that failure down, so the check throws.
-    setSetting('discord_webhook_url', 'https://discord.example/api/webhooks/made-up', userId);
-    getDb().exec(`CREATE TRIGGER made_up_failure BEFORE INSERT ON notifications
+    // The price and seller are written; updating the tracker's totals
+    // fails, and so does writing that failure down, so the check throws.
+    getDb().exec(`CREATE TRIGGER made_up_failure BEFORE UPDATE ON trackers
+      WHEN NEW.last_price IS NOT NULL
       BEGIN SELECT RAISE(ABORT, 'database is locked (made-up)'); END;
       CREATE TRIGGER made_up_failure_write BEFORE UPDATE ON tracker_urls
       WHEN NEW.consecutive_failures > 0
@@ -323,7 +323,7 @@ describe('a new tracker starts with the price its preview read', () => {
     await preview({ url: URL });
     const res = await create({ url: URL, threshold_price: 60 });
     expect(res.status).toBe(201);
-    expect(res.body.last_price).toBe(49.99);
+    expect(priceRows(res.body.id)).toHaveLength(1);
     expect(info.mock.calls.some(c => c[1] === 'New tracker recorded the price its preview read')).toBe(false);
     expect(warn).toHaveBeenCalledWith(
       expect.objectContaining({ trackerId: res.body.id, err: expect.any(String) }),
@@ -402,29 +402,87 @@ describe('a new tracker whose preview price already meets its target', () => {
     expect(priceRows(res.body.id)).toHaveLength(2);
   });
 
-  it('a price recorded before a later step failed is kept, and is not read (or alerted) again at once', async () => {
-    // The price row is written and the alert sent; recording the alert
-    // (its cooldown row) then fails, and the check records the failure.
+  it('an alert whose recording fails is logged, not lost; the price is kept, and is not read (or alerted) again at once', async () => {
+    // The price row is written and the alert sent (after the reply);
+    // recording the alert (its cooldown row) then fails.
     getDb().exec(`CREATE TRIGGER made_up_failure BEFORE INSERT ON notifications
       BEGIN SELECT RAISE(ABORT, 'database is locked (made-up)'); END;`);
-    const warn = vi.spyOn(logger, 'warn');
+    const error = vi.spyOn(logger, 'error');
+    const info = vi.spyOn(logger, 'info');
     await preview({ url: URL });
     const res = await create({ url: URL, threshold_price: 60 });
+    await _settleBackgroundAlertsForTests();
     expect(res.status).toBe(201);
     expect(res.body.last_price).toBe(49.99);
     expect(priceRows(res.body.id)).toHaveLength(1);
     expect(sendDiscordPriceAlert).toHaveBeenCalledTimes(1);
+    const seller = getDb().prepare('SELECT id, last_checked_at, consecutive_failures FROM tracker_urls WHERE tracker_id = ?').get(res.body.id) as
+      { id: number; last_checked_at: string | null; consecutive_failures: number };
+    expect(error).toHaveBeenCalledWith(
+      expect.objectContaining({ trackerId: res.body.id, trackerUrlId: seller.id, err: expect.any(Error) }),
+      'Price alert sent in the background failed',
+    );
+    // The check itself was healthy: the reading is recorded.
+    expect(info).toHaveBeenCalledWith(expect.objectContaining({ trackerId: res.body.id }), 'New tracker recorded the price its preview read');
+    expect(seller.consecutive_failures).toBe(0);
     // Not due on the next tick: that would store the price again and,
     // with no cooldown row, send the same alert again within a minute.
-    const seller = getDb().prepare('SELECT id, last_checked_at FROM tracker_urls WHERE tracker_id = ?').get(res.body.id) as
-      { id: number; last_checked_at: string | null };
     expect(seller.last_checked_at).toBeTruthy();
     expect(getDueTrackerUrls().some(d => d.id === seller.id)).toBe(false);
-    expect(warn).toHaveBeenCalledWith(
-      expect.objectContaining({ trackerId: res.body.id }),
-      'New tracker recorded its preview price, but the check failed after',
-    );
-    expect(warn.mock.calls.some(c => c[1] === 'Could not record the preview price on a new tracker; the first scheduled check will')).toBe(false);
+  });
+
+  it('a slow alert receiver does not hold the create: the reply comes first, the alert after', async () => {
+    let answer!: (ok: boolean) => void;
+    vi.mocked(sendDiscordPriceAlert).mockImplementationOnce(() => new Promise<boolean>(r => { answer = r; }));
+    await preview({ url: URL });
+    const res = await create({ url: URL, threshold_price: 60 });
+    expect(res.status).toBe(201);
+    expect(res.body.last_price).toBe(49.99);
+    // The send started, but hasn't answered: nothing recorded yet.
+    expect(sendDiscordPriceAlert).toHaveBeenCalledTimes(1);
+    expect(notifications(res.body.id)).toBe(0);
+
+    answer(true);
+    await _settleBackgroundAlertsForTests();
+    expect(notifications(res.body.id)).toBe(1);
+    // One tracker, one reading, one alert: nothing ran twice.
+    expect((getDb().prepare('SELECT COUNT(*) AS n FROM trackers').get() as { n: number }).n).toBe(1);
+    expect(priceRows(res.body.id)).toHaveLength(1);
+    expect(sendDiscordPriceAlert).toHaveBeenCalledTimes(1);
+  });
+
+  it('adding a seller with a slow alert receiver: the reply comes first, the alert after', async () => {
+    const t = createTracker({ user_id: userId, name: 'Widget', url: URL, threshold_price: 60 });
+    let answer!: (ok: boolean) => void;
+    vi.mocked(sendDiscordPriceAlert).mockImplementationOnce(() => new Promise<boolean>(r => { answer = r; }));
+    const res = await request(app).post(`/api/trackers/${t.id}/urls`).set('Cookie', cookie)
+      .send({ url: 'https://other-shop.example/p/widget' });
+    expect(res.status).toBe(201);
+    const added = (res.body as Array<{ url: string; last_price: number | null }>).find(s => s.url.includes('other-shop'))!;
+    expect(added.last_price).toBe(49.99);
+    expect(sendDiscordPriceAlert).toHaveBeenCalledTimes(1);
+    expect(notifications(t.id)).toBe(0);
+
+    answer(true);
+    await _settleBackgroundAlertsForTests();
+    expect(notifications(t.id)).toBe(1);
+  });
+
+  it('a create retried after a slow reply makes no second alert for the first tracker', async () => {
+    let answer!: (ok: boolean) => void;
+    vi.mocked(sendDiscordPriceAlert).mockImplementationOnce(() => new Promise<boolean>(r => { answer = r; }));
+    await preview({ url: URL });
+    const first = await create({ url: URL, threshold_price: 60 });
+    // The user tries again (no preview left: it is used once).
+    const again = await create({ url: URL, threshold_price: 60 });
+    answer(true);
+    await _settleBackgroundAlertsForTests();
+    expect(first.status).toBe(201);
+    expect(again.status).toBe(201);
+    expect(priceRows(first.body.id)).toHaveLength(1);
+    expect(priceRows(again.body.id)).toHaveLength(0);
+    expect(sendDiscordPriceAlert).toHaveBeenCalledTimes(1);
+    expect(notifications(first.body.id)).toBe(1);
   });
 
   it('an alert at creation carries the condition chosen in the form', async () => {

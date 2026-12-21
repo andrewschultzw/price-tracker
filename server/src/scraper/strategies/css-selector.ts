@@ -1,5 +1,14 @@
-import { chromium } from 'playwright';
-import { closeContextSafely, createContext, isBotCheckPage } from '../browser.js';
+import { chromium, type BrowserContext } from 'playwright';
+import {
+  closeContextSafely,
+  createContext,
+  isBotCheckPage,
+  PAGE_DEFAULT_TIMEOUT_MS,
+  recycleBrowser,
+  SCRAPE_HARD_TIMEOUT_MS,
+  TimeoutError,
+  withTimeout,
+} from '../browser.js';
 import { normalizeTrackerUrl } from '../../lib/normalize-url.js';
 import { PUBLIC_ONLY, type EgressPolicy } from '../../net/egress.js';
 import { parsePrice } from '../extractor.js';
@@ -38,61 +47,20 @@ export async function extractWithCssSelector(
   // shared pool and aren't loaded while it backs off (throws).
   if (isShopifyUrl(url)) await acquireShopifySlot();
   const context = await createContext(policy);
+  let hardTimedOut = false;
   try {
-    const page = await context.newPage();
-
-    await page.route('**/*', (route) => {
-      const type = route.request().resourceType();
-      if (['image', 'media', 'font'].includes(type)) {
-        return route.abort();
-      }
-      return route.continue();
-    });
-
-    // TODO(debt): no page-wide timeout here, unlike loadPage in browser.ts; a
-    // page that wedges after domcontentloaded can hang page.$ or content().
-    const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
-    if (response) noteShopifyPageResponse(url, response.status(), response.headers());
-    await page.waitForTimeout(2000);
-    // Where the load landed, read before the selector runs, so a navigation
-    // at any later point shows up as a change.
-    const loadedAt = page.url();
-
-    const element = await page.$(selector);
-    if (!element) return null;
-
-    const text = await element.textContent();
-    if (!text) return null;
-
-    const price = parsePrice(text);
-    if (price === null) return null;
-    const answered = !!response && response.status() < 400;
-    const readOnUrl = answered && page.url() === loadedAt ? loadedAt : null;
-
-    let title: string | null = null;
-    if (!response || response.status() >= 400) {
-      logger.info({ url, status: response?.status() ?? null }, 'CSS selector page answered with an error; title left out');
-    } else if (!sameProductPage(url, loadedAt)) {
-      // A redirect (discontinued product to a category, a region or login
-      // page): its title isn't this product's. Short links land here too.
-      logger.info({ url }, 'CSS selector page loaded another address; title left out');
-    } else {
-      try {
-        const html = await page.content();
-        if (page.url() !== loadedAt) {
-          logger.info({ url }, 'CSS selector page moved after it loaded; title left out');
-        } else if (isBotCheckPage(html, loadedAt)) {
-          logger.info({ url }, 'CSS selector page is a bot check; title left out');
-        } else {
-          title = extractProductMarkupTitle(html);
-        }
-      } catch (err) {
-        logger.warn({ err, url }, 'CSS selector page title read failed');
-      }
-    }
-    return { price, title, readOnUrl };
+    // The whole read is bounded, as fetchPageContent's is: a page that wedges
+    // after domcontentloaded could otherwise hang page.$, textContent() or
+    // content(), and with them the check (the scheduler sets no limit).
+    return await withTimeout(readWithSelector(context, url, selector), SCRAPE_HARD_TIMEOUT_MS, 'CSS selector page read');
   } catch (err) {
     if (err instanceof ShopifyThrottledError) throw err; // deferral, not a selector miss
+    if (err instanceof TimeoutError) {
+      hardTimedOut = true;
+      // A miss like any other: the page pipeline that follows gets its turn.
+      logger.error({ url, selector, timeoutMs: SCRAPE_HARD_TIMEOUT_MS }, 'CSS selector page read timed out; recycling the browser');
+      return null;
+    }
     // A refused address shows up here as a failed load. Not judged here: by
     // domcontentloaded a refused script could be the refusal on record. The
     // page load that follows (browser.ts) tells the page's own refusal apart.
@@ -100,7 +68,68 @@ export async function extractWithCssSelector(
     return null;
   } finally {
     await closeContextSafely(context);
+    // The page or Chromium may be wedged: don't reuse it.
+    if (hardTimedOut) await recycleBrowser();
   }
+}
+
+async function readWithSelector(
+  context: BrowserContext,
+  url: string,
+  selector: string,
+): Promise<{ price: number; title: string | null; readOnUrl: string | null } | null> {
+  const page = await context.newPage();
+  page.setDefaultTimeout(PAGE_DEFAULT_TIMEOUT_MS);
+
+  await page.route('**/*', (route) => {
+    const type = route.request().resourceType();
+    if (['image', 'media', 'font'].includes(type)) {
+      return route.abort();
+    }
+    return route.continue();
+  });
+
+  const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  if (response) noteShopifyPageResponse(url, response.status(), response.headers());
+  await page.waitForTimeout(2000);
+  // Where the load landed, read before the selector runs, so a navigation
+  // at any later point shows up as a change.
+  const loadedAt = page.url();
+
+  const element = await page.$(selector);
+  if (!element) return null;
+
+  const text = await element.textContent();
+  if (!text) return null;
+
+  const price = parsePrice(text);
+  if (price === null) return null;
+  const answered = !!response && response.status() < 400;
+  const readOnUrl = answered && page.url() === loadedAt ? loadedAt : null;
+
+  let title: string | null = null;
+  if (!response || response.status() >= 400) {
+    logger.info({ url, status: response?.status() ?? null }, 'CSS selector page answered with an error; title left out');
+  } else if (!sameProductPage(url, loadedAt)) {
+    // A redirect (discontinued product to a category, a region or login
+    // page): its title isn't this product's. Short links land here too.
+    logger.info({ url }, 'CSS selector page loaded another address; title left out');
+  } else {
+    try {
+      // Its own shorter limit: a title never costs the price.
+      const html = await withTimeout(page.content(), PAGE_DEFAULT_TIMEOUT_MS, 'CSS selector page title read');
+      if (page.url() !== loadedAt) {
+        logger.info({ url }, 'CSS selector page moved after it loaded; title left out');
+      } else if (isBotCheckPage(html, loadedAt)) {
+        logger.info({ url }, 'CSS selector page is a bot check; title left out');
+      } else {
+        title = extractProductMarkupTitle(html);
+      }
+    } catch (err) {
+      logger.warn({ err, url }, 'CSS selector page title read failed');
+    }
+  }
+  return { price, title, readOnUrl };
 }
 
 /** The loaded address is the requested product's page (same tracker key). */
