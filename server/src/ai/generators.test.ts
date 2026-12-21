@@ -49,6 +49,7 @@ describe("signals carry the tracker's store's currency", () => {
   it('a pound tracker: the signals, and so the verdict prompt, say GBP', async () => {
     const id = seedTrackerWithHistory();
     getDb().prepare('UPDATE trackers SET url = ? WHERE id = ?').run('https://www.amazon.co.uk/dp/B0MADEUP01', id);
+    getDb().prepare("UPDATE price_history SET currency = 'GBP' WHERE tracker_id = ?").run(id);
     expect((await computeSignalsAndVerdictForTracker(id))!.signals.currency).toBe('GBP');
 
     mockCall.mockResolvedValueOnce({ text: 'At the low.', inputTokens: 1, outputTokens: 1, cachedTokens: 0, latencyMs: 1 });
@@ -61,6 +62,7 @@ describe("signals carry the tracker's store's currency", () => {
     expect((await computeSignalsAndVerdictForTracker(id))!.signals.currency).toBe('USD');
     getDb().prepare('UPDATE trackers SET url = ?, normalized_url = ? WHERE id = ?')
       .run('https://amzn.eu/d/madeup1', 'amazon.de/dp/B0MADEUP02', id);
+    getDb().prepare("UPDATE price_history SET currency = 'EUR' WHERE tracker_id = ?").run(id);
     expect((await computeSignalsAndVerdictForTracker(id))!.signals.currency).toBe('EUR');
   });
 });

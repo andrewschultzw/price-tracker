@@ -1590,6 +1590,31 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 44,
+    description: "price_history.currency: older readings get their store's currency",
+    up: () => {
+      // Before fix/regional-currency-rest every reading was stored as 'USD'
+      // whatever its store. Each gets the currency of the store it was read
+      // on, by the rule new readings follow (cron.ts): the page it was read
+      // on (page_key, v37), else its seller's link, else its tracker's key.
+      // Only the currency code changes, never a price; a reading already
+      // right is left alone, so running it again changes nothing.
+      // store_currency() is lib/currency.ts currencyFor (db/connection.ts).
+      const db = getDb();
+      const cols = (db.pragma('table_info(price_history)') as { name: string }[]).map(c => c.name);
+      // No table or no page_key: a migration test's partial schema.
+      if (!cols.includes('currency') || !cols.includes('page_key')) return;
+      const storeOf = `store_currency(COALESCE(
+          NULLIF(page_key, ''),
+          (SELECT tu.url FROM tracker_urls tu WHERE tu.id = price_history.tracker_url_id),
+          (SELECT COALESCE(NULLIF(t.normalized_url, ''), t.url) FROM trackers t WHERE t.id = price_history.tracker_id)))`;
+      const changed = db.prepare(
+        `UPDATE price_history SET currency = ${storeOf} WHERE currency IS NOT ${storeOf}`,
+      ).run().changes;
+      logger.info({ changed }, "Older price readings given their store's currency");
+    },
+  },
 ];
 
 /**

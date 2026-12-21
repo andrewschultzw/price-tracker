@@ -644,9 +644,9 @@ export async function checkTrackerUrl(
       // The model's currency is page text it read, so it never decides; but
       // a store outside the table (lib/currency.ts) that prices in another
       // currency only shows up here, so a disagreement is logged.
-      if (result.strategy === AI_FALLBACK_SOURCE && result.currency && result.currency !== currency) {
+      if (result.strategy === AI_FALLBACK_SOURCE && result.modelCurrency && result.modelCurrency !== currency) {
         logger.warn(
-          { trackerId: tracker.id, trackerUrlId: seller.id, storeCurrency: currency, modelCurrency: result.currency },
+          { trackerId: tracker.id, trackerUrlId: seller.id, storeCurrency: currency, modelCurrency: result.modelCurrency },
           'ai_fallback_currency_mismatch: stored the store\'s currency, not the model\'s',
         );
       }

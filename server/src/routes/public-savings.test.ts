@@ -90,9 +90,12 @@ describe('GET /api/public/savings', () => {
     expect(body).not.toContain('Secret Widget');
     expect(body).not.toContain('supersecret');
     expect(body).not.toContain('amazon');
-    // Top-level keys allow-list — must be exactly these four.
+    // Top-level keys allow-list — must be exactly these six.
     const keys = Object.keys(res.body).sort();
-    expect(keys).toEqual(['monthly', 'purchase_count', 'since', 'total_saved']);
+    expect(keys).toEqual(['monthly', 'monthly_by_currency', 'purchase_count', 'since', 'total_saved', 'totals']);
+    // Per currency: a code and amounts only.
+    expect(res.body.totals).toEqual([{ currency: 'USD', saved: 60 }]);
+    expect(Object.keys(res.body.monthly_by_currency)).toEqual(['USD']);
   });
 
   it('returns zeros when no purchases exist', async () => {

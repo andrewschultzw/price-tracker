@@ -42,7 +42,8 @@ export const PAGE_KINDS = ['product', 'out_of_stock', 'listing_gone', 'captcha',
 export type PageKind = (typeof PAGE_KINDS)[number];
 
 export type AiFallbackResult =
-  | { accepted: true; price: number; currency: string }
+  // currency: the code the model gave, or null when it gave none (or not a code).
+  | { accepted: true; price: number; currency: string | null }
   | { accepted: false; pageKind: PageKind; reason: string };
 
 const ANSWER_SCHEMA = {
@@ -245,7 +246,7 @@ export async function aiFallbackExtract(
   const price = parseVerbatimPrice(raw);
   if (price === null) return reject('price did not parse');
   if (!isPlausible(price, sellerId)) return reject('price failed plausibility');
-  const currency = answer.currency && /^[A-Z]{3}$/.test(answer.currency) ? answer.currency : 'USD';
+  const currency = answer.currency && /^[A-Z]{3}$/.test(answer.currency) ? answer.currency : null;
 
   logger.info({ trackerUrlId: sellerId, url, price }, 'ai_fallback_accepted');
   return { accepted: true, price, currency };

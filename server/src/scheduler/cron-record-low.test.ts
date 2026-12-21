@@ -38,13 +38,13 @@ function seedTestUser(): number {
 }
 
 /** Insert one price_history row per day: `days` rows ending yesterday. */
-function seedDailyHistory(trackerId: number, trackerUrlId: number, price: number, days: number): void {
+function seedDailyHistory(trackerId: number, trackerUrlId: number, price: number, days: number, currency = 'USD'): void {
   const stmt = getDb().prepare(`
     INSERT INTO price_history (tracker_id, tracker_url_id, price, currency, scraped_at)
-    VALUES (?, ?, ?, 'USD', datetime('now', ?))
+    VALUES (?, ?, ?, ?, datetime('now', ?))
   `);
   for (let i = 1; i <= days; i++) {
-    stmt.run(trackerId, trackerUrlId, price, `-${i} days`);
+    stmt.run(trackerId, trackerUrlId, price, currency, `-${i} days`);
   }
 }
 
@@ -118,7 +118,7 @@ describe('record-low alerts (phase 1)', () => {
     const url = 'https://www.amazon.de/dp/B0MADEUP02';
     const tracker = createTracker({ name: 'Made-up toaster', url, threshold_price: null, user_id: userId });
     const sellerId = primarySellerId(tracker.id);
-    seedDailyHistory(tracker.id, sellerId, 50, 100);
+    seedDailyHistory(tracker.id, sellerId, 50, 100, 'EUR');
 
     mockScrape(49.4, url);
     await checkTrackerUrl(sellerId);

@@ -18,6 +18,32 @@ afterEach(() => vi.restoreAllMocks())
 
 const renderFooter = () => render(<MemoryRouter><AffiliateDisclosure /></MemoryRouter>)
 
+describe('footer savings line', () => {
+  const serve = (savings: Record<string, unknown>) =>
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async input =>
+      String(input).includes('/api/public/config')
+        ? new Response(JSON.stringify({ amazon_affiliate_enabled: false }))
+        : new Response(JSON.stringify(savings)))
+
+  it('a figure per currency', async () => {
+    serve({ total_saved: 14.99, since: '2026-12-01T00:00:00Z', totals: [{ currency: 'USD', saved: 14.99 }, { currency: 'EUR', saved: 1250 }] })
+    renderFooter()
+    expect(await screen.findByText(/Saved \$14\.99 \+ €1,250\.00 since/)).toBeInTheDocument()
+  })
+
+  it('shows savings made only outside the US (dollars zero)', async () => {
+    serve({ total_saved: 0, since: '2026-12-01T00:00:00Z', totals: [{ currency: 'GBP', saved: 6.99 }] })
+    renderFooter()
+    expect(await screen.findByText(/Saved £6\.99 since/)).toBeInTheDocument()
+  })
+
+  it('an older server (dollars only) still reads as before', async () => {
+    serve({ total_saved: 1234.5, since: '2026-12-01T00:00:00Z' })
+    renderFooter()
+    expect(await screen.findByText(/Saved \$1,234\.50 since/)).toBeInTheDocument()
+  })
+})
+
 describe('footer version', () => {
   it('shows the release the server reports', async () => {
     mockServer({ amazon_affiliate_enabled: false, amazon_affiliate_tag: null, version: 'v26.12.15.2' })

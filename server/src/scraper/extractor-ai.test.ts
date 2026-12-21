@@ -42,6 +42,13 @@ describe('extractPrice() and the AI fallback', () => {
     expect(vi.mocked(aiFallbackExtract)).toHaveBeenCalledWith(NO_PRICE_HTML, URL, 7);
   });
 
+  it("passes on the model's currency code as modelCurrency, null when it gave none", async () => {
+    vi.mocked(aiFallbackExtract).mockResolvedValue({ accepted: true, price: 12.34, currency: 'EUR' });
+    expect(await extractPrice(URL, null, { sellerId: 7 })).toMatchObject({ modelCurrency: 'EUR' });
+    vi.mocked(aiFallbackExtract).mockResolvedValue({ accepted: true, price: 12.34, currency: null });
+    expect(await extractPrice(URL, null, { sellerId: 7 })).toMatchObject({ currency: 'USD', modelCurrency: null });
+  });
+
   it('never calls the model when a deterministic strategy finds the price', async () => {
     vi.mocked(fetchPageContent).mockResolvedValue({
       html: '<html><head><meta property="og:price:amount" content="19.99"></head><body></body></html>',

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { usePublicConfig } from '../lib/use-public-config'
 import { getPublicSavings } from '../api'
 import type { SavingsSummary } from '../types'
+import { formatTotals, savingsTotals } from '../lib/money'
 
 /**
  * Public footer line showing cumulative savings + a link to the
@@ -23,20 +24,18 @@ function SavingsLine() {
       })
   }, [])
 
-  if (!data || data.total_saved <= 0 || !data.since) return null
+  // A figure per currency: pounds and dollars can't be added.
+  const totals = data ? savingsTotals(data) : new Map<string, number>()
+  if (!data || totals.size === 0 || !data.since) return null
 
   const sinceLabel = new Date(data.since).toLocaleDateString('en-US', {
     month: 'short',
     year: 'numeric',
   })
-  const formattedTotal = data.total_saved.toLocaleString(undefined, {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })
   return (
     <div className="text-xs text-text-muted mb-2">
       <Link to="/savings" className="hover:text-primary no-underline">
-        Saved ${formattedTotal} since {sinceLabel} →
+        Saved {formatTotals(totals, { grouped: true })} since {sinceLabel} →
       </Link>
     </div>
   )

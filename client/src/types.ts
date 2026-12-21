@@ -271,10 +271,16 @@ export interface PurchaseWithTracker extends Purchase {
 }
 
 export interface SavingsSummary {
+  /** Dollars only (purchases in US stores). */
   total_saved: number;
   purchase_count: number;
   since: string | null;
+  /** Dollars only, as total_saved. */
   monthly: Array<{ month: string; saved: number }>;
+  /** Saved in each currency, dollars first (absent from older servers). */
+  totals?: Array<{ currency: string; saved: number }>;
+  /** Each currency's monthly savings (absent from older servers). */
+  monthly_by_currency?: Record<string, Array<{ month: string; saved: number }>>;
 }
 
 /**

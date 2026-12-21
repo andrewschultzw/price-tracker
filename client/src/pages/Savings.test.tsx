@@ -26,6 +26,38 @@ describe('Savings public page', () => {
     expect(screen.getByText(/23 purchases/i)).toBeInTheDocument();
   });
 
+  it('a figure per currency, never added together (loading, then loaded)', async () => {
+    vi.mocked(api.getPublicSavings).mockResolvedValue({
+      total_saved: 1247.83,
+      purchase_count: 5,
+      since: '2026-04-01T00:00:00Z',
+      monthly: [{ month: '2026-04', saved: 1247.83 }],
+      totals: [{ currency: 'USD', saved: 1247.83 }, { currency: 'GBP', saved: 40 }],
+      monthly_by_currency: {
+        USD: [{ month: '2026-04', saved: 1247.83 }],
+        GBP: [{ month: '2026-05', saved: 40 }],
+      },
+    });
+    render(<MemoryRouter><Savings /></MemoryRouter>);
+    expect(screen.getByText('Loading...')).toBeInTheDocument();
+    expect(await screen.findByText('$1,247.83 + £40.00')).toBeInTheDocument();
+    expect(screen.queryByText(/\$1,287/)).toBeNull();
+  });
+
+  it('pounds only: no dollar figure at all', async () => {
+    vi.mocked(api.getPublicSavings).mockResolvedValue({
+      total_saved: 0,
+      purchase_count: 1,
+      since: '2026-04-01T00:00:00Z',
+      monthly: [],
+      totals: [{ currency: 'GBP', saved: 1200 }],
+      monthly_by_currency: { GBP: [{ month: '2026-04', saved: 1200 }] },
+    });
+    render(<MemoryRouter><Savings /></MemoryRouter>);
+    expect(await screen.findByText('£1,200.00')).toBeInTheDocument();
+    expect(screen.queryByText(/\$/)).toBeNull();
+  });
+
   it('renders gracefully when no purchases exist', async () => {
     vi.mocked(api.getPublicSavings).mockResolvedValue({
       total_saved: 0,

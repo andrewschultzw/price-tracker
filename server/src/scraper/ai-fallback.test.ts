@@ -225,6 +225,15 @@ describe('aiFallbackExtract', () => {
     expect(await aiFallbackExtract(page, 'u', sellerId)).toEqual({ accepted: true, price: 1299.99, currency: 'EUR' });
   });
 
+  it('no currency, or not a code, from the model: null, not a guessed "USD"', async () => {
+    const sellerId = seedSeller([1299.99]);
+    const page = '<main><h1>Widget</h1><span>1.299,99 €</span></main>';
+    vi.mocked(callClaudeJson).mockResolvedValue(answer({ price: '1.299,99 €', currency: null }));
+    expect(await aiFallbackExtract(page, 'u', sellerId)).toEqual({ accepted: true, price: 1299.99, currency: null });
+    vi.mocked(callClaudeJson).mockResolvedValue(answer({ price: '1.299,99 €', currency: 'euros' }));
+    expect(await aiFallbackExtract(page, 'u', sellerId)).toEqual({ accepted: true, price: 1299.99, currency: null });
+  });
+
   it('rejects an implausibly low price against the seller history', async () => {
     const sellerId = seedSeller([600, 610, 590, 605, 600]);
     vi.mocked(callClaudeJson).mockResolvedValue(answer());
