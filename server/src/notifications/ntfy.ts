@@ -63,11 +63,28 @@ interface NtfyPayload {
   click?: string;
 }
 
+/**
+ * A failed publish. `error` is shown to the user on a test send; with an
+ * HTTP answer it quotes the receiver's reply, so it is never logged.
+ */
+interface PublishFailure {
+  ok: false;
+  error: string;
+  /** Set when the receiver answered. */
+  status?: number;
+  replyLength?: number;
+}
+
+/** What to log about a failed publish: the status and reply length, or the (generic) send failure. */
+function logFields(r: PublishFailure): Record<string, unknown> {
+  return r.status === undefined ? { error: r.error } : { status: r.status, replyLength: r.replyLength };
+}
+
 async function publish(
   base: string,
   payload: NtfyPayload,
   token?: string,
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<{ ok: true } | PublishFailure> {
   try {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     // Optional Bearer auth for self-hosted ntfy instances with
@@ -82,8 +99,14 @@ async function publish(
     });
     if (!response.ok) {
       const body = await response.text();
-      // TODO(debt): the receiver's reply can echo the payload (tracker name); log status and length only. See tasks/todo.md.
-      return { ok: false, error: `ntfy returned ${response.status}: ${body.slice(0, 200)}` };
+      // The reply's text is for the test-send's owner only (error): logs get
+      // its status and length (logFields), as a receiver can echo the payload.
+      return {
+        ok: false,
+        error: `ntfy returned ${response.status}: ${body.slice(0, 200)}`,
+        status: response.status,
+        replyLength: body.length,
+      };
     }
     return { ok: true };
   } catch (err) {
@@ -138,7 +161,7 @@ export async function sendNtfyPriceAlert(
   }, ntfyToken);
 
   if (!result.ok) {
-    logger.error({ error: result.error, trackerId: tracker.id }, 'ntfy price alert failed');
+    logger.error({ ...logFields(result), trackerId: tracker.id }, 'ntfy price alert failed');
     return false;
   }
   logger.info({ trackerId: tracker.id, price: currentPrice }, 'ntfy price alert sent');
@@ -169,7 +192,7 @@ export async function sendNtfyDigest(
     click,
   }, ntfyToken);
   if (!result.ok) {
-    logger.error({ error: result.error }, 'ntfy digest failed');
+    logger.error(logFields(result), 'ntfy digest failed');
     return false;
   }
   logger.info('ntfy digest sent');
@@ -200,7 +223,7 @@ export async function sendNtfyErrorAlert(
   }, ntfyToken);
 
   if (!result.ok) {
-    logger.error({ error: result.error, trackerId: tracker.id }, 'ntfy error alert failed');
+    logger.error({ ...logFields(result), trackerId: tracker.id }, 'ntfy error alert failed');
     return false;
   }
   return true;
@@ -240,7 +263,7 @@ export async function sendNtfyBasketAlert(
   }, ntfyToken);
 
   if (!result.ok) {
-    logger.error({ error: result.error, projectId: project.id }, 'ntfy basket alert failed');
+    logger.error({ ...logFields(result), projectId: project.id }, 'ntfy basket alert failed');
     return false;
   }
   logger.info({ projectId: project.id, total: basket.total }, 'ntfy basket alert sent');
@@ -274,7 +297,7 @@ export async function sendNtfyPurchaseArm(
   }, ntfyToken);
 
   if (!result.ok) {
-    logger.error({ error: result.error, trackerId }, 'ntfy purchase-arm failed');
+    logger.error({ ...logFields(result), trackerId }, 'ntfy purchase-arm failed');
     return false;
   }
   logger.info({ trackerId, price: currentPrice }, 'ntfy purchase-arm sent');

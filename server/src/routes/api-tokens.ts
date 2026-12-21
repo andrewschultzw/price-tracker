@@ -19,9 +19,8 @@ router.post('/', (req: Request, res: Response) => {
     return;
   }
   const created = createUserApiToken(req.user!.userId, parsed.data.name);
-  logger.info({
-    user_id: req.user!.userId, token_id: created.id, name: created.name,
-  }, 'api_token_created');
+  // Ids only: the name is the user's own label for the key.
+  logger.info({ user_id: req.user!.userId, token_id: created.id }, 'api_token_created');
   // The key's id: never the key, nor the name its user gave it.
   audit(req, { event: 'api_token.created', actorUserId: req.user!.userId, targetType: 'api_token', targetId: created.id });
   res.status(201).json(created);

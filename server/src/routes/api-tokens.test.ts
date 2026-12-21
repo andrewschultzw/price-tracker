@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { logger } from '../logger.js';
 import Database from 'better-sqlite3';
 import express from 'express';
 import cookieParser from 'cookie-parser';
@@ -46,6 +47,21 @@ describe('POST /api/settings/api-tokens', () => {
     expect(res.body.name).toBe('My Mac');
     expect(res.body.token).toMatch(/^pt_[A-Za-z0-9_-]{43}$/);
     expect(res.body.prefix).toBe(res.body.token.slice(0, 8));
+  });
+
+  it('logs the ids only, never the name its user gave the key', async () => {
+    const u = seedUser('a@x.com');
+    const info = vi.spyOn(logger, 'info');
+    try {
+      const res = await request(makeApp()).post('/api/settings/api-tokens').set('Cookie', authCookie(u))
+        .send({ name: 'Made-up label (for Dad)' });
+      expect(res.status).toBe(201);
+      const line = info.mock.calls.find(c => c[1] === 'api_token_created')!;
+      expect(line[0]).toEqual({ user_id: u, token_id: res.body.id });
+      expect(JSON.stringify(info.mock.calls)).not.toContain('Dad');
+    } finally {
+      info.mockRestore();
+    }
   });
 
   it('rejects empty name with 400', async () => {
