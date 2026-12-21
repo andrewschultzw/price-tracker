@@ -306,21 +306,19 @@ export function getAllTrackers(userId: number): TrackerWithSellerSummary[] {
     LEFT JOIN (
       -- Pick the seller with the lowest current last_price per tracker;
       -- ties broken by position (primary wins). ROW_NUMBER window function
-      -- gives deterministic selection. Sellers in the tracker's currency come
-      -- first: a price in another store's currency can't be compared with
-      -- them (the same rule as refreshTrackerAggregates).
+      -- gives deterministic selection. Sellers in the tracker's currency only,
+      -- as its last_price (refreshTrackerAggregates). This user's only.
       SELECT tracker_id, url FROM (
         SELECT tu.tracker_id, tu.url,
-          ROW_NUMBER() OVER (PARTITION BY tu.tracker_id ORDER BY
-            store_currency(COALESCE(NULLIF(tu.page_key, ''), tu.url)) = store_currency(COALESCE(NULLIF(t.normalized_url, ''), t.url)) DESC,
-            tu.last_price ASC, tu.position ASC) as rn
+          ROW_NUMBER() OVER (PARTITION BY tu.tracker_id ORDER BY tu.last_price ASC, tu.position ASC) as rn
         FROM tracker_urls tu JOIN trackers t ON t.id = tu.tracker_id
-        WHERE tu.last_price IS NOT NULL
+        WHERE tu.last_price IS NOT NULL AND t.user_id = ?
+          AND store_currency(COALESCE(NULLIF(tu.page_key, ''), tu.url)) = store_currency(COALESCE(NULLIF(t.normalized_url, ''), t.url))
       ) WHERE rn = 1
     ) best ON best.tracker_id = t.id
     WHERE t.user_id = ?
     ORDER BY t.created_at DESC
-  `).all(userId) as TrackerWithSellerSummary[];
+  `).all(userId, userId) as TrackerWithSellerSummary[];
 }
 
 export function getTrackerById(id: number, userId?: number): Tracker | undefined {
@@ -969,16 +967,15 @@ export function refreshTrackerAggregates(trackerId: number): void {
   const sellers = db.prepare('SELECT * FROM tracker_urls WHERE tracker_id = ?').all(trackerId) as TrackerUrl[];
   if (sellers.length === 0) return;
 
-  // The tracker's price is its lowest seller's in the tracker's own currency:
-  // a price in another store's currency can't be compared with it. If no
-  // seller in that currency has a price, the lowest of the rest.
+  // The tracker's price is its lowest seller's in the tracker's own currency,
+  // and null if no seller in it has one: every view, basket and prompt shows
+  // last_price in the tracker's currency, so a price in another store's
+  // currency would be shown with the wrong sign.
   const tracker = db.prepare('SELECT url, normalized_url FROM trackers WHERE id = ?').get(trackerId) as
     | { url: string; normalized_url: string | null }
     | undefined;
   const trackerCurrency = tracker ? storeCurrency(tracker.normalized_url, tracker.url) : 'USD';
-  const withPrice = sellers.filter(s => s.last_price != null);
-  const sameCurrency = withPrice.filter(s => storeCurrency(s.page_key, s.url) === trackerCurrency);
-  const compared = sameCurrency.length > 0 ? sameCurrency : withPrice;
+  const compared = sellers.filter(s => s.last_price != null && storeCurrency(s.page_key, s.url) === trackerCurrency);
   const minPrice = compared.length > 0 ? Math.min(...compared.map(s => s.last_price!)) : null;
   const maxChecked = sellers
     .map(s => s.last_checked_at)

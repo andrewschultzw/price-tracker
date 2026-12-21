@@ -48,8 +48,11 @@ export default function Savings() {
   // A figure per currency: pounds and dollars can't be added. An older
   // server sends dollars only.
   const totals = savingsTotals(data);
-  const byCurrency = data.monthly_by_currency ?? { USD: data.monthly };
-  const currencies = [...totals.keys()].sort((a, b) => (a === 'USD' ? -1 : b === 'USD' ? 1 : (totals.get(b) ?? 0) - (totals.get(a) ?? 0)));
+  const byCurrency: Record<string, Array<{ month: string; saved: number }>> = { USD: data.monthly, ...data.monthly_by_currency };
+  // Nothing saved yet in any currency: a flat dollar line, as before.
+  const currencies = totals.size === 0
+    ? ['USD']
+    : [...totals.keys()].sort((a, b) => (a === 'USD' ? -1 : b === 'USD' ? 1 : (totals.get(b) ?? 0) - (totals.get(a) ?? 0)));
   // Cumulative running total per month and currency for the area chart, one
   // area each. Keeps the shape monotonically non-decreasing so the chart
   // reads as "growth over time" rather than "monthly burst".

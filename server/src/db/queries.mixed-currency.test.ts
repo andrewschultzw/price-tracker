@@ -61,11 +61,14 @@ describe("a tracker's minimums stay in its own currency", () => {
     expect(getAllTrackers(user)[0].best_seller_url).toBe('https://shop.example/products/lamp');
   });
 
-  it('no seller in its currency has a price: the lowest of the rest', () => {
+  it('no seller in its currency has a price: no price, no best seller, and a basket counts it unpriced', () => {
     updateTrackerUrl(us, { last_price: null });
     refreshTrackerAggregates(trackerId);
-    expect(getTrackerById(trackerId)!.last_price).toBe(29);
-    expect(getAllTrackers(user)[0].best_seller_url).toBe('https://amzn.eu/d/madeup9');
+    expect(getTrackerById(trackerId)!.last_price).toBeNull();
+    expect(getAllTrackers(user)[0].best_seller_url).toBeNull();
+    const p = createProject({ user_id: user, name: 'Made-up desk', target_total: 100 });
+    addProjectTracker({ project_id: p, tracker_id: trackerId, per_item_ceiling: null, position: 0 });
+    expect(getBasketMembersForProject(p)[0]).toMatchObject({ last_price: null, currency: 'USD' });
   });
 
   it('the all-time low, sparklines, daily lows and AI observations count dollars only', () => {

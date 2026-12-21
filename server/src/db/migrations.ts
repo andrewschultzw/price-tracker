@@ -1597,7 +1597,8 @@ const migrations: Migration[] = [
       // Before fix/regional-currency-rest every reading was stored as 'USD'
       // whatever its store. Each gets the currency of the store it was read
       // on, by the rule new readings follow (cron.ts): the page it was read
-      // on (page_key, v37), else its seller's link, else its tracker's key.
+      // on (page_key, v37), else its seller's (the page its scrapes reached,
+      // else its link), else its tracker's key.
       // Only the currency code changes, never a price; a reading already
       // right is left alone, so running it again changes nothing.
       // store_currency() is lib/currency.ts currencyFor (db/connection.ts).
@@ -1607,7 +1608,7 @@ const migrations: Migration[] = [
       if (!cols.includes('currency') || !cols.includes('page_key')) return;
       const storeOf = `store_currency(COALESCE(
           NULLIF(page_key, ''),
-          (SELECT tu.url FROM tracker_urls tu WHERE tu.id = price_history.tracker_url_id),
+          (SELECT COALESCE(NULLIF(tu.page_key, ''), tu.url) FROM tracker_urls tu WHERE tu.id = price_history.tracker_url_id),
           (SELECT COALESCE(NULLIF(t.normalized_url, ''), t.url) FROM trackers t WHERE t.id = price_history.tracker_id)))`;
       const changed = db.prepare(
         `UPDATE price_history SET currency = ${storeOf} WHERE currency IS NOT ${storeOf}`,

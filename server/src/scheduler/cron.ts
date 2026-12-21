@@ -18,6 +18,7 @@ import {
   getActiveWebPushSubscriptionsForUser,
   getDailyMinHistoryForTracker,
   hasDeterministicPriceForSeller,
+  storeCurrency,
 } from '../db/queries.js';
 import { AI_FALLBACK_SOURCE } from '../scraper/ai-fallback.js';
 import {
@@ -744,9 +745,14 @@ export async function checkTrackerUrl(
       // would be apples-to-oranges) and never for the zero/glitch prices the
       // threshold gate also blocks. Shares the plausibility-guard path below:
       // a misread "$4.12 all-time low" gets held for confirmation exactly
-      // like a misread threshold hit.
+      // like a misread threshold hit. Only in the tracker's own currency: the
+      // history counts only readings in it (getDailyMinHistoryForTracker), so
+      // a seller in another store's currency has nothing to compare with.
       let low: LowAlert | null = null;
-      if (result.price > 0 && seller.condition === 'new' && tracker.low_alert_mode !== 'off') {
+      if (
+        result.price > 0 && seller.condition === 'new' && tracker.low_alert_mode !== 'off'
+        && currency === storeCurrency(tracker.normalized_url, tracker.url)
+      ) {
         const stats = computePriceStats(priorDailyMins, Date.now());
         const tier = evaluateLowTier(result.price, stats, tracker.low_alert_mode);
         if (tier) {

@@ -13,7 +13,7 @@ vi.mock('../notifications/discord.js', () => ({
 import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
-import { createTracker, setSetting, updateTracker } from '../db/queries.js';
+import { addTrackerUrl, createTracker, setSetting, updateTracker } from '../db/queries.js';
 import { checkTrackerUrl } from './cron.js';
 import { extractPrice } from '../scraper/extractor.js';
 import { sendDiscordPriceAlert } from '../notifications/discord.js';
@@ -127,6 +127,21 @@ describe('record-low alerts (phase 1)', () => {
     const call = vi.mocked(sendDiscordPriceAlert).mock.calls[0];
     expect((call[6] as { context: string }).context).toContain('prev. €50.00');
     expect(call[7]).toBe('EUR');
+  });
+
+  it("a seller in another store's currency never fires a record low, scrape after scrape", async () => {
+    const { id, sellerId } = makeTracker(null);
+    seedDailyHistory(id, sellerId, 50, 100);
+    const ukUrl = 'https://www.amazon.co.uk/dp/B0MADEUP03';
+    const uk = addTrackerUrl(id, ukUrl).id;
+
+    // £24 is lower in number than every dollar day, but can't be compared with them.
+    mockScrape(24, ukUrl);
+    await checkTrackerUrl(uk);
+    await checkTrackerUrl(uk);
+
+    expect(sendDiscordPriceAlert).not.toHaveBeenCalled();
+    expect(lastNotification(id)).toBeUndefined();
   });
 
   it('stays silent on a young tracker (coverage gate)', async () => {

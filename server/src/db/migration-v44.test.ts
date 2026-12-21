@@ -10,7 +10,8 @@ import { createTracker, addTrackerUrl } from './queries.js';
 /**
  * Migration v44: readings stored before fix/regional-currency-rest all say
  * 'USD'. Each gets its store's currency: the page it was read on, else its
- * seller's link, else its tracker's key. Made-up stores and users only.
+ * seller's (the page it reached, else its link), else its tracker's key.
+ * Made-up stores and users only.
  */
 
 const currencies = (trackerId: number): string[] =>
@@ -52,15 +53,18 @@ describe("migration v44: older readings get their store's currency", () => {
     getDb().prepare('UPDATE trackers SET normalized_url = ? WHERE id = ?').run('amazon.ca/dp/B0MADEUP04', t.id);
     const primary = (getDb().prepare('SELECT id FROM tracker_urls WHERE tracker_id = ?').get(t.id) as { id: number }).id;
     const de = addTrackerUrl(t.id, 'https://www.amazon.de/dp/B0MADEUP02').id;
+    const share = addTrackerUrl(t.id, 'https://amzn.eu/d/madeup5').id;
+    getDb().prepare('UPDATE tracker_urls SET page_key = ? WHERE id = ?').run('www.amazon.fr/dp/B0MADEUP05', share);
 
     reading(t.id, primary, 'www.amazon.co.uk/dp/B0MADEUP01', 30); // read on a pound page
     reading(t.id, de, '', 31);                                    // no page: its seller's link
     reading(t.id, null, '', 32);                                  // seller deleted: the tracker's key
     reading(t.id, primary, 'shop.example/products/kettle', 33);   // a US page stays USD
+    reading(t.id, share, '', 34);                                 // no page: the page its seller reached
 
     rerunV44();
-    expect(currencies(t.id)).toEqual(['GBP', 'EUR', 'CAD', 'USD']);
-    expect((getDb().prepare('SELECT SUM(price) AS s FROM price_history').get() as { s: number }).s).toBe(126);
+    expect(currencies(t.id)).toEqual(['GBP', 'EUR', 'CAD', 'USD', 'EUR']);
+    expect((getDb().prepare('SELECT SUM(price) AS s FROM price_history').get() as { s: number }).s).toBe(160);
 
     // Again: nothing to change.
     const before = getDb().prepare('SELECT id, currency FROM price_history ORDER BY id').all();

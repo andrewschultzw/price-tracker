@@ -388,6 +388,9 @@ extracts. Off unless `BROWSER_BOX_ENABLED=true`.
 - `fix/currency-totals` (Lows, not built):
   - A project's recent bundle alerts show in the basket's currency now, not the one it fired in (a basket's items could later move to another store).
   - A new project's target is entered before it has items; it's read as the items' currency once they're added.
+  - Dashboard and stats queries call `store_currency()` (a URL parse) on every price row of the user's trackers on each load. Fine at today's sizes; if it shows up, store a tracker's currency once (a column kept in step with normalized_url). Migration v44 also parses twice per row, once, at start-up.
+  - A tracker whose key is empty and whose link is a short link to a regional store (amzn.eu to amazon.de) counts as USD while its readings are EUR, so its price, lows and sparkline stay empty until a scrape keys it.
+  - The public savings endpoint's per-currency totals show which regional stores purchases were made in, and a lone purchase's exact saving in a rare currency. Andy to confirm that's fine.
 - `fix/currency-alert-text` (Lows, not built):
   - A combined email orders a product's sites cheapest first and names that one in the subject, comparing prices in different currencies. Goes with the mixed-currency minimum.
   - (Partly, `fix/currency-totals`: the signals count only the tracker's currency now, so "first time below" no longer mixes; still, an alert from a seller in another store has its AI line told the seller's currency while the signals are the tracker's.) The signals behind confidence reasons and the AI line are tracker-wide (mixed-currency prices, in the tracker's currency): an alert from a seller in another store gets "first time below" in the tracker's currency, and the AI line is told the seller's currency while its signals hold the tracker's prices. Goes with the mixed-currency minimum.
