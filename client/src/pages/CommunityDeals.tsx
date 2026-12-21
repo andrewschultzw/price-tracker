@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
 import { getCommunityDeals, type DealFeedEntry } from '../api';
+import { currencyFor, formatMoney } from '../lib/money';
 
 /**
  * Imperatively set <title> + <meta> tags. Same pattern as PublicProduct —
@@ -26,9 +27,6 @@ function fmtHoursAgo(hours: number): string {
   return `${Math.floor(hours / 24)}d ago`;
 }
 
-function fmtPrice(value: number): string {
-  return `$${value.toFixed(2)}`;
-}
 
 type LoadState =
   | { kind: 'loading' }
@@ -121,7 +119,7 @@ function DealCard({ entry }: { entry: DealFeedEntry }) {
       className="bg-surface border border-border rounded-xl p-4 hover:border-primary/50 transition-colors no-underline block"
     >
       <h3 className="text-sm font-semibold text-text mb-1 line-clamp-2">{entry.display_name}</h3>
-      <p className="text-xl font-bold text-text mb-2">{fmtPrice(entry.current_price)}</p>
+      <p className="text-xl font-bold text-text mb-2">{formatMoney(entry.current_price, currencyFor(entry.normalized_url))}</p>
       <p className="text-xs text-text-muted mb-3">
         <span className="text-success font-medium">{dropLabel}</span>
         <span className="mx-1.5">•</span>

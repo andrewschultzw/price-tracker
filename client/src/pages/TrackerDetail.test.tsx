@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import * as api from '../api'
 import TrackerDetail from './TrackerDetail'
-import type { Tracker } from '../types'
+import type { PriceRecord, Tracker, TrackerUrl } from '../types'
 
 vi.mock('../api')
 
@@ -124,6 +124,42 @@ describe('TrackerDetail: price history download', () => {
     fireEvent.click(screen.getByRole('button', { name: 'CSV' }))
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
     expect(api.downloadPriceHistory).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe("TrackerDetail: prices in the store's currency", () => {
+  const seller = (id: number, url: string, last_price: number) => ({
+    id, tracker_id: 7, url, position: id - 1, last_price, last_checked_at: '2026-01-02 14:00:00', last_error: null,
+    consecutive_failures: 0, status: 'active', condition: 'new', created_at: '2026-01-01 00:00:00', updated_at: '2026-01-02 14:00:00',
+  }) as TrackerUrl
+
+  it('a US tracker keeps "$" (loading, then loaded)', async () => {
+    renderPage()
+    expect(screen.getByText('Loading...')).toBeInTheDocument()
+    expect(await screen.findByText('$1299.99')).toBeInTheDocument()
+    expect(screen.getByText('$1000.00')).toBeInTheDocument()
+  })
+
+  it("a regional tracker shows its currency; each seller and reading goes by its own store", async () => {
+    const UK = 'https://www.amazon.co.uk/dp/B0MADEUP01'
+    vi.mocked(api.getTracker).mockResolvedValue({ ...TRACKER, url: UK, last_price: 41.5, threshold_price: 45 } as Tracker)
+    vi.mocked(api.getTrackerUrls).mockResolvedValue([
+      seller(1, UK, 41.5),
+      seller(2, 'https://www.amazon.de/dp/B0MADEUP01', 47.25),
+    ])
+    vi.mocked(api.getPriceHistory).mockResolvedValue([
+      { id: 1, tracker_id: 7, seller_url: 'https://www.amazon.de/dp/B0MADEUP01', price: 47.25, currency: 'USD', scraped_at: '2026-01-02 13:00:00' },
+      { id: 2, tracker_id: 7, seller_url: null, price: 43.1, currency: 'USD', scraped_at: '2026-01-02 14:00:00' },
+    ] as PriceRecord[])
+    renderPage()
+    expect(await screen.findByText('£45.00')).toBeInTheDocument()
+    // The tracker's price, and the UK seller's row.
+    expect(screen.getAllByText('£41.50').length).toBeGreaterThanOrEqual(2)
+    // The German seller, in its row and its reading.
+    expect(screen.getAllByText('€47.25').length).toBeGreaterThanOrEqual(2)
+    // A reading with no seller goes by the tracker's store.
+    expect(screen.getByText('£43.10')).toBeInTheDocument()
+    expect(screen.queryByText(/\$\d/)).toBeNull()
   })
 })
 

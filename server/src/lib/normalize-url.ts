@@ -165,8 +165,10 @@ export function canonicalSellerUrl(url: string): string {
  * newegg.io) or a short link to it (a.co, amzn.to, ebay.to, etsy.me) are
  * not here: they still key under the brand. Amazon stores outside the
  * alias table (amazon.in, amazon.nl, ...) already keep their own domain.
+ * Each one's currency is in the client's STORE_CURRENCIES
+ * (client/src/lib/money.ts; store-currencies.test.ts checks).
  */
-const REGIONAL_STORES = [
+export const REGIONAL_STORES = [
   'amazon.ca', 'amazon.co.uk', 'amazon.de', 'amazon.fr', 'amazon.it', 'amazon.es', 'amazon.co.jp',
   'amazon.com.mx', 'amazon.com.au',
   'ebay.co.uk', 'ebay.ca', 'ebay.de',

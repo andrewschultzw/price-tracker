@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { BarChart3, Gift, ExternalLink, Check, X } from 'lucide-react';
 import { SafeLink, LinkedText } from '../components/SafeLink';
+import { currencyFor, formatMoney } from '../lib/money';
 import {
   getPublicWishlist,
   claimWishlistItem,
@@ -26,9 +27,9 @@ function setMeta(name: string, content: string): void {
   el.setAttribute('content', content);
 }
 
-function formatPrice(value: number | null): string {
+function formatPrice(value: number | null, url: string): string {
   if (value === null) return '—';
-  return `$${value.toFixed(2)}`;
+  return formatMoney(value, currencyFor(url));
 }
 
 type LoadState =
@@ -255,7 +256,7 @@ function WishlistView({
                 </h2>
                 <div className="flex items-baseline gap-3">
                   <span className="text-xl font-bold text-text">
-                    {formatPrice(item.last_price)}
+                    {formatPrice(item.last_price, item.url)}
                   </span>
                   {item.ai_verdict_tier && (
                     <span className="text-xs px-2 py-0.5 rounded bg-primary/15 text-primary">

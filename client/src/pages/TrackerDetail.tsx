@@ -10,6 +10,7 @@ import {
   setTrackerArm, getTrackerPublicSlug, downloadPriceHistory,
 } from '../api'
 import type { NotificationHistoryRow } from '../api'
+import { currencyFor, formatMoney } from '../lib/money'
 import type { Tracker, TrackerUrl, TrackerUrlCondition, PriceRecord, Overlap, Purchase } from '../types'
 import { PriceContextCard } from '../components/PriceContextCard'
 import PurchaseModal from '../components/PurchaseModal'
@@ -359,6 +360,9 @@ export default function TrackerDetail() {
   if (loading || !tracker) {
     return <div className="flex items-center justify-center h-64 text-text-muted">Loading...</div>
   }
+  // The tracker's store (its link's domain) says the currency; each seller,
+  // reading and alert goes by its own seller's store when it has one.
+  const currency = currencyFor(tracker.url)
 
   return (
     <div>
@@ -431,7 +435,7 @@ export default function TrackerDetail() {
           <div className="bg-bg rounded-lg p-3">
             <div className="text-xs text-text-muted mb-1">Current Price</div>
             <div className="text-xl font-bold">
-              {tracker.last_price != null ? `$${tracker.last_price.toFixed(2)}` : '--'}
+              {tracker.last_price != null ? formatMoney(tracker.last_price, currency) : '--'}
             </div>
           </div>
           <div className="bg-bg rounded-lg p-3">
@@ -446,7 +450,7 @@ export default function TrackerDetail() {
               />
             ) : (
               <div className="text-xl font-bold text-warning">
-                {tracker.threshold_price ? `$${tracker.threshold_price.toFixed(2)}` : '--'}
+                {tracker.threshold_price ? formatMoney(tracker.threshold_price, currency) : '--'}
               </div>
             )}
           </div>
@@ -476,7 +480,7 @@ export default function TrackerDetail() {
           <div className="bg-bg rounded-lg p-3">
             <div className="text-xs text-text-muted mb-1">All-Time Low</div>
             <div className="text-xl font-bold text-success">
-              {allTimeLow ? `$${allTimeLow.price.toFixed(2)}` : '--'}
+              {allTimeLow ? formatMoney(allTimeLow.price, currency) : '--'}
             </div>
             {allTimeLow && (
               <div className="text-[10px] text-text-muted mt-0.5">
@@ -608,7 +612,7 @@ export default function TrackerDetail() {
                       </select>
                     </td>
                     <td className="py-2 text-right font-medium whitespace-nowrap">
-                      {s.last_price != null ? `$${s.last_price.toFixed(2)}` : '--'}
+                      {s.last_price != null ? formatMoney(s.last_price, currencyFor(s.url)) : '--'}
                     </td>
                     <td className="py-2 pl-4 text-text-muted whitespace-nowrap">
                       {timeAgo(s.last_checked_at)}
@@ -858,7 +862,7 @@ export default function TrackerDetail() {
             && overlap.communityLow < tracker.last_price && (
               <div className="inline-flex items-center gap-1 text-sm text-success bg-success/10 rounded-full px-2.5 py-1 mt-3">
                 <TrendingDown className="w-4 h-4" />
-                Community low: ${overlap.communityLow.toFixed(2)}
+                Community low: {formatMoney(overlap.communityLow, currency)}
               </div>
             )}
         </div>
@@ -913,7 +917,7 @@ export default function TrackerDetail() {
           </p>
         )}
         <Suspense fallback={<div className="flex items-center justify-center h-64 text-text-muted text-sm">Loading chart...</div>}>
-          <PriceChart data={prices} threshold={tracker.threshold_price} />
+          <PriceChart data={prices} threshold={tracker.threshold_price} currency={currency} />
         </Suspense>
 
         {prices.length > 0 && (
@@ -931,7 +935,7 @@ export default function TrackerDetail() {
                     <td className="py-2 text-text-muted">
                       {new Date(p.scraped_at.includes('Z') ? p.scraped_at : p.scraped_at + 'Z').toLocaleString()}
                     </td>
-                    <td className="py-2 text-right font-medium">${p.price.toFixed(2)}</td>
+                    <td className="py-2 text-right font-medium">{formatMoney(p.price, currencyFor(p.seller_url ?? tracker.url))}</td>
                   </tr>
                 ))}
               </tbody>
@@ -986,8 +990,8 @@ export default function TrackerDetail() {
                         <SafeLink href={a.seller_url} className="hover:text-primary hover:underline">{sellerHost}</SafeLink>
                       </td>
                       <td className="py-2 pl-4 text-text-muted capitalize">{a.channel || 'unknown'}</td>
-                      <td className="py-2 text-right font-medium">${a.price.toFixed(2)}</td>
-                      <td className="py-2 text-right text-success">${(a.threshold_price - a.price).toFixed(2)}</td>
+                      <td className="py-2 text-right font-medium">{formatMoney(a.price, currencyFor(a.seller_url ?? a.tracker_url))}</td>
+                      <td className="py-2 text-right text-success">{formatMoney(a.threshold_price - a.price, currencyFor(a.seller_url ?? a.tracker_url))}</td>
                     </tr>
                   )
                 })}

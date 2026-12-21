@@ -1,10 +1,13 @@
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, ReferenceLine, Legend } from 'recharts'
 import type { PriceRecord } from '../types'
 import { buildChartData } from '../lib/chart-data'
+import { formatMoney, formatMoneyShort } from '../lib/money'
 
 interface Props {
   data: PriceRecord[]
   threshold?: number | null
+  /** The store's currency (lib/money.ts currencyFor); US dollars if left out. */
+  currency?: string
 }
 
 function formatDate(dateStr: string): string {
@@ -17,7 +20,7 @@ function formatTime(dateStr: string): string {
   return d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 }
 
-export default function PriceChart({ data, threshold }: Props) {
+export default function PriceChart({ data, threshold, currency = 'USD' }: Props) {
   if (data.length === 0) {
     return (
       <div className="flex items-center justify-center h-64 text-text-muted text-sm">
@@ -74,7 +77,7 @@ export default function PriceChart({ data, threshold }: Props) {
           stroke="#64748b"
           fontSize={12}
           tickLine={false}
-          tickFormatter={(v: number) => `$${v}`}
+          tickFormatter={(v: number) => formatMoneyShort(v, currency)}
         />
         <Tooltip
           contentStyle={{
@@ -89,7 +92,7 @@ export default function PriceChart({ data, threshold }: Props) {
             // the friendly hostname label for the tooltip.
             const seller = sellers.find(s => s.key === name)
             const label = seller?.label || 'Price'
-            return [`$${Number(value).toFixed(2)}`, label]
+            return [formatMoney(Number(value), currency), label]
           }}
           labelFormatter={(_label: unknown, payload: unknown) => {
             const items = payload as Array<{ payload: { time: string } }> | undefined
@@ -102,7 +105,7 @@ export default function PriceChart({ data, threshold }: Props) {
             stroke="#f59e0b"
             strokeDasharray="5 5"
             label={{
-              value: `Target: $${threshold}`,
+              value: `Target: ${formatMoneyShort(threshold, currency)}`,
               fill: '#f59e0b',
               fontSize: 12,
               position: 'right',
