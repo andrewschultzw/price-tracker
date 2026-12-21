@@ -21,16 +21,16 @@ export default function ProjectDetailPage() {
   const [targetInput, setTargetInput] = useState('');
   const [showAddModal, setShowAddModal] = useState(false);
 
-  const reload = useCallback(async () => {
-    try {
-      const d = await getProject(id);
+  // State is set only once the project arrives (or fails), never as the
+  // load starts.
+  const reload = useCallback(() => getProject(id).then(
+    d => {
       setData(d);
       setNameInput(d.project.name);
       setTargetInput(String(d.project.target_total));
-    } catch (e) {
-      setError(String(e));
-    }
-  }, [id]);
+    },
+    e => { setError(String(e)); },
+  ), [id]);
 
   useEffect(() => { reload(); }, [reload]);
 

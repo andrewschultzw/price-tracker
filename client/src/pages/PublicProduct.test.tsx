@@ -105,7 +105,11 @@ describe('PublicProduct', () => {
   });
 
   it("puts the page's current slug in the address bar when an old one was followed", async () => {
-    const getProduct = vi.spyOn(api, 'getPublicProduct').mockResolvedValue({
+    const getProduct = vi.spyOn(api, 'getPublicProduct');
+    // The reload for the current slug never answers: the product on screen
+    // can only be the first answer's.
+    getProduct.mockReturnValue(new Promise(() => {}));
+    getProduct.mockResolvedValueOnce({
       slug: 'made-up-widget-abc123',
       display_name: 'Made-up Widget',
       normalized_url: 'shop.example/products/widget',
@@ -135,6 +139,8 @@ describe('PublicProduct', () => {
     expect(await screen.findByRole('heading', { name: 'Made-up Widget' })).toBeInTheDocument();
     await waitFor(() => expect(pathname).toBe('/p/made-up-widget-abc123'));
     expect(getProduct).toHaveBeenCalledWith('0123456789ab');
+    // The product stays on screen across the move: no "loading" in between.
+    expect(screen.getByRole('heading', { name: 'Made-up Widget' })).toBeInTheDocument();
   });
 
   it('an in-app move to another product page stays there while it loads', async () => {
@@ -168,7 +174,8 @@ describe('PublicProduct', () => {
     );
     expect(await screen.findByRole('heading', { name: 'Made-up First' })).toBeInTheDocument();
     act(() => go('/p/made-up-second-bbbbbb'));
-    // The first product is still in state for a moment: that must not send us back.
+    // The new address shows as loading at once, never the first product.
+    expect(screen.queryByRole('heading', { name: 'Made-up First' })).toBeNull();
     await act(async () => { await Promise.resolve(); });
     expect(pathname).toBe('/p/made-up-second-bbbbbb');
     await act(async () => { releaseB(product('made-up-second-bbbbbb', 'Made-up Second')); });

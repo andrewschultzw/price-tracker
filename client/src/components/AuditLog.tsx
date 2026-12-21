@@ -23,8 +23,9 @@ export default function AuditLog({ users }: { users: User[] }) {
   const [error, setError] = useState('');
 
   useEffect(() => {
+    // The last load's error is cleared where a new load is asked for
+    // (newFilter, goTo), not here.
     let current = true;
-    setError('');
     listAudit({
       event: event || undefined,
       userId: userId === '' ? undefined : userId,
@@ -44,7 +45,9 @@ export default function AuditLog({ users }: { users: User[] }) {
   // A new filter starts from its own first page: the old filter's rows and
   // total go at once, so there's no "Older" under a total that isn't this
   // filter's until its first page (which brings the total) arrives.
-  const newFilter = () => { setOffset(0); setPage(null); };
+  const newFilter = () => { setOffset(0); setPage(null); setError(''); };
+  // Another page of the same filters.
+  const goTo = (at: number) => { setOffset(at); setError(''); };
 
   const nameOf = (id: number | null) => {
     if (id === null) return '';
@@ -129,10 +132,10 @@ export default function AuditLog({ users }: { users: User[] }) {
         <div className="flex items-center justify-between text-sm text-text-muted">
           <span>{from}–{to} of {total}</span>
           <div className="flex gap-2">
-            <button className={button} disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - AUDIT_PAGE_SIZE))}>
+            <button className={button} disabled={offset === 0} onClick={() => goTo(Math.max(0, offset - AUDIT_PAGE_SIZE))}>
               Newer
             </button>
-            <button className={button} disabled={to >= total} onClick={() => setOffset(offset + AUDIT_PAGE_SIZE)}>
+            <button className={button} disabled={to >= total} onClick={() => goTo(offset + AUDIT_PAGE_SIZE)}>
               Older
             </button>
           </div>

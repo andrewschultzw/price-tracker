@@ -21,17 +21,18 @@ export function PausedStoresCard() {
   const [resuming, setResuming] = useState<string | null>(null);
 
   /** Returns false (and says why) when the list can't be loaded. */
-  const load = async (): Promise<boolean> => {
-    try {
-      const res = await getPausedStores();
+  // State is set only once the list arrives (or fails), never as the load starts.
+  const load = (): Promise<boolean> => getPausedStores().then(
+    res => {
       setStores(res.paused_hosts);
       return true;
-    } catch {
+    },
+    () => {
       // Don't hide a resume error that came first.
       setError(prev => prev || "Couldn't load the patient browser's paused stores.");
       return false;
-    }
-  };
+    },
+  );
 
   useEffect(() => { void load(); }, []);
 

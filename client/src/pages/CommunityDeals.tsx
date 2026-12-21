@@ -37,8 +37,8 @@ export default function CommunityDealsPage() {
   const [state, setState] = useState<LoadState>({ kind: 'loading' });
 
   useEffect(() => {
+    // Runs once, from the initial 'loading' state.
     let cancelled = false;
-    setState({ kind: 'loading' });
     getCommunityDeals()
       // Only prices at or below their threshold are deals.
       .then(res => { if (!cancelled) setState({ kind: 'ready', entries: res.entries.filter(e => dropPctLabel(e.drop_pct) !== null) }); })

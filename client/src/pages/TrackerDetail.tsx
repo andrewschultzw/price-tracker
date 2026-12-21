@@ -7,7 +7,7 @@ import {
   getTrackerUrls, addTrackerUrl, deleteTrackerUrl, updateTrackerUrlCondition, getOverlap,
   setTrackerWishlist,
   listPurchases, createPurchase,
-  setTrackerArm, getTrackerPublicSlug, downloadPriceHistory,
+  setTrackerArm, getTrackerPublicSlug, downloadPriceHistory, SessionExpiredError,
 } from '../api'
 import type { NotificationHistoryRow } from '../api'
 import { currencyFor, formatMoney, sellerCurrency } from '../lib/money'
@@ -270,6 +270,8 @@ export default function TrackerDetail() {
     try {
       await downloadPriceHistory(trackerId, format)
     } catch (err) {
+      // On its way to the sign-in page: no failure to show meanwhile.
+      if (err instanceof SessionExpiredError) return
       console.error('tracker detail: export failed', {
         trackerId,
         format,
