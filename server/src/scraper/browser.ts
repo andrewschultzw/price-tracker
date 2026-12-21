@@ -74,6 +74,9 @@ async function getBrowser(): Promise<Browser> {
 
 // The egress-proxy session of each public-only context.
 const proxySessions = new WeakMap<BrowserContext, EgressProxySession>();
+// The browser each context was opened on, so a recycle after its timeout
+// closes that browser only (recycleBrowser).
+const contextBrowsers = new WeakMap<BrowserContext, Browser>();
 
 /**
  * A fresh context. A public-only one (every non-admin scrape) sends all its
@@ -97,6 +100,7 @@ export async function createContext(policy: EgressPolicy = PUBLIC_ONLY): Promise
     });
     // closeContextSafely ends the session.
     if (session) proxySessions.set(context, session);
+    contextBrowsers.set(context, b);
     return context;
   } catch (err) {
     session?.end();
@@ -121,14 +125,22 @@ export async function closeContextSafely(context: BrowserContext): Promise<void>
 }
 
 /**
- * Discard the shared browser so the next scrape launches a fresh one. Called
- * after a hard timeout: the Chromium instance may be wedged and leaking pages/
- * processes, so we stop reusing it. The close is itself bounded.
+ * Discard the browser a timed-out context ran on, so the next scrape
+ * launches a fresh one. Called after a hard timeout: that Chromium instance
+ * may be wedged and leaking pages/processes, so we stop reusing it. The
+ * close is itself bounded.
+ *
+ * Only that instance: if it was already recycled (another scrape on it
+ * timed out too), the browser shared now is a newer one, which other
+ * scrapes are using and which hasn't timed out, so it is left alone.
  */
-export async function recycleBrowser(): Promise<void> {
-  const b = browser;
+export async function recycleBrowser(context: BrowserContext): Promise<void> {
+  const b = contextBrowsers.get(context);
+  if (!b || b !== browser) {
+    logger.info('Browser of a timed-out scrape was already recycled; the current one is kept');
+    return;
+  }
   browser = null;   // swap out first so getBrowser() relaunches a clean instance
-  if (!b) return;
   try {
     await withTimeout(b.close(), BROWSER_CLOSE_TIMEOUT_MS, 'browser.close');
     logger.info('Recycled wedged Playwright browser');
@@ -290,7 +302,7 @@ export async function fetchPageContent(url: string, policy: EgressPolicy = PUBLI
     await closeContextSafely(context);
     // A hard timeout means the page/browser may be wedged — recycle so a
     // poisoned Chromium can't freeze every future scrape.
-    if (hardTimedOut) await recycleBrowser();
+    if (hardTimedOut) await recycleBrowser(context);
   }
 }
 
