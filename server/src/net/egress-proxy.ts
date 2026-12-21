@@ -231,8 +231,12 @@ export async function startEgressProxy(): Promise<EgressProxy> {
     };
     const headers = endToEndHeaders(req.headers);
     // Transfer-Encoding is per hop, but a body that came chunked must go on
-    // chunked: for a GET or DELETE Node wouldn't frame it otherwise.
-    if (req.headers['transfer-encoding']) headers['transfer-encoding'] = 'chunked';
+    // chunked: for a GET or DELETE Node wouldn't frame it otherwise. Node
+    // takes off the chunked framing only (it accepts a request only when
+    // chunked is the last coding), so any coding before it (`gzip, chunked`)
+    // is still on the bytes and goes on as sent.
+    const te = req.headers['transfer-encoding'];
+    if (te) headers['transfer-encoding'] = te;
     const out = http.request({
       method: req.method,
       path: `${target.pathname}${target.search}`,

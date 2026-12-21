@@ -3,6 +3,7 @@ import dns from 'dns';
 import http from 'http';
 import net from 'net';
 import type { AddressInfo } from 'net';
+import { gzipSync, gunzipSync } from 'zlib';
 
 vi.mock('../logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -258,7 +259,8 @@ describe('egress proxy', () => {
       sock.on('data', d => { got += d.toString('latin1'); });
       sock.on('error', () => finish('error'));
       sock.on('close', () => finish('close'));
-      sock.on('connect', () => sock.write(request));
+      // latin1: one byte per character, so a test can send binary bytes.
+      sock.on('connect', () => sock.write(request, 'latin1'));
     });
   }
 
@@ -363,6 +365,36 @@ describe('egress proxy', () => {
       expect(r.got).toMatch(/^HTTP\/1\.1 200/);
       expect(seen.toLowerCase()).toContain('transfer-encoding: chunked');
       expect(seen).toContain('\r\n4\r\nabcd\r\n0\r\n\r\n');
+    } finally {
+      s.end();
+      await up.close();
+    }
+  });
+
+  it('keeps a coding before chunked (gzip, chunked): the body is still gzipped', async () => {
+    let seen = '';
+    const up = await rawUpstream((sock, first) => {
+      seen = first;
+      sock.on('data', d => { seen += d.toString('latin1'); });
+      setTimeout(() => sock.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok'), 100);
+    });
+    fakePublicHost('odd.example.test');
+    const s = proxy.session();
+    const gz = gzipSync(Buffer.from('made-up form body')).toString('latin1');
+    try {
+      const r = await rawViaProxy([
+        `POST http://odd.example.test:${up.port}/item HTTP/1.1`,
+        'Host: odd.example.test',
+        `Proxy-Authorization: ${auth(s)}`,
+        'Transfer-Encoding: gzip, chunked',
+        '', gz.length.toString(16), gz, '0', '', '',
+      ].join('\r\n'));
+      expect(r.got).toMatch(/^HTTP\/1\.1 200/);
+      expect(seen.toLowerCase()).toContain('transfer-encoding: gzip, chunked');
+      const body = seen.slice(seen.indexOf('\r\n\r\n') + 4);
+      const firstChunk = /^([0-9a-f]+)\r\n/i.exec(body)!;
+      const bytes = Buffer.from(body.slice(firstChunk[0].length, firstChunk[0].length + parseInt(firstChunk[1], 16)), 'latin1');
+      expect(gunzipSync(bytes).toString()).toBe('made-up form body');
     } finally {
       s.end();
       await up.close();
