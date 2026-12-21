@@ -10,8 +10,34 @@ const project: Project = {
 const member = (overrides: Partial<BasketMember> = {}): BasketMember => ({
   tracker_id: 1, tracker_name: 'X', last_price: 50, tracker_status: 'active',
   per_item_ceiling: null, position: 0,
-  ai_verdict_tier: null, ai_verdict_reason: null,
+  ai_verdict_tier: null, ai_verdict_reason: null, currency: 'USD',
   ...overrides,
+});
+
+describe("evaluateBasket: a basket's currency", () => {
+  it("items in one currency: the basket's total and target are in it", () => {
+    const s = evaluateBasket(project, [
+      member({ tracker_id: 1, last_price: 30, currency: 'GBP' }),
+      member({ tracker_id: 2, last_price: 40, currency: 'GBP' }),
+    ]);
+    expect(s).toMatchObject({ currency: 'GBP', total: 70, eligible: true, ineligible_reason: null });
+  });
+
+  it('items in different currencies: no total, never eligible (their prices cannot be added)', () => {
+    const s = evaluateBasket(project, [
+      member({ tracker_id: 1, last_price: 30, currency: 'USD' }),
+      member({ tracker_id: 2, last_price: 40, currency: 'EUR' }),
+    ]);
+    expect(s).toMatchObject({ currency: null, total: null, eligible: false, ineligible_reason: 'mixed_currency', item_count: 2, items_with_price: 2 });
+  });
+
+  it('mixed currencies come before an errored item', () => {
+    const s = evaluateBasket(project, [
+      member({ tracker_id: 1, last_price: 30, currency: 'USD', tracker_status: 'error' }),
+      member({ tracker_id: 2, last_price: 40, currency: 'EUR' }),
+    ]);
+    expect(s.ineligible_reason).toBe('mixed_currency');
+  });
 });
 
 describe('evaluateBasket', () => {

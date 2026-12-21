@@ -1749,7 +1749,9 @@ export function getBasketMembersForProject(projectId: number): BasketMember[] {
        pt.per_item_ceiling,
        pt.position,
        t.ai_verdict_tier,
-       t.ai_verdict_reason
+       t.ai_verdict_reason,
+       -- Its tracker's store's currency (db/connection.ts store_currency).
+       store_currency(COALESCE(NULLIF(t.normalized_url, ''), t.url)) AS currency
      FROM project_trackers pt
      INNER JOIN trackers t ON t.id = pt.tracker_id
      WHERE pt.project_id = ?

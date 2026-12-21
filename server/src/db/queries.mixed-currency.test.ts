@@ -8,6 +8,7 @@ import {
   createTracker, addTrackerUrl, updateTrackerUrl, refreshTrackerAggregates, getTrackerById, getAllTrackers,
   getTrackerStats, getRecentPricesForAllTrackers, getDailyMinHistoryForTracker,
   getRecentSuccessfulPricesForTracker, createPurchase, getSavingsSummary,
+  createProject, addProjectTracker, getBasketMembersForProject,
 } from './queries.js';
 
 /**
@@ -79,6 +80,17 @@ describe("a tracker's minimums stay in its own currency", () => {
   it("a purchase's first price is in its own currency: its seller's, else the tracker's", () => {
     expect(createPurchase(trackerId, { purchase_price: 28, tracker_url_id: de }, { keep_watching: true }).first_price).toBe(30);
     expect(createPurchase(trackerId, { purchase_price: 47 }, { keep_watching: true }).first_price).toBe(60);
+  });
+
+  it("basket members carry their tracker's currency; a share link goes by its resolved key", () => {
+    const uk = createTracker({ name: 'Made-up kettle', url: 'https://www.amazon.co.uk/dp/B0MADEUP01', user_id: user }).id;
+    const share = createTracker({ name: 'Made-up toaster', url: 'https://amzn.eu/d/madeup1', user_id: user }).id;
+    getDb().prepare('UPDATE trackers SET normalized_url = ? WHERE id = ?').run('www.amazon.de/dp/B0MADEUP02', share);
+    const p = createProject({ user_id: user, name: 'Made-up kitchen', target_total: 100 });
+    addProjectTracker({ project_id: p, tracker_id: trackerId, per_item_ceiling: null, position: 0 });
+    addProjectTracker({ project_id: p, tracker_id: uk, per_item_ceiling: null, position: 1 });
+    addProjectTracker({ project_id: p, tracker_id: share, per_item_ceiling: null, position: 2 });
+    expect(getBasketMembersForProject(p).map(m => m.currency)).toEqual(['USD', 'GBP', 'EUR']);
   });
 
   it('savings: a figure per currency, dollars first; the old fields count dollars only', () => {

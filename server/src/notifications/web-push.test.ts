@@ -294,6 +294,17 @@ describe('sendWebPushPriceAlert', () => {
 });
 
 describe('sendWebPushBasketAlert', () => {
+  it("states the total and target in the basket's currency", async () => {
+    const u = seedUser();
+    upsertWebPushSubscription({ user_id: u, endpoint: 'https://fcm.googleapis.com/fcm/send/E', p256dh_key: 'P', auth_key: 'A', device_label: null, user_agent: null });
+    sendNotificationMock.mockResolvedValue({ statusCode: 201 });
+
+    await sendWebPushBasketAlert(makeProject(u), { ...makeBasket(), currency: 'EUR' }, makeMembers(), u, null);
+
+    const payload = JSON.parse(sendNotificationMock.mock.calls[0][1]);
+    expect(payload.body).toBe('€1189.00 / €1200.00 target (8 items)');
+  });
+
   it('payload includes basket title, body, project URL, tag', async () => {
     const u = seedUser();
     upsertWebPushSubscription({ user_id: u, endpoint: 'https://fcm.googleapis.com/fcm/send/E', p256dh_key: 'P', auth_key: 'A', device_label: null, user_agent: null });

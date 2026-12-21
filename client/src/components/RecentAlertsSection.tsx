@@ -1,8 +1,11 @@
 import type { ProjectNotificationRecord } from '../types';
 import { LinkedText } from './SafeLink';
+import { formatBasketMoney } from '../lib/basket';
 
 interface Props {
   notifications: ProjectNotificationRecord[];
+  /** The basket's currency now (a fired basket is in one); dollars if absent. */
+  currency?: string | null;
 }
 
 function formatRelative(iso: string): string {
@@ -21,7 +24,7 @@ const CHANNEL_LABELS: Record<string, string> = {
   webhook: 'Webhook',
 };
 
-export function RecentAlertsSection({ notifications }: Props) {
+export function RecentAlertsSection({ notifications, currency }: Props) {
   if (notifications.length === 0) {
     return <div className="text-text-muted text-sm py-2">No alerts yet.</div>;
   }
@@ -32,7 +35,7 @@ export function RecentAlertsSection({ notifications }: Props) {
           <span>•</span>
           <span>{formatRelative(n.sent_at)}</span>
           <span className="text-text">{CHANNEL_LABELS[n.channel] ?? n.channel}</span>
-          <span>${n.basket_total.toFixed(2)} → fired</span>
+          <span>{formatBasketMoney(n.basket_total, currency === undefined ? 'USD' : currency)} → fired</span>
           {n.ai_commentary && <span className="italic break-words min-w-0">"<LinkedText text={n.ai_commentary} />"</span>}
         </li>
       ))}

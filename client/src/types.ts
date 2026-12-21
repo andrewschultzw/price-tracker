@@ -187,7 +187,9 @@ export type IneligibleReason =
   | 'no_items'
   | 'item_missing_price'
   | 'item_errored'
-  | 'over_target';
+  | 'over_target'
+  // Its items are in different currencies: their prices can't be added up.
+  | 'mixed_currency';
 
 export interface Project {
   id: number;
@@ -208,6 +210,8 @@ export interface BasketMember {
   position: number;
   ai_verdict_tier: 'BUY' | 'WAIT' | 'HOLD' | null;
   ai_verdict_reason: string | null;
+  /** Its tracker's store's currency; last_price is in it (absent from older servers: dollars). */
+  currency?: string;
 }
 
 export interface ProjectNotificationRecord {
