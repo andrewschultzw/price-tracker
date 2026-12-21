@@ -24,7 +24,8 @@ function sqlTime(now: Date): string {
  * for inactivity, unpauses them: their trackers run again from the next tick.
  *
  * Only called once the user is known to be active: an admin-deactivated user
- * (is_active = 0) is refused before this on every path, so never unpaused.
+ * (is_active = 0) is refused before this on every path, so never unpaused;
+ * both writes also require is_active = 1, in case a future caller forgets.
  * A failed write is logged and the request carries on.
  */
 export function noteUserSeen(req: Pick<Request, 'ip'>, user: SeenState, now: Date = new Date()): void {
@@ -33,12 +34,14 @@ export function noteUserSeen(req: Pick<Request, 'ip'>, user: SeenState, now: Dat
   try {
     const db = getDb();
     const unpaused = db.transaction(() => {
-      // Guarded, so of two requests at once only one unpauses (and audits).
+      // Guarded: only a row that is paused (so a stale read audits nothing)
+      // and active (so even a caller that forgot the check can't unpause a
+      // deactivated user; every caller checks it today).
       const cleared = db.prepare(
-        'UPDATE users SET paused_at = NULL, paused_reason = NULL WHERE id = ? AND paused_at IS NOT NULL',
+        'UPDATE users SET paused_at = NULL, paused_reason = NULL WHERE id = ? AND paused_at IS NOT NULL AND is_active = 1',
       ).run(user.id).changes === 1;
       db.prepare(
-        'UPDATE users SET last_seen_at = ? WHERE id = ? AND (last_seen_at IS NULL OR date(last_seen_at) < ?)',
+        'UPDATE users SET last_seen_at = ? WHERE id = ? AND is_active = 1 AND (last_seen_at IS NULL OR date(last_seen_at) < ?)',
       ).run(sqlTime(now), user.id, today);
       return cleared;
     })();

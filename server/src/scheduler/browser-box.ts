@@ -802,6 +802,7 @@ export async function sendDueVerifyPings(now: number, s: BrowserBoxSettings = br
      JOIN tracker_urls tu ON tu.id = j.tracker_url_id
      JOIN trackers t ON t.id = tu.tracker_id
      WHERE j.state = 'waiting_human'
+       AND ${OWNER_RUNS_SQL}
      GROUP BY j.host, t.user_id`,
   ).all() as { host: string; user_id: number | null }[];
 

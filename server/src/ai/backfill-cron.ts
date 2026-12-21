@@ -4,6 +4,7 @@ import { getTrackersWithStaleSummary, getTrackersWithStaleOrMissingVerdict } fro
 import { generateSummaryForTracker, generateVerdictForTracker } from './generators.js';
 import { expireStaleIntents } from '../db/purchase-intents.js';
 import { pruneAudit, AUDIT_RETENTION_DAYS } from '../audit/log.js';
+import { runInactivitySweep } from '../inactivity/sweep.js';
 import { config } from '../config.js';
 import { logger } from '../logger.js';
 
@@ -49,6 +50,15 @@ export async function runVerdictBackfillSweep(): Promise<{ attempted: number }> 
  * each pull up to LIMIT trackers per nightly run.
  */
 export async function runBackfillSweep(): Promise<{ attempted: number }> {
+  // Inactive accounts first (the 60-day reminder and the 90-day pause), so a
+  // throw in any later step can't skip a night's reminders and pauses. Its
+  // own failures are handled per user inside; this catches anything else.
+  try {
+    await runInactivitySweep();
+  } catch (err) {
+    logger.error({ err }, 'nightly_inactivity_sweep_failed');
+  }
+
   const verdict = await runVerdictBackfillSweep();
   const summary = await runSummaryBackfillSweep();
 

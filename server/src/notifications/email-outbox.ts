@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import { getDb } from '../db/connection.js';
-import { getSetting, type TrackerUrlCondition } from '../db/queries.js';
+import { getSetting, ownerCheckHold, type TrackerUrlCondition } from '../db/queries.js';
 import { config, isEmailConfigured } from '../config.js';
 import { logger } from '../logger.js';
 import type { Confidence } from '../ai/confidence.js';
@@ -211,6 +211,14 @@ async function sendBatch(batchId: string, now: number): Promise<void> {
   let recipient: string | undefined;
   let content: EmailContent;
   try {
+    // Queued before its owner was paused (or deactivated): alerts stop with
+    // the pause, so these are dropped, not held for later. Ids only.
+    const hold = ownerCheckHold(userId);
+    if (hold) {
+      fail(`owner ${hold}`);
+      logger.info({ ...logCtx, hold }, 'Email alert batch dropped: its owner is paused or deactivated');
+      return;
+    }
     recipient = getSetting('email_recipient', userId);
     if (!recipient) {
       fail('no email recipient');

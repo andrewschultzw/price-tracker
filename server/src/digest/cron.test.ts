@@ -19,7 +19,7 @@ import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
 import { createTracker, setSetting, getSetting, addNotification } from '../db/queries.js';
-import { resolveDigestChannel, runDigestForUser } from './cron.js';
+import { digestRecipients, resolveDigestChannel, runDigestForUser } from './cron.js';
 import { sendNtfyDigest } from '../notifications/ntfy.js';
 import { sendDiscordDigest } from '../notifications/discord.js';
 
@@ -58,6 +58,19 @@ describe('weekly digest cron', () => {
     const t = createTracker({ name: 'Widget', url: 'https://amazon.com/dp/W', threshold_price: null, user_id: userId });
     addNotification(t.id, 49.4, 0, 'ntfy', null, 'low_all_time');
   }
+
+  it('the hourly tick skips paused and deactivated users, and takes them back when unpaused', () => {
+    const add = (email: string) => Number(getDb().prepare(
+      `INSERT INTO users (email, password_hash, display_name) VALUES (?, 'h', 'U')`,
+    ).run(email).lastInsertRowid);
+    const paused = add('paused@example.test');
+    const off = add('off@example.test');
+    getDb().prepare(`UPDATE users SET paused_at = '2026-12-01 03:00:00', paused_reason = 'link' WHERE id = ?`).run(paused);
+    getDb().prepare('UPDATE users SET is_active = 0 WHERE id = ?').run(off);
+    expect(digestRecipients()).toEqual([userId]);
+    getDb().prepare('UPDATE users SET paused_at = NULL, paused_reason = NULL WHERE id = ?').run(paused);
+    expect(digestRecipients()).toEqual([userId, paused]);
+  });
 
   it('sends when due, stamps, and the stamp blocks a re-send', async () => {
     seedContent();

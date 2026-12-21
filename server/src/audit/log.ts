@@ -29,7 +29,11 @@ export const AUDIT_EVENTS = [
   'user.reactivated',
   'user.role_changed',
   'user.deleted',
-  // Inactive accounts: back after being paused (detail: why it was paused)
+  // Inactive accounts: the 60-day reminder sent; paused (detail 'inactive':
+  // the nightly job, or 'link': the user, from the reminder); back after
+  // being paused (detail: why it was paused). No addresses.
+  'user.inactivity_reminded',
+  'user.paused',
   'user.unpaused',
   // Admin changes to server state
   'agent_key.created',

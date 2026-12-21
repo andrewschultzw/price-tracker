@@ -42,7 +42,8 @@ describe('Admin users tab: last seen and paused', () => {
 
     users.resolve([
       user({ id: 1, display_name: 'Ana Active', last_seen_at: '2026-12-20 15:00:00' }),
-      user({ id: 2, display_name: 'Pia Paused', last_seen_at: '2026-08-01 09:00:00', paused_at: '2026-11-01 03:00:00' }),
+      user({ id: 2, display_name: 'Pia Paused', last_seen_at: '2026-08-01 09:00:00', paused_at: '2026-11-01 03:00:00', paused_reason: 'inactive' }),
+      user({ id: 5, display_name: 'Lou Link', last_seen_at: '2026-09-01 09:00:00', paused_at: '2026-10-02 10:00:00', paused_reason: 'link' }),
       user({ id: 3, display_name: 'Ida Inactive', is_active: 0, paused_at: '2026-11-01 03:00:00' }),
       user({ id: 4, display_name: 'Nell New' }),
     ]);
@@ -54,7 +55,9 @@ describe('Admin users tab: last seen and paused', () => {
     expect(within(rowOf('Ana Active')).getByText(day('2026-12-20 15:00:00'))).toBeInTheDocument();
 
     const paused = within(rowOf('Pia Paused')).getByText('Paused');
-    expect(paused).toHaveAttribute('title', expect.stringMatching(/Paused for inactivity/));
+    expect(paused).toHaveAttribute('title', "Paused after 90 days unused: their trackers aren't checked until they next sign in");
+    expect(within(rowOf('Lou Link')).getByText('Paused'))
+      .toHaveAttribute('title', "They paused it from the reminder email: their trackers aren't checked until they next sign in");
     expect(within(rowOf('Pia Paused')).getByText(day('2026-08-01 09:00:00'))).toBeInTheDocument();
 
     // Deactivated wins over paused.

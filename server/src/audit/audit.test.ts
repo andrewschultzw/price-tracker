@@ -28,6 +28,7 @@ const { logger } = await import('../logger.js');
 const { _resetSharedRefusalsForTests } = await import('../auth/apiKey.js');
 const { AUDIT_EVENTS, AUDIT_RETENTION_DAYS, audit, listAudit, pruneAudit } = await import('./log.js');
 const { runBackfillSweep } = await import('../ai/backfill-cron.js');
+const { runInactivitySweep } = await import('../inactivity/sweep.js');
 
 type App = ReturnType<typeof createApp>;
 type Row = { id: number; created_at: string; actor_user_id: number | null; event: string;
@@ -173,6 +174,16 @@ async function runEverything() {
     .run('store.example', Date.now() + 86_400_000);
   expect((await asAdmin(request(app).post('/api/admin/browser-box/hosts/store.example/resume')).send({})).status).toBe(200);
 
+  // Pat, unseen for 61 days, is reminded by the nightly job, and pauses the
+  // account from the email's link.
+  getDb().prepare(`UPDATE users SET last_seen_at = datetime('now', '-61 days') WHERE id = ?`).run(patId);
+  expect((await runInactivitySweep()).reminded).toBe(1);
+  const reminder = vi.mocked(sendEmail).mock.calls.at(-1)![1] as { text: string };
+  const pauseLink = /pause-account#t=([A-Za-z0-9_-]{43})/.exec(reminder.text)![1];
+  produced.push(pauseLink);
+  expect((await request(app).post('/api/auth/account-pause/confirm').set('X-Forwarded-For', nextIp())
+    .send({ token: pauseLink })).status).toBe(200);
+
   // The admin, paused for inactivity, is back on their next request.
   getDb().prepare(`UPDATE users SET paused_at = datetime('now'), paused_reason = 'inactive' WHERE id = ?`).run(adminId);
   expect((await asAdmin(request(app).get('/api/trackers'))).status).toBe(200);
@@ -202,7 +213,8 @@ describe('the audit log', { timeout: 20_000 }, () => {
       'auth.login_failed', 'auth.login_failed', 'auth.login',
       'api_token.created', 'api_token.revoked', 'password.changed', 'password.admin_reset', 'api_key.shared_refused',
       'password_reset.approved', 'password_reset.link_used', 'password_reset.denied',
-      'agent_key.created', 'agent_key.revoked', 'browser_box.store_resumed', 'user.unpaused',
+      'agent_key.created', 'agent_key.revoked', 'browser_box.store_resumed',
+      'user.inactivity_reminded', 'user.paused', 'user.unpaused',
       'user.deactivated', 'user.reactivated', 'user.role_changed', 'user.deleted', 'auth.logout',
     ]);
     // The scenario covers the whole list.
@@ -212,6 +224,8 @@ describe('the audit log', { timeout: 20_000 }, () => {
     const one = (event: string, n = 0) => all.filter(r => r.event === event)[n];
     expect(one('user.registered')).toMatchObject({ actor_user_id: adminId, target_type: 'user', target_id: adminId, ip, detail: 'first user (setup), admin' });
     expect(one('user.registered', 1)).toMatchObject({ actor_user_id: patId, target_id: patId, detail: 'with an invite' });
+    expect(one('user.inactivity_reminded')).toMatchObject({ actor_user_id: null, target_type: 'user', target_id: patId, ip: null, detail: null });
+    expect(one('user.paused')).toMatchObject({ actor_user_id: null, target_type: 'user', target_id: patId, ip: expect.any(String), detail: 'link' });
     expect(one('user.unpaused')).toMatchObject({ actor_user_id: adminId, target_type: 'user', target_id: adminId, ip: expect.any(String), detail: 'inactive' });
     expect(one('invite.created', 1)).toMatchObject({ actor_user_id: adminId, target_type: 'invite', target_id: userInviteId });
     expect(one('invite.used')).toMatchObject({ actor_user_id: patId, target_type: 'invite', target_id: adminInviteId });

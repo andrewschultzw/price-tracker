@@ -1669,6 +1669,25 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    version: 47,
+    description: "users: the inactivity reminder's \"I don't need my account\" link",
+    up: () => {
+      // The link's token is stored only as its sha256 (like a reset link's),
+      // with when it stops working; one per user, cleared when used, when
+      // the account is paused, or replaced by the next reminder's.
+      // Idempotent: some migration tests re-run later migrations.
+      const db = getDb();
+      const cols = (db.pragma('table_info(users)') as { name: string }[]).map(c => c.name);
+      if (!cols.includes('pause_token_hash')) {
+        db.exec(`ALTER TABLE users ADD COLUMN pause_token_hash TEXT`);
+      }
+      if (!cols.includes('pause_token_expires_at')) {
+        db.exec(`ALTER TABLE users ADD COLUMN pause_token_expires_at TEXT`);
+      }
+      db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_pause_token_hash ON users(pause_token_hash) WHERE pause_token_hash IS NOT NULL`);
+    },
+  },
 ];
 
 /**

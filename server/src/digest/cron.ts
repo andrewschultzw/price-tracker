@@ -104,12 +104,20 @@ export async function runDigestForUser(
   return 'sent';
 }
 
+/**
+ * Who the hourly tick considers: active users who aren't paused for
+ * inactivity (paused_at, v46). A paused user gets no digest until they're
+ * back, as they get no alerts.
+ */
+export function digestRecipients(): number[] {
+  return (getDb()
+    .prepare('SELECT id FROM users WHERE is_active = 1 AND paused_at IS NULL ORDER BY id')
+    .all() as Array<{ id: number }>).map(r => r.id);
+}
+
 async function tick(): Promise<void> {
   const nowMs = Date.now();
-  const users = getDb()
-    .prepare('SELECT id FROM users WHERE is_active = 1')
-    .all() as Array<{ id: number }>;
-  for (const { id } of users) {
+  for (const id of digestRecipients()) {
     try {
       await runDigestForUser(id, nowMs);
     } catch (err) {
