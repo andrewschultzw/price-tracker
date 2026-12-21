@@ -33,7 +33,8 @@ import { authMiddleware } from '../auth/middleware.js';
 import { sessionToken } from '../auth/sessions.test-support.js';
 import { setSetting, getDueTrackerUrls, createTracker, addTrackerUrl, addPriceRecord, deletePriceHistoryForTrackerUrl } from '../db/queries.js';
 import { logger } from '../logger.js';
-import { checkTrackerUrl, waitForBackgroundAlerts } from '../scheduler/cron.js';
+import { BACKGROUND_ALERTS_WAIT_MS, checkTrackerUrl, waitForBackgroundAlerts } from '../scheduler/cron.js';
+import { REQUEST_DEADLINE_MS } from '../net/egress.js';
 import { extractPrice } from '../scraper/extractor.js';
 import { sendDiscordPriceAlert } from '../notifications/discord.js';
 import { PREVIEW_TTL_MS, _resetPreviewsForTests } from '../scraper/preview-cache.js';
@@ -419,8 +420,8 @@ describe('a new tracker whose preview price already meets its target', () => {
     const seller = getDb().prepare('SELECT id, last_checked_at, consecutive_failures FROM tracker_urls WHERE tracker_id = ?').get(res.body.id) as
       { id: number; last_checked_at: string | null; consecutive_failures: number };
     expect(error).toHaveBeenCalledWith(
-      expect.objectContaining({ trackerId: res.body.id, trackerUrlId: seller.id, err: expect.any(Error) }),
-      'Price alert sent in the background failed',
+      expect.objectContaining({ trackerId: res.body.id, trackerUrlId: seller.id, channels: ['discord'], err: expect.any(Error) }),
+      'Price alert sent in the background, but recording it failed',
     );
     // The check itself was healthy: the reading is recorded.
     expect(info).toHaveBeenCalledWith(expect.objectContaining({ trackerId: res.body.id }), 'New tracker recorded the price its preview read');
@@ -429,6 +430,26 @@ describe('a new tracker whose preview price already meets its target', () => {
     // with no cooldown row, send the same alert again within a minute.
     expect(seller.last_checked_at).toBeTruthy();
     expect(getDueTrackerUrls().some(d => d.id === seller.id)).toBe(false);
+  });
+
+  it('a tracker deleted while its alert is sent: the alert went out, nothing to record, no error', async () => {
+    let answer!: (ok: boolean) => void;
+    vi.mocked(sendDiscordPriceAlert).mockImplementationOnce(() => new Promise<boolean>(r => { answer = r; }));
+    const error = vi.spyOn(logger, 'error');
+    const info = vi.spyOn(logger, 'info');
+    await preview({ url: URL });
+    const res = await create({ url: URL, threshold_price: 60 });
+    const sellerId = (getDb().prepare('SELECT id FROM tracker_urls WHERE tracker_id = ?').get(res.body.id) as { id: number }).id;
+    expect((await request(app).delete(`/api/trackers/${res.body.id}`).set('Cookie', cookie)).status).toBeLessThan(300);
+
+    answer(true);
+    await waitForBackgroundAlerts();
+    expect(notifications(res.body.id)).toBe(0);
+    expect(error).not.toHaveBeenCalled();
+    expect(info).toHaveBeenCalledWith(
+      { trackerId: res.body.id, trackerUrlId: sellerId, channels: ['discord'] },
+      'Price alert sent in the background; its seller was deleted meanwhile, so it is not recorded',
+    );
   });
 
   it('a slow alert receiver does not hold the create: the reply comes first, the alert after', async () => {
@@ -488,6 +509,12 @@ describe('a new tracker whose preview price already meets its target', () => {
     answer(true);
     await waiting;
     expect(notifications(res.body.id)).toBe(1);
+  });
+
+  it("shutdown's wait outlasts a send's deadline after the AI line's wait", () => {
+    // The sends run side by side, each cut at REQUEST_DEADLINE_MS, after at
+    // most 3 s waiting for the AI line.
+    expect(BACKGROUND_ALERTS_WAIT_MS).toBeGreaterThan(REQUEST_DEADLINE_MS + 3_000);
   });
 
   it('a create retried after a slow reply makes no second alert for the first tracker', async () => {

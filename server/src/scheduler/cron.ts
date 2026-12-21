@@ -61,7 +61,7 @@ import { generateVerdictForTracker, generateAlertCopy, computeSignalsAndVerdictF
 import { computeConfidence } from '../ai/confidence.js';
 import type { Confidence } from '../ai/confidence.js';
 import { evaluateAndFireForProject } from '../projects/firer.js';
-import { EgressBlockedError, policyForUser, withEgressPolicy } from '../net/egress.js';
+import { EgressBlockedError, policyForUser, REQUEST_DEADLINE_MS, withEgressPolicy } from '../net/egress.js';
 import { currencyFor, formatMoney } from '../lib/currency.js';
 
 const PUBLIC_ORIGIN = 'https://prices.schultzsolutions.tech';
@@ -275,13 +275,25 @@ export interface CheckOptions {
 /** Alert sends still running after their check ended (alertsInBackground). */
 const backgroundAlerts = new Set<Promise<void>>();
 
+/** How long an alert waits for its AI-written line before going without. */
+const ALERT_COPY_WAIT_MS = 3_000;
+
+/**
+ * How long shutdown waits for alerts sent in the background: the AI line's
+ * wait, then the sends, which run side by side and each go through
+ * egressFetch (no request outlives REQUEST_DEADLINE_MS), plus a margin for
+ * the DB reads and writes around them. A sender without that deadline is
+ * cut at shutdown: today, a purchase arm's email, sent over SMTP with
+ * nodemailer's own timeouts (tasks/todo.md).
+ */
+export const BACKGROUND_ALERTS_WAIT_MS = ALERT_COPY_WAIT_MS + REQUEST_DEADLINE_MS + 2_000;
+
 /**
  * Wait (bounded) until every alert sent in the background has ended, so
  * shutdown doesn't cut a send or close the DB before its cooldown row is
- * written (the next check would then send it again). Each channel's send
- * has a 30 s deadline, hence the default.
+ * written (the next check would then send it again).
  */
-export async function waitForBackgroundAlerts(timeoutMs: number = 35_000): Promise<void> {
+export async function waitForBackgroundAlerts(timeoutMs: number = BACKGROUND_ALERTS_WAIT_MS): Promise<void> {
   let timer: NodeJS.Timeout | undefined;
   const drained = (async () => {
     while (backgroundAlerts.size > 0) await Promise.all([...backgroundAlerts]);
@@ -374,7 +386,7 @@ async function firePriceAlertsForOwner(
             confidence,
             currency,
           }),
-          new Promise<null>(resolve => setTimeout(() => resolve(null), 3000)),
+          new Promise<null>(resolve => setTimeout(() => resolve(null), ALERT_COPY_WAIT_MS)),
         ]);
       }
     }
@@ -538,8 +550,25 @@ export async function checkTrackerUrl(
         record(await send());
         return;
       }
-      const run: Promise<void> = send().then(record).catch(err => {
+      const run: Promise<void> = send().then(sent => {
+        try {
+          record(sent);
+        } catch (err) {
+          // The send went out; only its record (the cooldown rows) is
+          // missing. A seller deleted meanwhile leaves nothing to record
+          // it against, and nothing to cool down.
+          if (!getTrackerUrlById(seller.id)) {
+            logger.info({ trackerId: tracker.id, trackerUrlId: seller.id, channels: sent }, 'Price alert sent in the background; its seller was deleted meanwhile, so it is not recorded');
+            return;
+          }
+          logger.error({ trackerId: tracker.id, trackerUrlId: seller.id, channels: sent, err }, 'Price alert sent in the background, but recording it failed');
+        }
+      }, err => {
         logger.error({ trackerId: tracker.id, trackerUrlId: seller.id, err }, 'Price alert sent in the background failed');
+      }).catch(err => {
+        // The seller lookup itself failed: still a logged failure, never an
+        // unhandled rejection.
+        logger.error({ trackerId: tracker.id, trackerUrlId: seller.id, err }, 'Price alert sent in the background, but recording it failed');
       });
       backgroundAlerts.add(run);
       void run.finally(() => backgroundAlerts.delete(run));
