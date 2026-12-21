@@ -391,6 +391,9 @@ extracts. Off unless `BROWSER_BOX_ENABLED=true`.
   - `chromium.launch` and `newContext` in `createContext` run outside the hard timeout, so a hung launch can hold a queue slot (pre-existing).
   - The background alert's last `.catch` reuses "recording it failed" without the channels, so it can't be told apart from a record failure.
   - That last `.catch` has no test (as above).
+- #177 review (BigBoss, round 2, Lows, not built):
+  - Shutdown can wait up to 30 s longer if it lands during a launch (`closeBrowser` waits for Playwright's launch timeout).
+  - A scrape that starts after shutdown's close can still launch a browser (the process exit kills it).
 - `fix/regional-currency` review (round 1, Lows, not built; its Medium, a share link such as `amzn.eu/d/...` shown in "$", is fixed: the tracker's currency comes from its key, `normalized_url`, before the typed link):
   - [x] (`fix/currency-totals`: the lowest is the tracker's currency's now) The card's and page's lowest price can come from a seller in another store, but shows in the tracker's currency (see the mixed-currency debt above). The card could use `best_seller_url ?? normalized_url ?? url` for that one figure.
   - [x] (`fix/regional-currency-rest`) The chart's tooltip goes by each seller's currency (the axis drops its sign when the lines are in several). The all-time low too (`fix/currency-totals`: in the tracker's currency only).
