@@ -34,7 +34,8 @@ Small follow-ups from these reviews (Lows, not built unless marked):
   - [x] (`fix/small-leftovers`: a filter change clears the page, so "Loading..." until its first page brings its total, and no pager meanwhile) The audit page keeps the old filter's total if "Older" is clicked before the new filter's first page arrives (or after it failed): "No entries." under "51–100 of 500". Reset the total when a filter changes.
   - [x] (`fix/small-leftovers`: the throttle goes by the user's token_version, which every password change bumps; refusals left unlogged are reported when a new reset's first refusal is logged, or when the key next works) The refusal throttle isn't cleared by a password change: a new admin reset within 5 minutes of the last logged refusal is quiet until the window ends, and refusals at the end of a burst are never reported if none follows.
 - [x] (`fix/small-leftovers`: migration v45 drops unused invites with no inviter, or one that names no one; used ones stay) `fix/audit-followups` review (round 2, Low): an unused invite whose inviter was deleted by hand before migration 43 is kept (with no inviter), so it can still sign someone up until it expires. It could already before; `deleteUser` removes such invites only from now on. Drop them in a later migration if wanted.
-- #166: eslint `react-hooks/set-state-in-effect` in AuditLog.tsx (CI doesn't lint; 9 other hits in the repo).
+- [x] (`fix/client-lows`: all 9 fixed: a load's own state comes from its answer, kept with the key it was loaded for, and "loading"/"not found" are worked out as the page renders; AuditLog clears its error where a new page is asked for) #166: eslint `react-hooks/set-state-in-effect` in AuditLog.tsx (CI doesn't lint; 9 other hits in the repo).
+- (`fix/client-lows`, Low, pre-existing, not built) eslint still reports 10 errors from other rules: `react-hooks/globals` in four test files, `react-hooks/refs` in StatCards, `react-refresh/only-export-components` in SafeLink and AuthContext; plus 3 warnings (two `exhaustive-deps`, an unused disable in Buy.tsx). CI doesn't lint. `ProjectDetail` has no tests.
 - Audit log review (round 1, Lows):
   - [x] (`fix/audit-followups`) `GET /api/admin/audit?offset=1e20` gave a 500; `offset` and `user_id` are capped.
   - [x] (`fix/audit-followups`) An admin's API key could read the log, IPs included. The route is now session-only (`cookieOnly`, like the feedback inbox and the admin reset): it holds every user's sign-in history and IPs, and no script or the extension needs it.
@@ -366,9 +367,9 @@ extracts. Off unless `BROWSER_BOX_ENABLED=true`.
   - Threshold alerts compare a seller's price with the tracker's target across currencies: a £24 amazon.co.uk seller on a tracker with a $30 target fires one (pre-existing).
   - `createPurchase`: when the chosen seller's currency has no price history, the first price falls back to the tracker's price, in the tracker's currency (pre-existing; rarer since #174).
 - #169 review (BigBoss, Lows, not built):
-  - The price-history export is held in memory (a blob) before it is saved.
-  - On an expired session whose renewal is refused, the export's failure alert shows briefly before the redirect to sign in.
-  - `downloadPriceHistory` reads only `filename="..."`, not `filename*=` (RFC 5987).
+  - [x] (`fix/client-lows`: closed, not built. A plain link would stream it, but would save a 401 page once the access token has expired (why it goes through authedFetch); streaming to disk otherwise needs the File System Access API, not in every browser. One tracker's history is small: a row per check per seller, well under a few MB) The price-history export is held in memory (a blob) before it is saved.
+  - [x] (`fix/client-lows`: authedFetch throws a SessionExpiredError once it has sent the page to sign in, and the export shows nothing for it) On an expired session whose renewal is refused, the export's failure alert shows briefly before the redirect to sign in.
+  - [x] (`fix/client-lows`: `filename*=UTF-8''...` first, then the quoted or bare `filename`) `downloadPriceHistory` reads only `filename="..."`, not `filename*=` (RFC 5987).
 - #170 review (BigBoss, Lows, not built):
   - A check can recycle the browser more than once (a CSS-path timeout, then the page pipeline's own).
   - The "title read failed" warning can be logged after its read already ended (the title's limit fired late).
@@ -410,7 +411,7 @@ extracts. Off unless `BROWSER_BOX_ENABLED=true`.
   - (Partly, `fix/currency-totals`: the signals count only the tracker's currency now, so "first time below" no longer mixes; still, an alert from a seller in another store has its AI line told the seller's currency while the signals are the tracker's.) The signals behind confidence reasons and the AI line are tracker-wide (mixed-currency prices, in the tracker's currency): an alert from a seller in another store gets "first time below" in the tracker's currency, and the AI line is told the seller's currency while its signals hold the tracker's prices. Goes with the mixed-currency minimum.
 - #171 review (BigBoss, Lows, not built):
   - [x] (`fix/regional-currency-rest`) Seller rows and wishlist items on an `amzn.eu` share link still show "$" (they go by the typed link, not its key). Sellers now go by their `page_key` (the page read); wishlist items by a `currency` the server sends (from the key).
-  - eslint reports setState-in-effect errors.
+  - [x] (`fix/client-lows`, as above) eslint reports setState-in-effect errors.
 - #168 review (BigBoss, Lows, not built):
   - [x] (`fix/log-crash-lows`, as above) More secret spellings to redact: `cookies`, `rawHeaders` name/value pairs, `secretKey`, `vapidPrivateKey`, `pass` (overlaps the round-1 list above).
   - [x] (`fix/log-crash-lows`: at most 1,000 values are read, then "[too much to log]") scrubValue walks every getter of a crash reason with no limit on how many (pre-existing).
