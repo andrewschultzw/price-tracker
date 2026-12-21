@@ -176,6 +176,20 @@ describe('email outbox', () => {
     expect(sent[1].text).not.toContain('$');
   });
 
+  it('a row queued before currencies were stored goes by its link\'s store', async () => {
+    const u = seedUser('a@example.com', 'a@example.com');
+    const p = seedProduct(u);
+    enqueueEmailAlert(input(u, p.tracker.id, p.sellerA, { url: 'https://www.amazon.co.uk/dp/B0MADEUP01' }), T0);
+    // As an older build wrote it: no currency in the payload.
+    const row = getDb().prepare('SELECT id, payload FROM email_outbox').get() as { id: number; payload: string };
+    const payload = JSON.parse(row.payload);
+    delete payload.currency;
+    getDb().prepare('UPDATE email_outbox SET payload = ? WHERE id = ?').run(JSON.stringify(payload), row.id);
+
+    await flushEmailOutbox(T0 + EMAIL_BATCH_WINDOW_MS);
+    expect(sent[0].subject).toContain('£63.99');
+  });
+
   it('a single alert is sent exactly as today\'s per-seller email', async () => {
     const u = seedUser('a@example.com', 'a@example.com');
     const p = seedProduct(u);
