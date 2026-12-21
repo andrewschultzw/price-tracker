@@ -12,7 +12,6 @@ import {
   getSlugForTracker,
   getSlugRedirect,
   listAllSlugs,
-  updateTracker,
   updateTrackerNormalizedUrl,
 } from './queries.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
@@ -251,14 +250,6 @@ describe('public pages bound to trackers', () => {
     const page = getProductBySlug(slug)!;
     expect(page.tracker_id).toBe(tr.id);
     expect(JSON.stringify(page)).not.toMatch(/colid|coliid|linkid|tag=/i);
-  });
-
-  it('updateTracker stores an edited Amazon URL in canonical form', () => {
-    const userId = seedUser();
-    const tr = createTracker({ name: 'Widget', url: 'https://shop.example.com/w', user_id: userId });
-    expect(updateTracker(tr.id, { url: SHARE_B }, userId)!.url).toBe(CANON);
-    expect(updateTracker(tr.id, { url: 'https://shop.example.com/w?color=red' }, userId)!.url)
-      .toBe('https://shop.example.com/w?color=red');
   });
 
   it('an untitled page follows its tracker re-keyed after a redirect', () => {

@@ -220,28 +220,12 @@ describe('a titled page stays with its product when its tracker moves to another
     expect(getSlugForTracker(trackerId, ONE_KEY)).toBe(slug);
   });
 
-  it("an edited link (PUT url) lets go of the page too, and makes none for the link; a same-product edit doesn't", () => {
-    const userId = seedOptedInUser('pat@example.test');
-    const { trackerId, slug } = titledPage(userId);
-
-    updateTracker(trackerId, { url: `${ONE_URL}?ref=made-up-share` }, userId);
-    expect(pageBySlug(slug)?.tracker_id).toBe(trackerId);
-
-    updateTracker(trackerId, { url: TWO_URL }, userId);
-    expect(pageBySlug(slug)?.tracker_id).toBeNull();
-    // The edit doesn't change the seller the scheduler scrapes, so a page for
-    // the new link would be titled from the old product: none is made.
-    expect(pages()).toHaveLength(1);
-    adoptScrapedTitle(getTrackerById(trackerId)!, ONE_KEY, ONE_TITLE);
-    expect(pages()).toEqual([expect.objectContaining({ slug, normalized_url: ONE_KEY, product_title: ONE_TITLE })]);
-  });
-
   it("another user's edit of the tracker changes nothing", () => {
     const userId = seedOptedInUser('pat@example.test');
     const { trackerId, slug } = titledPage(userId);
     const sam = seedOptedInUser('sam@example.test');
 
-    expect(updateTracker(trackerId, { url: TWO_URL }, sam)).toBeUndefined();
+    expect(updateTracker(trackerId, { name: 'Made-up other name' }, sam)).toBeUndefined();
 
     expect(pageBySlug(slug)?.tracker_id).toBe(trackerId);
     expect(pages()).toHaveLength(1);

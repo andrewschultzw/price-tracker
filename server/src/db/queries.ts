@@ -387,7 +387,6 @@ export function createTracker(data: {
 
 export function updateTracker(id: number, data: Partial<{
   name: string;
-  url: string;
   threshold_price: number | null;
   check_interval_minutes: number;
   css_selector: string | null;
@@ -415,7 +414,6 @@ export function updateTracker(id: number, data: Partial<{
 }>, userId?: number): Tracker | undefined {
   const fields: string[] = [];
   const values: Record<string, unknown> = { id };
-  if (data.url !== undefined) data = { ...data, url: canonicalSellerUrl(data.url) };
 
   for (const [key, value] of Object.entries(data)) {
     if (value !== undefined) {
@@ -434,17 +432,9 @@ export function updateTracker(id: number, data: Partial<{
     values.userId = userId;
   }
 
-  const db = getDb();
-  db.transaction(() => {
-    const changed = db.prepare(`UPDATE trackers SET ${fields.join(', ')} ${where}`).run(values).changes > 0;
-    // A new link may be another product: its public page stays with the old
-    // one. No page is made for the new link: the scheduler scrapes the
-    // primary seller row, which this doesn't change.
-    // TODO(debt): no route passes `url` any more (PUT /api/trackers/:id
-    // refuses it); drop `url` from updateTracker and this branch, with the
-    // tests that call it directly (tasks/todo.md).
-    if (changed && data.url !== undefined) releasePagesOffKey(id, data.url);
-  })();
+  // No `url`: a tracker's link is its primary seller's (PUT /api/trackers/:id
+  // refuses one), so it can't drift from the seller the scheduler scrapes.
+  getDb().prepare(`UPDATE trackers SET ${fields.join(', ')} ${where}`).run(values);
   return getTrackerById(id, userId);
 }
 
