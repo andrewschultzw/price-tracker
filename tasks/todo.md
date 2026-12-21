@@ -33,6 +33,7 @@ Small follow-ups from these reviews (Lows, not built unless marked):
 - `fix/audit-followups` review (round 1, Lows):
   - The audit page keeps the old filter's total if "Older" is clicked before the new filter's first page arrives (or after it failed): "No entries." under "51–100 of 500". Reset the total when a filter changes.
   - The refusal throttle isn't cleared by a password change: a new admin reset within 5 minutes of the last logged refusal is quiet until the window ends, and refusals at the end of a burst are never reported if none follows.
+- `fix/audit-followups` review (round 2, Low): an unused invite whose inviter was deleted by hand before migration 43 is kept (with no inviter), so it can still sign someone up until it expires. It could already before; `deleteUser` removes such invites only from now on. Drop them in a later migration if wanted.
 - #166: eslint `react-hooks/set-state-in-effect` in AuditLog.tsx (CI doesn't lint; 9 other hits in the repo).
 - Audit log review (round 1, Lows):
   - [x] (`fix/audit-followups`) `GET /api/admin/audit?offset=1e20` gave a 500; `offset` and `user_id` are capped.

@@ -1565,8 +1565,10 @@ const migrations: Migration[] = [
         );
         -- A link to a user who is gone (a delete made with foreign keys off,
         -- e.g. in the sqlite3 shell) would fail the copy and stop the server
-        -- starting: treat it as the new rules would have. A gone inviter
-        -- becomes NULL; an invite used by someone gone is dropped.
+        -- starting: treat it as the new foreign keys would have. A gone
+        -- inviter becomes NULL; an invite used by someone gone is dropped.
+        -- (An unused invite from a gone inviter is kept, as it was usable
+        -- before; deleteUser removes those only from now on.)
         INSERT INTO invite_codes_new (id, code, created_by, used_by, expires_at, created_at)
           SELECT id, code,
                  CASE WHEN created_by IN (SELECT id FROM users) THEN created_by END,
