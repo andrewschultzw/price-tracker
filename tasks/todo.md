@@ -391,6 +391,10 @@ extracts. Off unless `BROWSER_BOX_ENABLED=true`.
   - `chromium.launch` and `newContext` in `createContext` run outside the hard timeout, so a hung launch can hold a queue slot (pre-existing).
   - The background alert's last `.catch` reuses "recording it failed" without the channels, so it can't be told apart from a record failure.
   - That last `.catch` has no test (as above).
+- `fix/client-lows` review (round 1, Lows, not built; its test Low, the wishlist claims reset not really tested, is fixed with a test where the second list loads):
+  - A claim that answers after an in-app move to another wishlist adds its item id to the new list's in-memory claims (`setMyClaims` keeps `prev.token`; pre-existing race, localStorage is keyed right, and ids rarely match across lists).
+  - ProjectDetail never clears `error` after a reload that works (pre-existing).
+  - AuditLog keeps showing the earlier rows when an "Older" page fails (pre-existing).
 - #177 review (BigBoss, round 2, Lows, not built):
   - Shutdown can wait up to 30 s longer if it lands during a launch (`closeBrowser` waits for Playwright's launch timeout).
   - A scrape that starts after shutdown's close can still launch a browser (the process exit kills it).
