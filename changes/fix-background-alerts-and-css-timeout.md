@@ -1,0 +1,1 @@
+Adding a tracker or a seller no longer waits for its price alert to go out, so a slow alert service can't make it look as if adding failed. For API users: changing a tracker's link with PUT /api/trackers/:id is now refused; add the new link as a seller instead.

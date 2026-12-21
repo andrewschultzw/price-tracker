@@ -17,10 +17,10 @@ import { getEgressProxy, REFUSED_HEADER, type EgressProxySession } from '../net/
 // the failure mode that took price-tracker down: a hung Amazon scrape froze the
 // worker, the HTTP server stopped accepting connections, and headless-Chrome
 // processes leaked for days.
-const SCRAPE_HARD_TIMEOUT_MS = 60_000;
+export const SCRAPE_HARD_TIMEOUT_MS = 60_000;
 const CONTEXT_CLOSE_TIMEOUT_MS = 10_000;
 const BROWSER_CLOSE_TIMEOUT_MS = 10_000;
-const PAGE_DEFAULT_TIMEOUT_MS = 20_000;
+export const PAGE_DEFAULT_TIMEOUT_MS = 20_000;
 
 export class TimeoutError extends Error {
   constructor(label: string, ms: number) {
@@ -125,7 +125,7 @@ export async function closeContextSafely(context: BrowserContext): Promise<void>
  * after a hard timeout: the Chromium instance may be wedged and leaking pages/
  * processes, so we stop reusing it. The close is itself bounded.
  */
-async function recycleBrowser(): Promise<void> {
+export async function recycleBrowser(): Promise<void> {
   const b = browser;
   browser = null;   // swap out first so getBrowser() relaunches a clean instance
   if (!b) return;

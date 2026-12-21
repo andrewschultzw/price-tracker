@@ -1,18 +1,21 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('../../logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
 const createContext = vi.fn();
+const recycleBrowser = vi.fn(async () => {});
 vi.mock('../browser.js', async (importOriginal) => ({
-  // The real bot-check test; only the browser itself is faked.
+  // The real bot-check test and timeout helper; only the browser itself is faked.
   ...(await importOriginal<typeof import('../browser.js')>()),
   createContext: () => createContext(),
   closeContextSafely: (c: { close(): Promise<void> }) => c.close(),
+  recycleBrowser: () => recycleBrowser(),
 }));
 
 import { extractWithCssSelector } from './css-selector.js';
+import { PAGE_DEFAULT_TIMEOUT_MS, SCRAPE_HARD_TIMEOUT_MS } from '../browser.js';
 import { logger } from '../../logger.js';
 import {
   _resetShopifyPoolForTests,
@@ -35,6 +38,7 @@ function fakeContext(
   url: () => string = () => 'https://plain.example/item',
 ) {
   const page = {
+    setDefaultTimeout: vi.fn(),
     route: vi.fn(),
     goto: vi.fn().mockResolvedValue({ status: () => status, headers: () => headers }),
     waitForTimeout: vi.fn(),
@@ -231,5 +235,93 @@ describe('extractWithCssSelector reads the product title from the same page', ()
     expect(logger.warn).toHaveBeenCalledTimes(1);
     expect(vi.mocked(logger.warn).mock.calls[0][1]).toBe('CSS selector page title read failed');
     expect(logger.error).not.toHaveBeenCalled();
+  });
+});
+
+describe('extractWithCssSelector is bounded like any page load', () => {
+  beforeEach(() => {
+    _resetShopifyPoolForTests();
+    createContext.mockReset();
+    recycleBrowser.mockClear();
+    vi.mocked(logger.error).mockClear();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('a slow price read leaves the title only the time left: a wedged title still keeps the price', async () => {
+    vi.useFakeTimers();
+    const ctx = fakeContext(200);
+    // The price takes 50 s to read; then the title read never answers.
+    ctx.page.$.mockResolvedValue({ textContent: () => new Promise(r => setTimeout(() => r('$12.34'), 50_000)) });
+    ctx.page.content.mockReturnValue(new Promise(() => {}));
+    createContext.mockResolvedValue(ctx);
+    const result = extractWithCssSelector('https://plain.example/item', '.price');
+
+    await vi.advanceTimersByTimeAsync(SCRAPE_HARD_TIMEOUT_MS);
+    expect(await result).toEqual({ price: 12.34, title: null, readOnUrl: 'https://plain.example/item' });
+    expect(recycleBrowser).not.toHaveBeenCalled();
+  });
+
+  it('no time left for a title: none is read, the price is kept', async () => {
+    vi.useFakeTimers();
+    const ctx = fakeContext(200);
+    ctx.page.$.mockResolvedValue({ textContent: () => new Promise(r => setTimeout(() => r('$12.34'), SCRAPE_HARD_TIMEOUT_MS - 500)) });
+    createContext.mockResolvedValue(ctx);
+    const result = extractWithCssSelector('https://plain.example/item', '.price');
+
+    await vi.advanceTimersByTimeAsync(SCRAPE_HARD_TIMEOUT_MS - 500);
+    expect(await result).toEqual({ price: 12.34, title: null, readOnUrl: 'https://plain.example/item' });
+    expect(ctx.page.content).not.toHaveBeenCalled();
+    expect(recycleBrowser).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['the selector query', (ctx: ReturnType<typeof fakeContext>) => { ctx.page.$.mockReturnValue(new Promise(() => {})); }],
+    ['the element text', (ctx: ReturnType<typeof fakeContext>) => { ctx.page.$.mockResolvedValue({ textContent: () => new Promise(() => {}) }); }],
+  ])('a page that wedges in %s: a miss after the hard limit, the context closed, the browser recycled', async (_label, wedge) => {
+    vi.useFakeTimers();
+    const ctx = fakeContext(200);
+    wedge(ctx);
+    createContext.mockResolvedValue(ctx);
+    let settled = false;
+    const result = extractWithCssSelector('https://plain.example/item', '.price').finally(() => { settled = true; });
+
+    await vi.advanceTimersByTimeAsync(SCRAPE_HARD_TIMEOUT_MS - 1);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await result).toBeNull();
+    expect(ctx.close).toHaveBeenCalledTimes(1);
+    expect(recycleBrowser).toHaveBeenCalledTimes(1);
+    expect(logger.error).toHaveBeenCalledWith(
+      { url: 'https://plain.example/item', selector: '.price', timeoutMs: SCRAPE_HARD_TIMEOUT_MS },
+      'CSS selector page read timed out; recycling the browser',
+    );
+  });
+
+  it('a title read that wedges keeps the price: no title after its own shorter limit, no recycle', async () => {
+    vi.useFakeTimers();
+    const ctx = fakeContext(200);
+    ctx.page.content.mockReturnValue(new Promise(() => {}));
+    createContext.mockResolvedValue(ctx);
+    vi.mocked(logger.warn).mockClear();
+    let settled = false;
+    const result = extractWithCssSelector('https://plain.example/item', '.price').finally(() => { settled = true; });
+
+    await vi.advanceTimersByTimeAsync(PAGE_DEFAULT_TIMEOUT_MS - 1);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await result).toEqual({ price: 12.34, title: null, readOnUrl: 'https://plain.example/item' });
+    expect(vi.mocked(logger.warn).mock.calls[0][1]).toBe('CSS selector page title read failed');
+    expect(recycleBrowser).not.toHaveBeenCalled();
+  });
+
+  it('an ordinary failure is not a timeout: no recycle', async () => {
+    const ctx = fakeContext(200);
+    ctx.page.$.mockRejectedValue(new Error('made-up target closed'));
+    createContext.mockResolvedValue(ctx);
+    expect(await extractWithCssSelector('https://plain.example/item', '.price')).toBeNull();
+    expect(recycleBrowser).not.toHaveBeenCalled();
+    expect(vi.mocked(logger.error).mock.calls[0][1]).toBe('CSS selector extraction failed');
   });
 });
