@@ -361,6 +361,10 @@ extracts. Off unless `BROWSER_BOX_ENABLED=true`.
 - `fix/log-crash-lows` review (round 1, Lows, not built):
   - Secret spellings still logged in full: the plurals `tokens`, `secrets`, `passwords` (left out on purpose: `tokens` is also an AI token count), `accessKey`/`secretAccessKey`, `signingKey`, `encryptionKey`, `connect.sid`, `password_confirmation`, `pw_fingerprint` (a SHA-256 of the password hash; round 2), and headers given as `[name, value]` pairs rather than a flat `rawHeaders` list.
   - Errors themselves (the `err` serializer) have a depth limit but no limit on how many values are read (pre-existing; crash reasons have one).
+- #176 review (BigBoss, Lows, not built):
+  - `tokenHash` and `token_hash` aren't redacted (the suffix rule doesn't reach a name ending in "hash").
+  - Pruning the rate-limited sign-in audit map walks every entry on each new address (O(n) per insert).
+  - In a crash reason, a secret field's getter is read before it is redacted (the value is never logged, but the getter runs).
 - #174 review (round 2, Lows, not built):
   - A share-link tracker with a custom CSS selector is never re-keyed (the CSS-selector path's finalUrl is the link as typed; `TODO(debt)` in `scraper/extractor.ts`), so a tracker added as an amzn.eu link counts as USD while its readings are EUR: since #174 it shows no price, where before it showed a euro price behind a "$".
   - Threshold alerts compare a seller's price with the tracker's target across currencies: a £24 amazon.co.uk seller on a tracker with a $30 target fires one (pre-existing).
