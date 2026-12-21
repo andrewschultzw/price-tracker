@@ -114,6 +114,69 @@ describe('crashHandler', () => {
     expect(text).toContain('[unreadable]');
   });
 
+  it('a non-Error reason redacts named secrets (headers, cookies, tokens, passwords), at any depth and any spelling', () => {
+    const { logger, fatal } = fakeLogger();
+    crashHandler(logger, vi.fn())('unhandledRejection')({
+      code: 'E_MADE_UP',
+      config: { headers: { Authorization: 'Bearer SECRET1', 'X-API-Key': 'SECRET2', Cookie: 'sid=SECRET3' } },
+      token: 'SECRET4', password: 'SECRET5', reset_token: 'SECRET6', clientSecret: 'SECRET7',
+      seen: new Map([['set-cookie', 'SECRET8']]),
+      tokenId: 42, passwordChanged: true,
+    });
+    const reason = fatal.mock.calls[0][0].reason as string;
+    for (let i = 1; i <= 8; i++) expect(reason).not.toContain(`SECRET${i}`);
+    expect(reason).toContain('E_MADE_UP');
+    expect(reason).toContain("Authorization: '[redacted]'");
+    // Ids and flags whose names only start that way are kept.
+    expect(reason).toContain('tokenId: 42');
+    expect(reason).toContain('passwordChanged: true');
+  });
+
+  it("an Error's own fields with secret names are redacted too", () => {
+    const { logger, fatal } = fakeLogger();
+    const err = Object.assign(new Error('made-up request failure'), { headers: { authorization: 'Bearer SECRET9' } });
+    crashHandler(logger, vi.fn())('unhandledRejection')({ code: 'E_MADE_UP', err });
+    const reason = fatal.mock.calls[0][0].reason as string;
+    expect(reason).toContain('made-up request failure');
+    expect(reason).not.toContain('SECRET9');
+  });
+
+  it('a top-level toJSON that throws: the reason is logged as its own fields, not lost', () => {
+    const { logger, fatal } = fakeLogger();
+    crashHandler(logger, vi.fn())('unhandledRejection')({
+      code: 'E_MADE_UP', toJSON() { throw new Error('toJSON blew up'); },
+    });
+    const reason = fatal.mock.calls[0][0].reason as string;
+    expect(reason).toContain('E_MADE_UP');
+  });
+
+  it('a value nothing of which can be read is logged as unreadable, and the process still exits', () => {
+    const { logger, fatal } = fakeLogger();
+    const exit = vi.fn();
+    // Every field read and key listing throws. (One whose prototype can't be
+    // read breaks the handler's own instanceof check: that is the "the
+    // error itself broke the logger" case below.)
+    const hostile = new Proxy({}, {
+      get() { throw new Error('no'); }, ownKeys() { throw new Error('no'); },
+    });
+    crashHandler(logger, exit)('unhandledRejection')(hostile);
+    expect(fatal.mock.calls[0][0].reason).toBe("'[unreadable]'");
+    expect(exit).toHaveBeenCalledWith(1);
+  });
+
+  it('binary data is logged as its size, not its bytes', () => {
+    const { logger, fatal } = fakeLogger();
+    const big = Buffer.alloc(10 * 1024 * 1024, 7);
+    crashHandler(logger, vi.fn())('unhandledRejection')({
+      code: 'E_MADE_UP', payload: big, view: new Uint8Array([1, 2, 3]), raw: new ArrayBuffer(16),
+    });
+    const reason = fatal.mock.calls[0][0].reason as string;
+    expect(reason).toContain('[Buffer 10485760 bytes]');
+    expect(reason).toContain('[Uint8Array 3 bytes]');
+    expect(reason).toContain('[ArrayBuffer 16 bytes]');
+    expect(reason.length).toBeLessThan(1000);
+  });
+
   it('the crash logger has written its line by the time the call returns', () => {
     const dir = mkdtempSync(join(tmpdir(), 'crash-logger-'));
     const file = join(dir, 'out.log');

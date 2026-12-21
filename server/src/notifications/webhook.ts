@@ -77,9 +77,9 @@ export async function sendGenericPriceAlert(
     });
 
     if (!response.ok) {
-      // TODO(debt): the receiver's reply can echo the payload (tracker name); log status and length only. See tasks/todo.md.
+      // Status and reply length only: a receiver can echo the payload (tracker name, a buy link).
       logger.error(
-        { status: response.status, body: await response.text(), trackerId: tracker.id },
+        { status: response.status, replyLength: (await response.text()).length, trackerId: tracker.id },
         'Generic webhook price alert failed',
       );
       return false;
@@ -201,9 +201,9 @@ export async function sendGenericPurchaseArm(
       body: JSON.stringify(payload),
     });
     if (!response.ok) {
-      // TODO(debt): the receiver's reply can echo the payload (tracker name); log status and length only. See tasks/todo.md.
+      // Status and reply length only: a receiver can echo the payload (tracker name, a buy link).
       logger.error(
-        { status: response.status, body: await response.text(), trackerId },
+        { status: response.status, replyLength: (await response.text()).length, trackerId },
         'Generic webhook purchase arm failed',
       );
       return false;

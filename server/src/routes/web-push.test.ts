@@ -58,6 +58,21 @@ describe('web push routes', () => {
     expect(res.body.device_label).toBe('My Phone');
   });
 
+  it('logs ids and host only, never the device label', async () => {
+    const u = seedUser();
+    const info = vi.spyOn(logger, 'info');
+    try {
+      const res = await request(makeApp(u))
+        .post('/api/web-push/subscribe').send({ ...validBody, device_label: 'Made-up phone (for Dad)' });
+      expect(res.status).toBe(201);
+      const line = info.mock.calls.find(c => c[1] === 'web_push_subscribe')!;
+      expect(Object.keys(line[0] as object).sort()).toEqual(['endpoint_host', 'subscription_id', 'user_id']);
+      expect(JSON.stringify(info.mock.calls)).not.toContain('Dad');
+    } finally {
+      info.mockRestore();
+    }
+  });
+
   it('POST /subscribe rejects malformed body', async () => {
     const u = seedUser();
     const res = await request(makeApp(u))

@@ -173,6 +173,34 @@ describe('tracker names stay out of the logs', () => {
     expect(text).not.toMatch(PRIVATE);
   });
 
+  it('a receiver that refuses and echoes the request back: the log has its status and reply length, never the text', async () => {
+    const BUY = 'https://prices.example/buy/MadeUpCapabilityT0ken';
+    vi.mocked(notifyFetch).mockImplementation(async (_url, init) =>
+      new Response(`refused: ${String(init?.body)}`, { status: 400 }));
+    const text = await loggedDuring(() => firePurchaseArm(
+      LABEL, 80, 100, BUY, { ...ARM_CHANNELS, email: undefined } as never, userId, 42,
+    ));
+    expect(text).toContain('Discord purchase-arm failed');
+    expect(text).toContain('ntfy purchase-arm failed');
+    expect(text).toContain('Generic webhook purchase arm failed');
+    expect(text.match(/"status":400,"replyLength":\d+/g)).toHaveLength(2); // ntfy, webhook
+    expect(text).not.toMatch(PRIVATE);
+    expect(text).not.toContain('MadeUpCapabilityT0ken');
+    expect(text).not.toContain('refused:');
+  });
+
+  it("a webhook price alert a receiver refuses logs its status and reply length, not the echoed name", async () => {
+    const { sendGenericPriceAlert } = await import('../notifications/webhook.js');
+    vi.mocked(notifyFetch).mockImplementation(async (_url, init) =>
+      new Response(`refused: ${String(init?.body)}`, { status: 422 }));
+    const t = createTracker({ name: LABEL, url: URL, threshold_price: 100, user_id: userId });
+    const text = await loggedDuring(() => sendGenericPriceAlert(t, 80, 'https://hooks.example/made-up'));
+    expect(text).toContain('Generic webhook price alert failed');
+    expect(text).toMatch(/"status":422,"replyLength":\d+/);
+    expect(text).not.toMatch(PRIVATE);
+    expect(text).not.toContain('refused:');
+  });
+
   it('a purchase-arm request that throws, or a bad ntfy URL, logs the tracker id, not its name', async () => {
     vi.mocked(notifyFetch).mockRejectedValue(new Error('made-up connection reset'));
     const text = await loggedDuring(() => firePurchaseArm(
