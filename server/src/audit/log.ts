@@ -29,6 +29,8 @@ export const AUDIT_EVENTS = [
   'user.reactivated',
   'user.role_changed',
   'user.deleted',
+  // Inactive accounts: back after being paused (detail: why it was paused)
+  'user.unpaused',
   // Admin changes to server state
   'agent_key.created',
   'agent_key.revoked',

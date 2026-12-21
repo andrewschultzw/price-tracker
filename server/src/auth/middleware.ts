@@ -1,6 +1,7 @@
 import type { Request, Response, NextFunction } from 'express';
 import { verifyAccessToken, type TokenPayload } from './tokens.js';
 import { getAuthStateById, sessionIsLive } from '../db/user-queries.js';
+import { noteUserSeen, type SeenState } from './last-seen.js';
 
 declare global {
   namespace Express {
@@ -35,7 +36,7 @@ declare global {
  */
 export function authenticateAccessToken(
   token: string,
-): { user: TokenPayload; mustChangePassword: boolean } | null {
+): { user: TokenPayload; mustChangePassword: boolean; seen: SeenState } | null {
   let claims: TokenPayload;
   try {
     claims = verifyAccessToken(token);
@@ -51,6 +52,7 @@ export function authenticateAccessToken(
   return {
     user: { userId: row.id, email: row.email, role: row.role, tv, sid },
     mustChangePassword: row.must_change_password === 1,
+    seen: { id: row.id, last_seen_at: row.last_seen_at, paused_at: row.paused_at, paused_reason: row.paused_reason },
   };
 }
 
@@ -75,7 +77,8 @@ function sessionMiddleware(allowPasswordChange: boolean) {
   return (req: Request, res: Response, next: NextFunction): void => {
     // If an earlier middleware (e.g., apiKeyMiddleware) has already set
     // req.user, skip the cookie check — the request is already
-    // authenticated (and apiKeyMiddleware applies the same flag check).
+    // authenticated (and apiKeyMiddleware applies the same flag check, and
+    // records the visit, noteUserSeen).
     // req.user is set below only after every check has passed, so a refused
     // request never carries a half-checked user to anything after it.
     if (req.user) {
@@ -100,6 +103,7 @@ function sessionMiddleware(allowPasswordChange: boolean) {
       return;
     }
     req.user = auth.user;
+    noteUserSeen(req, auth.seen);
     next();
   };
 }

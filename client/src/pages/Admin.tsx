@@ -182,6 +182,7 @@ export default function Admin() {
                 <th className="px-4 py-3 font-medium">Role</th>
                 <th className="px-4 py-3 font-medium">Status</th>
                 <th className="px-4 py-3 font-medium text-right">Trackers</th>
+                <th className="px-4 py-3 font-medium">Last seen</th>
                 <th className="px-4 py-3 font-medium">Actions</th>
               </tr>
             </thead>
@@ -198,14 +199,20 @@ export default function Admin() {
                     </span>
                   </td>
                   <td className="px-4 py-3">
-                    <span className={`text-xs font-medium px-2 py-1 rounded ${
-                      user.is_active ? 'bg-success/20 text-success' : 'bg-danger/20 text-danger'
+                    {/* Deactivated wins: an admin's choice, and it holds even while paused. */}
+                    <span title={user.is_active && user.paused_at ? "Paused for inactivity: their trackers aren't checked until they next sign in" : undefined}
+                      className={`text-xs font-medium px-2 py-1 rounded ${
+                      !user.is_active ? 'bg-danger/20 text-danger'
+                        : user.paused_at ? 'bg-warning/15 text-warning' : 'bg-success/20 text-success'
                     }`}>
-                      {user.is_active ? 'Active' : 'Inactive'}
+                      {!user.is_active ? 'Inactive' : user.paused_at ? 'Paused' : 'Active'}
                     </span>
                   </td>
                   <td className="px-4 py-3 text-right text-text font-medium tabular-nums">
                     {user.tracker_count ?? 0}
+                  </td>
+                  <td className="px-4 py-3 text-text-muted tabular-nums">
+                    {user.last_seen_at ? new Date(user.last_seen_at.replace(' ', 'T') + 'Z').toLocaleDateString() : 'Never'}
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-1">

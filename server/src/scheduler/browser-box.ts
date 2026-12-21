@@ -27,6 +27,7 @@ import {
   updateTrackerUrl,
   refreshTrackerAggregates,
   getSetting,
+  OWNER_RUNS_SQL,
 } from '../db/queries.js';
 import type { TrackerUrl } from '../db/queries.js';
 import { extractFromHtml } from '../scraper/extractor.js';
@@ -417,7 +418,8 @@ export function syncBrowserBoxRouting(now: number, s: BrowserBoxSettings = brows
 /**
  * Give every box seller that has no open job its next one: later today if it
  * hasn't had a check today, otherwise tomorrow, at a random daytime minute.
- * Skips paused or purchased trackers and dormant sellers until their retry.
+ * Skips paused or purchased trackers, trackers whose owner is deactivated or
+ * paused for inactivity, and dormant sellers until their retry.
  */
 export function planBrowserJobs(now: number, rand: () => number = Math.random, s: BrowserBoxSettings = browserBoxSettings()): number {
   if (!s.enabled) return 0;
@@ -429,6 +431,7 @@ export function planBrowserJobs(now: number, rand: () => number = Math.random, s
      JOIN trackers t ON t.id = tu.tracker_id
      WHERE tu.fetch_via = 'browser_box'
        AND t.status NOT IN ('paused','purchased')
+       AND ${OWNER_RUNS_SQL}
        AND NOT EXISTS (SELECT 1 FROM browser_jobs j WHERE j.tracker_url_id = tu.id
                          AND j.state IN ('queued','claimed','waiting_human'))`,
   ).all() as { id: number; url: string; status: string; next_retry_at: string | null; last_load_ms: number | null }[];
@@ -596,6 +599,7 @@ export function claimBrowserJob(now: number, rand: () => number = Math.random, s
      JOIN trackers t ON t.id = tu.tracker_id
      WHERE j.state = 'queued' AND j.not_before_ms <= ?
        AND tu.fetch_via = 'browser_box' AND t.status NOT IN ('paused','purchased')
+       AND ${OWNER_RUNS_SQL}
      ORDER BY j.not_before_ms, j.id`,
   ).all(now) as (BrowserJob & { url: string })[];
 

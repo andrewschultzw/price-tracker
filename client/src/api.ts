@@ -1013,6 +1013,7 @@ export const AUDIT_EVENTS = [
   'api_token.created', 'api_token.revoked', 'api_key.shared_refused',
   'user.registered', 'invite.created', 'invite.used',
   'user.deactivated', 'user.reactivated', 'user.role_changed', 'user.deleted',
+  'user.unpaused',
   'agent_key.created', 'agent_key.revoked', 'browser_box.store_resumed',
 ] as const;
 export type AuditEvent = typeof AUDIT_EVENTS[number];

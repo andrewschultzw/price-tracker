@@ -4,6 +4,7 @@ import { normalizeTrackerUrl } from '../lib/normalize-url.js';
 import {
   getDueTrackerUrls,
   getTrackerUrlById,
+  ownerCheckHold,
   getTrackerById,
   updateTrackerUrl,
   updateTrackerNormalizedUrl,
@@ -537,6 +538,13 @@ export async function checkTrackerUrl(
     if (!seller) return;
     const tracker = getTrackerById(seller.tracker_id);
     if (!tracker) return;
+    // The due queries already skip these owners; this covers every other
+    // way a check starts (a queued check, recovery, a basket, purchase-arm).
+    const hold = ownerCheckHold(tracker.user_id);
+    if (hold) {
+      logger.info({ trackerId: tracker.id, trackerUrlId: seller.id, userId: tracker.user_id, hold }, 'check_skipped_owner_held');
+      return;
+    }
 
     const channels = getEnabledChannels(tracker.user_id);
 

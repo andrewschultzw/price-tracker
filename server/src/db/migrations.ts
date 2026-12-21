@@ -1636,6 +1636,39 @@ const migrations: Migration[] = [
       logger.info({ removed }, 'Unused invites whose inviter is gone removed');
     },
   },
+  {
+    version: 46,
+    description: 'users: last_seen_at, and a paused state for inactive accounts',
+    up: () => {
+      // last_seen_at: the day of the user's newest authenticated request
+      // (auth/middleware.ts), written at most once a day. Existing users get
+      // the deploy time: it is newer than any earlier sign-in or tracker
+      // change, so nobody counts as inactive until 60 days after the deploy.
+      // A user made later starts NULL until their first request.
+      // paused_at / paused_reason ('inactive' or 'link'): a paused user's
+      // trackers aren't checked; any authenticated request unpauses them.
+      // Separate from is_active (an admin's deactivation), which refuses
+      // every sign-in before the unpause can run.
+      // inactivity_reminded_at: when the 60-day reminder went out.
+      // Idempotent: some migration tests re-run later migrations.
+      const db = getDb();
+      const cols = (db.pragma('table_info(users)') as { name: string }[]).map(c => c.name);
+      if (!cols.includes('last_seen_at')) {
+        db.exec(`ALTER TABLE users ADD COLUMN last_seen_at TEXT`);
+        const backfilled = db.prepare(`UPDATE users SET last_seen_at = datetime('now') WHERE last_seen_at IS NULL`).run().changes;
+        logger.info({ backfilled }, 'Existing users given last_seen_at = deploy time');
+      }
+      if (!cols.includes('paused_at')) {
+        db.exec(`ALTER TABLE users ADD COLUMN paused_at TEXT`);
+      }
+      if (!cols.includes('paused_reason')) {
+        db.exec(`ALTER TABLE users ADD COLUMN paused_reason TEXT CHECK (paused_reason IN ('inactive', 'link'))`);
+      }
+      if (!cols.includes('inactivity_reminded_at')) {
+        db.exec(`ALTER TABLE users ADD COLUMN inactivity_reminded_at TEXT`);
+      }
+    },
+  },
 ];
 
 /**
