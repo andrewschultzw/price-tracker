@@ -11,7 +11,7 @@ One PR each, in this order, each with its own review. Each item's full debt line
    - an alert-send failure is logged, not lost.
 
    Also draft the wording for a held read's alert ("doesn't say its read was held") in this PR, for review.
-3. **Receiver replies and labels out of logs** ("logs the receiver's reply text", "other user-chosen labels are still logged"). Log status, length and ids only.
+3. Done (#168, `fix/crash-log-lows`): **Receiver replies and labels out of logs** ("logs the receiver's reply text", "other user-chosen labels are still logged"). Log status, length and ids only.
 4. **Regional currency** ("regional store's public page shows its prices with \"$\""). `Intl.NumberFormat` with the currency code derived from the key's domain; a US key stays "$". Cover the public page, history, Deals and the owner's views. Keep the domain-to-currency table in one place, with a test that every store in `REGIONAL_STORES` has an entry.
 5. **CSS-path timeout** ("CSS-selector page load ... has no page-wide timeout"). First check whether the scheduler already bounds a whole check; if it does, say so and lower the item's priority.
 6. Done (`fix/client-auth-and-put-url`): **Stale checkAuth** ("slow page-load check (`AuthContext.checkAuth`)"). A request-generation guard so a stale failure can't sign the user out over a sign-in.
@@ -336,7 +336,7 @@ extracts. Off unless `BROWSER_BOX_ENABLED=true`.
   - L1: a non-Error crash reason (and an Error's own fields) logged fields named as secrets (authorization, cookie, token, password) as they were. They are now redacted.
   - L3: a top-level toJSON that throws lost the whole reason; the reason's own fields are logged instead.
   - L4: a Buffer in a crash reason expanded to every byte; binary data in a reason is now logged as its size.
-  - L5: a `Transfer-Encoding: gzip, chunked` request went on as `chunked` only; the codings are now forwarded as sent.
+  - L5: a `Transfer-Encoding: gzip, chunked` request went on as `chunked` only; every coding is now forwarded, rebuilt as a clean list ending in `chunked`, and a request with a coding that isn't a plain token is refused with a 400.
 - `fix/crash-log-lows` review (round 1, Lows, not built):
   - Secret spellings not redacted: `pass` (nodemailer's `auth.pass`), `pwd`, `passphrase`, `secretKey`, `vapidPrivateKey`, `apiKeys`, `tokens`, `cookies`, `sid`, `jwt`, `bearer`, `credential`; and header pairs held as values (`rawHeaders: ['Authorization', '...']`). No app path logs these today. Cheap additions: `pass`, `pwd`, `passphrase`, `cookies`, a `(secret|private)key$` suffix.
   - A Buffer inside a logged `err` still logs byte by byte (the size-only form is for crash reasons only; pre-existing).
@@ -345,6 +345,11 @@ extracts. Off unless `BROWSER_BOX_ENABLED=true`.
 - #167 review (BigBoss, Lows, not built):
   - The audit test (`audit/audit.test.ts`) can time out under load; give it a longer timeout.
   - An existing race in sign-up lets two people use one invite code at once (the check and `markInviteUsed` aren't one atomic step).
+- #168 review (BigBoss, Lows, not built):
+  - More secret spellings to redact: `cookies`, `rawHeaders` name/value pairs, `secretKey`, `vapidPrivateKey`, `pass` (overlaps the round-1 list above).
+  - scrubValue walks every getter of a crash reason with no limit on how many (pre-existing).
+  - The egress proxy's replies: an upstream `Transfer-Encoding: gzip, chunked` reply reaches the browser with the gzip coding lost (pre-existing; requests were fixed in #168).
+  - Discord failure logs dropped Discord's own error code along with the reply text. Restore it: it is Discord's code, not user content.
 - [ ] Note (#164 review L2, Low, not fixed): if stdout blocks for good (journald wedged), the crash logger's synchronous write blocks before the 1 s exit backstop is armed, so the process hangs instead of exiting. Arming the timer first wouldn't help: a blocked synchronous write holds the event loop, so the timer can't fire. A real fix is a watchdog outside the event loop (systemd `WatchdogSec` with sd_notify pings). Theoretical; not worth it now.
 - [ ] Note (#164 review L6, Nit, not fixed): the router-stack walk in `app.test.ts` can't see a non-async function that returns a promise, a mounted sub-app or a `router.param` callback. The test documents the last two; the app uses none today.
 - [ ] Note (#164 review L4, Nit, not fixed): a Map whose keys are objects logs them as `[object Object]`, and two such keys can collide (one is lost). Errors' Buffer fields still log in full (kept by design, see `no-request-body-in-logs.test.ts`).
