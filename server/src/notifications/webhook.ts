@@ -15,6 +15,7 @@ import { notifyFetch, sendFailureMessage } from '../net/egress.js';
  *     "tracker": { "id", "name", "url", "threshold_price" },
  *     "current_price": number | null,
  *     "savings": number | null,     // price_drop only
+ *     "price_unconfirmed": boolean, // price_drop only: read from the whole page, far from the usual price
  *     "error": string | null,       // tracker_error only
  *     "consecutive_failures": number | null,
  *     "timestamp": ISO-8601 string
@@ -38,6 +39,8 @@ export async function sendGenericPriceAlert(
   low?: { tier: string; context: string } | null,
   // The price's store's currency (lib/currency.ts); every amount here is in it.
   currency: string = 'USD',
+  // A held read (notifications/held-read.ts): sent as price_unconfirmed.
+  held: boolean = false,
 ): Promise<boolean> {
   // Record-low alerts (phase 1) fire without a threshold; all others need one.
   if (!tracker.threshold_price && !low) return false;
@@ -71,6 +74,10 @@ export async function sendGenericPriceAlert(
       consecutive_failures: null,
       ai_commentary: aiCommentary || null,
       confidence: confidence ? { level: confidence.level, reasons: confidence.reasons } : null,
+      // Additive: true when the price was read from the whole page and is far
+      // from the store's usual listed price, so the page may no longer show
+      // the product (notifications/held-read.ts).
+      price_unconfirmed: held,
       timestamp: new Date().toISOString(),
     };
 

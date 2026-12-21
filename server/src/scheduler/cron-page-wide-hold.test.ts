@@ -19,6 +19,23 @@ vi.mock('../notifications/discord.js', () => ({
   sendDiscordErrorAlert: vi.fn().mockResolvedValue(true),
   sendDiscordPurchaseArm: vi.fn().mockResolvedValue(true),
 }));
+// The other channels' price alerts, for the test that every channel hears a read was held.
+vi.mock('../notifications/ntfy.js', async importOriginal => ({
+  ...(await importOriginal<typeof import('../notifications/ntfy.js')>()),
+  sendNtfyPriceAlert: vi.fn().mockResolvedValue(true),
+}));
+vi.mock('../notifications/webhook.js', async importOriginal => ({
+  ...(await importOriginal<typeof import('../notifications/webhook.js')>()),
+  sendGenericPriceAlert: vi.fn().mockResolvedValue(true),
+}));
+vi.mock('../notifications/web-push.js', async importOriginal => ({
+  ...(await importOriginal<typeof import('../notifications/web-push.js')>()),
+  sendWebPushPriceAlert: vi.fn().mockResolvedValue(true),
+}));
+vi.mock('../notifications/email-outbox.js', async importOriginal => ({
+  ...(await importOriginal<typeof import('../notifications/email-outbox.js')>()),
+  enqueueEmailAlert: vi.fn().mockReturnValue(true),
+}));
 
 import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
@@ -31,6 +48,11 @@ import { checkTrackerUrl } from './cron.js';
 import { fetchPageContent } from '../scraper/browser.js';
 import { callClaudeJson } from '../ai/client.js';
 import { sendDiscordPriceAlert, sendDiscordPurchaseArm } from '../notifications/discord.js';
+import { sendNtfyPriceAlert } from '../notifications/ntfy.js';
+import { sendGenericPriceAlert } from '../notifications/webhook.js';
+import { sendWebPushPriceAlert } from '../notifications/web-push.js';
+import { enqueueEmailAlert } from '../notifications/email-outbox.js';
+import { upsertWebPushSubscription } from '../db/queries.js';
 import { logger } from '../logger.js';
 
 /**
@@ -159,6 +181,33 @@ describe('a page-wide read far from the seller\'s structured price is held off p
       expect(fields).toEqual({ trackerId: tracker, trackerUrlId: seller, strategy: 'css-patterns', ratio: 0.167, priceCents: 500, baselineCents: 3000, baselineAt: expect.any(String) });
       expect(JSON.stringify(fields)).not.toContain('example');
     }
+  });
+
+  it("every channel's alert from a held read is marked held; from a plain read, none is", async () => {
+    for (const channel of ['ntfy', 'webhook', 'email', 'web_push']) setSetting(`${channel}_cooldown_hours`, '0', owner);
+    setSetting('ntfy_url', 'https://ntfy.example.test/made-up-topic', owner);
+    setSetting('generic_webhook_url', 'https://hooks.example.test/made-up', owner);
+    setSetting('email_recipient', 'widget-fan@example.test', owner);
+    upsertWebPushSubscription({ user_id: owner, endpoint: 'https://push.example.test/E1', p256dh_key: 'P', auth_key: 'A', device_label: null, user_agent: null });
+    // The held flag each channel was given, per alert.
+    const heldFlags = () => ({
+      discord: vi.mocked(sendDiscordPriceAlert).mock.calls.map(c => c[8]),
+      ntfy: vi.mocked(sendNtfyPriceAlert).mock.calls.map(c => c[9]),
+      webhook: vi.mocked(sendGenericPriceAlert).mock.calls.map(c => c[8]),
+      email: vi.mocked(enqueueEmailAlert).mock.calls.map(c => c[0].held),
+      web_push: vi.mocked(sendWebPushPriceAlert).mock.calls.map(c => c[8]),
+    });
+
+    await structuredAt30();
+    for (let i = 0; i < 3; i++) await readAt(goneHtml('5.00'));
+    const held = heldFlags();
+    expect(held.discord.length).toBeGreaterThan(0);
+    for (const flags of Object.values(held)) expect(flags).toEqual(held.discord.map(() => true));
+
+    vi.clearAllMocks();
+    await readAt(productHtml('15.00')); // structured: a new baseline, not held
+    expect(sources().at(-1)).toBe('json-ld');
+    expect(heldFlags()).toEqual({ discord: [false], ntfy: [false], webhook: [false], email: [false], web_push: [false] });
   });
 
   it('an alert the plausibility guard confirms on a second suspicious read is recorded as held, and stays off Deals', async () => {
