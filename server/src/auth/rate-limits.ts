@@ -1,6 +1,7 @@
 import type { Express, Request } from 'express';
 import rateLimit from 'express-rate-limit';
 import { logger } from '../logger.js';
+import { audit } from '../audit/log.js';
 
 /** Renewals allowed per client IP per minute. */
 export const REFRESH_LIMIT_PER_MINUTE = 60;
@@ -53,6 +54,17 @@ export function mountAuthRateLimits(app: Express): void {
     message: { error: 'Too many attempts, please try again later' },
     standardHeaders: true,
     legacyHeaders: false,
+    handler: (req, res, _next, options) => {
+      // A refused sign-in never reaches the login route, so it is audited
+      // here: once per address per window (the first refusal), not once per
+      // request, so a flood of guesses writes one row. The address is the
+      // row's IP; the account isn't named (the body isn't read here).
+      const info = (req as Request & { rateLimit?: { used: number; limit: number } }).rateLimit;
+      if (routePath(req) === '/login' && info && info.used === info.limit + 1) {
+        audit(req, { event: 'auth.login_failed', detail: `rate limited (${info.limit} attempts per 15 minutes)` });
+      }
+      res.status(options.statusCode).json(options.message);
+    },
   });
 
   const refreshLimiter = rateLimit({

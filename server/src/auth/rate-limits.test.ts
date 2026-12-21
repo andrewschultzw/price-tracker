@@ -119,3 +119,35 @@ describe('renewal rate limit', () => {
     expect((await post(spelling)).status).toBe(429);
   });
 });
+
+describe('a rate-limited sign-in is audited', () => {
+  const rows = () => getDb().prepare(
+    "SELECT event, ip, detail, actor_user_id, target_id FROM audit_log WHERE detail LIKE 'rate limited%' ORDER BY id",
+  ).all();
+
+  it('once per address per window (the first refusal), with its address and no account; the 429 is unchanged', async () => {
+    const login = (ip: string) => request(app).post('/api/auth/login').set('X-Forwarded-For', ip)
+      .send({ email: 'pat@example.test', password: 'wrong-password' });
+    for (let i = 0; i < 5; i++) expect((await login(A)).status).toBe(401);
+    expect(rows()).toEqual([]);
+
+    const refused = await login(A);
+    expect(refused.status).toBe(429);
+    expect(refused.body).toEqual({ error: 'Too many attempts, please try again later' });
+    for (let i = 0; i < 10; i++) expect((await login(A)).status).toBe(429);
+    for (let i = 0; i < 6; i++) await login(B);
+
+    expect(rows()).toEqual([
+      { event: 'auth.login_failed', ip: A, detail: 'rate limited (5 attempts per 15 minutes)', actor_user_id: null, target_id: null },
+      { event: 'auth.login_failed', ip: B, detail: 'rate limited (5 attempts per 15 minutes)', actor_user_id: null, target_id: null },
+    ]);
+  });
+
+  it('a refused sign-up is not a sign-in: no row', async () => {
+    const register = () => request(app).post('/api/auth/register').set('X-Forwarded-For', A)
+      .send({ email: 'pat@example.test', password: 'made-up-password', display_name: 'Pat' });
+    for (let i = 0; i < 6; i++) await register();
+    expect((await register()).status).toBe(429);
+    expect(rows()).toEqual([]);
+  });
+});
