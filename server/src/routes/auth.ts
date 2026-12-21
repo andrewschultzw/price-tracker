@@ -166,8 +166,10 @@ router.post('/register', asyncRoute(async (req: Request, res: Response) => {
     });
   } catch (err) {
     if (err instanceof InviteTakenError) {
-      logger.info({ inviteId }, 'Sign-up refused: its invite was used meanwhile');
-      res.status(400).json({ error: 'Invite code has already been used' });
+      // Used by another sign-up meanwhile, or revoked: the same answers as the check above.
+      const revoked = invite_code === undefined || !getInviteByCode(invite_code);
+      logger.info({ inviteId, revoked }, 'Sign-up refused: its invite was used or revoked meanwhile');
+      res.status(400).json({ error: revoked ? 'Invalid invite code' : 'Invite code has already been used' });
       return;
     }
     throw err;

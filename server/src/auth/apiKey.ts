@@ -12,9 +12,10 @@ export const SHARED_REFUSAL_LOG_WINDOW_MS = 5 * 60 * 1000;
 
 /**
  * Per user: when a refusal was last logged, how many since were not, and the
- * password they were refused under (token_version: every password change,
- * admin reset included, bumps it). The shared key names one user, so this
- * holds one entry.
+ * user's token_version then. Every password change (an admin reset included)
+ * bumps it, and so does "end all sessions" (endAllSessions), which then also
+ * starts a new window: one early entry, harmless. The shared key names one
+ * user, so this holds one entry.
  */
 const sharedRefusals = new Map<number, { loggedAt: number; suppressed: number; tokenVersion: number }>();
 

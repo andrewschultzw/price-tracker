@@ -91,6 +91,7 @@ describe('one invite, two sign-ups at once', () => {
 
     const res = await pending;
     expect(res.status).toBe(400);
+    expect(res.body.error).toBe('Invalid invite code');
     expect(userEmails()).toEqual(['inviter@example.test']);
   });
 
