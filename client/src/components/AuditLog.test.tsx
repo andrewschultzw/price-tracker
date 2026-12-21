@@ -143,12 +143,12 @@ describe('AuditLog', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the audit log.');
     expect(err).toHaveBeenCalled();
 
-    let answer!: (r: { items: ReturnType<typeof entry>[] }) => void;
+    let answer!: (r: { total: number | null; items: ReturnType<typeof entry>[] }) => void;
     list.mockReturnValueOnce(new Promise(r => { answer = r; }));
     fireEvent.click(screen.getByRole('button', { name: 'Newer' }));
     // Cleared as soon as it is asked for, not once it arrives.
     expect(screen.queryByRole('alert')).toBeNull();
-    answer({ items: [entry()] });
+    answer({ total: null, items: [entry()] });
     await screen.findByText('1–50 of 120');
   });
 
