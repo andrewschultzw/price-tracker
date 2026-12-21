@@ -9,7 +9,7 @@ vi.mock('../logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-import { startEgressProxy, REFUSED_HEADER, type EgressProxy, type EgressProxySession } from './egress-proxy.js';
+import { startEgressProxy, forwardedTransferEncoding, REFUSED_HEADER, type EgressProxy, type EgressProxySession } from './egress-proxy.js';
 import { EgressBlockedError } from './egress.js';
 import { logger } from '../logger.js';
 
@@ -395,6 +395,45 @@ describe('egress proxy', () => {
       const firstChunk = /^([0-9a-f]+)\r\n/i.exec(body)!;
       const bytes = Buffer.from(body.slice(firstChunk[0].length, firstChunk[0].length + parseInt(firstChunk[1], 16)), 'latin1');
       expect(gunzipSync(bytes).toString()).toBe('made-up form body');
+    } finally {
+      s.end();
+      await up.close();
+    }
+  });
+
+  it.each([
+    ['chunked', 'chunked'],
+    ['CHUNKED', 'chunked'],
+    ['gzip, chunked', 'gzip, chunked'],
+    ['gzip,chunked', 'gzip, chunked'],
+    ['gzip , chunked', 'gzip, chunked'],
+    [', chunked', 'chunked'],
+    ['identity, chunked', 'chunked'],
+    ['Deflate, GZIP, chunked', 'deflate, gzip, chunked'],
+  ])('forwards Transfer-Encoding %j as %j', (sent, forwarded) => {
+    expect(forwardedTransferEncoding(sent)).toBe(forwarded);
+  });
+
+  it('a request whose odd TE spelling Node accepts goes on as a plain list, still framed chunked', async () => {
+    let seen = '';
+    const up = await rawUpstream((sock, first) => {
+      seen = first;
+      sock.on('data', d => { seen += d.toString('latin1'); });
+      setTimeout(() => sock.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok'), 100);
+    });
+    fakePublicHost('odd.example.test');
+    const s = proxy.session();
+    try {
+      const r = await rawViaProxy([
+        `POST http://odd.example.test:${up.port}/item HTTP/1.1`,
+        'Host: odd.example.test',
+        `Proxy-Authorization: ${auth(s)}`,
+        'Transfer-Encoding: , identity , CHUNKED',
+        '', '4', 'abcd', '0', '', '',
+      ].join('\r\n'));
+      expect(r.got).toMatch(/^HTTP\/1\.1 200/);
+      expect(seen).toMatch(/\r\ntransfer-encoding: chunked\r\n/i);
+      expect(seen).toContain('\r\n4\r\nabcd\r\n0\r\n\r\n');
     } finally {
       s.end();
       await up.close();

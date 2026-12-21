@@ -330,6 +330,14 @@ extracts. Off unless `BROWSER_BOX_ENABLED=true`.
   - L3: a top-level toJSON that throws lost the whole reason; the reason's own fields are logged instead.
   - L4: a Buffer in a crash reason expanded to every byte; binary data in a reason is now logged as its size.
   - L5: a `Transfer-Encoding: gzip, chunked` request went on as `chunked` only; the codings are now forwarded as sent.
+- `fix/crash-log-lows` review (round 1, Lows, not built):
+  - Secret spellings not redacted: `pass` (nodemailer's `auth.pass`), `pwd`, `passphrase`, `secretKey`, `vapidPrivateKey`, `apiKeys`, `tokens`, `cookies`, `sid`, `jwt`, `bearer`, `credential`; and header pairs held as values (`rawHeaders: ['Authorization', '...']`). No app path logs these today. Cheap additions: `pass`, `pwd`, `passphrase`, `cookies`, a `(secret|private)key$` suffix.
+  - A Buffer inside a logged `err` still logs byte by byte (the size-only form is for crash reasons only; pre-existing).
+  - scrubValue: when a top-level toJSON throws, the function itself stays in the output (fine for `inspect`, its only caller; `JSON.stringify` of it would throw). A toJSON that is a throwing getter makes the whole value "[unreadable]" rather than falling back to its fields.
+  - Over-redaction: a boolean such as `hasToken` is redacted.
+- #167 review (BigBoss, Lows, not built):
+  - The audit test (`audit/audit.test.ts`) can time out under load; give it a longer timeout.
+  - An existing race in sign-up lets two people use one invite code at once (the check and `markInviteUsed` aren't one atomic step).
 - [ ] Note (#164 review L2, Low, not fixed): if stdout blocks for good (journald wedged), the crash logger's synchronous write blocks before the 1 s exit backstop is armed, so the process hangs instead of exiting. Arming the timer first wouldn't help: a blocked synchronous write holds the event loop, so the timer can't fire. A real fix is a watchdog outside the event loop (systemd `WatchdogSec` with sd_notify pings). Theoretical; not worth it now.
 - [ ] Note (#164 review L6, Nit, not fixed): the router-stack walk in `app.test.ts` can't see a non-async function that returns a promise, a mounted sub-app or a `router.param` callback. The test documents the last two; the app uses none today.
 - [ ] Note (#164 review L4, Nit, not fixed): a Map whose keys are objects logs them as `[object Object]`, and two such keys can collide (one is lost). Errors' Buffer fields still log in full (kept by design, see `no-request-body-in-logs.test.ts`).
