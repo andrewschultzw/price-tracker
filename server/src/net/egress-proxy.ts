@@ -283,25 +283,7 @@ export async function startEgressProxy(): Promise<EgressProxy> {
           fail(new Error(`upstream status ${String(status)} is not 100–999`));
           return;
         }
-        const replyHeaders = endToEndRawHeaders(upstreamRes.rawHeaders, upstreamRes.headers.connection);
-        // As for requests: Node takes off the chunked framing only, so a
-        // coding before it (`gzip, chunked`) is still on the bytes. Dropping
-        // the header would hand the browser gzip it doesn't know about, so
-        // the codings go back, rebuilt, ending in chunked (Node frames the
-        // reply chunked when the header ends so; for a plain chunked reply
-        // that is what it sent anyway). A list that isn't plain tokens is refused.
-        const replyTe = upstreamRes.headers['transfer-encoding'];
-        if (typeof replyTe === 'string') {
-          const te = forwardedTransferEncoding(replyTe);
-          if (te === null) {
-            upstreamRes.resume();
-            upstream.destroy();
-            fail(new Error('upstream Transfer-Encoding is not a plain list of codings'));
-            return;
-          }
-          replyHeaders.push('Transfer-Encoding', te);
-        }
-        res.writeHead(status, replyHeaders);
+        res.writeHead(status, endToEndRawHeaders(upstreamRes.rawHeaders, upstreamRes.headers.connection));
         // A body cut short (a reset, or the upstream closing mid-body) is a
         // failure too, and fail cuts the browser's reply. Not pipeline: it
         // would destroy the reply itself first, which reads as the browser
