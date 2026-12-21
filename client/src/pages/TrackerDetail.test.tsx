@@ -125,6 +125,16 @@ describe('TrackerDetail: price history download', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
     expect(api.downloadPriceHistory).toHaveBeenCalledTimes(2)
   })
+
+  it('shows no failure when the session is over (the page is on its way to sign in)', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.mocked(api.downloadPriceHistory).mockRejectedValueOnce(new api.SessionExpiredError())
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'CSV' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'CSV' })).toBeEnabled())
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(logged).not.toHaveBeenCalledWith('tracker detail: export failed', expect.anything())
+  })
 })
 
 describe("TrackerDetail: prices in the store's currency", () => {

@@ -42,7 +42,38 @@ async function authedFetch(url: string, init?: RequestInit): Promise<Response> {
   }
   // A full page load, so the page to come back to rides in the URL (?next=).
   window.location.href = loginUrlReturningTo(window.location.pathname + window.location.search);
-  throw new Error('Session expired');
+  throw new SessionExpiredError();
+}
+
+/**
+ * Thrown by a signed-in call whose session is over, after the page has
+ * been sent to sign in: the page is going away, so a caller shows no
+ * error of its own for it.
+ */
+export class SessionExpiredError extends Error {
+  constructor() {
+    super('Session expired');
+    this.name = 'SessionExpiredError';
+  }
+}
+
+/**
+ * The file name a Content-Disposition header gives: `filename*` (RFC 6266,
+ * UTF-8 and percent-encoded, RFC 5987) when it is there and readable, else
+ * the plain `filename`. Null when it names none.
+ */
+export function dispositionFilename(header: string | null): string | null {
+  if (!header) return null;
+  const extended = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(header)?.[1];
+  if (extended) {
+    try {
+      return decodeURIComponent(extended.trim());
+    } catch (err) {
+      // A broken percent-encoding: the plain name, if any, below.
+      console.warn('Content-Disposition filename* is not valid percent-encoding', err);
+    }
+  }
+  return /filename\s*=\s*"([^"]+)"/i.exec(header)?.[1] ?? /filename\s*=\s*([^;\s"]+)/i.exec(header)?.[1] ?? null;
 }
 
 /**
@@ -54,7 +85,7 @@ export async function downloadPriceHistory(trackerId: number, format: 'csv' | 'j
   const res = await authedFetch(`${BASE}/trackers/${trackerId}/export?format=${format}`);
   if (!res.ok) throw await failure(res);
   const blob = await res.blob();
-  const named = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1];
+  const named = dispositionFilename(res.headers.get('Content-Disposition'));
   const href = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = href;
