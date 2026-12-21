@@ -159,7 +159,8 @@ export interface User {
 export interface InviteCode {
   id: number;
   code: string;
-  created_by: number;
+  /** Null once the user who made it was deleted. */
+  created_by: number | null;
   used_by: number | null;
   expires_at: string | null;
   created_at: string;

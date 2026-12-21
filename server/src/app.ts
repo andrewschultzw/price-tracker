@@ -10,7 +10,7 @@ import authRoutes from './routes/auth.js';
 import passwordResetRoutes from './routes/password-reset.js';
 import { mountAdminPasswordResets } from './routes/admin-password-resets.js';
 import { mountAuthRateLimits } from './auth/rate-limits.js';
-import adminRoutes, { mountResetPassword } from './routes/admin.js';
+import adminRoutes, { mountResetPassword, mountAdminAudit } from './routes/admin.js';
 import trackerRoutes from './routes/trackers.js';
 import priceRoutes from './routes/prices.js';
 import settingsRoutes from './routes/settings.js';
@@ -160,6 +160,7 @@ export function createApp(): express.Express {
   mountAdminFeedback(app);
   // Likewise cookie-only, and before the general admin mount.
   mountResetPassword(app);
+  mountAdminAudit(app);
   mountAdminPasswordResets(app);
   app.use('/api/admin', apiKeyMiddleware, authMiddleware, adminMiddleware, adminRoutes);
   app.use('/api/projects', apiKeyMiddleware, authMiddleware, projectsRoutes);

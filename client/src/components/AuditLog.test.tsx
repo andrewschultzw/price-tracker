@@ -91,8 +91,8 @@ describe('AuditLog', () => {
     await waitFor(() => expect(list).toHaveBeenLastCalledWith({ event: 'password.admin_reset', userId: 2, limit: 50, offset: 0 }));
   });
 
-  it('pages: Newer is off on the first page, Older is off on the last', async () => {
-    list.mockResolvedValue({ total: 60, items: [entry()] });
+  it('pages: Newer is off on the first page, Older is off on the last (later pages bring no total)', async () => {
+    list.mockImplementation(async opts => ({ total: opts?.offset ? null : 60, items: [entry()] }));
     render(<AuditLog users={users} />);
     await screen.findByText('1–50 of 60');
     expect(screen.getByRole('button', { name: 'Newer' })).toBeDisabled();

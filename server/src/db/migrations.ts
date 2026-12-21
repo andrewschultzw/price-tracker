@@ -1535,6 +1535,51 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 43,
+    description: 'invite_codes: deleting a user no longer fails on the invites they made or used',
+    up: () => {
+      // v1 made both columns plain REFERENCES users(id), so with foreign keys
+      // on, deleting a user who made or used an invite failed.
+      // - created_by ON DELETE SET NULL: an invite someone else used stays,
+      //   as the record of that sign-up. (deleteUser removes the deleted
+      //   user's unused invites first: they shouldn't let anyone in later.)
+      // - used_by ON DELETE CASCADE: not SET NULL, which would make the code
+      //   look unused and let it sign someone up again. The row goes with
+      //   the user who used it; the audit log keeps invite.used.
+      // SQLite can't change a foreign key in place, so the table is rebuilt.
+      // Nothing references invite_codes, so dropping the old one touches no
+      // other table. Its AUTOINCREMENT counter is carried over: invite ids
+      // appear in the audit log and must not be handed out twice.
+      const db = getDb();
+      // No table: a migration test's partial schema.
+      if ((db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'invite_codes'").get() as { n: number }).n === 0) return;
+      db.exec(`
+        CREATE TABLE invite_codes_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          code TEXT UNIQUE NOT NULL,
+          created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+          used_by INTEGER REFERENCES users(id) ON DELETE CASCADE,
+          expires_at TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        INSERT INTO invite_codes_new (id, code, created_by, used_by, expires_at, created_at)
+          SELECT id, code, created_by, used_by, expires_at, created_at FROM invite_codes;
+        -- sqlite_sequence has no key on name: update the copy's row (made
+        -- by the INSERT above when it copied any rows), else add one.
+        UPDATE sqlite_sequence
+          SET seq = MAX(seq, COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'invite_codes'), 0))
+          WHERE name = 'invite_codes_new';
+        INSERT INTO sqlite_sequence (name, seq)
+          SELECT 'invite_codes_new', seq FROM sqlite_sequence
+          WHERE name = 'invite_codes' AND NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'invite_codes_new');
+        DROP TABLE invite_codes;
+        ALTER TABLE invite_codes_new RENAME TO invite_codes;
+        CREATE INDEX IF NOT EXISTS idx_invite_codes_created_by ON invite_codes(created_by);
+        CREATE INDEX IF NOT EXISTS idx_invite_codes_used_by ON invite_codes(used_by);
+      `);
+    },
+  },
 ];
 
 /**

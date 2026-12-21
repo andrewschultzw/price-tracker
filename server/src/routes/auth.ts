@@ -117,6 +117,8 @@ router.post('/register', asyncRoute(async (req: Request, res: Response) => {
 
   const userCount = getUserCount();
   const isFirstUser = userCount === 0;
+  // The invite checked below, by id: the audit row names it, never its code.
+  let inviteId: number | null = null;
 
   if (isFirstUser) {
     if (!reqSetupToken || reqSetupToken !== setupToken) {
@@ -142,6 +144,7 @@ router.post('/register', asyncRoute(async (req: Request, res: Response) => {
       res.status(400).json({ error: 'Invite code has expired' });
       return;
     }
+    inviteId = invite.id;
   }
 
   if (getUserByEmail(email)) {
@@ -163,9 +166,7 @@ router.post('/register', asyncRoute(async (req: Request, res: Response) => {
   });
   if (!isFirstUser && invite_code) {
     markInviteUsed(invite_code, user.id);
-    // The invite's id, never its code.
-    const usedInvite = getInviteByCode(invite_code);
-    audit(req, { event: 'invite.used', actorUserId: user.id, targetType: 'invite', targetId: usedInvite?.id ?? null });
+    audit(req, { event: 'invite.used', actorUserId: user.id, targetType: 'invite', targetId: inviteId });
   }
 
   if (isFirstUser) {

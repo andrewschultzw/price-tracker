@@ -206,20 +206,37 @@ router.post('/browser-box/hosts/:host/resume', (req: Request, res: Response) => 
 // route that edits or deletes a row (and the table refuses UPDATE).
 const auditQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50),
-  offset: z.coerce.number().int().min(0).default(0),
+  // Past this SQLite can't bind the number (and it is far past any row).
+  offset: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0),
   event: z.enum(AUDIT_EVENTS).optional(),
-  user_id: z.coerce.number().int().positive().optional(),
+  user_id: z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
 });
 
-router.get('/audit', (req: Request, res: Response) => {
+const auditRouter = Router();
+
+auditRouter.get('/', (req: Request, res: Response) => {
   const parsed = auditQuerySchema.safeParse(req.query);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.flatten() });
     return;
   }
   const { limit, offset, event, user_id } = parsed.data;
-  res.json(listAudit({ limit, offset, event, userId: user_id }));
+  // The total (a count over every matching row) only with the first page:
+  // the page keeps it while paging through the same filters.
+  res.json(listAudit({ limit, offset, event, userId: user_id, withTotal: offset === 0 }));
 });
+
+/**
+ * Mount the audit log on a session cookie alone, like the feedback inbox and
+ * the admin password reset: no API-key middleware, and cookieOnly refuses a
+ * key. The log holds every user's sign-in history and IP addresses. An API
+ * key is a long-lived secret kept in scripts and the browser extension, none
+ * of which need this, so a leaked admin key should not be able to read it.
+ * Must come before the general /api/admin mount (see mountResetPassword).
+ */
+export function mountAdminAudit(app: Express): void {
+  app.use('/api/admin/audit', cookieOnly, authMiddleware, adminMiddleware, auditRouter);
+}
 
 /**
  * Mount the admin password reset on a session cookie alone: no API-key

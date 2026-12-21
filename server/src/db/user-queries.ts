@@ -37,7 +37,8 @@ export interface AdminUserRow extends SafeUser {
 export interface InviteCode {
   id: number;
   code: string;
-  created_by: number;
+  /** Null once the user who made it was deleted (v43). */
+  created_by: number | null;
   used_by: number | null;
   expires_at: string | null;
   created_at: string;
@@ -130,12 +131,18 @@ export function updateUser(id: number, data: Partial<{ role: string; is_active: 
   return getSafeUserById(id);
 }
 
-// TODO(debt): fails with a foreign-key error for a user who used or made an
-// invite (invite_codes.used_by and created_by have no ON DELETE). See
-// tasks/todo.md, "Small follow-ups".
+/**
+ * Delete a user and, first, their unused invites: an invite from someone who
+ * no longer has an account shouldn't let anyone in later. The rest follows
+ * the foreign keys (v43): invites they made that others used keep the row
+ * with no inviter; the invite they signed up with goes with them.
+ */
 export function deleteUser(id: number): boolean {
-  const result = getDb().prepare('DELETE FROM users WHERE id = ?').run(id);
-  return result.changes > 0;
+  const db = getDb();
+  return db.transaction(() => {
+    db.prepare('DELETE FROM invite_codes WHERE created_by = ? AND used_by IS NULL').run(id);
+    return db.prepare('DELETE FROM users WHERE id = ?').run(id).changes > 0;
+  })();
 }
 
 export function getActiveAdminCount(): number {
