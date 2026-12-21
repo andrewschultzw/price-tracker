@@ -11,6 +11,7 @@ import type { Confidence } from '../ai/confidence.js';
 import type { Project, BasketState, BasketMember } from '../projects/types.js';
 import { formatPriceWithCondition } from './condition-label.js';
 import { formatMoney } from '../lib/currency.js';
+import { HELD_READ_PUSH_SUFFIX } from './held-read.js';
 import { currentEgressPolicy } from '../net/egress.js';
 import { sendPush } from './web-push-send.js';
 
@@ -105,6 +106,8 @@ export async function sendWebPushPriceAlert(
   low?: { tier: string; context: string } | null,
   // The price's store's currency (lib/currency.ts); every amount here is in it.
   currency: string = 'USD',
+  // A held read (notifications/held-read.ts): marked "check the page", no deal badge.
+  held: boolean = false,
 ): Promise<boolean> {
   // Tag both the title and the body so the condition is visible whether
   // the user only sees the lock-screen preview (title) or expands.
@@ -113,11 +116,11 @@ export async function sendWebPushPriceAlert(
     ? `Down from ${formatMoney(tracker.last_price, currency)}`
     : `Now at ${formatPriceWithCondition(currentPrice, condition, currency)}`;
 
-  const prefix = confidence ? webPushBodyPrefix(confidence.level) : '';
+  const prefix = !held && confidence ? webPushBodyPrefix(confidence.level) : '';
   // Existing format keeps ` — ` between baseBody and aiCommentary so today's
   // alerts read identically. Reasons (when present) get appended with ` · `
   // per spec — they're additive, not a replacement for aiCommentary.
-  let body = `${prefix}${baseBody}`;
+  let body = `${prefix}${baseBody}${held ? HELD_READ_PUSH_SUFFIX : ''}`;
   if (low) body += ` — ${low.context}`;
   if (aiCommentary) body += ` — ${aiCommentary}`;
   if (confidence && confidence.reasons.length > 0) {

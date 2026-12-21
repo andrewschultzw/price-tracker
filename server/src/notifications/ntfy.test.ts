@@ -57,6 +57,19 @@ describe('sendNtfyPriceAlert', () => {
     expect(body.message).toContain('12-month low · typically holds ~5 days');
   });
 
+  it('a held read: [CHECK] instead of the deal badge, and the check-the-page line first', async () => {
+    const fetchSpy = mockFetch();
+    await sendNtfyPriceAlert(makeTracker(), 30, 'https://ntfy.example/topic', undefined, null, {
+      level: 'HIGH', reasons: ['12-month low'],
+    }, null, null, 'USD', true);
+    const body = JSON.parse(fetchSpy.mock.calls[0][1].body as string);
+    expect(body.title).toBe('[CHECK] Price Drop: Test');
+    expect(body.message.split('\n\n')[0]).toBe(
+      "Check the page before you buy: this price was read from the whole page and is far from the store's usual listed price, so the page may no longer show this product.",
+    );
+    expect(body.message).toContain('12-month low');
+  });
+
   it('MEDIUM confidence prefixes title with [GOOD]', async () => {
     const fetchSpy = mockFetch();
     await sendNtfyPriceAlert(makeTracker(), 30, 'https://ntfy.example/topic', undefined, null, {

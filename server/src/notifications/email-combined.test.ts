@@ -14,7 +14,7 @@ vi.mock('../logger.js', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-import { buildCombinedPriceAlertEmail, type CombinedAlertItem } from './email.js';
+import { buildCombinedPriceAlertEmail, buildPriceAlertEmail, type CombinedAlertItem } from './email.js';
 
 function item(overrides: Partial<CombinedAlertItem> = {}): CombinedAlertItem {
   return {
@@ -31,6 +31,50 @@ function item(overrides: Partial<CombinedAlertItem> = {}): CombinedAlertItem {
     ...overrides,
   };
 }
+
+const HELD_WHY = "this price was read from the whole page and is far from the store's usual listed price, so the page may no longer show this product.";
+
+describe('a held read in an email', () => {
+  const tracker = { name: 'Acme Widget Clamp 2-Pack', url: 'https://shop-one.example/item/1', threshold_price: 70 };
+  const strong = { level: 'HIGH' as const, reasons: ['Lowest in 90 days'] };
+
+  it('one alert: "Check first" subject with no deal badge, and a first row saying why', () => {
+    const msg = buildPriceAlertEmail(tracker, 12, null, strong, null, null, 'USD', true)!;
+    expect(msg.subject).toBe('Check first: Acme Widget Clamp 2-Pack is $12.00');
+    expect(msg.text.split('\n')[0]).toBe(`Check first: ${HELD_WHY}`);
+    expect(msg.html).toContain(HELD_WHY.replace(/'/g, '&#39;'));
+    expect(msg.html.indexOf('Check first')).toBeLessThan(msg.html.indexOf('Target'));
+    // The rest is the ordinary alert.
+    expect(msg.text).toContain('Acme Widget Clamp 2-Pack dropped to $12.00');
+  });
+
+  it('one alert that was not held is unchanged', () => {
+    const msg = buildPriceAlertEmail(tracker, 12, null, strong, null, null, 'USD', false)!;
+    expect(msg.subject).toBe('[Strong Buy] Price drop: Acme Widget Clamp 2-Pack is $12.00');
+    expect(msg.text).not.toContain('Check first');
+    expect(msg.html).not.toContain('Check first');
+  });
+
+  it('several alerts: the held one is tagged "check the page" and its score never sets the subject badge', () => {
+    const msg = buildCombinedPriceAlertEmail([
+      item({ trackerId: 1, price: 12, confidence: strong, held: true }),
+      item({ trackerId: 2, productName: 'Other Gadget', url: 'https://shop-two.example/g', confidence: null }),
+    ]);
+    expect(msg.subject).toBe('2 price alerts: Acme Widget Clamp 2-Pack $12.00, Other Gadget $63.99');
+    expect(msg.text).toContain('Acme Widget Clamp 2-Pack @ shop-one.example: $12.00 (was $79.99) [check the page]');
+    expect(msg.text).not.toContain('Strong Buy');
+    expect(msg.html).toContain('check the page');
+    expect(msg.html).not.toContain('Strong Buy');
+  });
+
+  it('several alerts: a held item next to a strong one leaves the strong badge on the subject', () => {
+    const msg = buildCombinedPriceAlertEmail([
+      item({ trackerId: 1, price: 12, confidence: { level: 'MEDIUM', reasons: [] }, held: true }),
+      item({ trackerId: 2, productName: 'Other Gadget', url: 'https://shop-two.example/g', confidence: strong }),
+    ]);
+    expect(msg.subject.startsWith('[Strong Buy] 2 price alerts')).toBe(true);
+  });
+});
 
 describe('buildCombinedPriceAlertEmail', () => {
   it('same product on two sites: one subject naming the product, site count and lowest price', () => {

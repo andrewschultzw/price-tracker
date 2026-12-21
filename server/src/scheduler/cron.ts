@@ -325,9 +325,9 @@ function firePriceAlerts(
   seller: TrackerUrl,
   bypassCooldown: boolean,
   low: LowAlert | null,
-  // A held read (page-wide-hold.ts): its owner is alerted, but it never arms a purchase.
-  // Required, so a new call site can't forget it and arm on a held read.
-  // TODO(debt): the alert doesn't tell the owner the read was held (tasks/todo.md).
+  // A held read (page-wide-hold.ts): its owner is alerted, marked "check the
+  // page" and without a deal badge (notifications/held-read.ts), but it never
+  // arms a purchase. Required, so a new call site can't forget it.
   held: boolean,
   // The price's store's currency (lib/currency.ts): every channel's amounts.
   currency: string,
@@ -458,13 +458,13 @@ async function firePriceAlertsForOwner(
     let promise: Promise<boolean>;
     switch (name) {
       case 'discord':
-        promise = sendDiscordPriceAlert(alertTracker, currentPrice, channels.discord!, aiCommentary, confidence, sellerCondition, low, currency);
+        promise = sendDiscordPriceAlert(alertTracker, currentPrice, channels.discord!, aiCommentary, confidence, sellerCondition, low, currency, held);
         break;
       case 'ntfy':
-        promise = sendNtfyPriceAlert(alertTracker, currentPrice, channels.ntfy!, channels.ntfyToken, aiCommentary, confidence, sellerCondition, low, currency);
+        promise = sendNtfyPriceAlert(alertTracker, currentPrice, channels.ntfy!, channels.ntfyToken, aiCommentary, confidence, sellerCondition, low, currency, held);
         break;
       case 'webhook':
-        promise = sendGenericPriceAlert(alertTracker, currentPrice, channels.webhook!, aiCommentary, confidence, sellerCondition, low, currency);
+        promise = sendGenericPriceAlert(alertTracker, currentPrice, channels.webhook!, aiCommentary, confidence, sellerCondition, low, currency, held);
         break;
       case 'email':
         // Queued, not sent: the outbox batches a user's alerts that land
@@ -484,10 +484,11 @@ async function firePriceAlertsForOwner(
           condition: sellerCondition ?? null,
           low,
           currency,
+          held,
         }));
         break;
       case 'web_push':
-        promise = sendWebPushPriceAlert(alertTracker, currentPrice, userId, aiCommentary, confidence, sellerCondition, low, currency);
+        promise = sendWebPushPriceAlert(alertTracker, currentPrice, userId, aiCommentary, confidence, sellerCondition, low, currency, held);
         break;
     }
     tasks.push({ name, promise });

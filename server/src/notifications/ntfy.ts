@@ -4,6 +4,7 @@ import { logger } from '../logger.js';
 import { notifyFetch, sendFailureMessage } from '../net/egress.js';
 import { formatPriceWithCondition } from './condition-label.js';
 import { formatMoney } from '../lib/currency.js';
+import { HELD_READ_LINE, HELD_READ_NTFY_PREFIX } from './held-read.js';
 
 function ntfyTitlePrefix(level: Confidence['level']): string {
   if (level === 'HIGH') return '[STRONG] ';
@@ -126,6 +127,8 @@ export async function sendNtfyPriceAlert(
   low?: { tier: string; context: string } | null,
   // The price's store's currency (lib/currency.ts); every amount here is in it.
   currency: string = 'USD',
+  // A held read (notifications/held-read.ts): marked "check the page", no deal badge.
+  held: boolean = false,
 ): Promise<boolean> {
   // Record-low alerts (phase 1) are the one class that fires without a
   // threshold; everything else still requires one.
@@ -143,7 +146,7 @@ export async function sendNtfyPriceAlert(
   const baseMessage = tracker.threshold_price
     ? `Now ${formatPriceWithCondition(currentPrice, condition, currency)} (target ${formatMoney(tracker.threshold_price, currency)}, save ${formatMoney(tracker.threshold_price - currentPrice, currency)})`
     : `Now ${formatPriceWithCondition(currentPrice, condition, currency)}`;
-  const messageParts: string[] = [baseMessage];
+  const messageParts: string[] = held ? [HELD_READ_LINE, baseMessage] : [baseMessage];
   if (low) messageParts.push(`${low.tier === 'back_in_stock' ? '📦' : '📉'} ${low.context}`);
   if (aiCommentary) messageParts.push(aiCommentary);
   if (confidence && confidence.reasons.length > 0) {
@@ -151,7 +154,7 @@ export async function sendNtfyPriceAlert(
   }
   const message = messageParts.join('\n\n');
 
-  const titlePrefix = confidence ? ntfyTitlePrefix(confidence.level) : '';
+  const titlePrefix = held ? HELD_READ_NTFY_PREFIX : confidence ? ntfyTitlePrefix(confidence.level) : '';
   const result = await publish(target.base, {
     topic: target.topic,
     title: low && !tracker.threshold_price

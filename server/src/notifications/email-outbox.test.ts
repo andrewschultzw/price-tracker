@@ -190,6 +190,36 @@ describe('email outbox', () => {
     expect(sent[0].subject).toContain('£63.99');
   });
 
+  it('a held alert stays marked through the queue, single or combined', async () => {
+    const u = seedUser('a@example.com', 'a@example.com');
+    const p = seedProduct(u);
+    enqueueEmailAlert(input(u, p.tracker.id, p.sellerA, { held: true }), T0);
+    await flushEmailOutbox(T0 + EMAIL_BATCH_WINDOW_MS);
+    expect(sent[0].subject).toBe('Check first: Acme Widget Clamp 2-Pack @ shop-one.example is $63.99');
+
+    enqueueEmailAlert(input(u, p.tracker.id, p.sellerA, { held: true }), T0 + 10 * EMAIL_BATCH_WINDOW_MS);
+    enqueueEmailAlert(input(u, p.tracker.id, p.sellerB, { url: 'https://shop-two.example/p/9', price: 64.5 }),
+      T0 + 10 * EMAIL_BATCH_WINDOW_MS);
+    await flushEmailOutbox(T0 + 11 * EMAIL_BATCH_WINDOW_MS);
+    expect(sent).toHaveLength(2);
+    expect(sent[1].text).toContain('shop-one.example: $63.99 (was $79.99) [check the page]');
+    expect(sent[1].text).toContain('shop-two.example: $64.50 (was $79.99) [Good Deal]');
+  });
+
+  it('a row queued before held reads were marked goes out unmarked', async () => {
+    const u = seedUser('a@example.com', 'a@example.com');
+    const p = seedProduct(u);
+    enqueueEmailAlert(input(u, p.tracker.id, p.sellerA, { held: true }), T0);
+    // As an older build wrote it: no held flag in the payload.
+    const row = getDb().prepare('SELECT id, payload FROM email_outbox').get() as { id: number; payload: string };
+    const payload = JSON.parse(row.payload);
+    delete payload.held;
+    getDb().prepare('UPDATE email_outbox SET payload = ? WHERE id = ?').run(JSON.stringify(payload), row.id);
+
+    await flushEmailOutbox(T0 + EMAIL_BATCH_WINDOW_MS);
+    expect(sent[0].subject).toBe('[Good Deal] Price drop: Acme Widget Clamp 2-Pack @ shop-one.example is $63.99');
+  });
+
   it('a single alert is sent exactly as today\'s per-seller email', async () => {
     const u = seedUser('a@example.com', 'a@example.com');
     const p = seedProduct(u);

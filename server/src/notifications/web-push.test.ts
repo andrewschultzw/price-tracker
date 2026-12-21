@@ -136,6 +136,24 @@ describe('sendWebPushPriceAlert', () => {
     expect(payload.tag).toBe('tracker-1-price');
   });
 
+  it('a held read says to check the page, without the deal badge; a normal one keeps the badge', async () => {
+    const u = seedUser();
+    upsertWebPushSubscription({ user_id: u, endpoint: 'https://fcm.googleapis.com/fcm/send/E1', p256dh_key: 'P', auth_key: 'A', device_label: null, user_agent: null });
+    sendNotificationMock.mockResolvedValue({ statusCode: 201 });
+    const strong = { level: 'HIGH' as const, reasons: ['Lowest in 90 days'] };
+
+    await sendWebPushPriceAlert(makeTracker(u), 120, u, null, strong, null, null, 'USD', true);
+    const held = JSON.parse(sendNotificationMock.mock.calls[0][1]);
+    expect(held.body).toBe('Down from $279.00 — check the page, it may no longer show this product · Lowest in 90 days');
+    expect(held.title).toBe('$120.00 — Samsung 990 Pro 4TB');
+
+    sendNotificationMock.mockClear();
+    await sendWebPushPriceAlert(makeTracker(u), 120, u, null, strong, null, null, 'USD', false);
+    const normal = JSON.parse(sendNotificationMock.mock.calls[0][1]);
+    expect(normal.body.startsWith('🟢 Down from $279.00')).toBe(true);
+    expect(normal.body).not.toContain('check the page');
+  });
+
   it('410 response → deletes the stale subscription', async () => {
     const u = seedUser();
     upsertWebPushSubscription({ user_id: u, endpoint: 'https://fcm.googleapis.com/fcm/send/STALE', p256dh_key: 'P', auth_key: 'A', device_label: null, user_agent: null });

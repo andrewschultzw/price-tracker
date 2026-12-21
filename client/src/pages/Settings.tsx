@@ -74,7 +74,7 @@ const CHANNELS: ChannelConfig[] = [
       <>
         Any HTTPS endpoint that accepts a POST with JSON. Great for Home Assistant, Slack incoming
         webhooks, n8n, or your own bot. Payload:{' '}
-        <code className="text-xs bg-bg px-1.5 py-0.5 rounded">{'{ event, tracker, current_price, savings, error, timestamp }'}</code>
+        <code className="text-xs bg-bg px-1.5 py-0.5 rounded">{'{ event, tracker, current_price, savings, price_unconfirmed, error, timestamp }'}</code>
       </>
     ),
     placeholder: 'https://example.com/hooks/price-alerts',
