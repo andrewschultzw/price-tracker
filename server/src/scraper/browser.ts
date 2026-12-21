@@ -47,29 +47,43 @@ export async function withTimeout<T>(p: Promise<T>, ms: number, label: string): 
 }
 
 let browser: Browser | null = null;
+// The launch in progress, if any: every caller that finds no browser waits
+// on this one, so two scrapes starting at once (maxConcurrentScrapes) share
+// one Chromium instead of each launching one and leaking the first.
+let launching: Promise<Browser> | null = null;
 
 async function getBrowser(): Promise<Browser> {
-  if (!browser || !browser.isConnected()) {
-    logger.info('Launching Playwright browser');
-    browser = await chromium.launch({
-      headless: true,
-      args: [
-        '--no-sandbox',
-        '--disable-setuid-sandbox',
-        '--disable-dev-shm-usage',
-        '--disable-gpu',
-        // Some retailers (notably Best Buy) trigger ERR_HTTP2_PROTOCOL_ERROR
-        // with Chromium's HTTP/2 implementation. Forcing HTTP/1.1 sidesteps
-        // it cleanly. We abort images/fonts/CSS anyway, so the parallelism
-        // benefit of HTTP/2 is negligible for scrape workloads.
-        '--disable-http2',
-        // A store page's scripts get no UDP of their own (WebRTC), so a
-        // public-only context's only way out is the egress proxy.
-        '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
-      ],
+  if (browser && browser.isConnected()) return browser;
+  if (!launching) {
+    launching = launchBrowser().then(
+      b => { browser = b; return b; },
+    ).finally(() => {
+      // Settled either way: a failed launch is tried afresh by the next caller.
+      launching = null;
     });
   }
-  return browser;
+  return launching;
+}
+
+function launchBrowser(): Promise<Browser> {
+  logger.info('Launching Playwright browser');
+  return chromium.launch({
+    headless: true,
+    args: [
+      '--no-sandbox',
+      '--disable-setuid-sandbox',
+      '--disable-dev-shm-usage',
+      '--disable-gpu',
+      // Some retailers (notably Best Buy) trigger ERR_HTTP2_PROTOCOL_ERROR
+      // with Chromium's HTTP/2 implementation. Forcing HTTP/1.1 sidesteps
+      // it cleanly. We abort images/fonts/CSS anyway, so the parallelism
+      // benefit of HTTP/2 is negligible for scrape workloads.
+      '--disable-http2',
+      // A store page's scripts get no UDP of their own (WebRTC), so a
+      // public-only context's only way out is the egress proxy.
+      '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+    ],
+  });
 }
 
 // The egress-proxy session of each public-only context.
@@ -77,8 +91,6 @@ const proxySessions = new WeakMap<BrowserContext, EgressProxySession>();
 // The browser each context was opened on, so a recycle after its timeout
 // closes that browser only (recycleBrowser).
 const contextBrowsers = new WeakMap<BrowserContext, Browser>();
-// Browsers a recycle has closed or is closing (one close each).
-const recycled = new WeakSet<Browser>();
 
 /**
  * A fresh context. A public-only one (every non-admin scrape) sends all its
@@ -132,12 +144,13 @@ export async function closeContextSafely(context: BrowserContext): Promise<void>
  * may be wedged and leaking pages/processes, so we stop reusing it. The
  * close is itself bounded.
  *
- * Only that instance: if it is no longer the shared one (already
- * recycled after another scrape on it timed out, closed at shutdown, or
- * left behind by two launches at once), the shared browser is a newer one,
- * which other scrapes are using and which hasn't timed out, so it stays.
- * The timed-out one is closed either way, once: a later timeout on a
- * browser already closed (or being closed) here doesn't wait on it again.
+ * Only that instance, and only while it is still the shared one. Launches
+ * are single-flight, so a browser that isn't shared any more was already
+ * recycled (another scrape on it timed out: its close is under way or
+ * done), closed at shutdown, or gone on its own and replaced; the shared
+ * browser is then a newer one, which other scrapes are using and which
+ * hasn't timed out, so it stays, and nothing waits on the old one's close
+ * again.
  */
 export async function recycleBrowser(context: BrowserContext): Promise<void> {
   const b = contextBrowsers.get(context);
@@ -146,14 +159,15 @@ export async function recycleBrowser(context: BrowserContext): Promise<void> {
     logger.warn('A timed-out scrape ran on a browser that was never recorded; nothing recycled');
     return;
   }
-  if (recycled.has(b)) return;
-  recycled.add(b);
-  const shared = b === browser;
+  if (b !== browser) {
+    logger.info('A timed-out scrape\'s browser was already recycled, closed or replaced; the current one is kept');
+    return;
+  }
   // Swap out first so getBrowser() relaunches a clean instance.
-  if (shared) browser = null;
+  browser = null;
   try {
     await withTimeout(b.close(), BROWSER_CLOSE_TIMEOUT_MS, 'browser.close');
-    logger.info(shared ? 'Recycled wedged Playwright browser' : 'Closed a timed-out browser that was no longer the shared one');
+    logger.info('Recycled wedged Playwright browser');
   } catch (err) {
     logger.warn({ err: String(err) }, 'browser recycle close failed/timed out; abandoning instance');
   }
@@ -445,6 +459,12 @@ export function isRetailerBlock(status: number, headers: Record<string, string>)
 }
 
 export async function closeBrowser(): Promise<void> {
+  // A launch still under way would otherwise land after this and stay open.
+  if (launching) {
+    await launching.catch(err => {
+      logger.warn({ err: String(err) }, 'closeBrowser: the launch under way failed; nothing more to close');
+    });
+  }
   const b = browser;
   browser = null;
   if (!b) return;
