@@ -452,6 +452,45 @@ function seedUserAndTracker(): { userId: number; trackerId: number } {
   return { userId, trackerId };
 }
 
+describe('PUT /api/trackers/:id refuses url', () => {
+  beforeEach(() => {
+    resetCrypto();
+    initSettingsCrypto(randomBytes(32).toString('base64'));
+    const db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    _setDbForTesting(db);
+    initializeSchema();
+  });
+
+  const row = (trackerId: number) => ({
+    tracker: getDb().prepare('SELECT url, name FROM trackers WHERE id = ?').get(trackerId),
+    sellers: getDb().prepare('SELECT url FROM tracker_urls WHERE tracker_id = ? ORDER BY id').all(trackerId),
+  });
+
+  it.each([
+    ['a new link', { url: 'https://shop.example/products/made-up-other' }],
+    ['a link with other changes', { url: 'https://shop.example/products/made-up-other', name: 'Renamed' }],
+    ['an empty or odd value', { url: '' }],
+    ['null', { url: null }],
+  ])('%s: a 400 that points to the sellers endpoints, and nothing changes', async (_name, body) => {
+    const { userId, trackerId } = seedUserAndTracker();
+    const before = row(trackerId);
+    const res = await request(await makeAppWithUser(userId)).put(`/api/trackers/${trackerId}`).send(body);
+    const { PUT_URL_REFUSED } = await import('./trackers.js');
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual(PUT_URL_REFUSED);
+    expect(res.body.error).toContain('POST /api/trackers/:id/urls');
+    expect(row(trackerId)).toEqual(before);
+  });
+
+  it('a PUT without url still works', async () => {
+    const { userId, trackerId } = seedUserAndTracker();
+    const res = await request(await makeAppWithUser(userId)).put(`/api/trackers/${trackerId}`).send({ name: 'Renamed' });
+    expect(res.status).toBe(200);
+    expect(res.body.name).toBe('Renamed');
+  });
+});
+
 describe('Doorbuster — PUT /api/trackers/:id', () => {
   beforeEach(() => {
     resetCrypto();

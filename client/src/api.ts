@@ -45,6 +45,27 @@ async function authedFetch(url: string, init?: RequestInit): Promise<Response> {
   throw new Error('Session expired');
 }
 
+/**
+ * Save a tracker's full price history as a file (CSV or JSON). Fetched
+ * through authedFetch, so a session whose access token expired renews (a
+ * plain link would download the 401 instead). Named as the server names it.
+ */
+export async function downloadPriceHistory(trackerId: number, format: 'csv' | 'json'): Promise<void> {
+  const res = await authedFetch(`${BASE}/trackers/${trackerId}/export?format=${format}`);
+  if (!res.ok) throw await failure(res);
+  const blob = await res.blob();
+  const named = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1];
+  const href = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = href;
+  link.download = named ?? `price-history-${trackerId}.${format}`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  // After the click has handed the file to the browser.
+  setTimeout(() => URL.revokeObjectURL(href), 1000);
+}
+
 /** Where a user who must change their password is sent (a bare page). */
 export const CHANGE_PASSWORD_PATH = '/change-password';
 

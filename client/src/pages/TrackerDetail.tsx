@@ -7,7 +7,7 @@ import {
   getTrackerUrls, addTrackerUrl, deleteTrackerUrl, updateTrackerUrlCondition, getOverlap,
   setTrackerWishlist,
   listPurchases, createPurchase,
-  setTrackerArm, getTrackerPublicSlug,
+  setTrackerArm, getTrackerPublicSlug, downloadPriceHistory,
 } from '../api'
 import type { NotificationHistoryRow } from '../api'
 import type { Tracker, TrackerUrl, TrackerUrlCondition, PriceRecord, Overlap, Purchase } from '../types'
@@ -78,6 +78,9 @@ export default function TrackerDetail() {
   const sharedDuplicate = !!(useLocation().state as { sharedDuplicate?: boolean } | null)?.sharedDuplicate
   const [tracker, setTracker] = useState<Tracker | null>(null)
   const [sellers, setSellers] = useState<TrackerUrl[]>([])
+  // The price-history download under way, and whether the last one failed.
+  const [exporting, setExporting] = useState<'csv' | 'json' | null>(null)
+  const [exportFailed, setExportFailed] = useState(false)
   const [newSellerUrl, setNewSellerUrl] = useState('')
   const [newSellerCondition, setNewSellerCondition] = useState<TrackerUrlCondition>('new')
   const [addingSellerBusy, setAddingSellerBusy] = useState(false)
@@ -258,6 +261,23 @@ export default function TrackerDetail() {
     const newStatus = tracker.status === 'paused' || tracker.status === 'purchased' ? 'active' : 'paused'
     await updateTracker(trackerId, { status: newStatus } as Partial<Tracker>)
     await load()
+  }
+
+  const handleExport = async (format: 'csv' | 'json') => {
+    setExporting(format)
+    setExportFailed(false)
+    try {
+      await downloadPriceHistory(trackerId, format)
+    } catch (err) {
+      console.error('tracker detail: export failed', {
+        trackerId,
+        format,
+        error: err instanceof Error ? err.message : String(err),
+      })
+      setExportFailed(true)
+    } finally {
+      setExporting(null)
+    }
   }
 
   const handleDelete = async () => {
@@ -860,23 +880,20 @@ export default function TrackerDetail() {
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <h2 className="text-lg font-semibold">Price History</h2>
           <div className="flex flex-wrap items-center gap-2">
-            {/* TODO(debt): plain links can't renew an expired session (see tasks/todo.md). */}
-            <a
-              href={`/api/trackers/${trackerId}/export?format=csv`}
-              className="flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium bg-surface-hover text-text-muted hover:text-text transition-colors no-underline"
-              title="Download full price history as CSV"
-            >
-              <Download className="w-3.5 h-3.5" />
-              CSV
-            </a>
-            <a
-              href={`/api/trackers/${trackerId}/export?format=json`}
-              className="flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium bg-surface-hover text-text-muted hover:text-text transition-colors no-underline"
-              title="Download full price history as JSON"
-            >
-              <Download className="w-3.5 h-3.5" />
-              JSON
-            </a>
+            {/* Fetched, not plain links: an expired session renews first. */}
+            {(['csv', 'json'] as const).map(format => (
+              <button
+                key={format}
+                type="button"
+                onClick={() => handleExport(format)}
+                disabled={exporting !== null}
+                className="flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium bg-surface-hover text-text-muted hover:text-text transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-wait"
+                title={`Download full price history as ${format.toUpperCase()}`}
+              >
+                <Download className="w-3.5 h-3.5" />
+                {format.toUpperCase()}
+              </button>
+            ))}
             <div className="w-px h-5 bg-border mx-1" />
             {['24h', '7d', '30d', '90d'].map(r => (
               <button
@@ -890,6 +907,11 @@ export default function TrackerDetail() {
             ))}
           </div>
         </div>
+        {exportFailed && (
+          <p role="alert" className="text-danger text-xs mb-3">
+            Couldn't download the price history. Please try again.
+          </p>
+        )}
         <Suspense fallback={<div className="flex items-center justify-center h-64 text-text-muted text-sm">Loading chart...</div>}>
           <PriceChart data={prices} threshold={tracker.threshold_price} />
         </Suspense>

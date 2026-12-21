@@ -132,9 +132,10 @@ describe('saving a store URL', () => {
       .send({ name: 'T', url: 'https://203.0.114.10/product' });
     const id = created.body.id as number;
 
+    // A tracker's link can't be changed by PUT at all (see trackers.test.ts).
     const put = await request(app).put(`/api/trackers/${id}`).set('Cookie', cookie(user)).send({ url: 'http://10.0.0.8/x' });
     expect(put.status).toBe(400);
-    expect(put.body).toEqual({ error: NOT_ALLOWED });
+    expect(put.body.code).toBe('url_not_editable');
 
     const add = await request(app).post(`/api/trackers/${id}/urls`).set('Cookie', cookie(user)).send({ url: 'http://[::1]/x' });
     expect(add.status).toBe(400);
