@@ -3,6 +3,7 @@ import type { Confidence } from '../ai/confidence.js';
 import { logger } from '../logger.js';
 import { notifyFetch, sendFailureMessage } from '../net/egress.js';
 import { conditionLabel, formatPriceWithCondition } from './condition-label.js';
+import { formatMoney } from '../lib/currency.js';
 
 function discordTitlePrefix(level: Confidence['level']): string {
   if (level === 'HIGH') return '🟢 STRONG BUY — ';
@@ -26,6 +27,8 @@ export async function sendDiscordPriceAlert(
   confidence?: Confidence | null,
   condition?: TrackerUrlCondition | null,
   low?: { tier: string; context: string } | null,
+  // The price's store's currency (lib/currency.ts); every amount here is in it.
+  currency: string = 'USD',
 ): Promise<boolean> {
   // Record-low alerts (phase 1) fire without a threshold; all others need one.
   if (!tracker.threshold_price && !low) return false;
@@ -33,12 +36,12 @@ export async function sendDiscordPriceAlert(
   const titlePrefix = confidence ? discordTitlePrefix(confidence.level) : '';
 
   const fields: Record<string, unknown>[] = [
-    { name: 'Current Price', value: formatPriceWithCondition(currentPrice, condition), inline: true },
+    { name: 'Current Price', value: formatPriceWithCondition(currentPrice, condition, currency), inline: true },
   ];
   if (tracker.threshold_price) {
     fields.push(
-      { name: 'Threshold', value: `$${tracker.threshold_price.toFixed(2)}`, inline: true },
-      { name: 'Savings', value: `$${(tracker.threshold_price - currentPrice).toFixed(2)}`, inline: true },
+      { name: 'Threshold', value: formatMoney(tracker.threshold_price, currency), inline: true },
+      { name: 'Savings', value: formatMoney(tracker.threshold_price - currentPrice, currency), inline: true },
     );
   }
   if (low) {
@@ -210,7 +213,7 @@ export async function sendDiscordPurchaseArm(
   const embed = {
     title: `🛒 Ready to buy: ${trackerName}`,
     color: 0xff9900,
-    description: `Hit **$${currentPrice.toFixed(2)}** (your limit $${threshold.toFixed(2)}).`,
+    description: `Hit **${formatMoney(currentPrice)}** (your limit ${formatMoney(threshold)}).`,
     fields: [{ name: 'Approve', value: `[Review & buy →](${buyUrl})` }],
   };
   try {

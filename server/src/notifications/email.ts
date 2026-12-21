@@ -4,6 +4,7 @@ import { logger } from '../logger.js';
 import type { Tracker, TrackerUrlCondition } from '../db/queries.js';
 import type { Confidence } from '../ai/confidence.js';
 import { conditionLabel, formatPriceWithCondition } from './condition-label.js';
+import { formatMoney } from '../lib/currency.js';
 
 function emailSubjectPrefix(level: Confidence['level']): string {
   if (level === 'HIGH') return '[Strong Buy] ';
@@ -58,24 +59,26 @@ function hostOf(url: string): string {
   }
 }
 
-function formatMoney(n: number): string {
-  return `$${n.toFixed(2)}`;
+/** An amount in its currency (lib/currency.ts); dollars unless given. */
+function money(n: number, currency: string = 'USD'): string {
+  return formatMoney(n, currency);
 }
 
 function priceAlertText(
   tracker: AlertTrackerFields,
   price: number,
-  condition?: TrackerUrlCondition | null,
-  low?: { tier: string; context: string } | null,
+  condition: TrackerUrlCondition | null | undefined,
+  low: { tier: string; context: string } | null | undefined,
+  currency: string,
 ): string {
   const lines = [
-    `${tracker.name} dropped to ${formatPriceWithCondition(price, condition)}`,
+    `${tracker.name} dropped to ${formatPriceWithCondition(price, condition, currency)}`,
     '',
   ];
   if (tracker.threshold_price) {
     lines.push(
-      `Target: ${formatMoney(tracker.threshold_price)}`,
-      `Savings: ${formatMoney(tracker.threshold_price - price)}`,
+      `Target: ${money(tracker.threshold_price, currency)}`,
+      `Savings: ${money(tracker.threshold_price - price, currency)}`,
     );
   }
   if (low) lines.push(`${low.tier === 'back_in_stock' ? 'Stock' : 'Record'}: ${low.context}`);
@@ -89,19 +92,20 @@ function priceAlertText(
 function priceAlertHtml(
   tracker: AlertTrackerFields,
   price: number,
-  condition?: TrackerUrlCondition | null,
-  low?: { tier: string; context: string } | null,
+  condition: TrackerUrlCondition | null | undefined,
+  low: { tier: string; context: string } | null | undefined,
+  currency: string,
 ): string {
   const host = hostOf(tracker.url);
   const condLabel = conditionLabel(condition);
   // Inline tag in the headline price line so the condition is visible at a
   // glance — same shape as the other channels' "$239 (Warehouse)" rendering.
   const priceHeadline = condLabel
-    ? `${formatMoney(price)} <span style="font-size: 16px; color: #6b7280; font-weight: 500;">(${escapeHtml(condLabel)})</span>`
-    : formatMoney(price);
+    ? `${money(price, currency)} <span style="font-size: 16px; color: #6b7280; font-weight: 500;">(${escapeHtml(condLabel)})</span>`
+    : money(price, currency);
   const targetRows = tracker.threshold_price
-    ? `<tr><td style="color: #6b7280;">Target</td><td style="font-weight: 600;">${formatMoney(tracker.threshold_price)}</td></tr>
-    <tr><td style="color: #6b7280;">Savings</td><td style="font-weight: 600; color: #16a34a;">${formatMoney(tracker.threshold_price - price)}</td></tr>`
+    ? `<tr><td style="color: #6b7280;">Target</td><td style="font-weight: 600;">${money(tracker.threshold_price, currency)}</td></tr>
+    <tr><td style="color: #6b7280;">Savings</td><td style="font-weight: 600; color: #16a34a;">${money(tracker.threshold_price - price, currency)}</td></tr>`
     : '';
   const recordRow = low
     ? `<tr><td style="color: #6b7280;">${low.tier === 'back_in_stock' ? 'Stock' : 'Record'}</td><td style="font-weight: 600;">${escapeHtml(low.context)}</td></tr>`
@@ -183,11 +187,13 @@ export function buildPriceAlertEmail(
   confidence?: Confidence | null,
   condition?: TrackerUrlCondition | null,
   low?: LowInfo | null,
+  // The price's store's currency (lib/currency.ts); every amount is in it.
+  currency: string = 'USD',
 ): EmailContent | null {
   // Record-low alerts (phase 1) fire without a threshold; all others need one.
   if (!tracker.threshold_price && !low) return null;
-  const baseText = priceAlertText(tracker, currentPrice, condition, low);
-  const baseHtml = priceAlertHtml(tracker, currentPrice, condition, low);
+  const baseText = priceAlertText(tracker, currentPrice, condition, low, currency);
+  const baseHtml = priceAlertHtml(tracker, currentPrice, condition, low, currency);
 
   // Plaintext: aiCommentary then "About this deal" line.
   const textParts: string[] = [baseText];
@@ -216,7 +222,7 @@ export function buildPriceAlertEmail(
   // Tag the subject too so the condition is readable in the inbox preview
   // before opening — formatPriceWithCondition() returns plain "$X" for 'new'
   // (no parens) so today's subject lines stay identical when winning URL is new.
-  const priceTagged = formatPriceWithCondition(currentPrice, condition);
+  const priceTagged = formatPriceWithCondition(currentPrice, condition, currency);
   const subject = `${subjectPrefix}${alertKind(tracker.threshold_price, low)}: ${tracker.name} is ${priceTagged}`;
   return { subject, text, html };
 }
@@ -235,6 +241,8 @@ export interface CombinedAlertItem {
   aiCommentary: string | null;
   condition: TrackerUrlCondition | null;
   low: LowInfo | null;
+  /** The store's currency; every amount of this item is in it. Dollars if absent. */
+  currency?: string;
 }
 
 const CONFIDENCE_RANK: Record<Confidence['level'], number> = { LOW: 0, MEDIUM: 1, HIGH: 2 };
@@ -284,9 +292,9 @@ export function buildCombinedPriceAlertEmail(items: CombinedAlertItem[]): EmailC
     const kind = kinds.size === 1 ? [...kinds][0] : 'Price alerts';
     const cheapest = perProduct[0];
     subject = `${prefix}${kind}: ${cheapest.productName} at ${ordered.length} sites, from ` +
-      formatPriceWithCondition(cheapest.price, cheapest.condition);
+      formatPriceWithCondition(cheapest.price, cheapest.condition, cheapest.currency);
   } else {
-    const named = perProduct.slice(0, 2).map(it => `${truncateName(it.productName)} ${formatMoney(it.price)}`);
+    const named = perProduct.slice(0, 2).map(it => `${truncateName(it.productName)} ${money(it.price, it.currency)}`);
     const more = perProduct.length - named.length;
     subject = `${prefix}${ordered.length} price alerts: ${named.join(', ')}${more > 0 ? `, +${more} more` : ''}`;
   }
@@ -298,10 +306,10 @@ export function buildCombinedPriceAlertEmail(items: CombinedAlertItem[]): EmailC
     const label = dealLabel(it.confidence);
     const was = wasPrice(it);
     const lines = [
-      `${it.productName} @ ${hostOf(it.url)}: ${formatPriceWithCondition(it.price, it.condition)}` +
-        `${was !== null ? ` (was ${formatMoney(was)})` : ''}${label ? ` [${label}]` : ''}`,
+      `${it.productName} @ ${hostOf(it.url)}: ${formatPriceWithCondition(it.price, it.condition, it.currency)}` +
+        `${was !== null ? ` (was ${money(was, it.currency)})` : ''}${label ? ` [${label}]` : ''}`,
     ];
-    if (it.thresholdPrice) lines.push(`  Target: ${formatMoney(it.thresholdPrice)}`);
+    if (it.thresholdPrice) lines.push(`  Target: ${money(it.thresholdPrice, it.currency)}`);
     if (it.low) lines.push(`  ${it.low.tier === 'back_in_stock' ? 'Stock' : 'Record'}: ${it.low.context}`);
     if (it.confidence && it.confidence.reasons.length > 0) {
       lines.push(`  About this deal: ${it.confidence.reasons.join(' · ')}`);
@@ -316,7 +324,7 @@ export function buildCombinedPriceAlertEmail(items: CombinedAlertItem[]): EmailC
     const condLabel = conditionLabel(it.condition);
     const was = wasPrice(it);
     const details: string[] = [];
-    if (it.thresholdPrice) details.push(`Target ${formatMoney(it.thresholdPrice)}`);
+    if (it.thresholdPrice) details.push(`Target ${money(it.thresholdPrice, it.currency)}`);
     if (condLabel) details.push(escapeHtml(condLabel));
     if (it.low) details.push(escapeHtml(it.low.context));
     if (it.confidence && it.confidence.reasons.length > 0) {
@@ -326,11 +334,11 @@ export function buildCombinedPriceAlertEmail(items: CombinedAlertItem[]): EmailC
       ? ` <span style="background: #dcfce7; color: #166534; border-radius: 4px; padding: 1px 6px; font-size: 12px;">${label}</span>`
       : '';
     const wasHtml = was !== null
-      ? ` <span style="color: #6b7280; text-decoration: line-through; font-size: 14px; font-weight: 400;">${formatMoney(was)}</span>`
+      ? ` <span style="color: #6b7280; text-decoration: line-through; font-size: 14px; font-weight: 400;">${money(was, it.currency)}</span>`
       : '';
     return `<tr><td style="padding: 12px 0; border-top: 1px solid #e5e7eb;">
       <div style="font-weight: 600;">${escapeHtml(it.productName)} <span style="color: #6b7280; font-weight: 400;">@ ${escapeHtml(hostOf(it.url))}</span>${badge}</div>
-      <div style="font-size: 20px; font-weight: 700; color: #16a34a; margin: 4px 0;">${formatMoney(it.price)}${wasHtml}</div>
+      <div style="font-size: 20px; font-weight: 700; color: #16a34a; margin: 4px 0;">${money(it.price, it.currency)}${wasHtml}</div>
       ${details.length > 0 ? `<div style="color: #6b7280; font-size: 13px;">${details.join(' &middot; ')}</div>` : ''}
       <a href="${escapeAttr(it.url)}" style="color: #2563eb;">Buy now</a>
     </td></tr>`;
@@ -370,8 +378,9 @@ export async function sendEmailPriceAlert(
   confidence?: Confidence | null,
   condition?: TrackerUrlCondition | null,
   low?: LowInfo | null,
+  currency: string = 'USD',
 ): Promise<boolean> {
-  const content = buildPriceAlertEmail(tracker, currentPrice, aiCommentary, confidence, condition, low);
+  const content = buildPriceAlertEmail(tracker, currentPrice, aiCommentary, confidence, condition, low, currency);
   if (!content) return false;
   try {
     await sendEmail(recipient, content);
@@ -408,9 +417,9 @@ import type { Project as ProjectType2, BasketState as BasketStateType2, BasketMe
 
 function basketEmailText(project: ProjectType2, basket: BasketStateType2, members: BasketMemberType2[], aiCommentary?: string | null): string {
   if (basket.total === null) return '';
-  const memberLines = members.map(m => `  • ${m.tracker_name} — ${formatMoney(m.last_price ?? 0)}`).join('\n');
+  const memberLines = members.map(m => `  • ${m.tracker_name} — ${money(m.last_price ?? 0)}`).join('\n');
   const base = `Bundle ready: ${project.name}\n\n` +
-    `Total: ${formatMoney(basket.total)} (target ${formatMoney(project.target_total)}, savings ${formatMoney(project.target_total - basket.total)})\n\n` +
+    `Total: ${money(basket.total)} (target ${money(project.target_total)}, savings ${money(project.target_total - basket.total)})\n\n` +
     `Items:\n${memberLines}\n`;
   return aiCommentary ? `${base}\n${aiCommentary}\n` : base;
 }
@@ -418,12 +427,12 @@ function basketEmailText(project: ProjectType2, basket: BasketStateType2, member
 function basketEmailHtml(project: ProjectType2, basket: BasketStateType2, members: BasketMemberType2[], aiCommentary?: string | null): string {
   if (basket.total === null) return '';
   const memberRows = members.map(m =>
-    `<li>${escapeHtml(m.tracker_name)} — <strong>${formatMoney(m.last_price ?? 0)}</strong></li>`
+    `<li>${escapeHtml(m.tracker_name)} — <strong>${money(m.last_price ?? 0)}</strong></li>`
   ).join('');
   const aiBlock = aiCommentary ? `<p><em>${escapeHtml(aiCommentary)}</em></p>` : '';
   return `<h2>Bundle ready: ${escapeHtml(project.name)}</h2>` +
-    `<p>Total: <strong>${formatMoney(basket.total)}</strong> ` +
-    `(target ${formatMoney(project.target_total)}, savings ${formatMoney(project.target_total - basket.total)})</p>` +
+    `<p>Total: <strong>${money(basket.total)}</strong> ` +
+    `(target ${money(project.target_total)}, savings ${money(project.target_total - basket.total)})</p>` +
     `<ul>${memberRows}</ul>${aiBlock}`;
 }
 
@@ -439,7 +448,7 @@ export async function sendEmailBasketAlert(
     await getTransport().sendMail({
       from: config.smtpFrom,
       to: recipient,
-      subject: `Bundle ready: ${project.name} hit ${formatMoney(basket.total)}`,
+      subject: `Bundle ready: ${project.name} hit ${money(basket.total)}`,
       text: basketEmailText(project, basket, members, aiCommentary ?? null),
       html: basketEmailHtml(project, basket, members, aiCommentary ?? null),
     });
@@ -468,7 +477,7 @@ export async function sendEmailPurchaseArm(
   const html = `<!doctype html>
 <html><body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #1a1a1a; max-width: 520px; margin: 0 auto; padding: 24px;">
   <h2 style="margin: 0 0 8px 0; font-size: 18px;">${escapeHtml(title)}</h2>
-  <div style="font-size: 28px; font-weight: 700; color: #16a34a; margin: 8px 0 16px 0;">${formatMoney(currentPrice)}</div>
+  <div style="font-size: 28px; font-weight: 700; color: #16a34a; margin: 8px 0 16px 0;">${money(currentPrice)}</div>
   <p style="color: #374151;">${escapeHtml(plainText)}</p>
   <a href="${escapeAttr(buyUrl)}" style="display: inline-block; background: #16a34a; color: #fff; text-decoration: none; padding: 10px 20px; border-radius: 8px; font-weight: 500;">Review &amp; buy</a>
 </body></html>`;

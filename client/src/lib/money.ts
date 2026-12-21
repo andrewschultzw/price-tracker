@@ -82,6 +82,14 @@ export function purchaseCurrency(p: {
   return p.currency ?? currencyFor(p.seller_label ?? p.tracker_url);
 }
 
+/**
+ * An alert's currency: the server's (the page its price was read on), else
+ * its seller's or tracker's link.
+ */
+export function alertCurrency(a: { currency?: string; seller_url: string | null; tracker_url: string }): string {
+  return a.currency ?? currencyFor(a.seller_url ?? a.tracker_url);
+}
+
 const formatters = new Map<string, Intl.NumberFormat>();
 function formatter(currency: string, short: boolean): Intl.NumberFormat {
   const key = `${currency}|${short}`;

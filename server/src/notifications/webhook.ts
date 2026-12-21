@@ -36,6 +36,8 @@ export async function sendGenericPriceAlert(
   confidence?: Confidence | null,
   condition?: TrackerUrlCondition | null,
   low?: { tier: string; context: string } | null,
+  // The price's store's currency (lib/currency.ts); every amount here is in it.
+  currency: string = 'USD',
 ): Promise<boolean> {
   // Record-low alerts (phase 1) fire without a threshold; all others need one.
   if (!tracker.threshold_price && !low) return false;
@@ -54,6 +56,8 @@ export async function sendGenericPriceAlert(
         threshold_price: tracker.threshold_price,
       },
       current_price: currentPrice,
+      // Additive: the ISO 4217 code every amount here is in (the store's).
+      currency,
       // Top-level so downstream automations (Home Assistant, n8n) can branch
       // on warehouse/refurb/open-box without parsing free-form text. Always
       // present — defaults to 'new' so consumers don't have to handle null.

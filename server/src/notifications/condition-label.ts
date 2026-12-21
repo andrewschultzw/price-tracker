@@ -5,6 +5,7 @@
 // unchanged when the winning URL is new".
 
 import type { TrackerUrlCondition } from '../db/queries.js';
+import { formatMoney } from '../lib/currency.js';
 
 const CONDITION_LABEL: Record<TrackerUrlCondition, string> = {
   new: '',
@@ -19,15 +20,16 @@ export function conditionLabel(condition: TrackerUrlCondition | undefined | null
 }
 
 /**
- * Render a price with an optional condition tag. Returns '$239.00' when
- * condition is 'new', undefined, or null (today's behavior). Returns
- * '$239.00 (Warehouse)' (etc.) for non-'new' conditions.
+ * Render a price in its currency with an optional condition tag. Returns
+ * '$239.00' (or '£239.00' ...) when condition is 'new', undefined, or null.
+ * Returns '$239.00 (Warehouse)' (etc.) for non-'new' conditions.
  */
 export function formatPriceWithCondition(
   price: number,
   condition: TrackerUrlCondition | undefined | null,
+  currency: string = 'USD',
 ): string {
   const label = conditionLabel(condition);
-  const base = `$${price.toFixed(2)}`;
+  const base = formatMoney(price, currency);
   return label ? `${base} (${label})` : base;
 }

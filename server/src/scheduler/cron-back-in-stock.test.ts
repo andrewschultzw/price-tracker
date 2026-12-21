@@ -161,6 +161,22 @@ describe('back-in-stock transitions', () => {
     expect(sendDiscordPriceAlert).not.toHaveBeenCalled(); // no threshold, no low, no restock
   });
 
+  it("a pound store's restock: the context line and the sender both in pounds", async () => {
+    const uk = createTracker({ name: 'Made-up kettle', url: 'https://www.amazon.co.uk/dp/B0MADEUP01', threshold_price: 60, user_id: userId });
+    const ukSeller = (getDb().prepare('SELECT id FROM tracker_urls WHERE tracker_id = ?').get(uk.id) as { id: number }).id;
+    vi.mocked(extractPrice).mockResolvedValue({ outOfStock: true, finalUrl: 'https://www.amazon.co.uk/dp/B0MADEUP01', title: null });
+    await checkTrackerUrl(ukSeller);
+    // The page's own currency claim says dollars; the store decides.
+    vi.mocked(extractPrice).mockResolvedValue({ price: 49.99, currency: 'USD', strategy: 'mock', finalUrl: 'https://www.amazon.co.uk/dp/B0MADEUP01', title: null });
+    await checkTrackerUrl(ukSeller);
+
+    expect(sendDiscordPriceAlert).toHaveBeenCalledTimes(1);
+    const call = vi.mocked(sendDiscordPriceAlert).mock.calls[0];
+    expect((call[6] as { context: string }).context).toContain('Back in stock at £49.99');
+    expect((call[6] as { context: string }).context).not.toContain('$');
+    expect(call[7]).toBe('GBP');
+  });
+
   it('out_of_stock -> priced fires ONE back_in_stock alert with the restock context', async () => {
     mockOos();
     await checkTrackerUrl(sellerId);

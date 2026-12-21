@@ -1,6 +1,7 @@
 /**
- * Prices in their store's currency, on the server (alert and digest text,
- * the price history it stores, the export). Prices are stored as plain
+ * Prices in their store's currency, on the server: the currency each new
+ * price_history row stores, and the amounts in alert, digest and AI text
+ * (formatMoney; the basket alerts are still in dollars). Prices are stored as plain
  * numbers; the currency comes from the store, which is the domain of a link
  * or of a product key ("amazon.co.uk/dp/B0..."). Any store not listed here
  * is a US store, in dollars.
@@ -68,11 +69,15 @@ const formatters = new Map<string, Intl.NumberFormat>();
 
 /**
  * A price in its currency: "$12.34", "£12.34", "€12.34", "CA$12.34", "¥1234".
- * en-US with no grouping, so a dollar price reads exactly as the old
- * `$${price.toFixed(2)}` did. A value that isn't finite reads "—".
+ * en-US with no grouping. Dollars keep the old `$${price.toFixed(2)}`
+ * rounding, so US alert text is unchanged: toFixed rounds the binary value
+ * (1.005 reads "$1.00"), where Intl would round the decimal one up ("$1.01").
+ * A negative amount reads "-$5.00", as every currency (and the client) does.
+ * A value that isn't finite reads "—".
  */
 export function formatMoney(value: number, currency: string = 'USD'): string {
   if (!Number.isFinite(value)) return '—';
+  if (currency === 'USD') return `${value < 0 ? '-' : ''}$${Math.abs(value).toFixed(2)}`;
   let f = formatters.get(currency);
   if (!f) {
     f = new Intl.NumberFormat('en-US', { style: 'currency', currency, useGrouping: false });

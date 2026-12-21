@@ -193,6 +193,8 @@ export interface NotificationHistoryRow extends NotificationRecord {
   // URL of the specific seller that triggered the alert, if known.
   // (Historical pre-migration rows may have this null.)
   seller_url: string | null;
+  /** The alert's price's store's currency (lib/currency.ts). */
+  currency: string;
 }
 
 // --- Purchases (migration v18) ---
@@ -1237,31 +1239,28 @@ export function getNotificationHistory(
   trackerId?: number,
   limit: number = 100,
 ): NotificationHistoryRow[] {
-  const db = getDb();
-  if (trackerId !== undefined) {
-    return db.prepare(`
-      SELECT n.*,
-             t.name as tracker_name, t.url as tracker_url,
-             tu.url as seller_url
-      FROM notifications n
-      INNER JOIN trackers t ON t.id = n.tracker_id
-      LEFT JOIN tracker_urls tu ON tu.id = n.tracker_url_id
-      WHERE t.user_id = ? AND n.tracker_id = ?
-      ORDER BY n.sent_at DESC
-      LIMIT ?
-    `).all(userId, trackerId, limit) as NotificationHistoryRow[];
-  }
-  return db.prepare(`
+  const rows = getDb().prepare(`
     SELECT n.*,
            t.name as tracker_name, t.url as tracker_url,
-           tu.url as seller_url
+           tu.url as seller_url,
+           tu.page_key as seller_key, t.normalized_url as tracker_key
     FROM notifications n
     INNER JOIN trackers t ON t.id = n.tracker_id
     LEFT JOIN tracker_urls tu ON tu.id = n.tracker_url_id
-    WHERE t.user_id = ?
+    WHERE t.user_id = ? ${trackerId !== undefined ? 'AND n.tracker_id = ?' : ''}
     ORDER BY n.sent_at DESC
     LIMIT ?
-  `).all(userId, limit) as NotificationHistoryRow[];
+  `).all(...(trackerId !== undefined ? [userId, trackerId, limit] : [userId, limit])) as Array<
+    Omit<NotificationHistoryRow, 'currency'> & { page_key?: string | null; seller_key: string | null; tracker_key: string | null }
+  >;
+  // An alert's currency is its price's store's: the page it was read on
+  // (its page_key), else its seller's, else its tracker's.
+  return rows.map(({ seller_key, tracker_key, ...r }) => ({
+    ...r,
+    currency: r.page_key || seller_key || r.seller_url
+      ? currencyFor(r.page_key || seller_key || r.seller_url)
+      : storeCurrency(tracker_key, r.tracker_url),
+  }));
 }
 
 /**

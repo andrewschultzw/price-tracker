@@ -7,7 +7,7 @@
 
 import { getDb } from '../db/connection.js';
 import { utcTimesInText } from '../lib/instant-text.js';
-import { getDailyMinHistoryForTracker } from '../db/queries.js';
+import { getDailyMinHistoryForTracker, storeCurrency } from '../db/queries.js';
 import { computePriceStats, thresholdStaleness } from '../stats/price-stats.js';
 import type {
   DigestAttention,
@@ -24,6 +24,8 @@ const DAY_MS = 86_400_000;
 interface TrackerRow {
   id: number;
   name: string;
+  url: string;
+  normalized_url: string | null;
   threshold_price: number | null;
   status: string;
   last_error: string | null;
@@ -33,7 +35,7 @@ interface TrackerRow {
 
 function userTrackers(userId: number): TrackerRow[] {
   return getDb().prepare(`
-    SELECT id, name, threshold_price, status, last_error, last_checked_at, consecutive_failures
+    SELECT id, name, url, normalized_url, threshold_price, status, last_error, last_checked_at, consecutive_failures
     FROM trackers WHERE user_id = ?
   `).all(userId) as TrackerRow[];
 }
@@ -174,5 +176,6 @@ export function gatherDigestData(userId: number, nowMs: number): DigestData {
     staleThresholds: staleThresholds(trackers, nowMs),
     unclaimedWins: unclaimedWins(userId, nowMs),
     footer: footerStats(userId, trackers),
+    currencies: Object.fromEntries(trackers.map(t => [t.id, storeCurrency(t.normalized_url, t.url)])),
   };
 }

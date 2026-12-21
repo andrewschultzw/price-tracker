@@ -196,6 +196,19 @@ describe('computeConfidence — reason templates', () => {
     expect(c.reasons[0]).toBe('first time below $24.99 in 4+ months');
   });
 
+  it("rule 6 states the price in the tracker's store's currency", () => {
+    const c = computeConfidence(makeSignals({
+      current_price: 24.99,
+      currency: 'EUR',
+      days_since_all_time_low: 125,
+      vs_all_time_low: 1.05,
+      vs_30d_low: 1.5,
+      times_at_or_below_current: 50,
+      current_percentile: 0.5,
+    }));
+    expect(c.reasons[0]).toBe('first time below €24.99 in 4+ months');
+  });
+
   it('rule 7: avg_dwell_days_at_low → "typically holds ~N days"', () => {
     const c = computeConfidence(makeSignals({
       avg_dwell_days_at_low: 5.4,

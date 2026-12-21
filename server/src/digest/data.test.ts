@@ -32,4 +32,19 @@ describe('gatherDigestData: needs-attention detail', () => {
 
     expect(data.attention[0].detail).toBe("Shopify is limiting our checks right now; we'll retry after 15:42 UTC.");
   });
+
+  it("gives each tracker its store's currency; a share link goes by its resolved key", () => {
+    const userId = Number(getDb().prepare(
+      `INSERT INTO users (email, password_hash, display_name, role, is_active)
+       VALUES ('c@example.com', 'h', 'C', 'user', 1)`,
+    ).run().lastInsertRowid);
+    const uk = createTracker({ name: 'Made-up kettle', url: 'https://www.amazon.co.uk/dp/B0MADEUP01', user_id: userId });
+    const us = createTracker({ name: 'Made-up lamp', url: 'https://shop.example/products/lamp', user_id: userId });
+    const share = createTracker({ name: 'Made-up toaster', url: 'https://amzn.eu/d/madeup1', user_id: userId });
+    getDb().prepare('UPDATE trackers SET normalized_url = ? WHERE id = ?').run('amazon.de/dp/B0MADEUP02', share.id);
+
+    const data = gatherDigestData(userId, Date.UTC(2026, 0, 2, 15, 0));
+
+    expect(data.currencies).toEqual({ [uk.id]: 'GBP', [us.id]: 'USD', [share.id]: 'EUR' });
+  });
 });

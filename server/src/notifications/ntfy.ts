@@ -3,6 +3,7 @@ import type { Confidence } from '../ai/confidence.js';
 import { logger } from '../logger.js';
 import { notifyFetch, sendFailureMessage } from '../net/egress.js';
 import { formatPriceWithCondition } from './condition-label.js';
+import { formatMoney } from '../lib/currency.js';
 
 function ntfyTitlePrefix(level: Confidence['level']): string {
   if (level === 'HIGH') return '[STRONG] ';
@@ -123,6 +124,8 @@ export async function sendNtfyPriceAlert(
   confidence?: Confidence | null,
   condition?: TrackerUrlCondition | null,
   low?: { tier: string; context: string } | null,
+  // The price's store's currency (lib/currency.ts); every amount here is in it.
+  currency: string = 'USD',
 ): Promise<boolean> {
   // Record-low alerts (phase 1) are the one class that fires without a
   // threshold; everything else still requires one.
@@ -138,8 +141,8 @@ export async function sendNtfyPriceAlert(
 
   // formatPriceWithCondition tags non-'new' conditions: "Now $239 (Warehouse)".
   const baseMessage = tracker.threshold_price
-    ? `Now ${formatPriceWithCondition(currentPrice, condition)} (target $${tracker.threshold_price.toFixed(2)}, save $${(tracker.threshold_price - currentPrice).toFixed(2)})`
-    : `Now ${formatPriceWithCondition(currentPrice, condition)}`;
+    ? `Now ${formatPriceWithCondition(currentPrice, condition, currency)} (target ${formatMoney(tracker.threshold_price, currency)}, save ${formatMoney(tracker.threshold_price - currentPrice, currency)})`
+    : `Now ${formatPriceWithCondition(currentPrice, condition, currency)}`;
   const messageParts: string[] = [baseMessage];
   if (low) messageParts.push(`${low.tier === 'back_in_stock' ? '📦' : '📉'} ${low.context}`);
   if (aiCommentary) messageParts.push(aiCommentary);
@@ -290,7 +293,7 @@ export async function sendNtfyPurchaseArm(
   const result = await publish(target.base, {
     topic: target.topic,
     title: `Ready to buy: ${trackerName}`,
-    message: `${trackerName} hit $${currentPrice.toFixed(2)} (limit $${threshold.toFixed(2)}).`,
+    message: `${trackerName} hit ${formatMoney(currentPrice)} (limit ${formatMoney(threshold)}).`,
     priority: 4,
     tags: ['shopping_cart'],
     click: buyUrl,

@@ -49,9 +49,17 @@ describe('currencyFor', () => {
 
 describe('formatMoney', () => {
   it('a dollar price reads exactly as the old `$${price.toFixed(2)}`', () => {
-    for (const v of [0, 0.5, 12.34, 19.99, 1234.5, 100000]) {
+    // 1.005 and 2.675 sit just below the half-cent in binary: toFixed reads
+    // them "$1.00" and "$2.67" (Intl would say "$1.01", "$2.68").
+    for (const v of [0, 0.5, 12.34, 19.99, 1234.5, 100000, 1.005, 2.675, 8.345]) {
       expect(formatMoney(v)).toBe(`$${v.toFixed(2)}`);
     }
+  });
+
+  it('a negative amount puts its sign first, in dollars as in pounds', () => {
+    expect(formatMoney(-5)).toBe('-$5.00');
+    expect(formatMoney(-1.005)).toBe('-$1.00');
+    expect(formatMoney(-5, 'GBP')).toBe('-£5.00');
   });
 
   it.each([

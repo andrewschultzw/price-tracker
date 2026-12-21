@@ -53,6 +53,8 @@ export interface EnqueueEmailAlertInput {
   confidence: Confidence | null;
   condition: TrackerUrlCondition | null;
   low: { tier: string; context: string } | null;
+  /** The store's currency (lib/currency.ts). Rows queued before it: dollars. */
+  currency?: string;
 }
 
 type Payload = Omit<EnqueueEmailAlertInput, 'userId' | 'trackerId' | 'trackerUrlId'>;
@@ -281,7 +283,7 @@ function render(rows: OutboxRow[]): EmailContent {
     const { p } = kept[0];
     const single = buildPriceAlertEmail(
       { name: p.name, url: p.url, threshold_price: p.thresholdPrice },
-      p.price, p.aiCommentary, p.confidence, p.condition, p.low,
+      p.price, p.aiCommentary, p.confidence, p.condition, p.low, p.currency,
     );
     if (!single) throw new Error('alert has neither a target nor a record-low reason');
     return single;
@@ -298,6 +300,7 @@ function render(rows: OutboxRow[]): EmailContent {
     aiCommentary: p.aiCommentary,
     condition: p.condition,
     low: p.low,
+    currency: p.currency,
   }));
   return buildCombinedPriceAlertEmail(items);
 }
