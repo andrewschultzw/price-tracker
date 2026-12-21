@@ -14,9 +14,10 @@ import { createIntent } from '../db/purchase-intents.js';
 import type { ClaudeResponse } from './client.js';
 import { runInactivitySweep } from '../inactivity/sweep.js';
 import { logger } from '../logger.js';
+import { config } from '../config.js';
 
 // The inactivity job has its own tests (inactivity/sweep.test.ts); here, only
-// that the nightly sweep runs it.
+// that the nightly sweep runs it, and runs it even when an AI step throws.
 vi.mock('../inactivity/sweep.js', () => ({
   runInactivitySweep: vi.fn(async () => ({ reminded: 0, paused: 0, failed: 0 })),
 }));
@@ -308,5 +309,23 @@ describe('runBackfillSweep — inactive accounts', () => {
     await expect(runBackfillSweep()).resolves.toEqual({ attempted: 0 });
     expect(error).toHaveBeenCalledWith(expect.objectContaining({ err: expect.any(Error) }), 'nightly_inactivity_sweep_failed');
     error.mockRestore();
+  });
+
+  it('still runs when an AI step throws', async () => {
+    vi.mocked(runInactivitySweep).mockClear();
+    // Make the first AI step (the verdict sweep) throw before it does anything.
+    const original = config.aiVerdictStalenessDays;
+    Object.defineProperty(config, 'aiVerdictStalenessDays', {
+      configurable: true, enumerable: true,
+      get: () => { throw new Error('made-up AI failure'); },
+    });
+    try {
+      await expect(runBackfillSweep()).rejects.toThrow('made-up AI failure');
+    } finally {
+      Object.defineProperty(config, 'aiVerdictStalenessDays', {
+        configurable: true, enumerable: true, writable: true, value: original,
+      });
+    }
+    expect(runInactivitySweep).toHaveBeenCalledTimes(1);
   });
 });

@@ -19,6 +19,19 @@ vi.mock('../notifications/email.js', async orig => ({
   sendEmail: vi.fn(async () => undefined),
 }));
 
+// Lets a test make the tracker read behind the reminder email fail.
+const trackerReadFails = { value: false };
+vi.mock('../db/inactivity.js', async orig => {
+  const real = await orig<typeof import('../db/inactivity.js')>();
+  return {
+    ...real,
+    trackersForReminder: (userId: number) => {
+      if (trackerReadFails.value) throw new Error('made-up read failure');
+      return real.trackersForReminder(userId);
+    },
+  };
+});
+
 const { _setDbForTesting, getDb } = await import('../db/connection.js');
 const { initializeSchema } = await import('../db/schema.js');
 const { initSettingsCrypto, _resetForTests: resetCrypto } = await import('../crypto/settings-crypto.js');
@@ -57,6 +70,7 @@ beforeEach(() => {
   _setDbForTesting(new Database(':memory:'));
   initializeSchema();
   emailConfigured.value = true;
+  trackerReadFails.value = false;
   vi.mocked(sendEmail).mockReset();
   vi.mocked(sendEmail).mockResolvedValue(undefined);
 });
@@ -162,6 +176,27 @@ describe('the 60-day reminder', () => {
 
     expect((await runInactivitySweep(later(1))).reminded).toBe(1);
     expect(userRow(id).inactivity_reminded_at).toBe(sqlTime(later(1)));
+  });
+
+  it('a failed tracker read claims nothing, so nobody is later paused without a reminder', async () => {
+    const id = addUser('ada@example.test', 61);
+    const error = vi.spyOn(logger, 'error');
+    trackerReadFails.value = true;
+    expect(await runInactivitySweep(NOW)).toEqual({ reminded: 0, paused: 0, failed: 1 });
+    expect(userRow(id)).toMatchObject({ inactivity_reminded_at: null, pause_token_hash: null, pause_token_expires_at: null });
+    expect(audits()).toEqual([]);
+    expect(mails()).toEqual([]);
+    expect(error).toHaveBeenCalledWith(expect.objectContaining({ userId: id }), 'inactivity: reminding failed');
+
+    // Still failing 30 days on: no reminder went out, so no pause either.
+    expect(await runInactivitySweep(later(30))).toEqual({ reminded: 0, paused: 0, failed: 1 });
+    expect(userRow(id)).toMatchObject({ inactivity_reminded_at: null, paused_at: null });
+
+    // Once the read works, they get the reminder (and still aren't paused).
+    trackerReadFails.value = false;
+    expect(await runInactivitySweep(later(31))).toEqual({ reminded: 1, paused: 0, failed: 0 });
+    expect(userRow(id)).toMatchObject({ inactivity_reminded_at: sqlTime(later(31)), paused_at: null });
+    expect(audits()).toEqual([{ event: 'user.inactivity_reminded', actor_user_id: null, target_id: id, detail: null }]);
   });
 
   it('a failed resend in a later stretch gives back the earlier reminder time', async () => {

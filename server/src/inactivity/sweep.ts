@@ -34,11 +34,15 @@ async function send(recipient: string, content: EmailContent): Promise<void> {
 }
 
 async function remind(user: InactiveUser, now: Date): Promise<'sent' | 'skipped' | 'failed'> {
+  // Everything that can throw before the send happens before the claim, so a
+  // claim is only ever followed by the send or by its undo: nobody is marked
+  // reminded (and later paused) without an email having gone out.
   const token = mintToken();
-  if (!claimReminder(user.id, token, now)) return 'skipped';
   const { count, top } = trackersForReminder(user.id);
+  const content = reminderEmail(user.display_name, count, top, token);
+  if (!claimReminder(user.id, token, now)) return 'skipped';
   try {
-    await send(user.email, reminderEmail(user.display_name, count, top, token));
+    await send(user.email, content);
   } catch (err) {
     // Nothing went out (as far as SMTP said): give the claim back, so the
     // next night tries again.

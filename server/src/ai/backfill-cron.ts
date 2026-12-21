@@ -50,6 +50,15 @@ export async function runVerdictBackfillSweep(): Promise<{ attempted: number }> 
  * each pull up to LIMIT trackers per nightly run.
  */
 export async function runBackfillSweep(): Promise<{ attempted: number }> {
+  // Inactive accounts first (the 60-day reminder and the 90-day pause), so a
+  // throw in any later step can't skip a night's reminders and pauses. Its
+  // own failures are handled per user inside; this catches anything else.
+  try {
+    await runInactivitySweep();
+  } catch (err) {
+    logger.error({ err }, 'nightly_inactivity_sweep_failed');
+  }
+
   const verdict = await runVerdictBackfillSweep();
   const summary = await runSummaryBackfillSweep();
 
@@ -64,14 +73,6 @@ export async function runBackfillSweep(): Promise<{ attempted: number }> {
     logger.info({ pruned, retentionDays: AUDIT_RETENTION_DAYS }, 'nightly_audit_prune');
   } catch (err) {
     logger.error({ err }, 'nightly_audit_prune_failed');
-  }
-
-  // Inactive accounts: the 60-day reminder and the 90-day pause. Its own
-  // failures are handled per user inside; this catches anything else.
-  try {
-    await runInactivitySweep();
-  } catch (err) {
-    logger.error({ err }, 'nightly_inactivity_sweep_failed');
   }
 
   return { attempted: verdict.attempted + summary.attempted };
