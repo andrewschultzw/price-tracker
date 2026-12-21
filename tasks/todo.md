@@ -370,6 +370,9 @@ extracts. Off unless `BROWSER_BOX_ENABLED=true`.
   - The chart's tooltip and the all-time low use the tracker's currency for every seller's reading.
   - A negative amount now reads "-$5.00" (was "$-5.00"; a test pins it), and an infinite one "$∞"; neither is expected from the server.
   - Alert rows go by `seller_url ?? tracker_url`, the typed link, so an alert on a share link with no seller shows "$".
+- #171 review (BigBoss, Lows, not built):
+  - Seller rows and wishlist items on an `amzn.eu` share link still show "$" (they go by the typed link, not its key).
+  - eslint reports setState-in-effect errors.
 - #168 review (BigBoss, Lows, not built):
   - More secret spellings to redact: `cookies`, `rawHeaders` name/value pairs, `secretKey`, `vapidPrivateKey`, `pass` (overlaps the round-1 list above).
   - scrubValue walks every getter of a crash reason with no limit on how many (pre-existing).
