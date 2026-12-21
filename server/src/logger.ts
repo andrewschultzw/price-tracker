@@ -48,11 +48,20 @@ function redacted(value: unknown): unknown {
  * x', 'Host', 'h']). The value after a secret's name is redacted; the rest
  * go through `walk`.
  */
-function scrubRawHeaders(list: unknown[], walk: (v: unknown) => unknown): unknown[] {
-  return list.map((v, i) => {
-    const name = i % 2 === 1 ? list[i - 1] : undefined;
-    return typeof name === 'string' && isSecretField(name) ? redacted(v) : walk(v);
-  });
+function scrubRawHeaders(list: unknown[], walk: (v: unknown) => unknown, spent: () => boolean = () => false): unknown[] {
+  const out: unknown[] = [];
+  let name: unknown;
+  for (let i = 0; i < list.length; i++) {
+    // As for any list: once the budget is spent, the rest aren't read.
+    if (spent()) {
+      out.push(TOO_MUCH);
+      break;
+    }
+    const v = list[i];
+    out.push(i % 2 === 1 && typeof name === 'string' && isSecretField(name) ? redacted(v) : walk(v));
+    name = v;
+  }
+  return out;
 }
 
 const isRawHeaders = (key: string, v: unknown): v is unknown[] =>
@@ -200,7 +209,7 @@ function scrubAny(value: unknown, depth: number, budget: { left: number }): unkn
         budget.left--;
         out[key] = redacted(v);
       }
-      else if (isRawHeaders(key, v)) out[key] = scrubRawHeaders(v, (x) => walk(x, depth + 2, budget));
+      else if (isRawHeaders(key, v)) out[key] = scrubRawHeaders(v, (x) => walk(x, depth + 2, budget), () => budget.left <= 0);
       else out[key] = walk(v, depth + 1, budget);
     } catch {
       // A getter that throws loses only its own field, not the rest.

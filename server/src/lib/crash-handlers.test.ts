@@ -219,6 +219,15 @@ describe('crashHandler', () => {
     expect(values.at(-1)).toBe('[too much to log]');
   });
 
+  it('a long rawHeaders list is not read past the limit either', () => {
+    reads = 0;
+    const list = Array.from({ length: 5000 }, (_, i) => ({ get v() { reads++; return i; } }));
+    const out = scrubValue({ rawHeaders: list }) as { rawHeaders: unknown[] };
+    expect(reads).toBeLessThanOrEqual(1000);
+    expect(out.rawHeaders.length).toBeLessThanOrEqual(1001);
+    expect(out.rawHeaders.at(-1)).toBe('[too much to log]');
+  });
+
   it('a big Map or Set is not iterated past the limit', () => {
     let steps = 0;
     class CountingMap<K, V> extends Map<K, V> {
