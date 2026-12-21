@@ -48,16 +48,20 @@ export async function extractWithCssSelector(
   if (isShopifyUrl(url)) await acquireShopifySlot();
   const context = await createContext(policy);
   let hardTimedOut = false;
+  // Set once the read has been given up on (its hard limit): what it does
+  // after that is no longer this check's.
+  const read = { over: false };
   try {
     // The whole read is bounded, as fetchPageContent's is: a page that wedges
     // after domcontentloaded could otherwise hang page.$, textContent() or
     // content(), and with them the check (the scheduler sets no limit).
     const deadline = Date.now() + SCRAPE_HARD_TIMEOUT_MS;
-    return await withTimeout(readWithSelector(context, url, selector, deadline), SCRAPE_HARD_TIMEOUT_MS, 'CSS selector page read');
+    return await withTimeout(readWithSelector(context, url, selector, deadline, read), SCRAPE_HARD_TIMEOUT_MS, 'CSS selector page read');
   } catch (err) {
     if (err instanceof ShopifyThrottledError) throw err; // deferral, not a selector miss
     if (err instanceof TimeoutError) {
       hardTimedOut = true;
+      read.over = true;
       // A miss like any other: the page pipeline that follows gets its turn.
       logger.error({ url, selector, timeoutMs: SCRAPE_HARD_TIMEOUT_MS }, 'CSS selector page read timed out; recycling the browser');
       return null;
@@ -70,7 +74,7 @@ export async function extractWithCssSelector(
   } finally {
     await closeContextSafely(context);
     // The page or Chromium may be wedged: don't reuse it.
-    if (hardTimedOut) await recycleBrowser();
+    if (hardTimedOut) await recycleBrowser(context);
   }
 }
 
@@ -83,6 +87,8 @@ async function readWithSelector(
   selector: string,
   // When the caller's hard limit ends: the title read must end before it.
   deadline: number,
+  // Over once the caller has given up on this read (its hard limit).
+  read: { over: boolean },
 ): Promise<{ price: number; title: string | null; readOnUrl: string | null } | null> {
   const page = await context.newPage();
 
@@ -135,7 +141,9 @@ async function readWithSelector(
         title = extractProductMarkupTitle(html);
       }
     } catch (err) {
-      logger.warn({ err, url }, 'CSS selector page title read failed');
+      // After the hard limit, the read's end is already logged (as a
+      // timeout), and its page closed under it: no second report.
+      if (!read.over) logger.warn({ err, url }, 'CSS selector page title read failed');
     }
   }
   return { price, title, readOnUrl };
