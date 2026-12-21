@@ -38,9 +38,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [needsSetup, setNeedsSetup] = useState(false);
   const [serverUnreachable, setServerUnreachable] = useState(false);
 
+  // Bumped by every page-load check and every sign-in or sign-up here
+  // (login, setUser). A check whose number is no longer current has been
+  // overtaken: its result is dropped, so a slow check can't undo a sign-in
+  // made meanwhile. (A logout needs no bump: nobody can be signed in while
+  // a check runs except by a sign-in, which already made it stale.)
+  const authGeneration = useRef(0);
+  const settled = () => {
+    authGeneration.current += 1;
+    setLoading(false);
+  };
+
   const checkAuth = useCallback(async () => {
+    const generation = ++authGeneration.current;
+    const current = () => generation === authGeneration.current;
     try {
       const status = await getSetupStatus();
+      if (!current()) return;
       if (status.needsSetup) {
         setNeedsSetup(true);
         setLoading(false);
@@ -48,9 +62,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       const me = await getMe();
+      if (!current()) return;
       setUser(me);
     } catch (err) {
-      // TODO(debt): a check that ends after a sign-in on /login overrides it (tasks/todo.md).
+      if (!current()) return;
       setUser(null);
       // No network, a 5xx or a rate limit says nothing about the session:
       // signed-in pages offer to try again instead of the login page.
@@ -59,7 +74,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setServerUnreachable(true);
       }
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
   }, []);
 
@@ -96,6 +111,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = async (email: string, password: string) => {
     const loggedIn = await apiLogin(email, password);
+    settled();
     setLogoutFailed(false);
     setServerUnreachable(false);
     setUser(loggedIn);
@@ -138,6 +154,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const handleSetUser = (u: User) => {
+    settled();
     setLogoutFailed(false);
     setServerUnreachable(false);
     setUser(u);
