@@ -410,9 +410,39 @@ describe('egress proxy', () => {
     [', chunked', 'chunked'],
     ['identity, chunked', 'chunked'],
     ['Deflate, GZIP, chunked', 'deflate, gzip, chunked'],
-  ])('forwards Transfer-Encoding %j as %j', (sent, forwarded) => {
+    ['x;p="a, chunked', null],
+    ['gzip;q=1, chunked', null],
+    ['gzip "x", chunked', null],
+  ])('forwards Transfer-Encoding %j as %j (null: refused)', (sent, forwarded) => {
     expect(forwardedTransferEncoding(sent)).toBe(forwarded);
   });
+
+  it.each([['x;p="a, chunked'], ['gzip;q=1, chunked']])(
+    'refuses a request whose codings it would not pass on (%j) with a 400, and sends nothing upstream',
+    async te => {
+      let connected = false;
+      const up = await rawUpstream(sock => { connected = true; sock.end(); });
+      fakePublicHost('odd.example.test');
+      const s = proxy.session();
+      const warn = vi.spyOn(logger, 'warn');
+      try {
+        const r = await rawViaProxy([
+          `POST http://odd.example.test:${up.port}/item HTTP/1.1`,
+          'Host: odd.example.test',
+          `Proxy-Authorization: ${auth(s)}`,
+          `Transfer-Encoding: ${te}`,
+          '', '4', 'abcd', '0', '', '',
+        ].join('\r\n'));
+        expect(r.got).toMatch(/^HTTP\/1\.1 400/);
+        expect(connected).toBe(false);
+        expect(warn.mock.calls.map(c => c[1])).toContain('egress proxy: refused a request with a Transfer-Encoding it does not pass on');
+      } finally {
+        warn.mockRestore();
+        s.end();
+        await up.close();
+      }
+    },
+  );
 
   it('a request whose odd TE spelling Node accepts goes on as a plain list, still framed chunked', async () => {
     let seen = '';

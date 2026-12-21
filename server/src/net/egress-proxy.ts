@@ -82,13 +82,21 @@ function endToEndHeaders(headers: http.IncomingHttpHeaders): http.OutgoingHttpHe
   return Object.fromEntries(Object.entries(headers).filter(([name]) => !isHopByHop(name, headers.connection)));
 }
 
+/** An HTTP token (RFC 9110 §5.6.2): a coding name with no parameters or quotes. */
+const TOKEN = /^[!#$%&'*+.^_`|~0-9a-z-]+$/;
+
 /**
- * A request's Transfer-Encoding as sent on: its codings lower-cased and
- * trimmed, empty and `identity` ones dropped, ending in exactly one
- * `chunked` (Node takes a request only when chunked comes last, and once).
+ * A request's Transfer-Encoding as sent on: rebuilt, not copied, so the
+ * store sees a plain list ending in chunked and frames the body as Node's
+ * client does. Codings are lower-cased and trimmed, empty and `identity`
+ * ones dropped, and it ends in exactly one `chunked` (Node takes a request
+ * only when chunked comes last, and once). Null, to refuse the request,
+ * when a coding isn't a plain token: one with parameters or quotes
+ * (`x;p="a, chunked`) could be read by the store as not chunked at all.
  */
-export function forwardedTransferEncoding(value: string): string {
+export function forwardedTransferEncoding(value: string): string | null {
   const codings = value.split(',').map(c => c.trim().toLowerCase()).filter(c => c !== '' && c !== 'identity');
+  if (!codings.every(c => TOKEN.test(c))) return null;
   const before = codings.filter(c => c !== 'chunked');
   return [...before, 'chunked'].join(', ');
 }
@@ -208,6 +216,16 @@ export async function startEgressProxy(): Promise<EgressProxy> {
       res.end();
       return;
     }
+    // Checked before connecting: a request whose codings this proxy won't
+    // pass on (see forwardedTransferEncoding) is refused, not sent.
+    const rawTe = req.headers['transfer-encoding'];
+    const te = rawTe === undefined ? undefined : forwardedTransferEncoding(rawTe);
+    if (te === null) {
+      logger.warn({ target: target.host }, 'egress proxy: refused a request with a Transfer-Encoding it does not pass on');
+      res.writeHead(400, { Connection: 'close' });
+      res.end();
+      return;
+    }
     let upstream: net.Socket;
     try {
       upstream = await checkedConnect(target.hostname.replace(/^\[|\]$/g, ''), Number(target.port || 80));
@@ -245,12 +263,9 @@ export async function startEgressProxy(): Promise<EgressProxy> {
     // chunked: for a GET or DELETE Node wouldn't frame it otherwise. Node
     // takes off the chunked framing only (it accepts a request only when
     // chunked is the last coding), so any coding before it (`gzip, chunked`)
-    // is still on the bytes and goes on. Rebuilt, not copied: lower case,
-    // trimmed, empty and `identity` entries dropped, so the store sees only
-    // a plain list ending in chunked (never `, chunked`, say, which a
-    // strict parser might not read as chunked and so frame differently).
-    const te = req.headers['transfer-encoding'];
-    if (te) headers['transfer-encoding'] = forwardedTransferEncoding(te);
+    // is still on the bytes and goes on, rebuilt as a plain list (checked
+    // above).
+    if (te) headers['transfer-encoding'] = te;
     const out = http.request({
       method: req.method,
       path: `${target.pathname}${target.search}`,
