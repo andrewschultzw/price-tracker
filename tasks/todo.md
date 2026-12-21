@@ -31,9 +31,9 @@ Small follow-ups from these reviews (Lows, not built unless marked):
 - [x] (`fix/audit-followups`) #166: the `getInviteByCode` lookup after `markInviteUsed` sat outside `audit()`'s try; the invite's id now comes from the check before it.
 - [x] (`fix/audit-followups`) #166: the unfiltered page counted the whole table on every request; the total now comes with the first page only.
 - `fix/audit-followups` review (round 1, Lows):
-  - The audit page keeps the old filter's total if "Older" is clicked before the new filter's first page arrives (or after it failed): "No entries." under "51–100 of 500". Reset the total when a filter changes.
-  - The refusal throttle isn't cleared by a password change: a new admin reset within 5 minutes of the last logged refusal is quiet until the window ends, and refusals at the end of a burst are never reported if none follows.
-- `fix/audit-followups` review (round 2, Low): an unused invite whose inviter was deleted by hand before migration 43 is kept (with no inviter), so it can still sign someone up until it expires. It could already before; `deleteUser` removes such invites only from now on. Drop them in a later migration if wanted.
+  - [x] (`fix/small-leftovers`: a filter change clears the page, so "Loading..." until its first page brings its total, and no pager meanwhile) The audit page keeps the old filter's total if "Older" is clicked before the new filter's first page arrives (or after it failed): "No entries." under "51–100 of 500". Reset the total when a filter changes.
+  - [x] (`fix/small-leftovers`: the throttle goes by the user's token_version, which every password change bumps; refusals left unlogged are reported when a new reset's first refusal is logged, or when the key next works) The refusal throttle isn't cleared by a password change: a new admin reset within 5 minutes of the last logged refusal is quiet until the window ends, and refusals at the end of a burst are never reported if none follows.
+- [x] (`fix/small-leftovers`: migration v45 drops unused invites with no inviter, or one that names no one; used ones stay) `fix/audit-followups` review (round 2, Low): an unused invite whose inviter was deleted by hand before migration 43 is kept (with no inviter), so it can still sign someone up until it expires. It could already before; `deleteUser` removes such invites only from now on. Drop them in a later migration if wanted.
 - #166: eslint `react-hooks/set-state-in-effect` in AuditLog.tsx (CI doesn't lint; 9 other hits in the repo).
 - Audit log review (round 1, Lows):
   - [x] (`fix/audit-followups`) `GET /api/admin/audit?offset=1e20` gave a 500; `offset` and `user_id` are capped.
@@ -348,11 +348,15 @@ extracts. Off unless `BROWSER_BOX_ENABLED=true`.
   - scrubValue: when a top-level toJSON throws, the function itself stays in the output (fine for `inspect`, its only caller; `JSON.stringify` of it would throw). A toJSON that is a throwing getter makes the whole value "[unreadable]" rather than falling back to its fields.
   - Over-redaction: a boolean such as `hasToken` is redacted.
 - #167 review (BigBoss, Lows, not built):
-  - The audit test (`audit/audit.test.ts`) can time out under load; give it a longer timeout.
-  - An existing race in sign-up lets two people use one invite code at once (the check and `markInviteUsed` aren't one atomic step).
+  - [x] (`fix/small-leftovers`: 20 s for each test that hashes passwords; the slowest take about 1.8 s alone) The audit test (`audit/audit.test.ts`) can time out under load; give it a longer timeout.
+  - [x] (`fix/small-leftovers`: the invite is claimed in createUser's transaction, only if still unused; a sign-up that loses the race, or whose invite was revoked meanwhile, gets 400 and no user is made) An existing race in sign-up lets two people use one invite code at once (the check and `markInviteUsed` aren't one atomic step).
 - `fix/client-auth-and-put-url` review (round 1, Lows, not built):
-  - `updateTracker` (`db/queries.ts`) still takes `url` and releases public pages on a link change, but no route passes `url` now. Drop it, and the tests in `migration-v24.test.ts`, `public-duplicates.test.ts` and `public-titled-pages.test.ts` that call it with `url`, so a future caller can't bring back the link-versus-seller split.
+  - [x] (`fix/small-leftovers`: dropped, with the tests that called it with `url`; the other-user test now edits the name) `updateTracker` (`db/queries.ts`) still takes `url` and releases public pages on a link change, but no route passes `url` now. Drop it, and the tests in `migration-v24.test.ts`, `public-duplicates.test.ts` and `public-titled-pages.test.ts` that call it with `url`, so a future caller can't bring back the link-versus-seller split.
   - No test pins that a sign-in made while a retried page-load check is running survives that check (login bumps the auth generation after `apiLogin` resolves; moving that before the await would go unnoticed).
+- #174 review (round 2, Lows, not built):
+  - A share-link tracker with a custom CSS selector is never re-keyed (the CSS-selector path's finalUrl is the link as typed; `TODO(debt)` in `scraper/extractor.ts`), so a tracker added as an amzn.eu link counts as USD while its readings are EUR: since #174 it shows no price, where before it showed a euro price behind a "$".
+  - Threshold alerts compare a seller's price with the tracker's target across currencies: a £24 amazon.co.uk seller on a tracker with a $30 target fires one (pre-existing).
+  - `createPurchase`: when the chosen seller's currency has no price history, the first price falls back to the tracker's price, in the tracker's currency (pre-existing; rarer since #174).
 - #169 review (BigBoss, Lows, not built):
   - The price-history export is held in memory (a blob) before it is saved.
   - On an expired session whose renewal is refused, the export's failure alert shows briefly before the redirect to sign in.
