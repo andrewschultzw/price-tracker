@@ -7,6 +7,10 @@ import express from 'express';
 import request from 'supertest';
 import pino, { type Logger } from 'pino';
 import { crashHandler, createCrashLogger, rememberRequest } from './crash-handlers.js';
+import { scrubValue } from '../logger.js';
+
+// Getter reads, counted by the budget tests.
+let reads = 0;
 
 function fakeLogger(flushes = true) {
   const fatal = vi.fn();
@@ -141,13 +145,111 @@ describe('crashHandler', () => {
     expect(reason).not.toContain('SECRET9');
   });
 
-  it('a top-level toJSON that throws: the reason is logged as its own fields, not lost', () => {
+  it('a top-level toJSON that throws: the reason is logged as its own fields, not lost, and without the function', () => {
     const { logger, fatal } = fakeLogger();
     crashHandler(logger, vi.fn())('unhandledRejection')({
-      code: 'E_MADE_UP', toJSON() { throw new Error('toJSON blew up'); },
+      code: 'E_MADE_UP', toJSON() { throw new Error('toJSON blew up'); }, retry: () => 1,
     });
     const reason = fatal.mock.calls[0][0].reason as string;
     expect(reason).toContain('E_MADE_UP');
+    expect(reason).not.toMatch(/toJSON|Function|retry/);
+  });
+
+  it('a toJSON getter that throws: the reason is logged as its own fields, not as unreadable', () => {
+    const { logger, fatal } = fakeLogger();
+    const reason = { code: 'E_MADE_UP' };
+    Object.defineProperty(reason, 'toJSON', { enumerable: true, get: () => { throw new Error('getter blew up'); } });
+    crashHandler(logger, vi.fn())('unhandledRejection')(reason);
+    const text = fatal.mock.calls[0][0].reason as string;
+    expect(text).toContain('E_MADE_UP');
+    expect(text).not.toContain('[unreadable]');
+  });
+
+  it('more secret spellings are redacted (pass, pwd, passphrase, cookies, secretKey, vapidPrivateKey, rawHeaders pairs); flags are kept', () => {
+    const { logger, fatal } = fakeLogger();
+    crashHandler(logger, vi.fn())('unhandledRejection')({
+      code: 'E_MADE_UP',
+      auth: { user: 'pat@example.test', pass: 'SECRETA' },
+      pwd: 'SECRETB', passphrase: 'SECRETC', cookies: { sid: 'SECRETD' }, secretKey: 'SECRETE', vapidPrivateKey: 'SECRETF',
+      rawHeaders: ['Host', 'shop.example', 'Authorization', 'Bearer SECRETG', 'Cookie', 'sid=SECRETH'],
+      hasToken: true, token: null,
+    });
+    const reason = fatal.mock.calls[0][0].reason as string;
+    for (const s of 'ABCDEFGH') expect(reason).not.toContain(`SECRET${s}`);
+    expect(reason).toContain("'shop.example'");
+    expect(reason).toContain("'Authorization'");
+    // Whether there is one, never what it is.
+    expect(reason).toContain('hasToken: true');
+    expect(reason).toContain('token: null');
+  });
+
+  it('a reason with very many fields reads at most a bounded number of them', () => {
+    const { logger, fatal } = fakeLogger();
+    let reads = 0;
+    const wide = (n: number) => {
+      const o: Record<string, unknown> = {};
+      for (let i = 0; i < n; i++) Object.defineProperty(o, `f${i}`, { enumerable: true, get: () => { reads++; return { a: 1, b: 2 }; } });
+      return o;
+    };
+    // 50 x 50 getters, each returning an object: thousands of values unbounded.
+    const reason: Record<string, unknown> = { code: 'E_MADE_UP' };
+    for (let i = 0; i < 50; i++) reason[`g${i}`] = wide(50);
+    crashHandler(logger, vi.fn())('unhandledRejection')(reason);
+    expect(reads).toBeLessThanOrEqual(1000);
+    const text = fatal.mock.calls[0][0].reason as string;
+    expect(text).toContain('E_MADE_UP');
+    expect(text).toContain('[too much to log]');
+  });
+
+  it.each([
+    ['one wide object', () => {
+      const o: Record<string, unknown> = {};
+      for (let i = 0; i < 5000; i++) Object.defineProperty(o, `f${i}`, { enumerable: true, get: () => { reads++; return i; } });
+      return o;
+    }],
+    ['one long array', () => Array.from({ length: 5000 }, (_, i) => ({ get v() { reads++; return i; } }))],
+    ['one big Map', () => new Map(Array.from({ length: 5000 }, (_, i) => [`k${i}`, { get v() { reads++; return i; } }]))],
+    ['one big Set', () => new Set(Array.from({ length: 5000 }, (_, i) => ({ get v() { reads++; return i; } })))],
+  ])('%s: the fields past the limit are not read, and one marker stands for them', (_label, make) => {
+    reads = 0;
+    const out = scrubValue(make());
+    expect(reads).toBeLessThanOrEqual(1000);
+    const values = Array.isArray(out) ? out : Object.values(out as object);
+    expect(values.length).toBeLessThanOrEqual(1001);
+    expect(values.at(-1)).toBe('[too much to log]');
+  });
+
+  it('a long rawHeaders list is not read past the limit either', () => {
+    reads = 0;
+    const list = Array.from({ length: 5000 }, (_, i) => ({ get v() { reads++; return i; } }));
+    const out = scrubValue({ rawHeaders: list }) as { rawHeaders: unknown[] };
+    expect(reads).toBeLessThanOrEqual(1000);
+    expect(out.rawHeaders.length).toBeLessThanOrEqual(1001);
+    expect(out.rawHeaders.at(-1)).toBe('[too much to log]');
+  });
+
+  it('a big Map or Set is not iterated past the limit', () => {
+    let steps = 0;
+    class CountingMap<K, V> extends Map<K, V> {
+      *[Symbol.iterator](): MapIterator<[K, V]> { for (const e of super[Symbol.iterator]()) { steps++; yield e; } return undefined; }
+    }
+    class CountingSet<T> extends Set<T> {
+      *[Symbol.iterator](): SetIterator<T> { for (const e of super[Symbol.iterator]()) { steps++; yield e; } return undefined; }
+    }
+    scrubValue(new CountingMap(Array.from({ length: 100_000 }, (_, i) => [i, i])));
+    expect(steps).toBeLessThanOrEqual(1001);
+    steps = 0;
+    scrubValue(new CountingSet(Array.from({ length: 100_000 }, (_, i) => i)));
+    expect(steps).toBeLessThanOrEqual(1001);
+  });
+
+  it('password hashes and rawTrailers pairs are redacted', () => {
+    const out = JSON.stringify(scrubValue({
+      password_hash: 'SECRETA', passwordHash: 'SECRETB',
+      rawTrailers: ['X-Made-Up', 'ok', 'Authorization', 'Bearer SECRETC'],
+    }));
+    for (const s of 'ABC') expect(out).not.toContain(`SECRET${s}`);
+    expect(out).toContain('X-Made-Up');
   });
 
   it('a value nothing of which can be read is logged as unreadable, and the process still exits', () => {

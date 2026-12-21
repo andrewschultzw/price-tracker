@@ -81,11 +81,7 @@ export async function sendDiscordPriceAlert(
     });
 
     if (!response.ok) {
-      // Status and reply length only: a receiver can echo the payload (tracker name, a buy link).
-      logger.error(
-        { status: response.status, replyLength: (await response.text()).length, trackerId: tracker.id },
-        'Discord webhook failed',
-      );
+      logger.error({ ...(await failureFields(response)), trackerId: tracker.id }, 'Discord webhook failed');
       return false;
     }
 
@@ -117,7 +113,7 @@ export async function sendDiscordDigest(
       body: JSON.stringify({ embeds: [embed] }),
     });
     if (!response.ok) {
-      logger.error({ status: response.status }, 'Discord digest failed');
+      logger.error(await failureFields(response), 'Discord digest failed');
       return false;
     }
     logger.info('Discord digest sent');
@@ -224,8 +220,7 @@ export async function sendDiscordPurchaseArm(
       body: JSON.stringify({ embeds: [embed] }),
     });
     if (!resp.ok) {
-      // Status only: the reply text could echo the embed (the tracker name).
-      logger.error({ status: resp.status, trackerId }, 'Discord purchase-arm failed');
+      logger.error({ ...(await failureFields(resp)), trackerId }, 'Discord purchase-arm failed');
       return false;
     }
     return true;
@@ -233,6 +228,33 @@ export async function sendDiscordPurchaseArm(
     logger.error({ err, trackerId }, 'Discord purchase-arm request failed');
     return false;
   }
+}
+
+/**
+ * What a failed send logs: the status, the reply's length, and Discord's own
+ * error code (`{"code": 50035, ...}`; an integer it defines, e.g. "invalid
+ * form body"), never the reply's text: its `message` and `errors` can echo
+ * the payload (a tracker name, a buy link). A reply that isn't Discord's
+ * JSON (a proxy's page) logs no code. Never throws.
+ */
+async function failureFields(response: Response): Promise<{ status: number; replyLength: number; discordCode?: number }> {
+  let text = '';
+  try {
+    text = await response.text();
+  } catch {
+    return { status: response.status, replyLength: 0 };
+  }
+  let code: unknown;
+  try {
+    code = (JSON.parse(text) as { code?: unknown } | null)?.code;
+  } catch {
+    code = undefined;
+  }
+  return {
+    status: response.status,
+    replyLength: text.length,
+    ...(Number.isSafeInteger(code) ? { discordCode: code as number } : {}),
+  };
 }
 
 export async function testDiscordWebhook(webhookUrl: string): Promise<{ ok: boolean; error?: string }> {
