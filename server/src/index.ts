@@ -5,7 +5,7 @@ import { closeDb } from './db/connection.js';
 import { generateSetupToken } from './routes/auth.js';
 import { createApp } from './app.js';
 import { sweepResetRequests } from './db/password-resets.js';
-import { startScheduler, stopScheduler } from './scheduler/cron.js';
+import { startScheduler, stopScheduler, waitForBackgroundAlerts } from './scheduler/cron.js';
 import { logBrowserBoxSettings } from './scheduler/browser-box.js';
 import { waitForEmailOutboxIdle } from './notifications/email-outbox.js';
 import { startBackfillCron, stopBackfillCron } from './ai/backfill-cron.js';
@@ -99,8 +99,10 @@ function shutdown() {
   clearInterval(feedbackSweepInterval);
   server.close(() => {
     // Let an email batch mid-send finish marking itself sent before the DB
-    // closes; otherwise startup recovery would send it a second time.
-    closeBrowser().then(() => waitForEmailOutboxIdle()).then(() => {
+    // closes; otherwise startup recovery would send it a second time. The
+    // same for alerts a create or seller add sent after its reply: their
+    // cooldown rows must land, or the next check sends them again.
+    closeBrowser().then(() => Promise.all([waitForEmailOutboxIdle(), waitForBackgroundAlerts()])).then(() => {
       closeDb();
       logger.info('Shutdown complete');
       process.exit(0);

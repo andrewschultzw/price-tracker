@@ -267,6 +267,34 @@ export async function maybeArmPurchase(
  * config.notificationCooldownHours when unset. `bypassCooldown=true`
  * skips the gate entirely (manual "Check Now" path).
  */
+/** How checkTrackerUrl runs, beyond where its outcome comes from. */
+export interface CheckOptions {
+  /**
+   * End the check once the reading is written, and send its alerts after
+   * (a request that must not wait on a slow receiver: creating a tracker,
+   * adding a seller). A failed send is logged, not a failed check.
+   */
+  alertsInBackground?: boolean;
+}
+
+/** Alert sends still running after their check ended (alertsInBackground). */
+const backgroundAlerts = new Set<Promise<void>>();
+
+/**
+ * Wait (bounded) until every alert sent in the background has ended, so
+ * shutdown doesn't cut a send or close the DB before its cooldown row is
+ * written (the next check would then send it again). Each channel's send
+ * has a 30 s deadline, hence the default.
+ */
+export async function waitForBackgroundAlerts(timeoutMs: number = 35_000): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const drained = (async () => {
+    while (backgroundAlerts.size > 0) await Promise.all([...backgroundAlerts]);
+  })();
+  await Promise.race([drained, new Promise<void>(resolve => { timer = setTimeout(resolve, timeoutMs); })]);
+  clearTimeout(timer);
+}
+
 /** Record-low or restock context threaded from checkTrackerUrl into the channel senders. */
 export interface LowAlert {
   tier: LowTier | 'back_in_stock';
@@ -483,6 +511,7 @@ export async function checkTrackerUrl(
   // (extractPrice). The patient browser passes the page it loaded instead
   // (scheduler/browser-box.ts), and everything after the fetch is shared.
   getOutcome?: (seller: TrackerUrl, tracker: Tracker) => Promise<ScrapeOutcome>,
+  opts: CheckOptions = {},
 ): Promise<void> {
   try {
     const seller = getTrackerUrlById(trackerUrlId);
@@ -491,6 +520,23 @@ export async function checkTrackerUrl(
     if (!tracker) return;
 
     const channels = getEnabledChannels(tracker.user_id);
+
+    // Send an alert and record where it went (its cooldown rows). Awaited,
+    // so a failure fails the check, unless the caller asked for alerts in
+    // the background: then the check ends once the reading is written, and
+    // a failure is logged here. Everything before the send (pending
+    // confirmation, the decision itself) runs in order either way.
+    const deliver = async (send: () => Promise<string[]>, record: (sent: string[]) => void): Promise<void> => {
+      if (!opts.alertsInBackground) {
+        record(await send());
+        return;
+      }
+      const run: Promise<void> = send().then(record).catch(err => {
+        logger.error({ trackerId: tracker.id, trackerUrlId: seller.id, err }, 'Price alert sent in the background failed');
+      });
+      backgroundAlerts.add(run);
+      void run.finally(() => backgroundAlerts.delete(run));
+    };
 
     logger.info(
       { trackerId: tracker.id, trackerUrlId: seller.id, sellerUrl: seller.url },
@@ -715,10 +761,14 @@ export async function checkTrackerUrl(
             tier: 'back_in_stock',
             context: `Back in stock at $${result.price.toFixed(2)}${targetNote}`,
           };
-          const sentChannels = await firePriceAlerts(restockTracker, result.price, channels, seller, bypassCooldown, restockInfo, held);
-          for (const channel of sentChannels) {
-            addNotification(tracker.id, result.price, tracker.threshold_price ?? 0, channel, seller.id, 'back_in_stock', pageKey, source);
-          }
+          await deliver(
+            () => firePriceAlerts(restockTracker, result.price, channels, seller, bypassCooldown, restockInfo, held),
+            sentChannels => {
+              for (const channel of sentChannels) {
+                addNotification(tracker.id, result.price, tracker.threshold_price ?? 0, channel, seller.id, 'back_in_stock', pageKey, source);
+              }
+            },
+          );
         }
       } else if (thresholdHit || low) {
         if (!hasAnyChannel(channels)) {
@@ -757,6 +807,28 @@ export async function checkTrackerUrl(
           );
 
           const hadPending = seller.pending_confirmation_at !== null;
+
+          const fireThresholdAlert = () => deliver(
+            () => firePriceAlerts(buildAlertTracker(tracker, seller, result.price), result.price, channels, seller, bypassCooldown, low, held),
+            sentChannels => {
+              for (const channel of sentChannels) {
+                // threshold_price 0 = "no threshold" (column is NOT NULL);
+                // alert_type records why this alert fired. A hit that is ALSO
+                // a record low stays 'threshold' — the low context rides along
+                // in the message body.
+                addNotification(
+                  tracker.id,
+                  result.price,
+                  tracker.threshold_price ?? 0,
+                  channel,
+                  seller.id,
+                  thresholdHit ? 'threshold' : low!.tier,
+                  pageKey,
+                  source,
+                );
+              }
+            },
+          );
 
           if (suspicious && !hadPending) {
             // First time we've seen this — record pending state and
@@ -798,24 +870,7 @@ export async function checkTrackerUrl(
               },
               'Confirmation matched, firing alert',
             );
-            const alertTracker = buildAlertTracker(tracker, seller, result.price);
-            const sentChannels = await firePriceAlerts(alertTracker, result.price, channels, seller, bypassCooldown, low, held);
-            for (const channel of sentChannels) {
-              // threshold_price 0 = "no threshold" (column is NOT NULL);
-              // alert_type records why this alert fired. A hit that is ALSO
-              // a record low stays 'threshold' — the low context rides along
-              // in the message body.
-              addNotification(
-                tracker.id,
-                result.price,
-                tracker.threshold_price ?? 0,
-                channel,
-                seller.id,
-                thresholdHit ? 'threshold' : low!.tier,
-                pageKey,
-                source,
-              );
-            }
+            await fireThresholdAlert();
           } else if (!suspicious && hadPending) {
             // Pending was set, but the new read is plausible. Either
             // (a) the new price is back to normal (transient anomaly,
@@ -827,44 +882,10 @@ export async function checkTrackerUrl(
               pending_confirmation_price: null,
               pending_confirmation_at: null,
             });
-            const alertTracker = buildAlertTracker(tracker, seller, result.price);
-            const sentChannels = await firePriceAlerts(alertTracker, result.price, channels, seller, bypassCooldown, low, held);
-            for (const channel of sentChannels) {
-              // threshold_price 0 = "no threshold" (column is NOT NULL);
-              // alert_type records why this alert fired. A hit that is ALSO
-              // a record low stays 'threshold' — the low context rides along
-              // in the message body.
-              addNotification(
-                tracker.id,
-                result.price,
-                tracker.threshold_price ?? 0,
-                channel,
-                seller.id,
-                thresholdHit ? 'threshold' : low!.tier,
-                pageKey,
-                source,
-              );
-            }
+            await fireThresholdAlert();
           } else {
             // Not suspicious, no pending — normal alert path.
-            const alertTracker = buildAlertTracker(tracker, seller, result.price);
-            const sentChannels = await firePriceAlerts(alertTracker, result.price, channels, seller, bypassCooldown, low, held);
-            for (const channel of sentChannels) {
-              // threshold_price 0 = "no threshold" (column is NOT NULL);
-              // alert_type records why this alert fired. A hit that is ALSO
-              // a record low stays 'threshold' — the low context rides along
-              // in the message body.
-              addNotification(
-                tracker.id,
-                result.price,
-                tracker.threshold_price ?? 0,
-                channel,
-                seller.id,
-                thresholdHit ? 'threshold' : low!.tier,
-                pageKey,
-                source,
-              );
-            }
+            await fireThresholdAlert();
           }
         }
       } else if (seller.pending_confirmation_at !== null) {
@@ -1036,10 +1057,11 @@ const inFlight = new Map<number, Promise<void>>();
  * Queue a check of one seller on the shared p-queue unless it is already
  * queued or running, in which case the caller gets the existing check's
  * promise (so Check Now waits for the tick's run instead of starting a
- * second one; that run keeps the tick's cooldown setting). Manual checks
- * jump the queue (priority 1) so the button doesn't wait behind a tick.
+ * second one; that run keeps the tick's cooldown setting and its options).
+ * Manual checks jump the queue (priority 1) so the button doesn't wait
+ * behind a tick.
  */
-export function enqueueSellerCheck(sellerId: number, manual: boolean = false): Promise<void> {
+export function enqueueSellerCheck(sellerId: number, manual: boolean = false, opts: CheckOptions = {}): Promise<void> {
   const existing = inFlight.get(sellerId);
   if (existing) return existing;
   // A patient-browser seller is never loaded by the server (the store turns
@@ -1056,7 +1078,7 @@ export function enqueueSellerCheck(sellerId: number, manual: boolean = false): P
     return Promise.reject(err);
   }
   const run = queue
-    .add(() => checkTrackerUrl(sellerId, manual), { priority: manual ? 1 : 0 })
+    .add(() => checkTrackerUrl(sellerId, manual, undefined, opts), { priority: manual ? 1 : 0 })
     .then(() => undefined)
     .finally(() => {
       inFlight.delete(sellerId);
