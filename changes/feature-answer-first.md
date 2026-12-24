@@ -1,0 +1,1 @@
+An item's page now starts with the price and whether it's a good one, then the chart, stores, and your alerts and target. The chart can show 1 year or everything. Doorbuster, downloads, pause and delete moved to "More tools" at the bottom.

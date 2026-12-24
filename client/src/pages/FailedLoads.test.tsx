@@ -9,7 +9,7 @@ import { AddTrackerModal } from '../components/AddTrackerModal';
 import { ConnectedAppsCard } from '../components/ConnectedAppsCard';
 import { DigestCard } from '../components/DigestCard';
 import { InvitesCard } from '../components/InvitesCard';
-import { PriceContextCard } from '../components/PriceContextCard';
+import { PriceContext } from '../components/PriceContext.test-support';
 import { WishlistCard } from '../components/WishlistCard';
 import Admin from './Admin';
 import Buy from './Buy';
@@ -146,8 +146,8 @@ describe('a failed load', () => {
 
   it("an item's price context says so, and Try again loads it", async () => {
     vi.mocked(api.getTrackerPriceStats).mockRejectedValueOnce(DOWN);
-    render(<PriceContextCard tracker={KETTLE} onTrackerUpdated={() => {}} />);
-    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load the price context.");
+    render(<PriceContext tracker={KETTLE} onTrackerUpdated={() => {}} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load the lowest and usual prices.");
     vi.mocked(api.getTrackerPriceStats).mockResolvedValueOnce({ span_days: 0 } as never);
     tryAgain();
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
@@ -178,12 +178,12 @@ describe('failures after a good load keep what is on the page', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   });
 
-  it('an item: the page stays when another chart range fails to load', async () => {
+  it('an item: when another chart range fails to load, only the chart says so', async () => {
     show(<TrackerDetail />, '/t/:id', '/t/7');
     await screen.findByRole('heading', { name: 'Made-up kettle' });
     vi.mocked(api.getPriceHistory).mockRejectedValueOnce(DOWN);
     fireEvent.click(screen.getByRole('button', { name: '7d' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(/may be out of date/);
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load the price history.");
     expect(screen.getByRole('heading', { name: 'Made-up kettle' })).toBeInTheDocument();
   });
 
@@ -221,9 +221,9 @@ describe('failures after a good load keep what is on the page', () => {
       span_days: 10, low_alert_mode: 'all', suggested_threshold: null, threshold_staleness: null, days_compared_90d: null,
       windows: { w30: win, w90: win, all: win },
     } as never).mockRejectedValueOnce(DOWN);
-    const { rerender } = render(<PriceContextCard tracker={KETTLE} onTrackerUpdated={() => {}} />);
+    const { rerender } = render(<PriceContext tracker={KETTLE} onTrackerUpdated={() => {}} />);
     await screen.findByRole('combobox');
-    rerender(<PriceContextCard tracker={{ ...KETTLE, last_price: 39 }} onTrackerUpdated={() => {}} />);
+    rerender(<PriceContext tracker={{ ...KETTLE, last_price: 39 }} onTrackerUpdated={() => {}} />);
     expect(await screen.findByRole('alert')).toHaveTextContent(/may be out of date/);
     expect(screen.getByRole('combobox')).toBeInTheDocument();
     expect(screen.getAllByText('$31.00')).toHaveLength(3);
@@ -325,12 +325,11 @@ describe('a failed save is shown', () => {
     vi.mocked(api.updateTracker).mockRejectedValueOnce(REFUSED).mockResolvedValueOnce(KETTLE);
     show(<TrackerDetail />, '/t/:id', '/t/7');
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
-    const target = screen.getByDisplayValue('50');
-    fireEvent.change(target, { target: { value: '0' } });
+    const name = screen.getByLabelText('Name');
+    fireEvent.change(name, { target: { value: 'Made-up pot' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't save your changes. The target price must be more than 0.");
-    expect(target).toHaveValue(0);
-    fireEvent.change(target, { target: { value: '45' } });
+    expect(name).toHaveValue('Made-up pot');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull());
     expect(screen.queryByRole('alert')).toBeNull();
@@ -346,8 +345,8 @@ describe('a failed save is shown', () => {
     vi.mocked(api.getTracker).mockResolvedValue({ ...KETTLE, url: 'https://www.amazon.com/dp/B0MADEUP01' });
     call().mockRejectedValueOnce(DOWN);
     show(<TrackerDetail />, '/t/:id', '/t/7');
-    fireEvent.click(await screen.findByRole('button', { name }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(`${text} The server had a problem.`);
+    fireEvent.click(await screen.findByRole('button', { name, hidden: true }));
+    expect(await screen.findByRole('alert', { hidden: true })).toHaveTextContent(`${text} The server had a problem.`);
     expect(screen.getByRole('heading', { name: 'Made-up kettle' })).toBeInTheDocument();
   });
 
@@ -433,7 +432,7 @@ describe('a failed save is shown', () => {
     }) as never;
     vi.mocked(api.getTrackerPriceStats).mockResolvedValueOnce(stats('all')).mockResolvedValue(stats('off'));
     vi.mocked(api.updateTracker).mockRejectedValueOnce(DOWN);
-    const { rerender } = render(<PriceContextCard tracker={KETTLE} onTrackerUpdated={t => rerender(<PriceContextCard tracker={t} onTrackerUpdated={() => {}} />)} />);
+    const { rerender } = render(<PriceContext tracker={KETTLE} onTrackerUpdated={t => rerender(<PriceContext tracker={t} onTrackerUpdated={() => {}} />)} />);
     const select = await screen.findByRole('combobox');
     fireEvent.change(select, { target: { value: 'off' } });
     expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't save.");

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import * as api from '../api'
-import { PriceContextCard } from './PriceContextCard'
+import { PriceContext } from './PriceContext.test-support'
 import type { Tracker, TrackerPriceStats } from '../types'
 
 const win = (min: number, median: number) => ({ min, median, max: median + 10, samples: 5 })
@@ -20,10 +20,10 @@ beforeEach(() => {
   vi.restoreAllMocks()
 })
 
-describe("PriceContextCard: prices in the tracker's store's currency", () => {
+describe("the item page's price facts and target: prices in the tracker's store's currency", () => {
   it('a regional tracker: the windows and the suggested target in its currency', async () => {
     vi.spyOn(api, 'getTrackerPriceStats').mockResolvedValue(STATS)
-    render(<PriceContextCard tracker={tracker('https://www.amazon.de/dp/B0MADEUP01')} onTrackerUpdated={() => {}} />)
+    render(<PriceContext tracker={tracker('https://www.amazon.de/dp/B0MADEUP01')} onTrackerUpdated={() => {}} />)
     expect(await screen.findByText('€40.00')).toBeInTheDocument()
     expect(screen.getByText('€39.00')).toBeInTheDocument()
     expect(screen.queryByText(/\$\d/)).toBeNull()
@@ -32,13 +32,13 @@ describe("PriceContextCard: prices in the tracker's store's currency", () => {
   it("a share link's key decides: amzn.eu keyed to amazon.de is in euros", async () => {
     vi.spyOn(api, 'getTrackerPriceStats').mockResolvedValue(STATS)
     const t = { ...tracker('https://amzn.eu/d/madeUp1'), normalized_url: 'amazon.de/dp/b0madeup01' } as Tracker
-    render(<PriceContextCard tracker={t} onTrackerUpdated={() => {}} />)
+    render(<PriceContext tracker={t} onTrackerUpdated={() => {}} />)
     expect(await screen.findByText('€40.00')).toBeInTheDocument()
   })
 
   it('a US tracker keeps "$"', async () => {
     vi.spyOn(api, 'getTrackerPriceStats').mockResolvedValue(STATS)
-    render(<PriceContextCard tracker={tracker('https://shop.example/products/widget')} onTrackerUpdated={() => {}} />)
+    render(<PriceContext tracker={tracker('https://shop.example/products/widget')} onTrackerUpdated={() => {}} />)
     expect(await screen.findByText('$40.00')).toBeInTheDocument()
     expect(screen.getByText('$39.00')).toBeInTheDocument()
   })

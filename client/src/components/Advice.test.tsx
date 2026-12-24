@@ -7,7 +7,7 @@ import { compositeLabel } from '../lib/basket'
 import type { BasketMember, Project, Tracker, TrackerPriceStats } from '../types'
 import { AIInsightsCard } from './AIInsightsCard'
 import { BasketMembersTable } from './BasketMembersTable'
-import { PriceContextCard } from './PriceContextCard'
+import { PriceContext } from './PriceContext.test-support'
 import TrackerCard from './TrackerCard'
 
 const tracker = (overrides: Partial<Tracker> = {}) => ({
@@ -102,7 +102,7 @@ describe('projects', () => {
   })
 })
 
-describe('PriceContextCard', () => {
+describe('the price facts and the target', () => {
   const win = { min: 45, median: 45, max: 45, points: 90 }
   const stats = (overrides: Partial<TrackerPriceStats>): TrackerPriceStats => ({
     span_days: 120, windows: { w30: win, w90: win, w365: win, all: win }, suggested_threshold: null,
@@ -111,8 +111,8 @@ describe('PriceContextCard', () => {
   })
   const show = async (s: Partial<TrackerPriceStats>) => {
     vi.spyOn(api, 'getTrackerPriceStats').mockResolvedValue(stats(s))
-    render(<PriceContextCard tracker={tracker()} onTrackerUpdated={() => {}} />)
-    await screen.findByText('Price Context')
+    render(<PriceContext tracker={tracker()} onTrackerUpdated={() => {}} />)
+    await screen.findByText(/^Tracked for/)
   }
 
   it('a flat price: every day the same, never "cheaper than", and no suggested target', async () => {
@@ -126,7 +126,7 @@ describe('PriceContextCard', () => {
 
   it('counts today, so it agrees with "6 days so far" beside it', async () => {
     await show({ span_days: 5, days_compared_90d: { days: 6, higher: 0, same: 2, lower: 4 } })
-    expect(screen.getByText('6 days tracked')).toBeInTheDocument()
+    expect(screen.getByText(/^Tracked for 6 days\./)).toBeInTheDocument()
   })
 
   it('no comparison when there is no advice', async () => {
