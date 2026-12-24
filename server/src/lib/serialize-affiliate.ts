@@ -37,7 +37,9 @@ export function affiliateUrl(url: string): string {
  * rewrites `best_seller_url` (used by the dashboard list endpoint) if
  * present. Returns a shallow copy; original is unchanged.
  */
-export function affiliateTracker<T extends { url: string; best_seller_url?: string | null }>(
+export function affiliateTracker<T extends {
+  url: string; best_seller_url?: string | null; price_url?: string | null; uncounted?: { url: string } | null;
+}>(
   tracker: T,
 ): T {
   return {
@@ -46,6 +48,8 @@ export function affiliateTracker<T extends { url: string; best_seller_url?: stri
     ...(tracker.best_seller_url !== undefined
       ? { best_seller_url: tracker.best_seller_url == null ? tracker.best_seller_url : affiliateUrl(tracker.best_seller_url) }
       : {}),
+    ...(tracker.price_url ? { price_url: affiliateUrl(tracker.price_url) } : {}),
+    ...(tracker.uncounted ? { uncounted: { ...tracker.uncounted, url: affiliateUrl(tracker.uncounted.url) } } : {}),
   };
 }
 

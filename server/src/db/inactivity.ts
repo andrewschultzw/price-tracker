@@ -1,6 +1,8 @@
 import { getDb } from './connection.js';
 import { endAllSessions } from './user-queries.js';
 import { sha256 } from './password-resets.js';
+import { withPriceSource, type PriceSource } from './counting.js';
+import type { TrackerUrlCondition } from './queries.js';
 
 /**
  * Inactive accounts (spec: grokbot plans/2026-12-21-price-tracker-inactive-users.md).
@@ -134,6 +136,10 @@ export interface ReminderTracker {
   threshold_price: number | null;
   url: string;
   normalized_url: string | null;
+  /** The label of the store last_price is from. */
+  price_condition?: TrackerUrlCondition | null;
+  /** Set when last_price isn't one to buy at now (db/counting.ts PriceSource). */
+  price_gap?: PriceSource['price_gap'];
 }
 
 /**
@@ -144,13 +150,12 @@ export interface ReminderTracker {
 export function trackersForReminder(userId: number): { count: number; top: ReminderTracker[] } {
   const db = getDb();
   const watching = `user_id = ? AND status <> 'purchased'`;
-  const count = (db.prepare(`SELECT COUNT(*) AS n FROM trackers WHERE ${watching}`).get(userId) as { n: number }).n;
-  const top = db.prepare(`
-    SELECT name, last_price, threshold_price, url, normalized_url FROM trackers
+  const all = withPriceSource(db.prepare(`
+    SELECT id, name, last_price, threshold_price, url, normalized_url FROM trackers
     WHERE ${watching}
-    ORDER BY (last_price IS NOT NULL AND threshold_price IS NOT NULL AND last_price <= threshold_price) DESC,
-             last_checked_at IS NULL, datetime(last_checked_at) DESC, id
-    LIMIT 3
-  `).all(userId) as ReminderTracker[];
-  return { count, top };
+    ORDER BY last_checked_at IS NULL, datetime(last_checked_at) DESC, id
+  `).all(userId) as Array<ReminderTracker & { id: number }>);
+  const below = (t: ReminderTracker) =>
+    !t.price_gap && t.last_price !== null && t.threshold_price !== null && t.last_price <= t.threshold_price;
+  return { count: all.length, top: [...all.filter(below), ...all.filter(t => !below(t))].slice(0, 3) };
 }

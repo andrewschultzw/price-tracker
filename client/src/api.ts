@@ -407,6 +407,8 @@ export interface NotificationHistoryRow {
   channel: string | null
   /** The product key of the page the price was read on, if known. */
   page_key?: string | null
+  /** The store's label when it was sent (server migration v48; before that, its label now). */
+  condition?: TrackerUrlCondition | null
   // The price's store's currency, from the page it was read on (older
   // servers: absent; lib/money.ts alertCurrency then goes by the links).
   currency?: string
@@ -718,11 +720,16 @@ export interface OwnerWishlist {
 export interface PublicWishlistItem {
   tracker_id: number;
   name: string;
-  url: string;
+  /** Null when the item has no new store to link to. */
+  url: string | null;
   last_price: number | null;
   ai_verdict_tier: 'BUY' | 'WAIT' | 'HOLD' | null;
   ai_verdict_reason: string | null;
   is_claimed: boolean;
+  /** The label of the store whose price is shown; null with no price. */
+  price_condition?: TrackerUrlCondition | null;
+  /** No new store has it now; last_price is then null. */
+  no_new_price?: boolean;
   /** The store's currency, from where the link led (older servers: absent). */
   currency?: string;
 }

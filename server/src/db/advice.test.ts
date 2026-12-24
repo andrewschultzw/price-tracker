@@ -143,6 +143,9 @@ describe('getAdvice: the price and its history come from the same readings', () 
     updateTrackerUrl(refurb.id, { last_price: 216, availability: 'in_stock' });
     seedDays(id, refurb.id, 90, () => 216);
     refreshTrackerAggregates(id);
+    expect(advice(id)).toMatchObject({ tier: 'HOLD', usualPrice: 250 }); // not counted by default
+    getDb().prepare('UPDATE trackers SET count_all_conditions = 1 WHERE id = ?').run(id);
+    refreshTrackerAggregates(id);
     expect(advice(id)).toMatchObject({ tier: 'HOLD', reason: "It hasn't changed in 90 days.", usualPrice: 216 });
   });
 
@@ -150,6 +153,8 @@ describe('getAdvice: the price and its history come from the same readings', () 
     const { id } = seedTracker(() => 250);
     const refurb = addTrackerUrl(id, 'https://other.example/refurb', 'refurb');
     seedDays(id, refurb.id, 90, () => 100);
+    expect(getTrackerStats(userId)[id].min_price).toBe(250); // not counted by default
+    getDb().prepare('UPDATE trackers SET count_all_conditions = 1 WHERE id = ?').run(id);
     expect(getTrackerStats(userId)[id].min_price).toBe(100);
     deleteTrackerUrl(refurb.id, id);
     refreshTrackerAggregates(id);
@@ -174,8 +179,9 @@ describe('getAdvice: the price and its history come from the same readings', () 
     expect(advice(id)).toMatchObject({ tier: 'BUY', usualPrice: 80 });
   });
 
-  it('the stats card agrees: the same usual price, low and target note, refurbished included', async () => {
+  it('the stats card agrees: the same usual price, low and target note, refurbished included when it counts', async () => {
     const { id } = seedTracker(() => 250, { threshold: 220 });
+    getDb().prepare('UPDATE trackers SET count_all_conditions = 1 WHERE id = ?').run(id);
     const refurb = addTrackerUrl(id, 'https://other.example/refurb', 'refurb');
     updateTrackerUrl(refurb.id, { last_price: 216, availability: 'in_stock' });
     seedDays(id, refurb.id, 90, () => 216);

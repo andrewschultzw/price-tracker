@@ -69,6 +69,9 @@ const IGNORED_SERVER_FIELDS = new Set<string>([
   // Record-low alert mode (deal-intelligence phase 1) — alert tuning is a
   // web-UI-only owner action, same rationale as buy_armed.
   'low_alert_mode',
+  // Which prices count: chosen on the item's page. The popup shows what
+  // comes of it, the price's label (PricedTracker).
+  'count_all_conditions',
 ]);
 
 function extractTrackerFields(source: string): string[] {

@@ -33,6 +33,18 @@ export interface Tracker {
   // Sellers affirmatively out of stock (server migration v21, phase 4).
   oos_seller_count?: number;
   best_seller_url?: string | null;
+  // Which prices count (server/src/db/counting.ts): 0 = only stores marked
+  // New, 1 = refurbished, open-box and warehouse ones too.
+  count_all_conditions?: number | null;
+  // The store last_price is from: its link and label. Null with no price.
+  price_url?: string | null;
+  price_condition?: TrackerUrlCondition | null;
+  // Set when no new store is up, in stock and priced: last_price, if any, is
+  // then only the last one read (lib/condition.ts priceNow).
+  price_gap?: 'no_new_store' | 'no_new_price' | null;
+  price_gap_reason?: 'out_of_stock' | 'unavailable' | null;
+  // The cheapest store whose price doesn't count, if it can be had now.
+  uncounted?: { tracker_url_id: number; url: string; condition: TrackerUrlCondition; price: number } | null;
   // List endpoint only: why the first failing seller failed (v23).
   failure_kind?: FailureKind | null;
   // Today's advice, worked out by the server when asked (server/src/db/advice.ts),
@@ -126,6 +138,8 @@ export interface PriceRecord {
   seller_url?: string | null;
   price: number;
   currency: string;
+  // The store's label now, or a removed store's when it was removed.
+  condition?: TrackerUrlCondition | null;
   // Extraction strategy (v23); 'ai_fallback' marks a model-read price.
   source?: string | null;
   scraped_at: string;
@@ -220,6 +234,9 @@ export interface BasketMember {
   ai_verdict_reason_key?: string | null;
   /** Its tracker's store's currency; last_price is in it (absent from older servers: dollars). */
   currency?: string;
+  /** As on Tracker: the label of the store last_price is from, and whether it can be had now. */
+  price_condition?: TrackerUrlCondition | null;
+  price_gap?: 'no_new_store' | 'no_new_price' | null;
 }
 
 export interface ProjectNotificationRecord {

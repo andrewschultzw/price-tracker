@@ -1,4 +1,5 @@
 import type { Tracker } from '../types'
+import { priceNow } from './condition'
 import { currencyFor, formatMoney } from './money'
 
 export type AdviceTier = 'BUY' | 'WAIT' | 'HOLD'
@@ -19,8 +20,9 @@ export function adviceLabel(tier: AdviceTier, reasonKey?: string | null): string
  * is no advice (out of stock, paused, failing, bought).
  */
 export function targetNote(tracker: Tracker): string | null {
-  const { ai_verdict_tier, last_price, threshold_price } = tracker
-  if (!ai_verdict_tier || last_price == null || !threshold_price || last_price > threshold_price) return null
+  const { ai_verdict_tier, threshold_price } = tracker
+  const price = priceNow(tracker)
+  if (!ai_verdict_tier || price == null || !threshold_price || price > threshold_price) return null
   const target = formatMoney(threshold_price, currencyFor(tracker.normalized_url ?? tracker.url))
-  return `${last_price < threshold_price ? 'Under' : 'At'} your ${target} target.`
+  return `${price < threshold_price ? 'Under' : 'At'} your ${target} target.`
 }

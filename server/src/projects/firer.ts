@@ -2,7 +2,7 @@
 import { evaluateBasket } from './basket.js';
 import {
   getProjectById, getBasketMembersForProject,
-  getLastProjectNotificationForChannel, addProjectNotification,
+  getLastProjectNotificationForChannel, addProjectNotification, setProjectQuietTotal,
 } from '../db/queries.js';
 import {
   getEnabledChannels, getCooldownHoursForChannel, CHANNEL_NAMES,
@@ -16,6 +16,7 @@ import { sendWebPushBasketAlert } from '../notifications/web-push.js';
 import { logger } from '../logger.js';
 import { policyForUser, withEgressPolicy } from '../net/egress.js';
 import { config } from '../config.js';
+import { isPlausibilityGuardSuspicious } from '../scraper/plausibility-guard.js';
 import { buildBasketAlertCopyPrompt } from '../ai/prompts.js';
 import { callClaude } from '../ai/client.js';
 import { AIGenerationError } from '../ai/types.js';
@@ -68,6 +69,28 @@ export async function evaluateAndFireForProject(projectId: number): Promise<void
 
     const members = getBasketMembersForProject(projectId);
     const basket = evaluateBasket(project, members);
+
+    // A total the user had already seen when they changed what counts stays
+    // quiet until it goes lower, or over the target and back
+    // (db/condition-changes.ts).
+    const quiet = project.quiet_total ?? null;
+    if (quiet !== null) {
+      if (basket.ineligible_reason === 'over_target' || (basket.total !== null && basket.total < quiet)) {
+        // One far below may be a misread, which projects don't hold back: it is
+        // sent, but doesn't make the total already seen news again.
+        const misread = basket.total !== null && basket.ineligible_reason !== 'over_target'
+          && isPlausibilityGuardSuspicious(basket.total, [quiet], config.plausibilityGuardDropThreshold);
+        if (!misread) setProjectQuietTotal(projectId, null);
+      } else {
+        // Far below the total now: it was a misread, so this one is the first
+        // the user really saw (as scheduler/cron.ts quietAfter).
+        if (basket.total !== null && (quiet <= 0 || isPlausibilityGuardSuspicious(quiet, [basket.total], config.plausibilityGuardDropThreshold))) {
+          setProjectQuietTotal(projectId, basket.total);
+        }
+        logger.info({ project_id: projectId, basket_total: basket.total, quiet_total: quiet }, 'basket_eval_skip_already_seen');
+        return;
+      }
+    }
 
     if (!basket.eligible) {
       logger.info({ project_id: projectId, ineligible_reason: basket.ineligible_reason }, 'basket_eval_skip');

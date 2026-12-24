@@ -3,6 +3,7 @@ import type { Signals, Verdict, PriceObservation } from './types.js';
 import type { ClaudePromptInput } from './client.js';
 import type { Confidence } from './confidence.js';
 import type { Project, BasketState, BasketMember } from '../projects/types.js';
+import { conditionLabel } from '../notifications/condition-label.js';
 
 const TONE_BLOCK = `You are the deal-advisor inside a price-tracking app. Your tone is terse, factual, and helpful — like a knowledgeable friend texting a one-liner. Never use marketing language ("amazing deal!", "incredible savings!"). Never use exclamation points. Never reference yourself or the LLM nature of your output.`;
 
@@ -129,6 +130,7 @@ ${HALLUCINATION_GUARD}`;
     members: ctx.members.map(m => ({
       name: m.tracker_name,
       price: m.last_price,
+      ...(m.price_condition && m.price_condition !== 'new' ? { condition: conditionLabel(m.price_condition) } : {}),
       against_usual_price: m.ai_verdict_reason,
     })),
   }, null, 2)}

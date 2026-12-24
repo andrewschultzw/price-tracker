@@ -159,9 +159,10 @@ describe('migration v9 — projects, project_trackers, project_notifications', (
 
   it('migration v9 is idempotent', () => {
     runMigrations();
+    const columns = () => getDb().prepare("PRAGMA table_info(projects)").all();
+    const once = columns();
     runMigrations();
-    const projectsCols = getDb().prepare("PRAGMA table_info(projects)").all();
-    expect(projectsCols).toHaveLength(7);
+    expect(columns()).toEqual(once);
   });
 
   it('cascades delete: deleting a project removes its project_trackers + project_notifications', () => {

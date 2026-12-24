@@ -17,17 +17,15 @@ import { AlertList } from '../components/AlertList'
 import { MoreTools } from '../components/MoreTools'
 import { PriceFacts } from '../components/PriceFacts'
 import { TargetSettings } from '../components/TargetSettings'
+import { WhatCounts } from '../components/WhatCounts'
+import { CONDITION_LABELS, conditionCounts, noNewPriceReason, noPriceTitle, priceLabel } from '../lib/condition'
 import { doorbusterState } from '../lib/doorbuster'
 import { usePriceStats } from '../lib/use-price-stats'
 import PurchaseModal from '../components/PurchaseModal'
 import PurchasedBanner from '../components/PurchasedBanner'
 
-const CONDITION_OPTIONS: Array<{ value: TrackerUrlCondition; label: string }> = [
-  { value: 'new', label: 'New' },
-  { value: 'warehouse', label: 'Warehouse' },
-  { value: 'refurb', label: 'Refurbished' },
-  { value: 'open_box', label: 'Open Box' },
-]
+const CONDITION_OPTIONS = (Object.keys(CONDITION_LABELS) as TrackerUrlCondition[])
+  .map(value => ({ value, label: CONDITION_LABELS[value] }))
 
 function conditionBadgeClass(c: TrackerUrlCondition): string {
   if (c === 'warehouse') return 'bg-warning/15 text-warning'
@@ -36,12 +34,6 @@ function conditionBadgeClass(c: TrackerUrlCondition): string {
   return ''
 }
 
-function conditionLabel(c: TrackerUrlCondition): string {
-  if (c === 'warehouse') return 'Warehouse'
-  if (c === 'refurb') return 'Refurbished'
-  if (c === 'open_box') return 'Open Box'
-  return 'New'
-}
 import StatusBadge from '../components/StatusBadge'
 import { AIInsightsCard } from '../components/AIInsightsCard'
 import useTitle from '../useTitle'
@@ -76,6 +68,8 @@ export default function TrackerDetail() {
   const [newSellerCondition, setNewSellerCondition] = useState<TrackerUrlCondition>('new')
   const [addingSellerBusy, setAddingSellerBusy] = useState(false)
   const [sellerError, setSellerError] = useState<string | null>(null)
+  // Relabelling the last new store turned "count every condition" on.
+  const [turnedOn, setTurnedOn] = useState(false)
   // The chart's readings, and what they are for; its own load, so a slow or
   // failed one never holds up or hides the rest.
   const [chart, setChart] = useState<{ trackerId: number; range: string; prices: PriceRecord[] } | null>(null)
@@ -113,6 +107,7 @@ export default function TrackerDetail() {
     setActionError(null)
     setChartError(null)
     setEditing(false)
+    setTurnedOn(false)
   }, [trackerId])
 
   // Only the newest load may answer: a slow one may be for another tracker.
@@ -187,6 +182,14 @@ export default function TrackerDetail() {
   /** After something changed: the whole page. */
   const reload = async () => { await Promise.all([load(), loadChart()]) }
 
+  /** After what counts changed: the usual and lowest prices too, even when the price is the same. */
+  const reloadCounted = async (justTurnedOn: boolean) => {
+    // Another item is open by now: this one has nothing left to show.
+    if (showing.current.trackerId !== trackerId) return
+    setTurnedOn(justTurnedOn)
+    await Promise.all([reload(), priceStats.reload()])
+  }
+
   /** Make a change; a failure is logged and shown, and answers false. */
   const change = async (what: string, call: () => Promise<unknown>): Promise<boolean> => {
     setActionError(null)
@@ -227,13 +230,17 @@ export default function TrackerDetail() {
     // Optimistic — update local state immediately so the dropdown shows the
     // new value while the PATCH is in flight; revert on failure.
     const before = sellers
+    const wasLastNew = !tracker?.count_all_conditions && c !== 'new'
+      && sellers.every(s => (s.condition === 'new') === (s.id === sellerId))
     setSellers(sellers.map(s => s.id === sellerId ? { ...s, condition: c } : s))
     try {
       await updateTrackerUrlCondition(trackerId, sellerId, c)
     } catch (err) {
       setSellers(before)
       setSellerError(errorText(err))
+      return
     }
+    await reloadCounted(wasLastNew)
   }
 
   const handleDeleteSeller = async (sellerId: number) => {
@@ -366,13 +373,18 @@ export default function TrackerDetail() {
   }
 
   // The tracker's price is in its own currency; a seller in another store's
-  // can't be its lowest.
+  // can't be its lowest, and nor can one whose condition doesn't count.
+  const counts = (s: TrackerUrl) => conditionCounts(tracker, s.condition)
   const isLowest = (s: TrackerUrl) =>
-    tracker.last_price != null && s.last_price != null &&
+    counts(s) && tracker.last_price != null && s.last_price != null &&
     sellerCurrency(s) === currency &&
     Math.abs(s.last_price - tracker.last_price) < 0.01
   // The store the shown price is from, where "Go to store" leads.
   const cheapest = sellers.find(isLowest)
+  // With no price, the first store that counts. With none, no button: it
+  // would lead to a refurbished one, which the page says isn't counted.
+  const toStore = cheapest ?? sellers.find(counts)
+  const newOnly = sellers.some(s => !counts(s))
   const stopped = tracker.status === 'paused' || tracker.status === 'purchased'
   const doorbuster = doorbusterState(tracker)
   // Only an amazon.com page can become a purchase link (server:
@@ -449,12 +461,22 @@ export default function TrackerDetail() {
           </div>
         </div>
 
-        <div className="text-3xl font-bold mb-2">
-          {tracker.last_price != null ? formatMoney(tracker.last_price, currency) : 'No price yet'}
-          {cheapest && sellers.length > 1 && (
-            <span className="text-sm font-normal text-text-muted ml-2">at {getHostname(cheapest.url)}</span>
-          )}
-        </div>
+        {tracker.price_gap ? (
+          <div className="mb-2">
+            <div className="text-xl font-bold">{noPriceTitle(tracker.price_gap)}</div>
+            <p className="text-sm text-text-muted mt-1">{noNewPriceReason(tracker)}</p>
+          </div>
+        ) : (
+          <div className="text-3xl font-bold mb-2">
+            {tracker.last_price != null ? formatMoney(tracker.last_price, currency) : 'No price yet'}
+            {tracker.last_price != null && priceLabel(tracker.price_condition) && (
+              <span className="text-sm font-medium ml-2">{priceLabel(tracker.price_condition)}</span>
+            )}
+            {cheapest && sellers.length > 1 && (
+              <span className="text-sm font-normal text-text-muted ml-2">at {getHostname(cheapest.url)}</span>
+            )}
+          </div>
+        )}
         <AIInsightsCard tracker={tracker} />
 
         <div className="flex flex-wrap items-center gap-2 mt-4">
@@ -469,9 +491,11 @@ export default function TrackerDetail() {
             </>
           ) : (
             <>
-              <SafeLink href={cheapest?.url ?? tracker.url} className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-primary hover:bg-primary-dark text-white rounded-lg text-sm font-medium transition-colors no-underline">
-                <ExternalLink className="w-4 h-4" /> Go to store
-              </SafeLink>
+              {(toStore || sellers.length === 0) && (
+                <SafeLink href={toStore?.url ?? tracker.url} className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-primary hover:bg-primary-dark text-white rounded-lg text-sm font-medium transition-colors no-underline">
+                  <ExternalLink className="w-4 h-4" /> Go to store
+                </SafeLink>
+              )}
               <button
                 onClick={() => setShowPurchaseModal(true)}
                 className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-success/15 text-success hover:bg-success/25 rounded-lg text-sm font-medium transition-colors"
@@ -506,6 +530,10 @@ export default function TrackerDetail() {
           <div role="alert" className="mt-3 text-xs rounded-lg px-3 py-2 text-danger bg-danger/10">
             Couldn't check this tracker. Try again.
           </div>
+        )}
+
+        {(!!tracker.count_all_conditions || sellers.some(s => s.condition !== 'new')) && (
+          <WhatCounts key={tracker.id} tracker={tracker} turnedOn={turnedOn && !sellers.some(s => s.condition === 'new')} onChanged={() => reloadCounted(false)} />
         )}
 
         {/* Switched on, so said here and not only in the closed part. */}
@@ -597,7 +625,7 @@ export default function TrackerDetail() {
           <div className="flex items-center justify-center h-64 text-text-muted text-sm">Loading chart...</div>
         )}
 
-        <PriceFacts {...priceStats} currency={currency} allTimeLow={allTimeLow} />
+        <PriceFacts {...priceStats} currency={currency} allTimeLow={allTimeLow} newOnly={newOnly} />
 
         {prices && prices.length > 0 && !(chartError && stale) && (
           <details className={`mt-4 ${stale ? 'opacity-40' : ''}`}>
@@ -616,7 +644,10 @@ export default function TrackerDetail() {
                       <td className="py-2 text-text-muted">
                         {new Date(p.scraped_at.includes('Z') ? p.scraped_at : p.scraped_at + 'Z').toLocaleString()}
                       </td>
-                      <td className="py-2 text-right font-medium">{formatMoney(p.price, p.seller_url ? currencyOfSeller(p.seller_url) : currency)}</td>
+                      <td className="py-2 text-right font-medium">
+                        {formatMoney(p.price, p.seller_url ? currencyOfSeller(p.seller_url) : currency)}
+                        {priceLabel(p.condition) && <span className="block text-xs font-normal text-text-muted">{priceLabel(p.condition)}</span>}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -675,9 +706,9 @@ export default function TrackerDetail() {
                         {s.condition !== 'new' && (
                           <span
                             className={`text-[10px] rounded px-1.5 py-0.5 flex-shrink-0 ${conditionBadgeClass(s.condition)}`}
-                            title={`Listing condition: ${conditionLabel(s.condition)}`}
+                            title={`Listing condition: ${CONDITION_LABELS[s.condition]}`}
                           >
-                            {conditionLabel(s.condition)}
+                            {CONDITION_LABELS[s.condition]}
                           </span>
                         )}
                         <ExternalLink className="w-3 h-3 text-text-muted flex-shrink-0" />
@@ -802,7 +833,7 @@ export default function TrackerDetail() {
           <Bell className="w-5 h-5 text-primary flex-shrink-0" />
           <h2 className="text-lg font-semibold">Alerts and target</h2>
         </div>
-        <TargetSettings key={tracker.id} tracker={tracker} stats={priceStats.stats} onTrackerUpdated={setTracker} />
+        <TargetSettings key={tracker.id} tracker={tracker} stats={priceStats.stats} newOnly={newOnly} onTrackerUpdated={setTracker} />
         {alerts.length > 0 && (
           <div className="mt-6">
             <h3 className="font-semibold mb-2">Past alerts</h3>
@@ -825,8 +856,8 @@ export default function TrackerDetail() {
       {showPurchaseModal && (
         <PurchaseModal
           tracker={tracker}
-          firstPrice={prices && prices.length > 0 ? prices[0].price : (tracker.last_price ?? 0)}
-          sellers={sellers.map(s => ({ id: s.id, label: s.url, currency: sellerCurrency(s) }))}
+          firstPrice={prices?.find(p => conditionCounts(tracker, p.condition))?.price ?? tracker.last_price}
+          sellers={sellers.map(s => ({ id: s.id, label: s.url, currency: sellerCurrency(s), condition: s.condition }))}
           currency={currency}
           onClose={() => setShowPurchaseModal(false)}
           onSubmit={async (values) => {

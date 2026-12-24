@@ -1,4 +1,5 @@
 import type { Tracker } from '../types'
+import { priceNow } from './condition'
 import { canonicalDomain } from './domains'
 
 export const CATEGORY_COLLAPSE_THRESHOLD = 10
@@ -17,12 +18,8 @@ export function isErrored(t: Tracker): boolean {
 }
 
 export function isBelowTarget(t: Tracker): boolean {
-  return (
-    t.status === 'active' &&
-    t.threshold_price != null &&
-    t.last_price != null &&
-    t.last_price <= t.threshold_price
-  )
+  const price = priceNow(t)
+  return t.status === 'active' && t.threshold_price != null && price != null && price <= t.threshold_price
 }
 
 /**

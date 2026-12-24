@@ -1,4 +1,5 @@
 import type { PriceRecord } from '../types'
+import { priceLabel } from './condition'
 
 /**
  * Chart data reshaping for multi-seller trackers.
@@ -22,7 +23,7 @@ import type { PriceRecord } from '../types'
 export interface SellerMeta {
   /** Stable key used as the object property on each wide-format row. */
   key: string
-  /** Hostname of the seller, stripped of www., used as the legend label. */
+  /** Hostname of the seller, stripped of www., and its condition unless new: the legend label. */
   label: string
   /** Full URL of the seller, for tooltips. */
   url: string
@@ -99,7 +100,7 @@ export function buildChartData(records: PriceRecord[]): ChartData {
     if (!sellerByKey.has(key)) {
       sellerByKey.set(key, {
         key,
-        label: hostnameOf(url),
+        label: [hostnameOf(url), priceLabel(r.condition)].filter(Boolean).join(', '),
         url,
         color: SELLER_COLORS[sellerByKey.size % SELLER_COLORS.length],
       })

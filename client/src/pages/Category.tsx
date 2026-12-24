@@ -6,6 +6,7 @@ import type { TrackerStat } from '../api'
 import type { Tracker } from '../types'
 import TrackerCard from '../components/TrackerCard'
 import useTitle from '../useTitle'
+import { isBelowTarget } from '../lib/dashboard-sort'
 import { canonicalDomain } from '../lib/domains'
 import { alertsConfigured } from '../lib/alert-channels'
 import { errorText } from '../lib/error-text'
@@ -58,9 +59,7 @@ export default function Category() {
   const remaining = trackers.filter(t => !erroredIds.has(t.id))
   const paused = remaining.filter(t => t.status === 'paused')
   const active = remaining.filter(t => t.status === 'active')
-  const belowTarget = active.filter(
-    t => t.threshold_price != null && t.last_price != null && t.last_price <= t.threshold_price,
-  )
+  const belowTarget = active.filter(isBelowTarget)
   const activeOther = active.filter(t => !belowTarget.includes(t))
   const sorted = [...errored, ...belowTarget, ...activeOther, ...paused]
 

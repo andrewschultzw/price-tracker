@@ -44,6 +44,14 @@ describe('maybeArmPurchase', () => {
     expect(intent?.price_at_arm).toBe(79.99);
   });
 
+  it.each(['refurb', 'open_box', 'warehouse'])('does not arm a store marked %s, even when every condition counts', async condition => {
+    seed({ buy_armed: 1, url: 'https://www.amazon.com/dp/B07XYZ1234' });
+    getDb().prepare('UPDATE trackers SET count_all_conditions = 1').run();
+    getDb().prepare('UPDATE tracker_urls SET condition = ?').run(condition);
+    expect(await maybeArmPurchase(trackerId, 79.99, sellerRow(), noChannels)).toBe(false);
+    expect(getOpenIntentForTracker(trackerId)).toBeFalsy();
+  });
+
   it('does not arm an unarmed tracker', async () => {
     seed({ buy_armed: 0, url: 'https://www.amazon.com/dp/B07XYZ1234' });
     expect(await maybeArmPurchase(trackerId, 79.99, sellerRow(), noChannels)).toBe(false);

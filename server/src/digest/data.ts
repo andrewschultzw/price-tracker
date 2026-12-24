@@ -8,8 +8,9 @@
 import { getDb } from '../db/connection.js';
 import { usualPriceOf } from '../ai/verdict.js';
 import { getDailyLows } from '../db/advice.js';
+import { alertCountsSql, readingCountsSql, storeCountsSql } from '../db/counting.js';
 import { utcTimesInText } from '../lib/instant-text.js';
-import { getDailyMinHistoryForTracker, storeCurrency } from '../db/queries.js';
+import { getDailyMinHistoryForTracker, storeCurrency, type TrackerUrlCondition } from '../db/queries.js';
 import { computePriceStats, thresholdStaleness } from '../stats/price-stats.js';
 import type {
   DigestAttention,
@@ -35,6 +36,17 @@ interface TrackerRow {
   consecutive_failures: number;
 }
 
+/** The label of the store an alert's price was from: the lowest such alert in the last `days`. */
+function alertCondition(trackerId: number, types: string, price: number, days: number): TrackerUrlCondition | null {
+  const row = getDb().prepare(`
+    SELECT COALESCE(n.condition, s.condition) AS condition
+    FROM notifications n LEFT JOIN tracker_urls s ON s.id = n.tracker_url_id
+    WHERE n.tracker_id = ? AND n.alert_type LIKE ? AND n.price = ? AND n.sent_at >= datetime('now', ?)
+    ORDER BY n.id DESC LIMIT 1
+  `).get(trackerId, types, price, `-${days} days`) as { condition: TrackerUrlCondition | null } | undefined;
+  return row?.condition ?? null;
+}
+
 function userTrackers(userId: number): TrackerRow[] {
   return getDb().prepare(`
     SELECT id, name, url, normalized_url, threshold_price, status, last_error, last_checked_at, consecutive_failures
@@ -56,7 +68,13 @@ function weeklyDrops(trackers: TrackerRow[], nowMs: number): DigestDrop[] {
     if (from <= 0 || to >= from) continue;
     drops.push({ tracker_id: t.id, name: t.name, from, to, pct: ((from - to) / from) * 100 });
   }
-  return drops.sort((a, b) => b.pct - a.pct).slice(0, 5);
+  // The label of the store that lowest price was read at.
+  const readAt = getDb().prepare(`
+    SELECT COALESCE(s.condition, p.condition) FROM price_history p LEFT JOIN tracker_urls s ON s.id = p.tracker_url_id
+    WHERE p.tracker_id = ? AND p.price = ? AND ${readingCountsSql('p')} ORDER BY p.id DESC LIMIT 1
+  `).pluck();
+  return drops.sort((a, b) => b.pct - a.pct).slice(0, 5)
+    .map(d => ({ ...d, condition: readAt.get(d.tracker_id, d.to) as TrackerUrlCondition | null }));
 }
 
 /** Record-low alerts fired in the last 7 days, best tier per tracker. */
@@ -68,7 +86,7 @@ function weeklyRecordLows(userId: number): DigestRecordLow[] {
     FROM notifications n
     INNER JOIN trackers t ON t.id = n.tracker_id
     WHERE t.user_id = ?
-      AND n.alert_type LIKE 'low_%'
+      AND n.alert_type LIKE 'low_%' AND ${alertCountsSql('n', 't')}
       AND n.sent_at >= datetime('now', '-7 days')
     GROUP BY n.tracker_id
     ORDER BY sev DESC, price ASC
@@ -79,21 +97,23 @@ function weeklyRecordLows(userId: number): DigestRecordLow[] {
     name: r.name,
     tier: SEV_TIER[r.sev] ?? r.tier,
     price: r.price,
+    condition: alertCondition(r.tracker_id, 'low_%', r.price, 7),
   }));
 }
 
 /** Back-in-stock alerts fired in the last 7 days (phase 4). */
 function weeklyRestocks(userId: number): DigestRestock[] {
-  return getDb().prepare(`
+  const rows = getDb().prepare(`
     SELECT n.tracker_id, t.name, MIN(n.price) AS price
     FROM notifications n
     INNER JOIN trackers t ON t.id = n.tracker_id
     WHERE t.user_id = ?
-      AND n.alert_type = 'back_in_stock'
+      AND n.alert_type = 'back_in_stock' AND ${alertCountsSql('n', 't')}
       AND n.sent_at >= datetime('now', '-7 days')
     GROUP BY n.tracker_id
     ORDER BY MAX(n.sent_at) DESC
   `).all(userId) as DigestRestock[];
+  return rows.map(r => ({ ...r, condition: alertCondition(r.tracker_id, 'back_in_stock', r.price, 7) }));
 }
 
 /** Errored/blocked trackers plus auto-paused ones (failure-count signature). */
@@ -120,12 +140,20 @@ function attentionList(trackers: TrackerRow[], nowMs: number): DigestAttention[]
 /** Thresholds the phase-1 detector flags as unreachable or trivially loose. */
 function staleThresholds(trackers: TrackerRow[], nowMs: number): DigestStaleThreshold[] {
   const out: DigestStaleThreshold[] = [];
+  const hasUncounted = getDb().prepare(`
+    SELECT 1 FROM tracker_urls s JOIN trackers t ON t.id = s.tracker_id WHERE t.id = ? AND NOT ${storeCountsSql('s', 't')} LIMIT 1
+  `);
   for (const t of trackers) {
     if (t.status !== 'active' || !t.threshold_price) continue;
-    // Every present seller, as on the item's page: a target fires on any.
+    // The sellers that count, as on the item's page: a target fires on those.
     const days = getDailyLows([t.id]).get(t.id)!;
     const kind = thresholdStaleness(t.threshold_price, computePriceStats(days, nowMs), usualPriceOf(days, nowMs));
-    if (kind) out.push({ tracker_id: t.id, name: t.name, threshold: t.threshold_price, kind });
+    if (kind) {
+      out.push({
+        tracker_id: t.id, name: t.name, threshold: t.threshold_price, kind,
+        ...(hasUncounted.get(t.id) ? { newOnly: true } : {}),
+      });
+    }
     if (out.length >= 10) break;
   }
   return out;
@@ -141,7 +169,7 @@ function unclaimedWins(userId: number, nowMs: number): DigestUnclaimedWin[] {
     WHERE t.user_id = ?
       AND t.status = 'active'
       AND t.threshold_price IS NOT NULL
-      AND n.alert_type = 'threshold'
+      AND n.alert_type = 'threshold' AND ${alertCountsSql('n', 't')}
       AND n.sent_at >= datetime('now', '-30 days')
       AND NOT EXISTS (SELECT 1 FROM purchases p WHERE p.tracker_id = t.id)
     GROUP BY t.id
@@ -153,6 +181,7 @@ function unclaimedWins(userId: number, nowMs: number): DigestUnclaimedWin[] {
     name: r.name,
     threshold: r.threshold,
     bestPrice: r.bestPrice,
+    condition: alertCondition(r.tracker_id, 'threshold', r.bestPrice, 30),
     daysAgo: Math.max(0, Math.floor((nowMs - Date.parse(r.lastAt.replace(' ', 'T') + 'Z')) / DAY_MS)),
   }));
 }

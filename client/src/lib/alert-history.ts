@@ -1,4 +1,5 @@
 import type { NotificationHistoryRow } from '../api'
+import { priceLabel } from './condition'
 
 /** How an alert was sent, by the name Settings uses. */
 const CHANNEL_NAMES: Record<string, string> = {
@@ -74,8 +75,8 @@ function otherWords(a: NotificationHistoryRow): string {
 }
 
 /**
- * The alerts where every word of `query` is in the item, store, reason or
- * channel. In a reason or channel it has to start a word: "low" is for record
+ * The alerts where every word of `query` is in the item, store, reason,
+ * condition or channel. In the last three it has to start a word: "low" is for record
  * lows, not every "at or below".
  */
 export function searchAlerts(rows: NotificationHistoryRow[], query: string): NotificationHistoryRow[] {
@@ -85,7 +86,7 @@ export function searchAlerts(rows: NotificationHistoryRow[], query: string): Not
   if (words.length === 0) return rows
   return rows.filter(r => {
     const names = `${r.tracker_name}\n${alertStore(r) ?? STORE_REMOVED}`.toLowerCase()
-    const how = ` ${alertWhy(r)} ${otherWords(r)} ${channelName(r.channel)}`.toLowerCase()
+    const how = ` ${alertWhy(r)} ${otherWords(r)} ${priceLabel(r.condition) ?? ''} ${channelName(r.channel)}`.toLowerCase()
     return words.every(w => names.includes(w) || how.includes(` ${w}`))
   })
 }

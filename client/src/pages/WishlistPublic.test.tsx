@@ -32,6 +32,27 @@ describe('WishlistPublic', () => {
     expect(screen.getByText(/Alice's Wishlist/)).toBeInTheDocument();
   });
 
+  it('an item with no new price says so instead of showing a price', async () => {
+    vi.spyOn(api, 'getPublicWishlist').mockResolvedValue({ display_name: 'Alice', items: [{
+      tracker_id: 1, name: 'Lamp', url: 'https://store.example/lamp', last_price: null, price_condition: null, no_new_price: true,
+      ai_verdict_tier: null, ai_verdict_reason: null, is_claimed: false,
+    }] } as Awaited<ReturnType<typeof api.getPublicWishlist>>);
+    renderAtToken('wl_x');
+    expect(await screen.findByText('No new price at the moment')).toBeInTheDocument();
+    expect(screen.queryByText(/\$/)).toBeNull();
+  });
+
+  it('an item with no new store has no link', async () => {
+    vi.spyOn(api, 'getPublicWishlist').mockResolvedValue({ display_name: 'Alice', items: [{
+      tracker_id: 1, name: 'Lamp', url: null, last_price: null, price_condition: null, no_new_price: true,
+      ai_verdict_tier: null, ai_verdict_reason: null, is_claimed: false,
+    }] });
+    renderAtToken('wl_x');
+    const card = (await screen.findByText('Lamp')).parentElement!;
+    expect(card.querySelector('a, .lucide-external-link')).toBeNull();
+    expect(screen.getByRole('button', { name: /Claim this gift/ })).toBeEnabled();
+  });
+
   it("moving to another wishlist shows it as loading, never the first one's items or claims", async () => {
     vi.spyOn(api, 'getPublicWishlist').mockImplementation(token => token === 'wl_first'
       ? Promise.resolve({ display_name: 'Alice', items: [{

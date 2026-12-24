@@ -4,6 +4,7 @@ import { publicSourceSql, STRUCTURED_PRICE_SOURCES } from '../lib/public-sources
 import { untitledSlug } from '../lib/public-name.js';
 import { currencyFor } from '../lib/currency.js';
 import { COUNTED_READING, getAdvice } from './advice.js';
+import { alertCountsSql, priceSources, readingCountsSql, storeCounts, storeCountsSql, trackerAggregates, type PriceSource } from './counting.js';
 import { slugRedirectKey } from '../crypto/settings-crypto.js';
 import { randomBytes, createHash } from 'crypto';
 import { logger } from '../logger.js';
@@ -71,6 +72,10 @@ export interface Tracker {
   // the API boundary (same pattern as is_wishlisted).
   buy_armed: number;     // 0/1 — opt-in to the buy-on-trigger flow
   buy_quantity: number;  // qty to pre-load into the Amazon cart
+  // Which stores' prices count (migration v48; db/counting.ts): 0 = only
+  // those labelled new, 1 = every condition. NULL only until the next start,
+  // on an item an older build added; it counts as 0.
+  count_all_conditions: number | null;
 }
 
 /**
@@ -140,6 +145,9 @@ export interface TrackerUrl {
   // never fires transitions.
   availability: 'unknown' | 'in_stock' | 'out_of_stock';
   availability_changed_at: string | null;
+  // The price the user had already seen when this store started to count
+  // (migration v48; db/condition-changes.ts), or null.
+  quiet_price?: number | null;
   // Which path checks this seller (migration v26): the server's own
   // Chromium, or the patient browser box (scheduler/browser-box.ts).
   fetch_via: 'server' | 'browser_box';
@@ -162,7 +170,7 @@ export interface TrackerWithSellerSummary extends Tracker {
   // Sellers affirmatively out of stock (phase 4). Card shows an OOS chip
   // when EVERY seller is out of stock.
   oos_seller_count: number;
-  // The seller currently offering the lowest price (non-null last_price).
+  // The seller currently offering the lowest price that counts (db/counting.ts).
   // Drives the dashboard card's "@ seller" indicator.
   best_seller_url: string | null;
   // Why the first failing seller (by position) failed; null when none is
@@ -179,6 +187,8 @@ export interface PriceRecord {
   // Extraction strategy (v23); 'ai_fallback' marks a model-read price.
   source: string | null;
   scraped_at: string;
+  // A removed store's label (migration v48); null while the store exists.
+  condition?: TrackerUrlCondition | null;
 }
 
 export interface NotificationRecord {
@@ -189,6 +199,8 @@ export interface NotificationRecord {
   threshold_price: number;
   sent_at: string;
   channel: string | null;
+  // The store's label when the alert was sent (migration v48).
+  condition?: TrackerUrlCondition | null;
 }
 
 export interface NotificationHistoryRow extends NotificationRecord {
@@ -332,7 +344,7 @@ export function getAllTrackers(userId: number): TrackerWithSellerSummary[] {
         SELECT tu.tracker_id, tu.url,
           ROW_NUMBER() OVER (PARTITION BY tu.tracker_id ORDER BY tu.last_price ASC, tu.position ASC) as rn
         FROM tracker_urls tu JOIN trackers t ON t.id = tu.tracker_id
-        WHERE tu.last_price IS NOT NULL AND t.user_id = ?
+        WHERE tu.last_price IS NOT NULL AND t.user_id = ? AND ${storeCountsSql('tu', 't')}
           AND store_currency(COALESCE(NULLIF(tu.page_key, ''), tu.url)) = store_currency(COALESCE(NULLIF(t.normalized_url, ''), t.url))
       ) WHERE rn = 1
     ) best ON best.tracker_id = t.id
@@ -372,8 +384,8 @@ export function createTracker(data: {
   const normalizedUrl = normalizeTrackerUrl(url);
   const tracker = db.transaction(() => {
     const result = db.prepare(`
-      INSERT INTO trackers (name, url, normalized_url, threshold_price, check_interval_minutes, jitter_minutes, css_selector, user_id)
-      VALUES (@name, @url, @normalized_url, @threshold_price, @check_interval_minutes, @jitter_minutes, @css_selector, @user_id)
+      INSERT INTO trackers (name, url, normalized_url, threshold_price, check_interval_minutes, jitter_minutes, css_selector, user_id, count_all_conditions)
+      VALUES (@name, @url, @normalized_url, @threshold_price, @check_interval_minutes, @jitter_minutes, @css_selector, @user_id, @count_all_conditions)
     `).run({
       name: data.name,
       url,
@@ -383,6 +395,9 @@ export function createTracker(data: {
       jitter_minutes: computeJitterMinutes(interval),
       css_selector: data.css_selector ?? null,
       user_id: data.user_id,
+      // Added as refurbished, open-box or warehouse: that is what it is, and
+      // it would have no price otherwise.
+      count_all_conditions: condition === 'new' ? 0 : 1,
     });
     const trackerId = Number(result.lastInsertRowid);
     // Known-blocked retailer host? Mark the seller (and via aggregation,
@@ -465,6 +480,19 @@ export function updateTracker(id: number, data: Partial<{
   if (userId !== undefined) {
     where += ' AND user_id = @userId';
     values.userId = userId;
+  }
+
+  // Another target: the user is choosing prices to hear about afresh, so
+  // nothing already seen stays quiet (db/condition-changes.ts).
+  if (data.threshold_price !== undefined) {
+    getDb().prepare(`
+      UPDATE tracker_urls SET quiet_price = NULL
+      WHERE quiet_price IS NOT NULL AND tracker_id IN (
+        SELECT t.id FROM trackers t WHERE t.id = @id AND t.threshold_price IS NOT @threshold_price
+          ${userId !== undefined ? 'AND t.user_id = @userId' : ''})
+    `).run(userId !== undefined
+      ? { id, threshold_price: data.threshold_price, userId }
+      : { id, threshold_price: data.threshold_price });
   }
 
   // No `url`: a tracker's link is its primary seller's (PUT /api/trackers/:id
@@ -724,33 +752,6 @@ export function addTrackerUrl(
 }
 
 /**
- * Update the listing condition on a seller URL. Joined against `trackers`
- * so the same query also enforces the (urlId, trackerId, userId) ownership
- * triple — a user can only update conditions on URLs that belong to one of
- * their own trackers. Returns true on success, false if no row matched.
- */
-export function updateTrackerUrlCondition(
-  urlId: number,
-  trackerId: number,
-  userId: number,
-  condition: TrackerUrlCondition,
-): boolean {
-  // Another label may read another offer, so what was known about stock is
-  // the old offer's: 'unknown' takes the next read as it is, and can't send
-  // "back in stock" for an offer that never sold out.
-  const result = getDb().prepare(`
-    UPDATE tracker_urls
-    SET availability = CASE WHEN condition = @condition THEN availability ELSE 'unknown' END,
-        availability_changed_at = CASE WHEN condition = @condition THEN availability_changed_at END,
-        condition = @condition, updated_at = datetime('now')
-    WHERE id = @urlId
-      AND tracker_id = @trackerId
-      AND tracker_id IN (SELECT id FROM trackers WHERE user_id = @userId)
-  `).run({ condition, urlId, trackerId, userId });
-  return result.changes > 0;
-}
-
-/**
  * Whether the store's newest reading is from before the app picked offers by
  * condition (schema.ts, offer_condition_since), so it may be another offer's.
  */
@@ -787,6 +788,8 @@ export function deleteTrackerUrl(
       return { deleted: false, error: 'Cannot delete the last remaining seller for a tracker' };
     }
 
+    // Its readings stay, with no store to say what they were: keep its label.
+    db.prepare('UPDATE price_history SET condition = ? WHERE tracker_url_id = ?').run(row.condition, id);
     db.prepare('DELETE FROM tracker_urls WHERE id = ?').run(id);
 
     // If we just deleted the primary, promote the next-lowest position to
@@ -841,6 +844,7 @@ export function updateTrackerUrl(id: number, data: Partial<{
   // the strategy that read it.
   page_key: string | null;
   last_source: string | null;
+  quiet_price: number | null;
 }>): TrackerUrl | undefined {
   const fields: string[] = [];
   const values: Record<string, unknown> = { id };
@@ -1002,84 +1006,21 @@ export function deletePriceHistoryForTrackerUrl(trackerUrlId: number, trackerId:
 }
 
 /**
- * Recompute the tracker-level aggregate fields from its seller rows.
- * Rules:
- *   - last_price    = MIN non-null across sellers
- *   - last_checked_at = MAX across sellers
- *   - status        = unchanged if the tracker is 'paused' or 'purchased';
- *                     else 'active' if any seller is active, 'blocked' if
- *                     every seller is blocked, otherwise 'error'
- *   - last_error    = first non-null last_error (for quick "something's
- *                     wrong" surfacing)
- *   - consecutive_failures = MAX across sellers
- * Called by the scheduler after updating any seller.
+ * Recompute the tracker's own price and state from its stores
+ * (trackerAggregates). Called after anything that changes a store.
  */
 export function refreshTrackerAggregates(trackerId: number): void {
   const db = getDb();
   const sellers = db.prepare('SELECT * FROM tracker_urls WHERE tracker_id = ?').all(trackerId) as TrackerUrl[];
-  if (sellers.length === 0) return;
-
-  // The tracker's price is its lowest seller's in the tracker's own currency,
-  // and null if no seller in it has one: every view, basket and prompt shows
-  // last_price in the tracker's currency, so a price in another store's
-  // currency would be shown with the wrong sign.
-  const tracker = db.prepare('SELECT url, normalized_url FROM trackers WHERE id = ?').get(trackerId) as
-    | { url: string; normalized_url: string | null }
-    | undefined;
-  const trackerCurrency = tracker ? storeCurrency(tracker.normalized_url, tracker.url) : 'USD';
-  const compared = sellers.filter(s => s.last_price != null && storeCurrency(s.page_key, s.url) === trackerCurrency);
-  const minPrice = compared.length > 0 ? Math.min(...compared.map(s => s.last_price!)) : null;
-  const maxChecked = sellers
-    .map(s => s.last_checked_at)
-    .filter((v): v is string => v != null)
-    .sort()
-    .pop() ?? null;
-
-  // 'paused' (Andy's manual pause) and 'purchased' are tracker-level states
-  // the user owns: seller results never overwrite them. Before v23 a manual
-  // pause was silently undone by the next Check Now, and a tracker whose
-  // sellers all auto-paused rolled up to 'paused', indistinguishable from a
-  // manual pause and never retried.
-  const current = db.prepare('SELECT status FROM trackers WHERE id = ?').get(trackerId) as
-    | { status: Tracker['status'] }
-    | undefined;
-  let aggStatus: Tracker['status'];
-  if (current?.status === 'paused' || current?.status === 'purchased') {
-    aggStatus = current.status;
-  } else if (sellers.some(s => s.status === 'active')) {
-    // Any live seller keeps the tracker live and showing that seller's
-    // price; one of N sellers being blocked or dormant shouldn't hide it.
-    aggStatus = 'active';
-  } else if (sellers.every(s => s.status === 'blocked')) {
-    aggStatus = 'blocked';
-  } else {
-    // No live seller: every one is dormant, errored or blocked (or legacy
-    // paused). The tracker is broken until a retry succeeds.
-    aggStatus = 'error';
-  }
-
-  // The tracker shows one seller's message: a real failure first, then a
-  // block, then a note (e.g. a Shopify deferral on a healthy seller), so a
-  // note never hides another seller's error. Ties go to seller order.
-  const withMessage = sellers
-    .filter(s => s.last_error != null)
-    .sort((a, b) => a.position - b.position);
-  const isFailing = (s: TrackerUrl) =>
-    s.status === 'error' || s.status === 'dormant' || s.consecutive_failures > 0;
-  const firstError = (
-    withMessage.find(isFailing)
-    ?? withMessage.find(s => s.status === 'blocked')
-    ?? withMessage[0]
-  )?.last_error ?? null;
-  const maxFailures = Math.max(...sellers.map(s => s.consecutive_failures));
-
+  const tracker = getTrackerById(trackerId);
+  if (sellers.length === 0 || !tracker) return;
   db.prepare(`
     UPDATE trackers
-    SET last_price = ?, last_checked_at = ?, status = ?,
-        last_error = ?, consecutive_failures = ?,
+    SET last_price = @last_price, last_checked_at = @last_checked_at, status = @status,
+        last_error = @last_error, consecutive_failures = @consecutive_failures,
         updated_at = datetime('now')
-    WHERE id = ?
-  `).run(minPrice, maxChecked, aggStatus, firstError, maxFailures, trackerId);
+    WHERE id = @id
+  `).run({ ...trackerAggregates(tracker, sellers), id: trackerId });
 }
 
 // --- Price History ---
@@ -1144,6 +1085,8 @@ export function getPriceHistory(trackerId: number, range?: string): PriceRecord[
  */
 export interface PriceHistoryWithSeller extends PriceRecord {
   seller_url: string | null;
+  /** The store's label now, or a removed store's when it was removed; null when not known. */
+  condition: TrackerUrlCondition | null;
 }
 
 export function getPriceHistoryWithSeller(
@@ -1160,7 +1103,7 @@ export function getPriceHistoryWithSeller(
     }
   }
   return getDb().prepare(`
-    SELECT ph.*, tu.url as seller_url
+    SELECT ph.*, tu.url as seller_url, COALESCE(tu.condition, ph.condition) as condition
     FROM price_history ph
     LEFT JOIN tracker_urls tu ON tu.id = ph.tracker_url_id
     WHERE ph.tracker_id = ? ${dateFilter}
@@ -1173,7 +1116,7 @@ export function getRecentPricesForAllTrackers(userId: number, limit: number = 10
     ${USER_TRACKER_CURRENCIES}
     SELECT ph.tracker_id, ph.price FROM (
       SELECT p.tracker_id, p.price, ROW_NUMBER() OVER (PARTITION BY p.tracker_id ORDER BY p.scraped_at DESC) as rn
-      FROM tc JOIN price_history p ON p.tracker_id = tc.id AND p.currency = tc.cur
+      FROM tc JOIN price_history p ON p.tracker_id = tc.id AND p.currency = tc.cur AND ${readingCountsSql('p')}
     ) ph WHERE ph.rn <= ?
     ORDER BY ph.tracker_id, ph.rn DESC
   `).all(userId, limit) as { tracker_id: number; price: number }[];
@@ -1204,7 +1147,7 @@ export function getTrackerStats(userId: number, sparklineLimit: number = 10): Re
     ${USER_TRACKER_CURRENCIES}
     SELECT ph.tracker_id, ph.price FROM (
       SELECT p.tracker_id, p.price, ROW_NUMBER() OVER (PARTITION BY p.tracker_id ORDER BY p.scraped_at DESC) as rn
-      FROM tc JOIN price_history p ON p.tracker_id = tc.id AND p.currency = tc.cur
+      FROM tc JOIN price_history p ON p.tracker_id = tc.id AND p.currency = tc.cur AND ${readingCountsSql('p')}
     ) ph WHERE ph.rn <= ?
     ORDER BY ph.tracker_id, ph.rn DESC
   `).all(userId, sparklineLimit) as { tracker_id: number; price: number }[];
@@ -1247,12 +1190,15 @@ export function getTrackerStats(userId: number, sparklineLimit: number = 10): Re
  * likely the exact thing the user meant).
  *
  * Returns the smallest useful set of fields for disambiguation: id,
- * name, last_price, ai_verdict_tier. Capped at `limit` (default 5).
+ * name, last_price with its label and whether it can be had now, and
+ * ai_verdict_tier. Capped at `limit` (default 5).
  */
 export function searchTrackersByName(userId: number, q: string, limit: number = 5): Array<{
   id: number;
   name: string;
   last_price: number | null;
+  price_condition: TrackerUrlCondition | null;
+  price_gap: PriceSource['price_gap'];
   ai_verdict_tier: 'BUY' | 'WAIT' | 'HOLD' | null;
 }> {
   const trimmed = q.trim();
@@ -1268,7 +1214,11 @@ export function searchTrackersByName(userId: number, q: string, limit: number = 
     LIMIT ?
   `).all(userId, pattern, limit) as Array<{ id: number; name: string; last_price: number | null }>;
   const advice = getAdvice(rows.map(r => r.id));
-  return rows.map(r => ({ ...r, ai_verdict_tier: advice.get(r.id)?.tier ?? null }));
+  const sources = priceSources(rows.map(r => r.id));
+  return rows.map(r => {
+    const { price_condition, price_gap } = sources.get(r.id)!;
+    return { ...r, price_condition, price_gap, ai_verdict_tier: advice.get(r.id)?.tier ?? null };
+  });
 }
 
 // --- Notifications ---
@@ -1290,15 +1240,17 @@ export function addNotification(
   source?: string | null,
 ): NotificationRecord {
   const stmt = getDb().prepare(`
-    INSERT INTO notifications (tracker_id, tracker_url_id, price, threshold_price, channel, alert_type, page_key, source, key_rule)
+    INSERT INTO notifications (tracker_id, tracker_url_id, price, threshold_price, channel, alert_type, page_key, source, key_rule, condition)
     VALUES (?, ?, ?, ?, ?, ?,
       ${pageKey === undefined ? '(SELECT page_key FROM tracker_urls WHERE id = ?)' : '?'},
-      ${source === undefined ? '(SELECT last_source FROM tracker_urls WHERE id = ?)' : '?'}, ?)
+      ${source === undefined ? '(SELECT last_source FROM tracker_urls WHERE id = ?)' : '?'}, ?,
+      (SELECT condition FROM tracker_urls WHERE id = ?))
   `);
   const result = stmt.run(trackerId, trackerUrlId, price, thresholdPrice, channel, alertType,
     pageKey === undefined ? trackerUrlId : pageKey,
     source === undefined ? trackerUrlId : source,
-    pageKey === undefined ? null : KEY_RULE.regional); // as addPriceRecord
+    pageKey === undefined ? null : KEY_RULE.regional, // as addPriceRecord
+    trackerUrlId);
   return getDb().prepare('SELECT * FROM notifications WHERE id = ?').get(Number(result.lastInsertRowid)) as NotificationRecord;
 }
 
@@ -1317,6 +1269,7 @@ export function getNotificationHistory(
     SELECT n.*,
            t.name as tracker_name, t.url as tracker_url,
            tu.url as seller_url,
+           COALESCE(n.condition, tu.condition) as condition,
            tu.page_key as seller_key, t.normalized_url as tracker_key
     FROM notifications n
     INNER JOIN trackers t ON t.id = n.tracker_id
@@ -1467,8 +1420,8 @@ export interface OverlapResult {
  */
 export function getOverlapForTracker(trackerId: number, userId: number): OverlapResult | null {
   const db = getDb();
-  const tracker = db.prepare('SELECT normalized_url FROM trackers WHERE id = ? AND user_id = ?')
-    .get(trackerId, userId) as { normalized_url: string | null } | undefined;
+  const tracker = db.prepare('SELECT normalized_url, count_all_conditions FROM trackers WHERE id = ? AND user_id = ?')
+    .get(trackerId, userId) as { normalized_url: string | null; count_all_conditions: number | null } | undefined;
   if (!tracker) return null;
   if (!tracker.normalized_url) {
     return { count: 0, names: [], communityLow: null };
@@ -1499,7 +1452,7 @@ export function getOverlapForTracker(trackerId: number, userId: number): Overlap
   const names = uniquePeers.filter(p => optedIn.has(p.user_id)).map(p => p.display_name);
 
   // Only prices read on this product's own page, not a tracker's other sellers.
-  return { count: uniquePeers.length, names, communityLow: lowestCurrentPriceOnPage(tracker.normalized_url) };
+  return { count: uniquePeers.length, names, communityLow: lowestCurrentPriceOnPage(tracker.normalized_url, tracker.count_all_conditions !== 1) };
 }
 
 /**
@@ -1569,8 +1522,9 @@ export function getRecentSuccessfulPricesForTracker(
   const rows = getDb().prepare(`
     SELECT ph.price, ph.scraped_at FROM price_history ph
     WHERE ph.tracker_id = ? AND ph.scraped_at >= ?
-      -- The tracker's currency only, as its last_price (refreshTrackerAggregates).
-      AND ph.currency = ?
+      -- The tracker's currency and the stores that count only, as its
+      -- last_price (refreshTrackerAggregates).
+      AND ph.currency = ? AND ${readingCountsSql('ph')}
     ORDER BY ph.scraped_at ASC
   `).all(trackerId, sinceIso, currencyOfTracker(trackerId)) as Array<{ price: number; scraped_at: string }>;
   return rows.map(r => ({ price: r.price, recorded_at: new Date(r.scraped_at).getTime() }));
@@ -1685,9 +1639,18 @@ export function updateProject(
   if (args.target_total !== undefined) { sets.push('target_total = ?'); values.push(args.target_total); }
   if (args.status !== undefined) { sets.push('status = ?'); values.push(args.status); }
   if (sets.length === 0) return;
+  // Another target, or archived and back: a total already seen no longer
+  // stays quiet (an archived project isn't kept up to date).
+  sets.push('quiet_total = CASE WHEN target_total = COALESCE(?, target_total) AND status = COALESCE(?, status) THEN quiet_total END');
+  values.push(args.target_total ?? null, args.status ?? null);
   sets.push("updated_at = datetime('now')");
   values.push(id);
   getDb().prepare(`UPDATE projects SET ${sets.join(', ')} WHERE id = ?`).run(...values);
+}
+
+/** The total its owner has already seen (db/condition-changes.ts), or null for none. */
+export function setProjectQuietTotal(id: number, total: number | null): void {
+  getDb().prepare('UPDATE projects SET quiet_total = ? WHERE id = ?').run(total, id);
 }
 
 export function deleteProject(id: number): void {
@@ -1705,12 +1668,15 @@ export function addProjectTracker(args: {
   getDb().prepare(
     `INSERT INTO project_trackers (project_id, tracker_id, per_item_ceiling, position) VALUES (?, ?, ?, ?)`
   ).run(args.project_id, args.tracker_id, ceiling, position);
+  // Other items: the total already seen was of something else.
+  setProjectQuietTotal(args.project_id, null);
 }
 
 export function removeProjectTracker(projectId: number, trackerId: number): void {
   getDb().prepare(
     `DELETE FROM project_trackers WHERE project_id = ? AND tracker_id = ?`
   ).run(projectId, trackerId);
+  setProjectQuietTotal(projectId, null);
 }
 
 export function updateProjectTracker(
@@ -1759,12 +1725,15 @@ export function getBasketMembersForProject(projectId: number): BasketMember[] {
      INNER JOIN trackers t ON t.id = pt.tracker_id
      WHERE pt.project_id = ?
      ORDER BY pt.position ASC, t.name ASC`
-  ).all(projectId) as Array<Omit<BasketMember, 'ai_verdict_tier' | 'ai_verdict_reason' | 'ai_verdict_reason_key'>>;
+  ).all(projectId) as Array<Omit<BasketMember, 'ai_verdict_tier' | 'ai_verdict_reason' | 'ai_verdict_reason_key' | 'price_condition' | 'price_gap'>>;
   const advice = getAdvice(rows.map(r => r.tracker_id));
+  const sources = priceSources(rows.map(r => r.tracker_id));
   return rows.map(r => {
     const a = advice.get(r.tracker_id);
     return {
       ...r,
+      price_condition: sources.get(r.tracker_id)!.price_condition,
+      price_gap: sources.get(r.tracker_id)!.price_gap,
       ai_verdict_tier: a?.tier ?? null,
       ai_verdict_reason: a?.reason ?? null,
       ai_verdict_reason_key: a?.reasonKey ?? null,
@@ -2069,14 +2038,17 @@ export function getDailyMinHistoryForNormalizedUrl(
 /**
  * The lowest current price of any seller, any user, whose last price was
  * read on this product's own page (page_key) by a strategy that counts
- * publicly (last_source, lib/public-sources.ts), or null. Public pages and
- * the signed-in "community low" use it.
- * TODO(debt): every condition counts (used, refurbished...); tasks/todo.md.
+ * publicly (last_source, lib/public-sources.ts), or null. Public pages use
+ * it, and the signed-in "community low" with newOnly when only new prices
+ * count for the item (db/counting.ts).
+ * TODO(debt): on public pages every condition counts (used, refurbished...);
+ * tasks/todo.md.
  */
-function lowestCurrentPriceOnPage(normalized_url: string): number | null {
+function lowestCurrentPriceOnPage(normalized_url: string, newOnly: boolean = false): number | null {
   const row = getDb().prepare(
     `SELECT MIN(last_price) AS low FROM tracker_urls
-      WHERE page_key = ? AND last_price IS NOT NULL AND ${publicSourceSql('last_source')}`,
+      WHERE page_key = ? AND last_price IS NOT NULL AND ${publicSourceSql('last_source')}
+        ${newOnly ? "AND condition = 'new'" : ''}`,
   ).get(normalized_url) as { low: number | null };
   return row.low ?? null;
 }
@@ -2105,7 +2077,7 @@ export function getRecentLowTiers(userId?: number): Map<number, string> {
     FROM notifications n
     INNER JOIN trackers t ON t.id = n.tracker_id
     WHERE n.alert_type LIKE 'low_%'
-      AND n.sent_at >= datetime('now', '-48 hours')
+      AND n.sent_at >= datetime('now', '-48 hours') AND ${alertCountsSql('n', 't')}
       ${userId !== undefined ? 'AND t.user_id = @userId' : ''}
     GROUP BY n.tracker_id
   `).all(userId !== undefined ? { userId } : {}) as Array<{ tracker_id: number; alert_type: string }>;
@@ -2113,10 +2085,10 @@ export function getRecentLowTiers(userId?: number): Map<number, string> {
 }
 
 /**
- * Daily-minimum price history for ONE tracker, restricted to 'new'-condition
- * sellers (deal-intelligence phase 1: a warehouse/refurb listing must not set
- * a "record low" for the product). Legacy rows with no tracker_url_id predate
- * the multi-seller/condition era and are treated as 'new'.
+ * Daily-minimum price history for ONE tracker, from the stores that count
+ * (db/counting.ts), removed ones included: a store being removed doesn't make
+ * an ordinary price a record low. What record-low alerts and the digest's
+ * drops compare with.
  */
 export function getDailyMinHistoryForTracker(
   trackerId: number,
@@ -2124,12 +2096,11 @@ export function getDailyMinHistoryForTracker(
   return getDb().prepare(`
     SELECT DATE(ph.scraped_at) AS date, MIN(ph.price) AS price
     FROM price_history ph
-    LEFT JOIN tracker_urls tu ON tu.id = ph.tracker_url_id
     WHERE ph.tracker_id = ?
       AND ph.price > 0
       -- The tracker's currency only: another store's prices can't be compared.
       AND ph.currency = ?
-      AND (ph.tracker_url_id IS NULL OR tu.condition = 'new')
+      AND ${readingCountsSql('ph')}
     GROUP BY DATE(ph.scraped_at)
     ORDER BY DATE(ph.scraped_at) ASC
   `).all(trackerId, currencyOfTracker(trackerId)) as Array<{ date: string; price: number }>;
@@ -2343,13 +2314,18 @@ export function getOwnerWishlist(userId: number): Tracker[] {
 export interface PublicWishlistItem {
   tracker_id: number;
   name: string;
-  url: string;
+  /** Null when no store counts: a guest isn't sent to a refurbished one unasked. */
+  url: string | null;
   last_price: number | null;
   ai_verdict_tier: 'BUY' | 'WAIT' | 'HOLD' | null;
   ai_verdict_reason: string | null;
   is_claimed: boolean;
   /** The store's currency (lib/currency.ts), from the item's key, else its link. */
   currency: string;
+  /** The label of the store whose price is shown; the link is that store's. */
+  price_condition: TrackerUrlCondition | null;
+  /** No new store has it now (db/counting.ts PriceSource); last_price is then null. */
+  no_new_price: boolean;
 }
 
 /**
@@ -2371,7 +2347,8 @@ export function getPublicWishlistByToken(
     LEFT JOIN wishlist_claims c ON c.tracker_id = t.id
     WHERE t.user_id = ? AND t.is_wishlisted = 1
     ORDER BY t.name
-  `).all(owner.id) as Array<Pick<PublicWishlistItem, 'tracker_id' | 'name' | 'url' | 'last_price'> & {
+  `).all(owner.id) as Array<Pick<PublicWishlistItem, 'tracker_id' | 'name' | 'last_price'> & {
+    url: string;
     is_claimed: number;
     normalized_url: string | null;
   }>;
@@ -2384,6 +2361,21 @@ export function getPublicWishlistByToken(
     const says = a && a.reasonKey !== 'gathering_data' ? a : null;
     return { ai_verdict_tier: says?.tier ?? null, ai_verdict_reason: says?.reason ?? null };
   };
+  // The link is the store's whose price is shown. With no price, the first
+  // store that counts, and none when no store does.
+  const sources = priceSources(rows.map(r => r.tracker_id));
+  const firstCounted = getDb().prepare(`
+    SELECT s.url FROM tracker_urls s JOIN trackers t ON t.id = s.tracker_id
+    WHERE s.tracker_id = ? AND ${storeCountsSql('s', 't')} ORDER BY s.position LIMIT 1
+  `);
+  const storeFor = (r: { tracker_id: number; url: string; last_price: number | null }): Pick<PublicWishlistItem, 'url' | 'last_price' | 'price_condition' | 'no_new_price'> => {
+    const { price_url, price_condition, price_gap }: PriceSource = sources.get(r.tracker_id)!;
+    const url = price_gap === 'no_new_store' ? null
+      : price_url ?? (firstCounted.get(r.tracker_id) as { url: string } | undefined)?.url ?? r.url;
+    return price_gap
+      ? { url, last_price: null, price_condition: null, no_new_price: true }
+      : { url, last_price: r.last_price, price_condition, no_new_price: false };
+  };
   // share_display_name is a per-user setting (the same one that gates
   // overlap-name visibility). Reuse it here so users have one consistent
   // "show my name in public surfaces" toggle.
@@ -2394,6 +2386,7 @@ export function getPublicWishlistByToken(
     // The key isn't sent (the page shows the link); only its currency is.
     items: rows.map(({ normalized_url, ...r }) => ({
       ...r,
+      ...storeFor(r),
       ...adviceFor(r.tracker_id),
       is_claimed: r.is_claimed === 1,
       currency: storeCurrency(normalized_url, r.url),
@@ -2479,14 +2472,18 @@ export function createPurchase(
   // Earliest observed price — the column on price_history is `scraped_at` —
   // in the purchase's currency (its seller's, else its tracker's, as
   // listPurchases shows it), so "saved" never compares two currencies.
+  // From the stores that count, unless it was bought from one that doesn't.
   const seller = input.tracker_url_id != null
-    ? db.prepare('SELECT url, page_key FROM tracker_urls WHERE id = ? AND tracker_id = ?').get(input.tracker_url_id, tracker_id) as
-      | { url: string; page_key: string | null }
+    ? db.prepare('SELECT url, page_key, condition FROM tracker_urls WHERE id = ? AND tracker_id = ?').get(input.tracker_url_id, tracker_id) as
+      | { url: string; page_key: string | null; condition: TrackerUrlCondition }
       | undefined
     : undefined;
+  const fromUncounted = seller !== undefined && !storeCounts(tracker, seller);
   const currency = seller ? storeCurrency(seller.page_key, seller.url) : storeCurrency(tracker.normalized_url, tracker.url);
   const earliest = db.prepare(
-    `SELECT price FROM price_history WHERE tracker_id = ? AND currency = ? ORDER BY scraped_at ASC, id ASC LIMIT 1`,
+    `SELECT ph.price FROM price_history ph WHERE ph.tracker_id = ? AND ph.currency = ?
+       ${fromUncounted ? '' : `AND ${readingCountsSql('ph')}`}
+     ORDER BY ph.scraped_at ASC, ph.id ASC LIMIT 1`,
   ).get(tracker_id, currency) as { price: number } | undefined;
 
   let first_price: number;

@@ -18,7 +18,8 @@ import {
   getActiveProjectIdsForTracker,
   getActiveWebPushSubscriptionsForUser,
   getDailyMinHistoryForTracker,
-  hasDeterministicPriceForSeller, lastReadBeforeConditions,
+  hasDeterministicPriceForSeller,
+  lastReadBeforeConditions,
   storeCurrency,
 } from '../db/queries.js';
 import { AI_FALLBACK_SOURCE } from '../scraper/ai-fallback.js';
@@ -29,6 +30,8 @@ import {
   type LowTier,
 } from '../stats/price-stats.js';
 import type { Tracker, TrackerUrl } from '../db/queries.js';
+import { keepProjectsQuiet } from '../db/condition-changes.js';
+import { storeCounts } from '../db/counting.js';
 import { extractPrice } from '../scraper/extractor.js';
 import { adoptScrapedTitle } from '../db/tracker-title.js';
 import type { ScrapeOutcome } from '../scraper/extractor.js';
@@ -204,6 +207,31 @@ function buildAlertTracker(tracker: Tracker, seller: TrackerUrl, currentPrice: n
 }
 
 /**
+ * What is left of a store's quiet mark (tracker_urls.quiet_price, the price
+ * its owner had already seen) after a read. Null: from this read on it alerts
+ * like any other.
+ */
+export function quietAfter(quiet: number, price: number, now: {
+  target: number | null;
+  /** Sold out before this read: "back in stock" announces the price itself. */
+  restocked: boolean;
+  /** Its earlier prices, newest first. */
+  priorPrices: number[];
+  /** The last read is being held as a possible misread. */
+  confirming: boolean;
+}): number | null {
+  const dropFraction = config.plausibilityGuardDropThreshold;
+  if (price <= 0) return quiet; // nothing was read
+  if (now.restocked || !now.target || price > now.target) return null;
+  // The mark was a misread itself ($0, or far below this price): this is the
+  // first price its owner really sees.
+  if (quiet <= 0 || isPlausibilityGuardSuspicious(quiet, [price], dropFraction)) return price;
+  if (price >= quiet) return quiet;
+  // Lower is news, but a misread isn't: that one must not use up the mark.
+  return isPlausibilityGuardSuspicious(price, now.priorPrices, dropFraction) && !now.confirming ? quiet : null;
+}
+
+/**
  * Buy-on-trigger arm decision. Runs AFTER the plausibility guard (every
  * firePriceAlerts call site is post-guard), so a $0/implausible misread
  * never arms a purchase. Returns true when it armed (caller suppresses the
@@ -220,6 +248,9 @@ export async function maybeArmPurchase(
   // Alerts can now fire without a threshold hit (record lows, phase 1) —
   // never arm a purchase at a price the user's threshold doesn't cover.
   if (currentPrice > tracker.threshold_price) return false;
+  // Only ever a new store's price, even when every condition counts: the buy
+  // link opens the ordinary listing, not the refurbished or warehouse offer.
+  if (seller.condition !== 'new') return false;
   // amazon.com only: a regional store's price is pounds, euros or another
   // currency, not the dollars of the buy limit, and the buy link (lib/buy-arm.ts)
   // is amazon.com's. Such a seller gets the ordinary price alert.
@@ -701,6 +732,15 @@ export async function checkTrackerUrl(
           'ai_fallback_currency_mismatch: stored the store\'s currency, not the model\'s',
         );
       }
+      // What decides the alerts is read now, not before the page load: the
+      // user may have changed the setting or a label meanwhile. A label
+      // changed meanwhile makes this the old label's offer: nothing is sent
+      // for it, and the next read still counts as the first under the new one.
+      const nowTracker = getTrackerById(tracker.id) ?? tracker;
+      const nowSeller = getTrackerUrlById(seller.id) ?? seller;
+      const relabelledMeanwhile = nowSeller.condition !== seller.condition;
+      const counts = storeCounts(nowTracker, nowSeller) && !relabelledMeanwhile;
+
       // The price only moved because another offer is read: the store's last
       // reading is from before conditions were told apart, and is that of an
       // offer its label doesn't take (otherOfferPrice). This price is then
@@ -716,6 +756,29 @@ export async function checkTrackerUrl(
           'Reading another offer than before (the new one); not announced as a drop',
         );
       }
+
+      // The price the user had already seen when this store started to count
+      // (db/condition-changes.ts): nothing is sent for it until it goes
+      // lower, or above the target and back. After a relabel (which leaves
+      // the stock state unknown) the last price may be another offer's, so
+      // the first one read under the new label takes its place.
+      const quiet = nowSeller.quiet_price ?? null;
+      const firstSinceRelabel = quiet !== null && !relabelledMeanwhile && nowSeller.availability === 'unknown';
+      let quietNow = quiet;
+      if (quiet !== null && !relabelledMeanwhile) {
+        quietNow = firstSinceRelabel || otherOfferBefore ? result.price : quietAfter(quiet, result.price, {
+          target: nowTracker.threshold_price,
+          restocked: counts && seller.availability === 'out_of_stock',
+          priorPrices: getRecentSuccessfulPricesForSeller(seller.id, PLAUSIBILITY_GUARD_MEDIAN_WINDOW - 1),
+          confirming: seller.pending_confirmation_at !== null,
+        });
+      }
+      // Below the mark isn't seen before, even while the mark is kept: the
+      // misread guard below then holds it for the next read to confirm.
+      const alreadySeen = quietNow !== null && result.price >= quietNow;
+      if (alreadySeen) {
+        logger.info({ trackerId: tracker.id, trackerUrlId: seller.id, price: result.price, quiet: quietNow }, 'Price already seen when this store started to count; not announced');
+      }
       addPriceRecord(tracker.id, result.price, currency, seller.id, source, pageKey);
 
       // A successfully priced page is an in-stock signal (phase 4). The
@@ -729,8 +792,9 @@ export async function checkTrackerUrl(
         last_source: source,
         last_checked_at: new Date().toISOString().replace('T', ' ').slice(0, 19),
         ...HEALTHY_SELLER_RESET,
-        availability: 'in_stock',
-        ...(priorAvailability !== 'in_stock'
+        quiet_price: quietNow,
+        availability: relabelledMeanwhile ? 'unknown' : 'in_stock',
+        ...(priorAvailability !== 'in_stock' && !relabelledMeanwhile
           ? { availability_changed_at: new Date().toISOString().replace('T', ' ').slice(0, 19) }
           : {}),
       });
@@ -764,11 +828,12 @@ export async function checkTrackerUrl(
         }
       }
 
-      refreshTrackerAggregates(tracker.id);
+      if (firstSinceRelabel || relabelledMeanwhile) keepProjectsQuiet(tracker.id, () => refreshTrackerAggregates(tracker.id));
+      else refreshTrackerAggregates(tracker.id);
 
       // Project basket re-eval — fire-and-forget for every active project
       // containing this tracker. Independent of AI flag.
-      const activeProjectIds = otherOfferBefore ? [] : getActiveProjectIdsForTracker(tracker.id);
+      const activeProjectIds = otherOfferBefore || relabelledMeanwhile ? [] : getActiveProjectIdsForTracker(tracker.id);
       for (const projectId of activeProjectIds) {
         void evaluateAndFireForProject(projectId).catch(() => {
           // firer logs internally — outer catch is the fire-and-forget backstop
@@ -792,7 +857,7 @@ export async function checkTrackerUrl(
       // `recentPrices.slice(1)` would discard a real prior price. Block
       // here instead.
       const thresholdHit =
-        !otherOfferBefore &&
+        counts && !otherOfferBefore && !alreadySeen &&
         !!tracker.threshold_price &&
         result.price > 0 &&
         result.price <= tracker.threshold_price;
@@ -808,7 +873,7 @@ export async function checkTrackerUrl(
       // a seller in another store's currency has nothing to compare with.
       let low: LowAlert | null = null;
       if (
-        !otherOfferBefore && result.price > 0 && seller.condition === 'new' && tracker.low_alert_mode !== 'off'
+        counts && !otherOfferBefore && !alreadySeen && result.price > 0 && tracker.low_alert_mode !== 'off'
         && currency === storeCurrency(tracker.normalized_url, tracker.url)
       ) {
         const stats = computePriceStats(priorDailyMins, Date.now());
@@ -826,7 +891,7 @@ export async function checkTrackerUrl(
       // transition, and it REPLACES any threshold/record-low alert this tick
       // — "back in stock at $X" is the news; the price rides along. The
       // per-(tracker,seller,channel) cooldown applies as usual.
-      const restocked = priorAvailability === 'out_of_stock' && result.price > 0;
+      const restocked = counts && priorAvailability === 'out_of_stock' && result.price > 0;
 
       if (restocked) {
         if (!hasAnyChannel(channels)) {

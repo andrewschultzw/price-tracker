@@ -128,7 +128,6 @@ export default function PriceChart({ data, threshold, currency = 'USD', currency
         {!isSingleSeller && (
           <Legend
             verticalAlign="bottom"
-            height={32}
             iconType="circle"
             wrapperStyle={{ fontSize: '12px', paddingTop: '8px' }}
             formatter={(value: unknown) => {

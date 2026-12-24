@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { BasketMember } from '../types';
 import { VerdictPill } from './VerdictPill';
 import { updateProjectTracker, removeProjectTracker } from '../api';
+import { noPriceTitle, priceLabel } from '../lib/condition';
 import { formatMoney } from '../lib/money';
 import { errorText } from '../lib/error-text';
 
@@ -63,9 +64,17 @@ export function BasketMembersTable({ projectId, members, onChange }: Props) {
               {m.ai_verdict_tier && (
                 <p className="text-xs text-text-muted">{m.ai_verdict_reason}</p>
               )}
+              {m.price_gap && (
+                <p className="text-xs text-warning">
+                  {noPriceTitle(m.price_gap)}{m.last_price !== null && ', so the last one read is used'}
+                </p>
+              )}
             </div>
             <span className="text-text font-semibold tabular-nums">
               {m.last_price !== null ? formatMoney(m.last_price, m.currency ?? 'USD') : '—'}
+              {m.last_price !== null && priceLabel(m.price_condition) && (
+                <span className="text-xs font-normal text-text-muted"> {priceLabel(m.price_condition)}</span>
+              )}
             </span>
             <VerdictPill tier={m.ai_verdict_tier} reasonKey={m.ai_verdict_reason_key} size="sm" />
             {editingCeiling === m.tracker_id ? (

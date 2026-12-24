@@ -179,7 +179,7 @@ function Arm({ tracker, onChanged }: Pick<Props, 'tracker' | 'onChanged'>) {
     <Tool icon={<ShoppingBag className="w-4 h-4 text-warning" />} title="Arm for purchase">
       <p className="text-text-muted text-sm mb-3 max-w-prose">
         When this item hits your target price, you get a one-tap link to buy it on Amazon. Nothing is bought without
-        your tap.
+        your tap. Only a price at a store marked New sends one: a refurbished, open-box or warehouse price never does.
       </p>
       <div className="flex flex-wrap items-center gap-3">
         {!armed && (

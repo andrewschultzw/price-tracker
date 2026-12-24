@@ -7,7 +7,7 @@ import {
   deleteWishlistClaim,
 } from '../db/queries.js';
 import { logger } from '../logger.js';
-import { affiliateUrlOnObjects } from '../lib/serialize-affiliate.js';
+import { affiliateUrl } from '../lib/serialize-affiliate.js';
 import { stripPersonalIds } from '../lib/normalize-url.js';
 
 /**
@@ -40,7 +40,7 @@ router.get('/:token', (req: Request, res: Response) => {
   res.set('Cache-Control', 'public, max-age=60');
   res.json({
     display_name: data.share_display_name_on ? data.display_name : null,
-    items: affiliateUrlOnObjects(data.items.map(item => ({ ...item, url: stripPersonalIds(item.url) }))),
+    items: data.items.map(item => ({ ...item, url: item.url && affiliateUrl(stripPersonalIds(item.url)) })),
   });
 });
 
