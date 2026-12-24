@@ -735,14 +735,31 @@ export function updateTrackerUrlCondition(
   userId: number,
   condition: TrackerUrlCondition,
 ): boolean {
+  // Another label may read another offer, so what was known about stock is
+  // the old offer's: 'unknown' takes the next read as it is, and can't send
+  // "back in stock" for an offer that never sold out.
   const result = getDb().prepare(`
     UPDATE tracker_urls
-    SET condition = ?, updated_at = datetime('now')
-    WHERE id = ?
-      AND tracker_id = ?
-      AND tracker_id IN (SELECT id FROM trackers WHERE user_id = ?)
-  `).run(condition, urlId, trackerId, userId);
+    SET availability = CASE WHEN condition = @condition THEN availability ELSE 'unknown' END,
+        availability_changed_at = CASE WHEN condition = @condition THEN availability_changed_at END,
+        condition = @condition, updated_at = datetime('now')
+    WHERE id = @urlId
+      AND tracker_id = @trackerId
+      AND tracker_id IN (SELECT id FROM trackers WHERE user_id = @userId)
+  `).run({ condition, urlId, trackerId, userId });
   return result.changes > 0;
+}
+
+/**
+ * Whether the store's newest reading is from before the app picked offers by
+ * condition (schema.ts, offer_condition_since), so it may be another offer's.
+ */
+export function lastReadBeforeConditions(sellerId: number): boolean {
+  return getDb().prepare(`
+    SELECT 1 FROM settings
+    WHERE user_id IS NULL AND key = 'offer_condition_since'
+      AND value > (SELECT scraped_at FROM price_history WHERE tracker_url_id = ? ORDER BY id DESC LIMIT 1)
+  `).get(sellerId) !== undefined;
 }
 
 /**

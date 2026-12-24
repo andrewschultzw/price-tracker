@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
-  PREVIEW_TTL_MS, rememberPreview, takePreview, _resetPreviewsForTests, _previewCountForTests,
+  PREVIEW_TTL_MS, forgetPreview, rememberPreview, takePreview, _resetPreviewsForTests, _previewCountForTests,
 } from './preview-cache.js';
 
 const outcome = (price: number) => ({ price, currency: 'USD', strategy: 'json-ld', finalUrl: 'https://shop.example/p' });
@@ -25,6 +25,16 @@ describe('preview cache', () => {
     rememberPreview(1, 'https://shop.example/a', null, outcome(1), 1_000);
     rememberPreview(1, 'https://shop.example/a', '', outcome(2), 2_000);
     expect(takePreview(1, 'https://shop.example/a', undefined, 2_000)).toMatchObject({ price: 2 });
+  });
+
+  it("each condition has its own preview: another offer's price is never handed out", () => {
+    const u = 'https://shop.example/a';
+    rememberPreview(1, u, null, outcome(249), 1_000);
+    rememberPreview(1, u, null, outcome(216), 1_000, 'refurb');
+    forgetPreview(1, u, null, 'open_box');
+    expect(takePreview(1, u, null, 1_000, 'warehouse')).toBeNull();
+    expect(takePreview(1, u, null, 1_000, 'refurb')).toMatchObject({ price: 216 });
+    expect(takePreview(1, u, null, 1_000)).toMatchObject({ price: 249 });
   });
 
   it('a clock that went backwards does not hand out a preview', () => {

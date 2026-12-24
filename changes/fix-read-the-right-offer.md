@@ -1,0 +1,1 @@
+On a store page that sells an item both new and refurbished or used, Price Tracker now reads the price that matches the condition you chose for that store. If that one is sold out, the store shows as out of stock.

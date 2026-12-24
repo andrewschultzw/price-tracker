@@ -556,8 +556,24 @@ describe('a new tracker whose preview price already meets its target', () => {
     expect(notifications(first.body.id)).toBe(1);
   });
 
+  it("a preview read for one condition is not recorded on a store of another, whose offer may cost something else", async () => {
+    await preview({ url: URL, condition: 'new' });
+    const res = await create({ url: URL, threshold_price: 60, condition: 'refurb' });
+    expect(priceRows(res.body.id)).toHaveLength(0);
+    expect(sendDiscordPriceAlert).not.toHaveBeenCalled();
+    expect(getDueTrackerUrls().map(s => s.tracker_id)).toContain(res.body.id); // read on the next tick instead
+  });
+
+  it('the preview reads for the condition asked, and refuses one we do not know', async () => {
+    await preview({ url: URL, condition: 'refurb' });
+    expect(vi.mocked(extractPrice)).toHaveBeenLastCalledWith(URL, undefined, expect.objectContaining({ condition: 'refurb' }));
+    vi.mocked(extractPrice).mockClear();
+    expect((await preview({ url: URL, condition: 'mint' })).status).toBe(400);
+    expect(extractPrice).not.toHaveBeenCalled();
+  });
+
   it('an alert at creation carries the condition chosen in the form', async () => {
-    await preview({ url: URL });
+    await preview({ url: URL, condition: 'open_box' });
     const res = await create({ url: URL, threshold_price: 60, condition: 'open_box' });
     const seller = getDb().prepare('SELECT condition FROM tracker_urls WHERE tracker_id = ?').get(res.body.id) as { condition: string };
     expect(seller.condition).toBe('open_box');

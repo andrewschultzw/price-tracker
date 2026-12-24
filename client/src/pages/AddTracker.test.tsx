@@ -85,7 +85,7 @@ describe('AddTracker: auto-detect', () => {
     expect(spy).not.toHaveBeenCalled()
     await settle(1)
     expect(spy).toHaveBeenCalledTimes(1)
-    expect(spy).toHaveBeenCalledWith(URL_A, undefined)
+    expect(spy).toHaveBeenCalledWith(URL_A, undefined, 'new')
     expect(screen.getByText(/Found: \$50\.00/)).toBeInTheDocument()
   })
 
@@ -215,7 +215,7 @@ describe('AddTracker: auto-detect', () => {
     fireEvent.blur(selector)
     await settle(0)
     expect(spy).toHaveBeenCalledTimes(2)
-    expect(spy).toHaveBeenLastCalledWith(URL_A, '.price')
+    expect(spy).toHaveBeenLastCalledWith(URL_A, '.price', 'new')
     expect(screen.getByText(/Found: \$12\.00/)).toBeInTheDocument()
     expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Product A')
     // Blurring again with nothing changed costs nothing.
@@ -256,12 +256,56 @@ describe('AddTracker: condition', () => {
     type(urlInput(), URL_A)
     await settle()
     fireEvent.change(screen.getByLabelText(/^Condition/), { target: { value: 'open_box' } })
+    await settle(0)
     type(screen.getByLabelText('Name'), 'Thing')
     fireEvent.click(screen.getByRole('button', { name: 'Create Tracker' }))
     await settle(0)
     expect(create).toHaveBeenCalledWith(expect.objectContaining({ url: URL_A, condition: 'open_box' }))
     expect(listSellers).not.toHaveBeenCalled()
     expect(patch).not.toHaveBeenCalled()
+  })
+})
+
+describe('AddTracker: the condition picks the offer previewed', () => {
+  it('previews again for a new condition, shows that price, and drops a target set from the old one', async () => {
+    const spy = vi.spyOn(api, 'testScrape').mockImplementation(async (_u, _s, c) => found(c === 'refurb' ? 216 : 249))
+    renderPage()
+    type(urlInput(), URL_A)
+    await settle()
+    expect(spy).toHaveBeenLastCalledWith(URL_A, undefined, 'new')
+    expect(screen.getByText(/Found: \$249\.00/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '10% off' }))
+    expect(targetInput().value).toBe('224.10')
+
+    fireEvent.change(screen.getByLabelText(/^Condition/), { target: { value: 'refurb' } })
+    await settle(0)
+    expect(spy).toHaveBeenLastCalledWith(URL_A, undefined, 'refurb')
+    expect(screen.getByText(/Found: \$216\.00/)).toBeInTheDocument()
+    expect(targetInput().value).toBe('')
+
+    // Back to New: remembered, not loaded a third time.
+    fireEvent.change(screen.getByLabelText(/^Condition/), { target: { value: 'new' } })
+    await settle(0)
+    expect(screen.getByText(/Found: \$249\.00/)).toBeInTheDocument()
+    expect(spy).toHaveBeenCalledTimes(2)
+  })
+
+  it('chosen while the link is still settling: only the chosen one is previewed', async () => {
+    const spy = vi.spyOn(api, 'testScrape').mockResolvedValue(found(216))
+    renderPage()
+    type(urlInput(), URL_A)
+    await settle(200)
+    fireEvent.change(screen.getByLabelText(/^Condition/), { target: { value: 'refurb' } })
+    await settle()
+    expect(spy.mock.calls).toEqual([[URL_A, undefined, 'refurb']])
+  })
+
+  it('choosing it before any link loads nothing', async () => {
+    const spy = vi.spyOn(api, 'testScrape').mockResolvedValue(found(10))
+    renderPage()
+    fireEvent.change(screen.getByLabelText(/^Condition/), { target: { value: 'refurb' } })
+    await settle()
+    expect(spy).not.toHaveBeenCalled()
   })
 })
 

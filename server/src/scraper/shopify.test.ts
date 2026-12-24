@@ -310,3 +310,29 @@ describe('tryShopifyProduct', () => {
     expect(await run(URL, { fetchFn })).toBeNull();
   });
 });
+
+describe("the store's condition label", () => {
+  const REFURB = { id: 1, title: 'Refurbished', price: 21600, available: true };
+  const NEW = { id: 2, title: 'New', price: 24900, available: true };
+  const read = (variants: unknown[], condition?: ShopifyDeps['condition'], q = '') =>
+    run(URL + q, { condition, fetchFn: vi.fn().mockResolvedValue(jsonResponse(product({ variants }))) });
+  beforeEach(() => { _resetShopifyCacheForTests(); _resetShopifyPoolForTests(); });
+
+  it('picks the variant that fits it, and says what was read before', async () => {
+    expect(await read([REFURB, NEW])).toMatchObject({ price: 249, otherOfferPrice: 216 });
+    expect(await read([NEW, REFURB], 'refurb')).toMatchObject({ price: 216, otherOfferPrice: 249 });
+    expect(await read([NEW, REFURB])).not.toHaveProperty('otherOfferPrice');
+  });
+
+  it('new sold out with refurbished in stock is out of stock for a new store', async () => {
+    expect(isOutOfStock((await read([{ ...NEW, available: false }, REFURB]))!)).toBe(true);
+  });
+
+  it('a link that names its variant is read as linked, whatever the label', async () => {
+    expect(await read([REFURB, NEW], 'new', '?variant=1')).toMatchObject({ price: 216 });
+  });
+
+  it('only refurbished ones: read as before', async () => {
+    expect(await read([REFURB], 'new')).toMatchObject({ price: 216 });
+  });
+});

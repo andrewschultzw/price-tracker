@@ -781,7 +781,7 @@ export async function submitBrowserResult(jobId: number, input: BoxResultInput, 
       const err = httpErrorFor(seller.url, input.httpStatus, {}, input.html);
       if (err) throw err;
     }
-    return extractFromHtml(input.html, input.finalUrl, { sellerId: seller.id, requestedUrl: seller.url });
+    return extractFromHtml(input.html, input.finalUrl, { sellerId: seller.id, requestedUrl: seller.url, condition: seller.condition });
   });
   return { verdict, keep_tab: false };
 }

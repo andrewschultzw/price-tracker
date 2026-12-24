@@ -18,7 +18,7 @@ import {
   getActiveProjectIdsForTracker,
   getActiveWebPushSubscriptionsForUser,
   getDailyMinHistoryForTracker,
-  hasDeterministicPriceForSeller,
+  hasDeterministicPriceForSeller, lastReadBeforeConditions,
   storeCurrency,
 } from '../db/queries.js';
 import { AI_FALLBACK_SOURCE } from '../scraper/ai-fallback.js';
@@ -601,6 +601,7 @@ export async function checkTrackerUrl(
         ? await getOutcome(seller, tracker)
         : await extractPrice(seller.url, tracker.css_selector, {
           sellerId: seller.id,
+          condition: seller.condition,
           policy: policyForUser(tracker.user_id),
         });
 
@@ -618,13 +619,16 @@ export async function checkTrackerUrl(
       // narrowing after the early return).
       if ('outOfStock' in outcome) {
         const wentOos = seller.availability !== 'out_of_stock';
+        // The label changed while the page loaded: this is the old label's
+        // offer, and says nothing about the new one's stock.
+        const relabelled = (getTrackerUrlById(seller.id) ?? seller).condition !== seller.condition;
         updateTrackerUrl(seller.id, {
           last_checked_at: new Date().toISOString().replace('T', ' ').slice(0, 19),
           ...HEALTHY_SELLER_RESET,
           pending_confirmation_price: null,
           pending_confirmation_at: null,
-          availability: 'out_of_stock',
-          ...(wentOos
+          ...(relabelled ? {} : { availability: 'out_of_stock' as const }),
+          ...(wentOos && !relabelled
             ? { availability_changed_at: new Date().toISOString().replace('T', ' ').slice(0, 19) }
             : {}),
         });
@@ -697,6 +701,21 @@ export async function checkTrackerUrl(
           'ai_fallback_currency_mismatch: stored the store\'s currency, not the model\'s',
         );
       }
+      // The price only moved because another offer is read: the store's last
+      // reading is from before conditions were told apart, and is that of an
+      // offer its label doesn't take (otherOfferPrice). This price is then
+      // the starting point, not a drop: it's recorded, nothing is announced
+      // on this check, and from the next one on it alerts like any other.
+      const otherOfferBefore =
+        seller.condition === 'new' && seller.last_price !== null &&
+        result.otherOfferPrice === seller.last_price && result.price < seller.last_price &&
+        lastReadBeforeConditions(seller.id);
+      if (otherOfferBefore) {
+        logger.info(
+          { trackerId: tracker.id, trackerUrlId: seller.id, price: result.price, before: seller.last_price },
+          'Reading another offer than before (the new one); not announced as a drop',
+        );
+      }
       addPriceRecord(tracker.id, result.price, currency, seller.id, source, pageKey);
 
       // A successfully priced page is an in-stock signal (phase 4). The
@@ -749,7 +768,7 @@ export async function checkTrackerUrl(
 
       // Project basket re-eval — fire-and-forget for every active project
       // containing this tracker. Independent of AI flag.
-      const activeProjectIds = getActiveProjectIdsForTracker(tracker.id);
+      const activeProjectIds = otherOfferBefore ? [] : getActiveProjectIdsForTracker(tracker.id);
       for (const projectId of activeProjectIds) {
         void evaluateAndFireForProject(projectId).catch(() => {
           // firer logs internally — outer catch is the fire-and-forget backstop
@@ -773,6 +792,7 @@ export async function checkTrackerUrl(
       // `recentPrices.slice(1)` would discard a real prior price. Block
       // here instead.
       const thresholdHit =
+        !otherOfferBefore &&
         !!tracker.threshold_price &&
         result.price > 0 &&
         result.price <= tracker.threshold_price;
@@ -788,7 +808,7 @@ export async function checkTrackerUrl(
       // a seller in another store's currency has nothing to compare with.
       let low: LowAlert | null = null;
       if (
-        result.price > 0 && seller.condition === 'new' && tracker.low_alert_mode !== 'off'
+        !otherOfferBefore && result.price > 0 && seller.condition === 'new' && tracker.low_alert_mode !== 'off'
         && currency === storeCurrency(tracker.normalized_url, tracker.url)
       ) {
         const stats = computePriceStats(priorDailyMins, Date.now());
