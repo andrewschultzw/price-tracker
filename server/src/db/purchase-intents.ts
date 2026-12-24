@@ -150,6 +150,21 @@ export function cancelOpenIntentsForTracker(trackerId: number): number {
   return res.changes;
 }
 
+/**
+ * Cancel a purchase link nobody has approved yet, because its store's link is
+ * being changed: it is for the old listing. One already approved is left
+ * alone, so that someone in the middle of buying can still record it. Call
+ * before the store goes, which clears tracker_url_id. Returns how many.
+ */
+export function cancelArmedIntentsForStore(trackerUrlId: number): number {
+  const res = getDb().prepare(
+    `UPDATE purchase_intents SET status = 'canceled', resolved_at = datetime('now')
+      WHERE tracker_url_id = ? AND status = 'armed'`,
+  ).run(trackerUrlId);
+  if (res.changes > 0) logger.info({ tracker_url_id: trackerUrlId, canceled: res.changes }, 'purchase_intents_canceled_on_link_change');
+  return res.changes;
+}
+
 /** Sweep: armed/approved intents past expires_at -> expired. Returns count. */
 export function expireStaleIntents(nowIso?: string): number {
   const now = nowIso ?? new Date().toISOString().replace('T', ' ').slice(0, 19);

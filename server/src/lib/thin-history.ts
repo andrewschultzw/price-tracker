@@ -7,6 +7,8 @@ interface Reading {
   price: number;
   scraped_at: string;
   seller_url: string | null;
+  /** The store that took its store's place: one line on the chart with that one. */
+  replaced_by_url?: string | null;
 }
 
 /**
@@ -24,9 +26,10 @@ export function thinHistory<T extends Reading>(rows: T[]): T[] {
 
   const bySeller = new Map<string | null, number[]>();
   rows.forEach((row, i) => {
-    const seen = bySeller.get(row.seller_url);
+    const seller = row.seller_url ?? row.replaced_by_url ?? null;
+    const seen = bySeller.get(seller);
     if (seen) seen.push(i);
-    else bySeller.set(row.seller_url, [i]);
+    else bySeller.set(seller, [i]);
   });
 
   const keep = new Set<number>();

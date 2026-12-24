@@ -10,6 +10,43 @@ function rec(overrides: Partial<PriceRecord> & { id: number; price: number; scra
   }
 }
 
+describe('a store whose link was changed', () => {
+  const A = 'https://shop.example/lamp', B = 'https://b.example/lamp'
+  const before = (id: number, more: Partial<PriceRecord> = {}) =>
+    rec({ id, price: 100, scraped_at: `2026-04-0${id} 10:00:00`, seller_url: null, replaced_by_url: B, page_key: 'shop.example/lamp', condition: 'new', ...more })
+  const after = (id: number, more: Partial<PriceRecord> = {}) =>
+    rec({ id, price: 90, scraped_at: `2026-04-0${id} 10:00:00`, seller_url: B, condition: 'new', ...more })
+
+  it('is one line, named after the store it is now, with the change marked', () => {
+    const { rows, sellers, isSingleSeller, linkChanges } = buildChartData([before(1), before(2), after(3), after(4)])
+    expect(sellers.map(s => s.label)).toEqual(['b.example'])
+    expect(isSingleSeller).toBe(true)
+    expect(rows.map(r => r[sellers[0].key])).toEqual([100, 100, 90, 90])
+    expect(linkChanges).toEqual(['2026-04-03 10:00:00'])
+  })
+
+  it('prices read under another label have their own line, named after the page they were read on', () => {
+    const { sellers } = buildChartData([before(1, { condition: 'refurb' }), after(2)])
+    expect(sellers.map(s => s.label)).toEqual([expect.stringMatching(/^shop\.example, .*refurb/i), 'b.example'])
+  })
+
+  it('back on a link it had before: the mark is at the latest change', () => {
+    expect(buildChartData([after(1), before(2), after(3), after(4)]).linkChanges).toEqual(['2026-04-03 10:00:00'])
+  })
+
+  it('nothing read since: still drawn, and nothing to mark', () => {
+    const { sellers, linkChanges } = buildChartData([before(1), before(2)])
+    expect(sellers.map(s => s.label)).toEqual(['shop.example'])
+    expect(linkChanges).toEqual([])
+  })
+
+  it('another store beside it is not marked, and a removed one has no line', () => {
+    const { sellers, linkChanges } = buildChartData([before(1), after(2), rec({ id: 3, price: 70, scraped_at: '2026-04-01 09:00:00', seller_url: A }), rec({ id: 4, price: 1, scraped_at: '2026-04-01 08:00:00', seller_url: null })])
+    expect(sellers.map(s => s.label)).toEqual(['b.example', 'shop.example'])
+    expect(linkChanges).toEqual(['2026-04-02 10:00:00'])
+  })
+})
+
 describe('buildChartData', () => {
   describe('empty / single seller', () => {
     it('returns empty shape for no records', () => {

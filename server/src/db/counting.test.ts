@@ -12,6 +12,7 @@ import {
   refreshTrackerAggregates, searchTrackersByName, setTrackerWishlistFlag, updateTrackerUrl, type TrackerUrlCondition,
 } from './queries.js';
 import { setCountAllConditions } from './condition-changes.js';
+import { readingCountsSql } from './counting.js';
 import { trackersForReminder } from './inactivity.js';
 import { trackerLine } from '../inactivity/emails.js';
 import { evaluateBasket } from '../projects/basket.js';
@@ -104,6 +105,13 @@ describe('new by default: the refurbished price is shown apart, never as the pri
     expect(low()).toBe(249);
     setCountAllConditions(id, true);
     expect(low()).toBe(216);
+  });
+
+  it('an old item with no store rows at all still counts what it has', () => {
+    const { id } = lamp(249);
+    getDb().prepare('DELETE FROM tracker_urls WHERE tracker_id = ?').run(id);
+    getDb().prepare('UPDATE price_history SET condition = NULL WHERE price = 249').run();
+    expect(getDb().prepare(`SELECT COUNT(*) FROM price_history p WHERE price = 249 AND ${readingCountsSql('p')}`).pluck().get()).toBe(40);
   });
 
   it('what a purchase saved is measured from the new price, unless it was bought refurbished', () => {

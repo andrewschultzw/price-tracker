@@ -30,7 +30,7 @@ export function ProblemNotice({ text, needsYou, actions, checking, tried }: Prop
               onClick={a.run}
               disabled={a.kind === 'try' && checking}
               className={`px-3 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-50 ${
-                a.kind === 'add'
+                a.kind === 'link' || a.kind === 'add'
                   ? 'bg-primary hover:bg-primary-dark text-white'
                   : 'bg-surface border border-border text-text hover:border-primary'}`}
             >

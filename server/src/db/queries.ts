@@ -4,7 +4,7 @@ import { publicSourceSql, STRUCTURED_PRICE_SOURCES } from '../lib/public-sources
 import { untitledSlug } from '../lib/public-name.js';
 import { currencyFor } from '../lib/currency.js';
 import { COUNTED_READING, getAdvice } from './advice.js';
-import { alertCountsSql, priceSources, readingCountsSql, storeCounts, storeCountsSql, trackerAggregates, type PriceSource } from './counting.js';
+import { alertCountsSql, labelCountsSql, sameProductSql, priceSources, readingCountsSql, storeCounts, storeCountsSql, trackerAggregates, type PriceSource } from './counting.js';
 import { slugRedirectKey } from '../crypto/settings-crypto.js';
 import { randomBytes, createHash } from 'crypto';
 import { logger } from '../logger.js';
@@ -189,6 +189,8 @@ export interface PriceRecord {
   scraped_at: string;
   // A removed store's label (migration v48); null while the store exists.
   condition?: TrackerUrlCondition | null;
+  // The link it was read on, if that was changed since (replaced_links, migration v49).
+  replaced_link?: number | null;
 }
 
 export interface NotificationRecord {
@@ -799,25 +801,129 @@ export function deleteTrackerUrl(
         'SELECT id, url FROM tracker_urls WHERE tracker_id = ? ORDER BY position ASC LIMIT 1',
       ).get(row.tracker_id) as { id: number; url: string };
       db.prepare('UPDATE tracker_urls SET position = 0 WHERE id = ?').run(next.id);
-      // The tracker's key is the new primary's from now on (as createTracker
-      // sets it), not the old product's until the new seller first scrapes.
-      const newKey = normalizeTrackerUrl(next.url);
-      db.prepare('UPDATE trackers SET url = ?, normalized_url = ?, updated_at = datetime(\'now\') WHERE id = ?')
-        .run(next.url, newKey, row.tracker_id);
-      // The new primary may be another product: the tracker lets go of its
-      // page, and gets one for the new key. Best-effort, as at tracker
-      // creation: a page failure never blocks deleting a seller. Its own
-      // savepoint, so a failure part-way leaves none of its writes behind.
-      if (releasePagesOffKey(row.tracker_id, next.url) > 0) {
-        try {
-          db.transaction(() => { createSlugForUrl(newKey, row.tracker_id); })();
-        } catch (err) {
-          logger.warn({ err, trackerId: row.tracker_id }, 'Failed to create public_product_slug after a primary seller change');
-        }
-      }
+      followNewPrimary(row.tracker_id, next.url);
     }
     return { deleted: true };
   })();
+}
+
+/** The tracker's primary seller is now another one, at `url`. Call inside the transaction that changes it. */
+function followNewPrimary(trackerId: number, url: string): void {
+  const db = getDb();
+  // The tracker's key is the new primary's from now on (as createTracker
+  // sets it), not the old product's until the new seller first scrapes.
+  const newKey = normalizeTrackerUrl(url);
+  db.prepare('UPDATE trackers SET url = ?, normalized_url = ?, updated_at = datetime(\'now\') WHERE id = ?')
+    .run(url, newKey, trackerId);
+  // The new primary may be another product: the tracker lets go of its
+  // page, and gets one for the new key. Best-effort, as at tracker
+  // creation: a page failure never blocks changing a seller. Its own
+  // savepoint, so a failure part-way leaves none of its writes behind.
+  if (releasePagesOffKey(trackerId, url) > 0) {
+    try {
+      db.transaction(() => { createSlugForUrl(newKey, trackerId); })();
+    } catch (err) {
+      logger.warn({ err, trackerId }, 'Failed to create public_product_slug after a primary seller change');
+    }
+  }
+}
+
+/** A link that was changed for another (schema.ts, replaced_links). */
+interface ReplacedLink {
+  id: number;
+  url: string;
+  page_key: string | null;
+  condition: TrackerUrlCondition;
+  store_id: number | null;
+}
+
+/** What the tracker has from a link's own past, when that link is put on it (again). */
+export interface LinkPast {
+  /** The seller whose place it takes had this link before: the changes since are undone. */
+  back: ReplacedLink | null;
+  /** Replaced links whose readings become the new seller's own: this link, under the same label. */
+  own: number[];
+  /** There are prices to give back: from those links, or from a removed seller on this page. */
+  priced: boolean;
+}
+
+/** Readings or alerts of this page, under this label, from a seller the tracker no longer has. */
+const REMOVED_SELLERS = `tracker_id = @trackerId AND tracker_url_id IS NULL
+  AND page_key IN (SELECT value FROM json_each(@keys)) AND COALESCE(condition, 'new') = @condition`;
+
+/**
+ * Look up the past of a link that is to take `seller`'s place: `keys` are
+ * the product keys of its address and then of where it leads. The past of
+ * another seller stays that seller's, and what was read on a link that was a
+ * mistake comes back only for that very address.
+ */
+export function linkPast(seller: TrackerUrl, keys: string[], condition: TrackerUrlCondition): LinkPast {
+  const db = getDb();
+  const trackerId = seller.tracker_id;
+  // By its address first, then by where it led: an old address can lead to another link's page by now.
+  const closeness = (l: ReplacedLink): number =>
+    keys.includes(normalizeTrackerUrl(l.url) ?? '') ? 1 : l.page_key && keys.includes(l.page_key) ? 2 : 3;
+  const links = (db.prepare('SELECT id, url, page_key, condition, store_id FROM replaced_links WHERE tracker_id = ?').all(trackerId) as ReplacedLink[])
+    .filter(l => closeness(l) < 3)
+    .sort((a, b) => closeness(a) - closeness(b) || Number(b.condition === condition) - Number(a.condition === condition) || b.id - a.id);
+  const back = links.find(l => l.store_id === seller.id) ?? null;
+  const own = links.filter(l => l.condition === condition
+    && (l === back || (l.store_id === null && normalizeTrackerUrl(l.url) === keys[0]))).map(l => l.id);
+  const priced = db.prepare('SELECT 1 FROM price_history WHERE replaced_link IN (SELECT value FROM json_each(?)) LIMIT 1').get(JSON.stringify(own))
+    ?? db.prepare(`SELECT 1 FROM price_history WHERE ${REMOVED_SELLERS} AND replaced_link IS NULL LIMIT 1`)
+      .get({ trackerId, keys: JSON.stringify(keys), condition });
+  return { back, own, priced: priced !== undefined };
+}
+
+/**
+ * Put a new seller in an old one's place: its position, and the primary's
+ * part if it was the primary. The old one goes as in deleteTrackerUrl (its
+ * readings stay, with its label), so a check of it still running can't save
+ * its price under the new link.
+ *
+ * The old link is written down in replaced_links, and its readings with it.
+ * They go on counting, as do those of the links before it. Going back to one
+ * of those (`past.back`) undoes the changes since: the old link and the ones
+ * after `back` are left with no seller. Call rejoinPast next.
+ */
+export function replaceTrackerUrl(old: TrackerUrl, url: string, condition: TrackerUrlCondition, past: LinkPast): TrackerUrl {
+  const db = getDb();
+  return db.transaction(() => {
+    const added = addTrackerUrl(old.tracker_id, url, condition);
+    const link = db.prepare('INSERT INTO replaced_links (tracker_id, url, page_key, condition, store_id) VALUES (?, ?, ?, ?, ?)')
+      .run(old.tracker_id, old.url, old.page_key ?? null, old.condition, old.id).lastInsertRowid;
+    db.prepare('UPDATE price_history SET condition = ?, replaced_link = ? WHERE tracker_url_id = ?').run(old.condition, link, old.id);
+    // In the order they were replaced: ids are never used twice.
+    if (past.back) db.prepare('UPDATE replaced_links SET store_id = NULL WHERE store_id = ? AND id > ?').run(old.id, past.back.id);
+    db.prepare('UPDATE replaced_links SET store_id = ? WHERE store_id = ?').run(added.id, old.id);
+    db.prepare('DELETE FROM tracker_urls WHERE id = ?').run(old.id);
+    db.prepare('UPDATE tracker_urls SET position = ? WHERE id = ?').run(old.position, added.id);
+    if (old.position === 0) followNewPrimary(old.tracker_id, added.url);
+    return getTrackerUrlById(added.id)!;
+  })();
+}
+
+/**
+ * Give a seller what its link has from before: the readings of `past.own`,
+ * and the readings and alerts of a removed seller on that page. Its price
+ * checks and alert cooldowns then go on from there.
+ */
+export function rejoinPast(seller: TrackerUrl, keys: string[], past: LinkPast): void {
+  const db = getDb();
+  const own = JSON.stringify(past.own);
+  const values = { trackerId: seller.tracker_id, keys: JSON.stringify(keys), condition: seller.condition, sellerId: seller.id };
+  db.prepare(`UPDATE price_history SET tracker_url_id = @sellerId, condition = NULL WHERE ${REMOVED_SELLERS} AND replaced_link IS NULL`).run(values);
+  db.prepare(`
+    UPDATE price_history SET tracker_url_id = ?, condition = NULL, replaced_link = NULL
+    WHERE replaced_link IN (SELECT value FROM json_each(?))
+  `).run(seller.id, own);
+  db.prepare('DELETE FROM replaced_links WHERE id IN (SELECT value FROM json_each(?))').run(own);
+  // An alert doesn't say whose past it is in: left alone if another seller had the page too.
+  db.prepare(`
+    UPDATE notifications SET tracker_url_id = @sellerId WHERE ${REMOVED_SELLERS} AND NOT EXISTS (
+      SELECT 1 FROM price_history h JOIN replaced_links l ON l.id = h.replaced_link
+      WHERE l.tracker_id = @trackerId AND l.store_id <> @sellerId AND h.page_key IN (SELECT value FROM json_each(@keys)))
+  `).run(values);
 }
 
 /**
@@ -997,12 +1103,18 @@ function foldPageInto(page: BoundPage, winner: BoundPage, trackerId: number): vo
 }
 
 /**
- * Delete a seller's price rows (a new seller's stray one). Both ids must
- * match, so a caller passing the wrong one deletes nothing. Returns how many.
+ * Delete a seller's price rows written after `afterId` (a new seller's stray
+ * one). Both ids must match, so a caller passing the wrong one deletes
+ * nothing. Returns how many.
  */
-export function deletePriceHistoryForTrackerUrl(trackerUrlId: number, trackerId: number): number {
-  return getDb().prepare('DELETE FROM price_history WHERE tracker_url_id = ? AND tracker_id = ?')
-    .run(trackerUrlId, trackerId).changes;
+export function deletePriceHistoryForTrackerUrl(trackerUrlId: number, trackerId: number, afterId: number = 0): number {
+  return getDb().prepare('DELETE FROM price_history WHERE tracker_url_id = ? AND tracker_id = ? AND id > ?')
+    .run(trackerUrlId, trackerId, afterId).changes;
+}
+
+/** The newest price row's id, of any seller; 0 when there is none. */
+export function newestPriceRowId(): number {
+  return (getDb().prepare('SELECT COALESCE(MAX(id), 0) AS id FROM price_history').get() as { id: number }).id;
 }
 
 /**
@@ -1087,6 +1199,8 @@ export interface PriceHistoryWithSeller extends PriceRecord {
   seller_url: string | null;
   /** The store's label now, or a removed store's when it was removed; null when not known. */
   condition: TrackerUrlCondition | null;
+  /** The store that took its store's place, whose line on the chart it is part of. */
+  replaced_by_url: string | null;
 }
 
 export function getPriceHistoryWithSeller(
@@ -1103,9 +1217,11 @@ export function getPriceHistoryWithSeller(
     }
   }
   return getDb().prepare(`
-    SELECT ph.*, tu.url as seller_url, COALESCE(tu.condition, ph.condition) as condition
+    SELECT ph.*, tu.url as seller_url, COALESCE(tu.condition, ph.condition) as condition, after.url as replaced_by_url
     FROM price_history ph
     LEFT JOIN tracker_urls tu ON tu.id = ph.tracker_url_id
+    LEFT JOIN replaced_links link ON link.id = ph.replaced_link
+    LEFT JOIN tracker_urls after ON after.id = link.store_id
     WHERE ph.tracker_id = ? ${dateFilter}
     ORDER BY ph.scraped_at ASC
   `).all(trackerId) as PriceHistoryWithSeller[];
@@ -1522,9 +1638,10 @@ export function getRecentSuccessfulPricesForTracker(
   const rows = getDb().prepare(`
     SELECT ph.price, ph.scraped_at FROM price_history ph
     WHERE ph.tracker_id = ? AND ph.scraped_at >= ?
-      -- The tracker's currency and the stores that count only, as its
-      -- last_price (refreshTrackerAggregates).
-      AND ph.currency = ? AND ${readingCountsSql('ph')}
+      -- The tracker's currency and the labels that count only. A removed
+      -- store's too: how sure a verdict is decides which channels get an
+      -- alert (scheduler/cron.ts), and a removal must not change that.
+      AND ph.currency = ? AND ${labelCountsSql('ph')}
     ORDER BY ph.scraped_at ASC
   `).all(trackerId, sinceIso, currencyOfTracker(trackerId)) as Array<{ price: number; scraped_at: string }>;
   return rows.map(r => ({ price: r.price, recorded_at: new Date(r.scraped_at).getTime() }));
@@ -2087,8 +2204,7 @@ export function getRecentLowTiers(userId?: number): Map<number, string> {
 /**
  * Daily-minimum price history for ONE tracker, from the stores that count
  * (db/counting.ts), removed ones included: a store being removed doesn't make
- * an ordinary price a record low. What record-low alerts and the digest's
- * drops compare with.
+ * an ordinary price a record low. What record-low alerts compare with.
  */
 export function getDailyMinHistoryForTracker(
   trackerId: number,
@@ -2100,7 +2216,7 @@ export function getDailyMinHistoryForTracker(
       AND ph.price > 0
       -- The tracker's currency only: another store's prices can't be compared.
       AND ph.currency = ?
-      AND ${readingCountsSql('ph')}
+      AND ${labelCountsSql('ph')}
     GROUP BY DATE(ph.scraped_at)
     ORDER BY DATE(ph.scraped_at) ASC
   `).all(trackerId, currencyOfTracker(trackerId)) as Array<{ date: string; price: number }>;
@@ -2472,7 +2588,8 @@ export function createPurchase(
   // Earliest observed price — the column on price_history is `scraped_at` —
   // in the purchase's currency (its seller's, else its tracker's, as
   // listPurchases shows it), so "saved" never compares two currencies.
-  // From the stores that count, unless it was bought from one that doesn't.
+  // From the stores that count, unless it was bought from one that doesn't;
+  // removed ones too, since that was the price then.
   const seller = input.tracker_url_id != null
     ? db.prepare('SELECT url, page_key, condition FROM tracker_urls WHERE id = ? AND tracker_id = ?').get(input.tracker_url_id, tracker_id) as
       | { url: string; page_key: string | null; condition: TrackerUrlCondition }
@@ -2482,7 +2599,7 @@ export function createPurchase(
   const currency = seller ? storeCurrency(seller.page_key, seller.url) : storeCurrency(tracker.normalized_url, tracker.url);
   const earliest = db.prepare(
     `SELECT ph.price FROM price_history ph WHERE ph.tracker_id = ? AND ph.currency = ?
-       ${fromUncounted ? '' : `AND ${readingCountsSql('ph')}`}
+       AND ${fromUncounted ? sameProductSql('ph') : labelCountsSql('ph')}
      ORDER BY ph.scraped_at ASC, ph.id ASC LIMIT 1`,
   ).get(tracker_id, currency) as { price: number } | undefined;
 

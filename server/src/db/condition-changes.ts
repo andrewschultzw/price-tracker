@@ -54,7 +54,7 @@ export function keepProjectsQuiet(trackerId: number, change: () => void): void {
 }
 
 /** Make a change to what counts, then settle the price and the quiet marks. */
-function changeWhatCounts(trackerId: number, change: () => { relabelled?: number }): void {
+export function changeWhatCounts(trackerId: number, change: () => { relabelled?: number }): void {
   const db = getDb();
   db.transaction(() => {
     const countedNow = () => {

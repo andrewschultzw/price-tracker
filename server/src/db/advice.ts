@@ -19,17 +19,15 @@ const DAY_MS = 86_400_000;
 const STALE_PRICE_DAYS = 7;
 
 /**
- * The readings that say what an item costs: its present sellers that count
+ * The readings that say what an item costs: those that count
  * (db/counting.ts), in its own currency. That is what trackers.last_price is
  * the lowest of (refreshTrackerAggregates), so the price and what it is
- * compared with always match. Rows of a removed seller (no seller id) don't
- * count, unless the tracker has no seller rows at all. Nor do held readings:
- * the app itself doubts those (scheduler/page-wide-hold.ts).
+ * compared with always match. Not held readings: the app itself doubts those
+ * (scheduler/page-wide-hold.ts).
  * `p` is price_history; `tc` has the tracker's `id` and its currency, `cur`.
  */
 export const COUNTED_READING = `p.price > 0 AND p.currency = tc.cur
-  AND COALESCE(p.source, '') NOT LIKE '%-held' AND ${readingCountsSql('p')}
-  AND (p.tracker_url_id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM tracker_urls s WHERE s.tracker_id = tc.id))`;
+  AND COALESCE(p.source, '') NOT LIKE '%-held' AND ${readingCountsSql('p')}`;
 
 /** Lowest counted price per UTC day for each tracker, oldest day first. */
 export function getDailyLows(trackerIds: number[], sinceDate: string = ''): Map<number, DailyMin[]> {

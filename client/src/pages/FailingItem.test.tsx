@@ -58,8 +58,8 @@ const buttons = (el: HTMLElement) => within(el).queryAllByRole('button').map(b =
 describe('an item with one store', () => {
   it('says what happened and offers what helps; none of our own terms anywhere', async () => {
     await show({ problem: GONE }, [store(1, GONE)]);
-    expect(notice()).toHaveTextContent(/This page is gone from the store\..*We'll look again on .+ at .+\./);
-    expect(buttons(notice())).toEqual(['Add a store', 'Try now', 'Stop tracking']);
+    expect(notice()).toHaveTextContent(/This page is gone from the store\. Paste a new link if it moved\. We'll look again on .+ at .+\./);
+    expect(buttons(notice())).toEqual(['Paste a new link', 'Try now', 'Stop tracking']);
     expect(document.body.textContent).not.toMatch(/dormant|raw detail/i);
   });
 
@@ -220,8 +220,8 @@ describe('an item with one store', () => {
     await waitFor(() => expect(within(notice()).getByRole('status')).toHaveTextContent("We tried just now, and it didn't work."));
   });
 
-  it('"Add a store" goes to the link field', async () => {
-    await show({ problem: GONE }, [store(1, GONE)]);
+  it('"Add a store", where every store fails, goes to the link field', async () => {
+    await show({ problem: GONE, stores_needing_you: 2 }, [store(1, GONE), store(2, GONE)]);
     fireEvent.click(within(notice()).getByRole('button', { name: 'Add a store' }));
     expect(screen.getByLabelText("Link to another store's page")).toHaveFocus();
   });
@@ -239,7 +239,7 @@ describe('an item with several stores', () => {
     expect(screen.queryByRole('region', { name: "Why this item can't be checked" })).toBeNull();
     const row = screen.getByText(/This page is gone from the store/).closest('tr')!;
     expect(row.previousElementSibling).toHaveTextContent('shop2.example');
-    expect(buttons(row)).toEqual(['Try now', 'Remove this store']);
+    expect(buttons(row)).toEqual(['Paste a new link', 'Try now', 'Remove this store']);
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     vi.mocked(api.deleteTrackerUrl).mockResolvedValue([store(1, null)]);
     fireEvent.click(within(row).getByRole('button', { name: 'Remove this store' }));

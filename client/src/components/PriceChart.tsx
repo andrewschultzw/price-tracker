@@ -29,7 +29,7 @@ export default function PriceChart({ data, threshold, currency = 'USD', currency
     )
   }
 
-  const { rows, sellers, isSingleSeller } = buildChartData(data)
+  const { rows, sellers, isSingleSeller, linkChanges } = buildChartData(data)
   const currencyOf = (sellerUrl: string | undefined) =>
     sellerUrl && currencyOfSeller ? currencyOfSeller(sellerUrl) : currency
   // The axis carries a currency only when every line is in it; sellers in
@@ -110,6 +110,24 @@ export default function PriceChart({ data, threshold, currency = 'USD', currency
             return t === undefined ? '' : formatTime(t)
           }}
         />
+        {linkChanges.map(at => {
+          const x = readingTime(at)
+          return (
+            <ReferenceLine
+              key={at}
+              x={x}
+              stroke="#64748b"
+              strokeDasharray="2 4"
+              label={{
+                value: 'Link changed',
+                fill: '#94a3b8',
+                fontSize: 12,
+                // On the side with room for it.
+                position: x > (axis.domain[0] + axis.domain[1]) / 2 ? 'insideTopRight' : 'insideTopLeft',
+              }}
+            />
+          )
+        })}
         {threshold && (
           <ReferenceLine
             y={threshold}

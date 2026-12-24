@@ -3,7 +3,8 @@ import type { ProblemKind, StoreProblem } from '../types'
 // The words for a store that can't be read. What is a problem, whether it
 // needs its owner and when we look again are the server's (db/problems.ts).
 
-export type ProblemAction = 'add' | 'try' | 'stop'
+/** 'link': paste a new link for the store. 'add': another store, where several fail. */
+export type ProblemAction = 'link' | 'add' | 'try' | 'stop'
 
 const BLOCKED = "This store doesn't let us read its prices."
 const SLOW = "We couldn't load this page."
@@ -11,11 +12,11 @@ const CHECK_LINK = 'Check that the link opens the product.'
 
 /** What happened, and what helps, once it is up to the owner. */
 const NEEDS_YOU: Record<ProblemKind, [what: string, todo: string]> = {
-  listing_gone: ['This page is gone from the store.', 'If another store sells it, add that store.'],
+  listing_gone: ['This page is gone from the store.', 'Paste a new link if it moved.'],
   no_price: ["We can't find a price on this page.", CHECK_LINK],
   blocked: [BLOCKED, 'Try the same product at another store.'],
   captcha: [BLOCKED, 'Try the same product at another store.'],
-  not_allowed: ["We can't check this address.", "Add the product's page at a store instead."],
+  not_allowed: ["We can't check this address.", "Paste a link to the product's page in a store."],
   timeout: ["We still can't load this page.", CHECK_LINK],
   network: ["We still can't load this page.", CHECK_LINK],
   internal: ["We still can't check this page. The fault is on our side.", ''],
@@ -79,11 +80,11 @@ export function storesProblemText(p: StoreProblem, everyStore: boolean, needsYou
   ].filter(Boolean).join(' ')
 }
 
-/** What to offer, the most useful first. */
+/** What to offer for a store, the most useful first. */
 export function problemActions(p: StoreProblem): ProblemAction[] {
   if (!p.needs_you) return ['try']
-  if (p.kind === 'not_allowed') return ['add', 'stop']
+  if (p.kind === 'not_allowed') return ['link', 'stop']
   // Trying again rarely gets past a store that turns us away.
-  if (p.kind === 'blocked' || p.kind === 'captcha') return ['add', 'stop', 'try']
-  return ['add', 'try', 'stop']
+  if (p.kind === 'blocked' || p.kind === 'captcha') return ['link', 'stop', 'try']
+  return ['link', 'try', 'stop']
 }

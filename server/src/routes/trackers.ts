@@ -7,18 +7,21 @@ import {
   getOverlapForTracker, getOverlapCountsForUser,
   getSlugForTracker,
   searchTrackersByName,
-  getTrackerUrlById, updateTrackerUrl, deletePriceHistoryForTrackerUrl,
+  getTrackerUrlById, updateTrackerUrl, deletePriceHistoryForTrackerUrl, newestPriceRowId,
   type Tracker, type TrackerUrl,
 } from '../db/queries.js';
 import type { ScrapeOutcome } from '../scraper/extractor.js';
 import { checkTracker, checkTrackerUrl, enqueueSellerCheck } from '../scheduler/cron.js';
-import { forgetPreview, rememberPreview, takePreview } from '../scraper/preview-cache.js';
+import {
+  forgetLinkCheck, forgetPreview, rememberLinkCheck, rememberPreview, takeLinkCheck, takePreview, type LinkCheckKey,
+} from '../scraper/preview-cache.js';
 import { logger } from '../logger.js';
 import { asyncRoute } from '../lib/http-errors.js';
 import { adviceWindowStart, compareDays, usualPriceOf } from '../ai/verdict.js';
 import { getAdvice, getDailyLows, withAdvice } from '../db/advice.js';
 import { relabelStore, removeStore, setCountAllConditions } from '../db/condition-changes.js';
 import { withPriceSource } from '../db/counting.js';
+import { changeLink, checkLink, isRefusal, readingOf, sawThis, type LinkCheck, type LinkRefusal } from '../db/link-change.js';
 import { storeProblem, withProblems } from '../db/problems.js';
 import { getRecentLowTiers, getTrackerIdByNormalizedUrl } from '../db/queries.js';
 import { canonicalSellerUrl, normalizeTrackerUrl } from '../lib/normalize-url.js';
@@ -31,6 +34,7 @@ import { cancelOpenIntentsForTracker } from '../db/purchase-intents.js';
 import { extractPrice } from '../scraper/extractor.js';
 import { AI_FALLBACK_SOURCE } from '../scraper/ai-fallback.js';
 import { classifyFailure, plainFailureMessage } from '../scraper/failure-kind.js';
+import { isBlockedRetailerHost } from '../scraper/blocked-retailers.js';
 import { ShopifyThrottledError } from '../scraper/shopify-pool.js';
 import {
   affiliateTracker,
@@ -128,7 +132,12 @@ async function urlRefused(req: Request, res: Response, url: string | undefined):
 function ownerStores(trackerId: number) {
   const tracker = getTrackerById(trackerId);
   if (!tracker) return []; // deleted meanwhile, and its stores with it
-  return affiliateUrlOnObjects(getTrackerUrlsForTracker(trackerId).map(s => ({ ...s, problem: storeProblem(s, tracker) })));
+  return affiliateUrlOnObjects(getTrackerUrlsForTracker(trackerId).map(s => ({
+    ...s,
+    problem: storeProblem(s, tracker),
+    // A changed link the patient browser hasn't read yet (db/link-change.ts).
+    new_link_waiting: s.fetch_via === 'browser_box' && s.quiet_price === 0 && s.last_checked_at === null,
+  })));
 }
 
 /** One tracker as its owner sees it: today's advice, what is wrong with it, and affiliate links. */
@@ -250,6 +259,8 @@ router.post('/', asyncRoute(async (req: Request, res: Response) => {
  *   the next tick, no error shown), and a price row that landed before
  *   the seller write failed is deleted.
  * The tracker exists in every case, so nothing here may fail the create.
+ * A store whose link was changed starts the same way, from the check its
+ * owner confirmed; it may have readings from before (db/link-change.ts).
  */
 async function recordPreviewOnNewSeller(
   userId: number,
@@ -258,6 +269,7 @@ async function recordPreviewOnNewSeller(
   outcome: ScrapeOutcome,
 ): Promise<void> {
   const ids = { userId, trackerId, trackerUrlId: fresh.id };
+  const lastRowBefore = newestPriceRowId();
   let thrown: unknown = null;
   try {
     await checkTrackerUrl(fresh.id, false, async () => outcome, { alertsInBackground: true });
@@ -306,8 +318,8 @@ async function recordPreviewOnNewSeller(
       next_retry_at: fresh.next_retry_at,
     });
     // The price row can land before the seller write fails: drop it, so the
-    // seller starts with no history (it is brand new; no other rows are its).
-    const strayRows = deletePriceHistoryForTrackerUrl(fresh.id, trackerId);
+    // seller starts with the history it had (none, when brand new).
+    const strayRows = deletePriceHistoryForTrackerUrl(fresh.id, trackerId, lastRowBefore);
     refreshTrackerAggregates(trackerId);
     if (aiHeld) {
       logger.info({ ...ids, strayRows }, 'New tracker checked its preview; the AI-read price was not stored, so the first scheduled check reads the page');
@@ -626,33 +638,184 @@ router.post('/test-scrape', asyncRoute(async (req: Request, res: Response) => {
   } catch (err) {
     // A later preview that failed replaces an earlier good one.
     forgetPreview(req.user!.userId, target, css_selector, condition);
-    // The shared Shopify pool is backing off: not "this store blocks us",
-    // just "try again after <time>". Its message is already plain; the
-    // client shows the embedded instant (also sent as retry_at) in the
-    // viewer's local time.
-    if (err instanceof ShopifyThrottledError) {
-      res.status(422).json({ error: err.message, kind: 'shopify_limited', retry_at: err.retryAt });
-      return;
-    }
-    // The form shows `error` as-is, so send a plain message by kind ("this
-    // store blocks automatic checks", "page not found", ...) and keep the raw
-    // error (status, URL) in the log only.
-    const kind = classifyFailure(err);
-    let host = '';
-    try { host = new URL(target).hostname; } catch { host = ''; }
-    logger.warn(
-      {
-        userId: req.user?.userId,
-        host,
-        kind,
-        err: err instanceof Error ? err.message : String(err),
-        ...(kind === 'internal' && err instanceof Error ? { stack: err.stack } : {}),
-        ...(err instanceof EgressBlockedError ? { reason: err.reason } : {}),
-      },
-      'Test scrape failed',
-    );
-    res.status(422).json({ error: plainFailureMessage(kind), kind });
+    sendUnread(req, res, target, err, 'Test scrape failed');
   }
+}));
+
+/** Answer that a page the user asked for couldn't be read, and why. */
+function sendUnread(req: Request, res: Response, target: string, err: unknown, logged: string): void {
+  // The shared Shopify pool is backing off: not "this store blocks us",
+  // just "try again after <time>". Its message is already plain; the
+  // client shows the embedded instant (also sent as retry_at) in the
+  // viewer's local time.
+  if (err instanceof ShopifyThrottledError) {
+    res.status(422).json({ error: err.message, kind: 'shopify_limited', retry_at: err.retryAt });
+    return;
+  }
+  // The form shows `error` as-is, so send a plain message by kind ("this
+  // store blocks automatic checks", "page not found", ...) and keep the raw
+  // error (status, URL) in the log only.
+  const kind = classifyFailure(err);
+  let host = '';
+  try { host = new URL(target).hostname; } catch { host = ''; }
+  logger.warn(
+    {
+      userId: req.user?.userId,
+      host,
+      kind,
+      err: err instanceof Error ? err.message : String(err),
+      ...(kind === 'internal' && err instanceof Error ? { stack: err.stack } : {}),
+      ...(err instanceof EgressBlockedError ? { reason: err.reason } : {}),
+    },
+    logged,
+  );
+  res.status(422).json({ error: plainFailureMessage(kind), kind });
+}
+
+// --- Changing a store's link (db/link-change.ts) ---
+
+const linkSchema = z.object({
+  url: z.string().trim().url(),
+  condition: z.enum(CONDITION_VALUES),
+});
+
+/** What the page showed its user, to compare with the server's own reading. Never saved. */
+const confirmLinkSchema = linkSchema.extend({
+  seen: z.object({
+    name: z.string().nullable(),
+    price: z.number().nullable(),
+    currency: z.string(),
+    url: z.string(),
+  }).nullable(),
+});
+
+interface LinkRequest extends LinkCheckKey {
+  tracker: Tracker;
+  /** The patient browser reads this store, so the server doesn't. */
+  box: boolean;
+}
+
+const sendRefusal = (res: Response, refusal: LinkRefusal): void => { res.status(409).json(refusal); };
+
+/** The item, store and link a request is about, or null once it has been refused. */
+async function linkRequest(req: Request, res: Response, link: z.infer<typeof linkSchema>): Promise<LinkRequest | null> {
+  const userId = req.user!.userId;
+  const tracker = getTrackerById(Number(req.params.id), userId);
+  if (!tracker) {
+    res.status(404).json({ error: 'Tracker not found' });
+    return null;
+  }
+  if (await urlRefused(req, res, link.url)) return null;
+  const trackerUrlId = Number(req.params.urlId);
+  const url = canonicalSellerUrl(link.url);
+  const box = boxReadsUrl(url, req.user?.role);
+  // What the address alone settles, before the page is loaded.
+  const early = checkLink(tracker, trackerUrlId, { url, condition: link.condition, read: box ? 'box' : 'unread' });
+  if (isRefusal(early)) {
+    sendRefusal(res, early);
+    return null;
+  }
+  // The scheduler never checks these, so the new link could give no price.
+  if (!box && isBlockedRetailerHost(url)) {
+    res.status(422).json({ error: plainFailureMessage('blocked'), kind: 'blocked' });
+    return null;
+  }
+  return { userId, trackerId: tracker.id, trackerUrlId, url, selector: tracker.css_selector, condition: link.condition, tracker, box };
+}
+
+/** Read the new link's page, as the checks of it will. Null once the failure has been answered. */
+async function readNewLink(req: Request, res: Response, link: LinkRequest): Promise<ScrapeOutcome | null> {
+  try {
+    return await extractPrice(link.url, link.selector, { condition: link.condition, policy: policyForRole(req.user?.role) });
+  } catch (err) {
+    forgetLinkCheck(link);
+    sendUnread(req, res, link.url, err, 'Could not read a new link');
+    return null;
+  }
+}
+
+/** Keep what was read (at `at`) for the confirm, and say what its owner needs to know. */
+function holdForConfirm(link: LinkRequest, outcome: ScrapeOutcome, at: number = Date.now()): LinkCheck | LinkRefusal {
+  // Read again: the page load took a while.
+  const tracker = getTrackerById(link.trackerId, link.userId) ?? link.tracker;
+  const check = checkLink(tracker, link.trackerUrlId, { ...link, read: outcome });
+  if (!isRefusal(check)) rememberLinkCheck(link, outcome, at);
+  return check;
+}
+
+// Check a new link for a store. Changes nothing: a failure leaves the store as it was.
+router.post('/:id/urls/:urlId/link/check', asyncRoute(async (req: Request, res: Response) => {
+  const parsed = linkSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.flatten() });
+    return;
+  }
+  const link = await linkRequest(req, res, parsed.data);
+  if (!link) return;
+  let check: LinkCheck | LinkRefusal;
+  if (link.box) {
+    check = checkLink(link.tracker, link.trackerUrlId, { ...link, read: 'box' });
+  } else {
+    const outcome = await readNewLink(req, res, link);
+    if (!outcome) return;
+    check = holdForConfirm(link, outcome);
+  }
+  if (isRefusal(check)) sendRefusal(res, check);
+  else res.json(check);
+}));
+
+/**
+ * Change a store's link: the owner has seen both pages and says it is the
+ * same product. What is saved is the server's own reading. If it is gone (a
+ * restart, more than 10 minutes), the page is read again; if that isn't what
+ * the owner saw, nothing changes and they are asked again.
+ */
+router.post('/:id/urls/:urlId/link', asyncRoute(async (req: Request, res: Response) => {
+  const parsed = confirmLinkSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.flatten() });
+    return;
+  }
+  const link = await linkRequest(req, res, parsed.data);
+  if (!link) return;
+
+  let read: ScrapeOutcome | 'box' = 'box';
+  let readAt: number | undefined;
+  if (!link.box) {
+    const held = takeLinkCheck(link);
+    readAt = held?.at;
+    const outcome = held?.outcome ?? await readNewLink(req, res, link);
+    if (!outcome) return;
+    read = outcome;
+  }
+  if (!sawThis(parsed.data.seen, read === 'box' ? null : readingOf(read, link.url))) {
+    const check = read === 'box' ? checkLink(link.tracker, link.trackerUrlId, { ...link, read }) : holdForConfirm(link, read, readAt);
+    if (isRefusal(check)) sendRefusal(res, check);
+    else res.json({ changed: false, check });
+    return;
+  }
+
+  const changed = changeLink(link.trackerId, link.userId, link.trackerUrlId, { url: link.url, condition: link.condition, read });
+  if (isRefusal(changed)) {
+    sendRefusal(res, changed);
+    return;
+  }
+  const { store, added } = changed;
+  if (read === 'box') {
+    try {
+      await enqueueSellerCheck(store.id, true, { alertsInBackground: true, counts: true });
+    } catch (err) {
+      // The link is there; the scheduler will ask for its check.
+      logger.warn(
+        { trackerId: link.trackerId, trackerUrlId: store.id, err: err instanceof Error ? err.message : String(err) },
+        'Asking for the first check of a new link failed',
+      );
+    }
+  } else {
+    // Nothing is awaited since the change, so no scheduled check can start first.
+    await recordPreviewOnNewSeller(link.userId, link.trackerId, store, read);
+  }
+  res.json({ changed: true, added, stores: ownerStores(link.trackerId) });
 }));
 
 export default router;

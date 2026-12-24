@@ -10,7 +10,7 @@ import { usualPriceOf } from '../ai/verdict.js';
 import { getDailyLows } from '../db/advice.js';
 import { alertCountsSql, readingCountsSql, storeCountsSql } from '../db/counting.js';
 import { withProblems, type ItemProblem } from '../db/problems.js';
-import { getDailyMinHistoryForTracker, storeCurrency, type Tracker, type TrackerUrlCondition } from '../db/queries.js';
+import { storeCurrency, type Tracker, type TrackerUrlCondition } from '../db/queries.js';
 import { problemMessage } from '../scraper/failure-kind.js';
 import { computePriceStats, thresholdStaleness } from '../stats/price-stats.js';
 import type {
@@ -49,7 +49,7 @@ function weeklyDrops(trackers: TrackerRow[], nowMs: number): DigestDrop[] {
   const drops: DigestDrop[] = [];
   for (const t of trackers) {
     if (t.status !== 'active') continue;
-    const week = getDailyMinHistoryForTracker(t.id).filter(
+    const week = getDailyLows([t.id]).get(t.id)!.filter(
       d => nowMs - Date.parse(`${d.date}T00:00:00Z`) <= 8 * DAY_MS,
     );
     if (week.length < 2) continue;
