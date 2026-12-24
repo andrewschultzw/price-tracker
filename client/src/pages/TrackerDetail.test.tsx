@@ -36,8 +36,8 @@ beforeEach(() => {
   vi.mocked(api.getOverlap).mockResolvedValue(null as never)
   vi.mocked(api.listPurchases).mockResolvedValue({ purchases: [], total: 0 })
   vi.mocked(api.getTrackerPublicSlug).mockResolvedValue(null)
-  // Optional context card: renders nothing without stats.
-  vi.mocked(api.getTrackerPriceStats).mockRejectedValue(new Error('not needed here'))
+  // The context card: renders nothing until its stats arrive.
+  vi.mocked(api.getTrackerPriceStats).mockReturnValue(new Promise(() => {}))
 })
 
 function renderPage() {

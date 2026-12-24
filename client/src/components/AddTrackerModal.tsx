@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { Tracker } from '../types';
 import { addProjectTracker, getTrackers } from '../api';
 import { currencyFor, formatMoney } from '../lib/money';
+import { errorText } from '../lib/error-text';
+import { LoadFailed } from './LoadFailed';
 
 interface Props {
   projectId: number;
@@ -11,25 +13,22 @@ interface Props {
 }
 
 export function AddTrackerModal({ projectId, excludeIds, onClose, onAdded }: Props) {
-  const [trackers, setTrackers] = useState<Tracker[]>([]);
+  // Null until they have loaded.
+  const [trackers, setTrackers] = useState<Tracker[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [ceilingInput, setCeilingInput] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    (async () => {
-      try {
-        const all = await getTrackers();
-        setTrackers(all.filter(t => !excludeIds.has(t.id)));
-      } catch (e) {
-        setError(String(e));
-      }
-    })();
-  }, [excludeIds]);
+  const load = useCallback(() => getTrackers().then(
+    all => { setTrackers(all); setLoadError(null); },
+    e => { setLoadError(errorText(e)); },
+  ), []);
+  useEffect(() => { load(); }, [load]);
 
-  const filtered = trackers.filter(t =>
-    t.name.toLowerCase().includes(search.toLowerCase())
+  const filtered = (trackers ?? []).filter(t =>
+    !excludeIds.has(t.id) && t.name.toLowerCase().includes(search.toLowerCase())
   );
 
   async function handleAdd() {
@@ -45,7 +44,7 @@ export function AddTrackerModal({ projectId, excludeIds, onClose, onAdded }: Pro
       onAdded();
       onClose();
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     }
   }
 
@@ -61,7 +60,11 @@ export function AddTrackerModal({ projectId, excludeIds, onClose, onAdded }: Pro
           className="w-full bg-bg border border-border rounded px-3 py-2 mb-3"
         />
         <div className="max-h-64 overflow-y-auto border border-border rounded mb-3">
-          {filtered.length === 0 ? (
+          {trackers === null ? (
+            loadError
+              ? <LoadFailed compact what="your trackers" reason={loadError} onRetry={load} />
+              : <div className="p-3 text-text-muted text-sm">Loading...</div>
+          ) : filtered.length === 0 ? (
             <div className="p-3 text-text-muted text-sm">No trackers match.</div>
           ) : (
             filtered.map(t => (
@@ -85,7 +88,7 @@ export function AddTrackerModal({ projectId, excludeIds, onClose, onAdded }: Pro
           onChange={e => setCeilingInput(e.target.value)}
           className="w-full bg-bg border border-border rounded px-3 py-2 mb-3"
         />
-        {error && <div className="text-error text-sm mb-2">{error}</div>}
+        {error && <div className="text-danger text-sm mb-2">{error}</div>}
         <div className="flex gap-2 justify-end">
           <button onClick={onClose} className="px-3 py-1.5 rounded border border-border">Cancel</button>
           <button

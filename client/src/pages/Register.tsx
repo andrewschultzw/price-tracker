@@ -1,8 +1,10 @@
-import { useState, useEffect, type FormEvent } from 'react';
+import { useCallback, useState, useEffect, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { BarChart3, UserPlus } from 'lucide-react';
 import { register } from '../api';
 import { useAuth } from '../context/AuthContext';
+import { errorText } from '../lib/error-text';
+import { LoadFailed } from '../components/LoadFailed';
 
 export default function Register() {
   const [searchParams] = useSearchParams();
@@ -13,32 +15,37 @@ export default function Register() {
   const [displayName, setDisplayName] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [inviteState, setInviteState] = useState<'idle' | 'checking' | 'valid' | 'invalid'>('idle');
+  const [inviteState, setInviteState] = useState<'idle' | 'checking' | 'valid' | 'invalid' | 'failed'>('idle');
   const [inviterName, setInviterName] = useState<string | null>(null);
   const [invalidReason, setInvalidReason] = useState<string | null>(null);
   const { setUser } = useAuth();
   const navigate = useNavigate();
 
   // Validate invite code on mount
-  useEffect(() => {
+  const checkInvite = useCallback(() => {
     if (!inviteCode) return;
     setInviteState('checking');
-    fetch(`/api/auth/invite-info/${inviteCode}`)
+    fetch(`/api/auth/invite-info/${encodeURIComponent(inviteCode)}`)
       .then(async r => {
         const data = await r.json();
-        if (data.valid) {
+        if (data.valid === true) {
           setInviteState('valid');
           setInviterName(data.inviter_name);
-        } else {
+        } else if (data.valid === false) {
           setInviteState('invalid');
           setInvalidReason(data.reason);
+        } else {
+          // Not an answer about the invite (a rate limit, a server error).
+          throw new Error(`Unexpected reply to the invite check: ${r.status}`);
         }
       })
-      .catch(() => {
-        setInviteState('invalid');
-        setInvalidReason('not_found');
+      .catch(err => {
+        // The invite may be fine: never call it invalid without an answer.
+        console.error('Could not check the invite', err);
+        setInviteState('failed');
       });
   }, [inviteCode]);
+  useEffect(() => { checkInvite(); }, [checkInvite]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -54,7 +61,7 @@ export default function Register() {
       setUser(user);
       navigate('/');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Registration failed');
+      setError(errorText(err) ?? '');
     } finally {
       setSubmitting(false);
     }
@@ -84,6 +91,14 @@ export default function Register() {
           </div>
           <p className="text-text-muted text-sm">Checking invite...</p>
         </div>
+      </div>
+    );
+  }
+
+  if (inviteState === 'failed') {
+    return (
+      <div className="min-h-screen bg-bg flex items-center justify-center px-4">
+        <LoadFailed what="your invite" reason="The server didn't answer, or is busy. Try again in a moment." onRetry={checkInvite} />
       </div>
     );
   }

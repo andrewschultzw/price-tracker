@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { CheckCircle, Newspaper, Save } from 'lucide-react'
 import { getSettings, updateSettings } from '../api'
+import { errorText } from '../lib/error-text'
+import { LoadFailed } from './LoadFailed'
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const CHANNELS = [
@@ -24,22 +26,27 @@ export function DigestCard() {
   const [loaded, setLoaded] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [saveError, setSaveError] = useState<string | null>(null)
 
-  useEffect(() => {
-    getSettings()
-      .then(s => {
-        setEnabled((s.digest_enabled ?? 'true') !== 'false')
-        setChannel(s.digest_channel ?? '')
-        setDay(s.digest_day || '0')
-        setHour(s.digest_hour || '8')
-        setAlways(s.digest_always === 'true')
-      })
-      .finally(() => setLoaded(true))
-  }, [])
+  const load = useCallback(() => getSettings().then(
+    s => {
+      setEnabled((s.digest_enabled ?? 'true') !== 'false')
+      setChannel(s.digest_channel ?? '')
+      setDay(s.digest_day || '0')
+      setHour(s.digest_hour || '8')
+      setAlways(s.digest_always === 'true')
+      setLoadError(null)
+      setLoaded(true)
+    },
+    err => { setLoadError(errorText(err)) },
+  ), [])
+  useEffect(() => { load() }, [load])
 
   const handleSave = async () => {
     setSaving(true)
     setSaved(false)
+    setSaveError(null)
     try {
       await updateSettings({
         digest_enabled: enabled ? 'true' : 'false',
@@ -50,12 +57,18 @@ export function DigestCard() {
       })
       setSaved(true)
       setTimeout(() => setSaved(false), 2500)
+    } catch (err) {
+      setSaveError(errorText(err))
     } finally {
       setSaving(false)
     }
   }
 
-  if (!loaded) return null
+  if (!loaded) {
+    return loadError
+      ? <div className="mt-4"><LoadFailed compact what="your weekly digest settings" reason={loadError} onRetry={load} /></div>
+      : null
+  }
 
   return (
     <div className="bg-surface border border-border rounded-xl p-4 sm:p-6 mt-4">
@@ -132,6 +145,7 @@ export function DigestCard() {
         {saved ? <CheckCircle className="w-4 h-4" /> : <Save className="w-4 h-4" />}
         {saved ? 'Saved!' : saving ? 'Saving...' : 'Save'}
       </button>
+      {saveError && <p role="alert" className="mt-3 text-sm text-danger">Couldn't save. {saveError}</p>}
     </div>
   )
 }

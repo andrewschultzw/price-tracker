@@ -7,6 +7,7 @@ import { LinkedText } from '../components/SafeLink'
 import { currencyFor, currencySymbol, formatMoney } from '../lib/money'
 import type { ScrapeResult, TrackerUrlCondition } from '../types'
 import useTitle from '../useTitle'
+import { errorText } from '../lib/error-text'
 import {
   DISCOUNT_OPTIONS,
   discountedPrice,
@@ -101,7 +102,7 @@ export default function AddTracker() {
       applyResult(result)
     } catch (err) {
       if (id !== requestId.current) return
-      setDetectError(err instanceof Error ? err.message : 'Could not read this page')
+      setDetectError(errorText(err, 'Could not read this page') ?? '')
     } finally {
       if (id === requestId.current) setDetecting(false)
     }
@@ -197,7 +198,7 @@ export default function AddTracker() {
       })
       navigate(`/tracker/${tracker.id}`)
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to create tracker'
+      const message = errorText(err) ?? ''
       // A server-side complaint about a field that lives under Advanced must
       // not stay hidden behind the collapsed section.
       if (/selector|interval/i.test(message)) {

@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { ImagePlus, X } from 'lucide-react';
 import { submitFeedback } from '../api';
 import { safeHttpUrl } from './SafeLink';
+import { errorText } from '../lib/error-text';
 import { SCREENSHOT_LIMITS, isAcceptedImage, prepareScreenshot } from '../lib/screenshot';
 
 // The same limits the server enforces (server/src/feedback/limits.ts).
@@ -12,20 +13,6 @@ export const LINKS_MAX = 5;
 const field = 'block w-full mt-1 bg-bg border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary';
 
 interface Shot { key: number; name: string; data: string }
-
-/**
- * The server's own refusals are written for users ("Please write a
- * message."); show those. Network failures and bare status codes (a proxy's
- * 413, say) get a plain message instead.
- */
-function userMessage(err: unknown): string {
-  const msg = err instanceof Error ? err.message : '';
-  // TypeError: the network; SyntaxError: a non-JSON reply (a proxy's page).
-  if (!msg || err instanceof TypeError || err instanceof SyntaxError || /^Request failed: /.test(msg) || msg === 'Session expired') {
-    return 'Something went wrong sending your feedback. Please try again.';
-  }
-  return msg;
-}
 
 interface Props {
   onClose: () => void;
@@ -118,7 +105,7 @@ export default function FeedbackModal({ onClose }: Props) {
       setSentId(res.id);
     } catch (err) {
       console.error('feedback: submit failed', err);
-      setError(userMessage(err));
+      setError(errorText(err, 'Something went wrong sending your feedback. Please try again.'));
     } finally {
       setBusy(null);
     }

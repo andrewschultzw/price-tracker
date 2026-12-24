@@ -8,6 +8,8 @@ import {
   type InviteQuota,
 } from '../api';
 import type { InviteCode } from '../types';
+import { errorText } from '../lib/error-text';
+import { LoadFailed } from './LoadFailed';
 
 /**
  * Per-user invites card. Visible to all authenticated users on Settings.
@@ -21,6 +23,7 @@ import type { InviteCode } from '../types';
 export function InvitesCard() {
   const [invites, setInvites] = useState<InviteCode[]>([]);
   const [quota, setQuota] = useState<InviteQuota | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -30,8 +33,9 @@ export function InvitesCard() {
       setQuota(q);
       // Only render unused invites — used ones aren't actionable here.
       setInvites(inv.filter((i) => i.used_by === null));
+      setLoadError(null);
     } catch (e) {
-      setError(String(e));
+      setLoadError(errorText(e));
     }
   }
 
@@ -47,9 +51,9 @@ export function InvitesCard() {
       await refresh();
     } catch (e) {
       setError(
-        String(e) === 'Error: QUOTA_REACHED'
-          ? 'Quota reached.'
-          : String(e),
+        e instanceof Error && e.message === 'QUOTA_REACHED'
+          ? "You've used all your invites."
+          : errorText(e),
       );
     } finally {
       setBusy(false);
@@ -58,11 +62,12 @@ export function InvitesCard() {
 
   async function handleDelete(id: number) {
     if (!confirm('Revoke this invite?')) return;
+    setError(null);
     try {
       await deleteMyInvite(id);
       await refresh();
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     }
   }
 
@@ -99,11 +104,12 @@ export function InvitesCard() {
         </p>
       )}
 
-      {error && <div className="text-danger text-sm mb-2">{error}</div>}
+      {error && <div role="alert" className="text-danger text-sm mb-2">{error}</div>}
+      {loadError && <LoadFailed compact what="your invites" reason={loadError} onRetry={refresh} />}
 
-      {invites.length === 0 ? (
+      {invites.length === 0 ? (!quota || loadError ? null : (
         <p className="text-text-muted text-sm">No active invites.</p>
-      ) : (
+      )) : (
         <ul className="divide-y divide-border">
           {invites.map((inv) => (
             <li key={inv.id} className="py-2 flex items-center gap-3 flex-wrap">

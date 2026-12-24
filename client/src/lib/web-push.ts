@@ -57,11 +57,12 @@ const DEVICE_ID_LS_KEY = 'price-tracker:web-push-device-id';
 
 export async function subscribePush(): Promise<WebPushDevice> {
   if (!VAPID_PUBLIC) {
-    throw new Error('VITE_VAPID_PUBLIC_KEY is not set — server has no VAPID configured');
+    console.error('VITE_VAPID_PUBLIC_KEY is not set: this build has no push key');
+    throw new Error("Browser notifications aren't set up on this server.");
   }
   const permission = await Notification.requestPermission();
   if (permission !== 'granted') {
-    throw new Error('Notification permission denied');
+    throw new Error('Your browser is blocking notifications from this site. Allow them in its settings, then try again.');
   }
   const reg = await navigator.serviceWorker.ready;
   const sub = await reg.pushManager.subscribe({

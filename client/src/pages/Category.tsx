@@ -7,6 +7,9 @@ import type { Tracker } from '../types'
 import TrackerCard from '../components/TrackerCard'
 import useTitle from '../useTitle'
 import { canonicalDomain } from '../lib/domains'
+import { alertsConfigured } from '../lib/alert-channels'
+import { errorText } from '../lib/error-text'
+import { LoadFailed } from '../components/LoadFailed'
 
 export default function Category() {
   const { domain: rawDomain } = useParams<{ domain: string }>()
@@ -15,6 +18,9 @@ export default function Category() {
   const [stats, setStats] = useState<Record<string, TrackerStat>>({})
   const [notificationsConfigured, setNotificationsConfigured] = useState(true)
   const [loading, setLoading] = useState(true)
+  // Whether trackers have ever arrived: until then, no list isn't an empty list.
+  const [loaded, setLoaded] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
   useTitle(domain || 'Category')
 
   const load = async () => {
@@ -22,12 +28,16 @@ export default function Category() {
       const [data, trackerStats, settings] = await Promise.all([getTrackers(), getTrackerStats(), getSettings()])
       setTrackers(data.filter(t => canonicalDomain(t.url) === domain))
       setStats(trackerStats)
-      setNotificationsConfigured(
-        !!(settings.discord_webhook_url || settings.ntfy_url || settings.generic_webhook_url),
-      )
+      setLoaded(true)
+      setLoadError(null)
+      setLoading(false)
+      setNotificationsConfigured(await alertsConfigured(settings))
     } catch (err) {
+      const message = errorText(err)
+      // On its way to the sign-in page: stay as it is.
+      if (message === null) return
       console.error('Failed to load trackers', err)
-    } finally {
+      setLoadError(message)
       setLoading(false)
     }
   }
@@ -37,6 +47,8 @@ export default function Category() {
   if (loading) {
     return <div className="flex items-center justify-center h-64 text-text-muted">Loading...</div>
   }
+
+  if (!loaded) return <LoadFailed what="your trackers" reason={loadError} onRetry={load} />
 
   // Same grouping/sort as Dashboard so users see familiar order
   const errored = trackers.filter(
@@ -58,6 +70,12 @@ export default function Category() {
         <ArrowLeft className="w-4 h-4" />
         Back to Dashboard
       </Link>
+
+      {loadError && (
+        <div className="mb-4">
+          <LoadFailed compact what="the latest prices, so these may be out of date" reason={loadError} onRetry={load} />
+        </div>
+      )}
 
       <div className="flex items-center gap-3 mb-6">
         <Folder className="w-6 h-6 text-primary flex-shrink-0" />

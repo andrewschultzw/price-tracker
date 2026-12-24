@@ -13,6 +13,9 @@ import useTitle from '../useTitle'
 import { buildDashboardLayout, isErrored, isBelowTarget } from '../lib/dashboard-sort'
 import { parseFilter, parseSort, filterTrackers, filterCounts, sortTrackers, FILTER_LABELS } from '../lib/dashboard-filter'
 import { countByFailureKind } from '../lib/failure-kind'
+import { alertsConfigured } from '../lib/alert-channels'
+import { errorText } from '../lib/error-text'
+import { LoadFailed } from '../components/LoadFailed'
 
 export default function Dashboard() {
   const [trackers, setTrackers] = useState<Tracker[]>([])
@@ -20,6 +23,9 @@ export default function Dashboard() {
   const [notificationsConfigured, setNotificationsConfigured] = useState(true)
   const [overlapCounts, setOverlapCounts] = useState<Record<number, number>>({})
   const [loading, setLoading] = useState(true)
+  // Whether trackers have ever arrived: until then, no list isn't an empty list.
+  const [loaded, setLoaded] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [searchParams, setSearchParams] = useSearchParams()
   const [query, setQuery] = useState('')
   const [checkingAll, setCheckingAll] = useState(false)
@@ -44,13 +50,17 @@ export default function Dashboard() {
       const [data, trackerStats, settings, counts] = await Promise.all([getTrackers(), getTrackerStats(), getSettings(), getOverlapCounts()])
       setTrackers(data)
       setStats(trackerStats)
-      setNotificationsConfigured(
-        !!(settings.discord_webhook_url || settings.ntfy_url || settings.generic_webhook_url),
-      )
       setOverlapCounts(counts)
+      setLoaded(true)
+      setLoadError(null)
+      setLoading(false)
+      setNotificationsConfigured(await alertsConfigured(settings))
     } catch (err) {
+      const message = errorText(err)
+      // On its way to the sign-in page: stay as it is.
+      if (message === null) return
       console.error('Failed to load trackers', err)
-    } finally {
+      setLoadError(message)
       setLoading(false)
     }
   }
@@ -96,6 +106,8 @@ export default function Dashboard() {
     return <div className="flex items-center justify-center h-64 text-text-muted">Loading...</div>
   }
 
+  if (!loaded) return <LoadFailed what="your trackers" reason={loadError} onRetry={load} />
+
   if (trackers.length === 0) {
     return (
       <>
@@ -132,6 +144,12 @@ export default function Dashboard() {
 
   return (
     <div>
+      {loadError && (
+        <div className="mb-4">
+          <LoadFailed compact what="the latest prices, so these may be out of date" reason={loadError} onRetry={load} />
+        </div>
+      )}
+
       <div className="flex items-center justify-between mb-6">
         <div>
           <h1 className="text-2xl font-bold">Dashboard</h1>

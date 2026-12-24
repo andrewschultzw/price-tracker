@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { PauseCircle, Play } from 'lucide-react';
 import { getPausedStores, resumePausedStore, type PausedStore } from '../api';
 import { formatLocalTime } from '../lib/local-time';
+import { errorText } from '../lib/error-text';
+import { LoadFailed } from './LoadFailed';
 
 // The server's backoff: 1, then 3, then 7 days (capped).
 const PAUSE_DAYS = [1, 3, 7];
@@ -18,20 +20,16 @@ function pauseLength(step: number): string {
 export function PausedStoresCard() {
   const [stores, setStores] = useState<PausedStore[] | null>(null);
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [resuming, setResuming] = useState<string | null>(null);
 
-  /** Returns false (and says why) when the list can't be loaded. */
   // State is set only once the list arrives (or fails), never as the load starts.
-  const load = (): Promise<boolean> => getPausedStores().then(
+  const load = (): Promise<void> => getPausedStores().then(
     res => {
       setStores(res.paused_hosts);
-      return true;
+      setLoadError(null);
     },
-    () => {
-      // Don't hide a resume error that came first.
-      setError(prev => prev || "Couldn't load the patient browser's paused stores.");
-      return false;
-    },
+    err => { setLoadError(errorText(err)); },
   );
 
   useEffect(() => { void load(); }, []);
@@ -42,7 +40,7 @@ export function PausedStoresCard() {
     try {
       await resumePausedStore(host);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not resume this store');
+      setError(errorText(err) ?? '');
     }
     // Either way the list may have changed (a pause can run out on its own).
     // A failed reload keeps the rows we have and says so.
@@ -51,9 +49,11 @@ export function PausedStoresCard() {
   };
 
   if (stores === null) {
-    return error ? <div role="alert" className="mb-6 text-sm text-danger bg-danger/10 rounded-lg px-3 py-2">{error}</div> : null;
+    return loadError
+      ? <div className="mb-6"><LoadFailed compact what="the patient browser's paused stores" reason={loadError} onRetry={load} /></div>
+      : null;
   }
-  if (stores.length === 0 && !error) return null;
+  if (stores.length === 0 && !error && !loadError) return null;
 
   return (
     <section className="mb-6 bg-surface border border-border rounded-xl p-4">
@@ -89,6 +89,9 @@ export function PausedStoresCard() {
             </li>
           ))}
         </ul>
+      )}
+      {loadError && (
+        <div className="mt-2"><LoadFailed compact what="the patient browser's paused stores" reason={loadError} onRetry={load} /></div>
       )}
       {error && (
         <div role="alert" className="mt-2 text-sm text-danger bg-danger/10 rounded-lg px-3 py-2">{error}</div>

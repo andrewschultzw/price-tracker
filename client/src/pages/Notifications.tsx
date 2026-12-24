@@ -6,6 +6,8 @@ import { NOTIFICATIONS_READ_EVENT } from '../useNotificationCount'
 import useTitle from '../useTitle'
 import { SafeLink } from '../components/SafeLink'
 import { alertCurrency, formatMoney } from '../lib/money'
+import { errorText } from '../lib/error-text'
+import { LoadFailed } from '../components/LoadFailed'
 
 function formatDateTime(s: string): string {
   const d = new Date(s.includes('Z') ? s : s + 'Z')
@@ -47,23 +49,33 @@ function ChannelBadge({ channel }: { channel: string | null }) {
 
 export default function NotificationsPage() {
   useTitle('Notifications')
-  const [rows, setRows] = useState<NotificationHistoryRow[]>([])
-  const [loading, setLoading] = useState(true)
+  // Null until they have loaded.
+  const [rows, setRows] = useState<NotificationHistoryRow[] | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
 
-  useEffect(() => {
-    getNotificationHistory(undefined, 200)
-      .then(setRows)
-      .catch(err => console.error('Failed to load notifications', err))
-      .finally(() => setLoading(false))
-    // Reading the page IS reading the notifications: bulk mark-read, then
-    // tell any mounted badge (bell, drawer) to refetch its count now instead
-    // of waiting for the next route change.
-    markNotificationsRead()
-      .then(() => window.dispatchEvent(new Event(NOTIFICATIONS_READ_EVENT)))
-      .catch(err => console.error('Failed to mark notifications read', err))
-  }, [])
+  const load = async () => {
+    try {
+      setRows(await getNotificationHistory(undefined, 200))
+      setLoadError(null)
+    } catch (err) {
+      console.error('Failed to load notifications', err)
+      setLoadError(errorText(err))
+      return
+    }
+    // Reading the page IS reading the notifications (so not when they failed
+    // to load): bulk mark-read, then tell any mounted badge (bell, drawer) to
+    // refetch its count now instead of waiting for the next route change.
+    try {
+      await markNotificationsRead()
+      window.dispatchEvent(new Event(NOTIFICATIONS_READ_EVENT))
+    } catch (err) {
+      console.error('Failed to mark notifications read', err)
+    }
+  }
+  useEffect(() => { load() }, [])
 
-  if (loading) {
+  if (loadError) return <LoadFailed what="your notifications" reason={loadError} onRetry={load} />
+  if (rows === null) {
     return <div className="flex items-center justify-center h-64 text-text-muted">Loading...</div>
   }
 

@@ -10,6 +10,8 @@ import {
   unclaimWishlistItem,
   type PublicWishlist,
 } from '../api';
+import { errorText } from '../lib/error-text';
+import { LoadFailed } from '../components/LoadFailed';
 
 /**
  * Imperatively set <title> + <meta> tags. Mirrors PublicProduct's setMeta —
@@ -38,7 +40,7 @@ function formatPrice(value: number | null, item: { url: string; currency?: strin
 type LoadState =
   | { kind: 'loading' }
   | { kind: 'not-found' }
-  | { kind: 'error'; message: string }
+  | { kind: 'error'; message: string | null }
   | { kind: 'ready'; data: PublicWishlist };
 
 /**
@@ -84,6 +86,8 @@ export default function WishlistPublic() {
     : loaded?.token === token ? loaded.state : { kind: 'loading' }), [token, loaded]);
   const showWishlist = (forToken: string, data: PublicWishlist) =>
     setLoaded({ token: forToken, state: { kind: 'ready', data } });
+  // Bumped by "Try again".
+  const [attempt, setAttempt] = useState(0);
   // Map of tracker_id → claim_token (i.e. items THIS visitor has claimed and
   // can un-claim), read again from localStorage when the token changes.
   const [claims, setClaims] = useState(() => ({ token, map: storedClaims(token) }));
@@ -108,14 +112,14 @@ export default function WishlistPublic() {
         } else {
           setLoaded({
             token,
-            state: { kind: 'error', message: err instanceof Error ? err.message : 'Unknown error' },
+            state: { kind: 'error', message: errorText(err) },
           });
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [token, attempt]);
 
   useEffect(() => {
     if (state.kind !== 'ready') return;
@@ -132,6 +136,17 @@ export default function WishlistPublic() {
     setMeta('og:type', 'website');
   }, [state]);
 
+  /** After a change that went through: a failure here mustn't read as if it hadn't. */
+  async function refresh(done: string) {
+    if (!token) return;
+    try {
+      showWishlist(token, await getPublicWishlist(token));
+    } catch (err) {
+      console.error('Could not read the wishlist again', err);
+      setActionError(`${done}, but the list couldn't be refreshed. Reload the page to see it.`);
+    }
+  }
+
   async function handleClaim(trackerId: number) {
     if (!token) return;
     setActionError(null);
@@ -139,16 +154,14 @@ export default function WishlistPublic() {
       const { claim_token } = await claimWishlistItem(token, trackerId);
       localStorage.setItem(`wishlist_claim_${token}_${trackerId}`, claim_token);
       setMyClaims(prev => ({ ...prev, [trackerId]: claim_token }));
-      const fresh = await getPublicWishlist(token);
-      showWishlist(token, fresh);
+      await refresh('Claimed');
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      if (msg === 'ALREADY_CLAIMED') {
+      if (e instanceof Error && e.message === 'ALREADY_CLAIMED') {
         setActionError('Someone else just claimed this. Refreshing…');
         const fresh = await getPublicWishlist(token).catch(() => null);
         if (fresh) showWishlist(token, fresh);
       } else {
-        setActionError(msg);
+        setActionError(errorText(e));
       }
     }
   }
@@ -166,10 +179,9 @@ export default function WishlistPublic() {
         delete next[trackerId];
         return next;
       });
-      const fresh = await getPublicWishlist(token);
-      showWishlist(token, fresh);
+      await refresh('Claim removed');
     } catch (e) {
-      setActionError(e instanceof Error ? e.message : String(e));
+      setActionError(errorText(e));
     }
   }
 
@@ -204,9 +216,7 @@ export default function WishlistPublic() {
           </div>
         )}
         {state.kind === 'error' && (
-          <div className="bg-danger/10 border border-danger/30 text-danger rounded-xl p-4 text-sm">
-            Something went wrong loading this wishlist. ({state.message})
-          </div>
+          <LoadFailed what="this wishlist" reason={state.message} onRetry={() => { setLoaded(null); setAttempt(n => n + 1); }} />
         )}
         {state.kind === 'ready' && (
           <WishlistView

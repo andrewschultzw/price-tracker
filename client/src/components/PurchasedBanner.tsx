@@ -2,6 +2,7 @@ import { CheckCircle } from 'lucide-react';
 import type { Purchase } from '../types';
 import { savedAmount } from '../types';
 import { formatMoney } from '../lib/money';
+import { formatPurchaseDay } from '../lib/purchase-date';
 
 interface Props {
   purchase: Purchase;
@@ -19,7 +20,8 @@ interface Props {
  */
 export default function PurchasedBanner({ purchase, totalPurchases, currency = 'USD', onViewAll }: Props) {
   const saved = savedAmount(purchase);
-  const date = new Date(purchase.purchased_at).toLocaleDateString('en-US', {
+  const date = formatPurchaseDay(purchase, {
+    locale: 'en-US',
     month: 'short',
     day: 'numeric',
     year: 'numeric',

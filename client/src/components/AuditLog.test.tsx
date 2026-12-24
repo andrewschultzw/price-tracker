@@ -72,7 +72,7 @@ describe('AuditLog', () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     list.mockRejectedValue(new Error('boom'));
     render(<AuditLog users={users} />);
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the audit log.');
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load the audit log.");
     expect(err).toHaveBeenCalled();
   });
 
@@ -119,7 +119,7 @@ describe('AuditLog', () => {
 
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     fail(new Error('boom'));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the audit log.');
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load the audit log.");
     expect(err).toHaveBeenCalled();
     expect(screen.queryByText(/of 500/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Older' })).not.toBeInTheDocument();
@@ -140,7 +140,7 @@ describe('AuditLog', () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     list.mockRejectedValueOnce(new Error('boom'));
     fireEvent.click(screen.getByRole('button', { name: 'Older' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the audit log.');
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load the audit log.");
     expect(err).toHaveBeenCalled();
 
     let answer!: (r: { total: number | null; items: ReturnType<typeof entry>[] }) => void;

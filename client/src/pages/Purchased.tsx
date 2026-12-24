@@ -7,6 +7,9 @@ import { savedAmount } from '../types';
 import { formatMoney, formatTotals, purchaseCurrency, totalsByCurrency } from '../lib/money';
 import useTitle from '../useTitle';
 import { SafeLink } from '../components/SafeLink';
+import { LoadFailed } from '../components/LoadFailed';
+import { errorText } from '../lib/error-text';
+import { formatPurchaseDay } from '../lib/purchase-date';
 
 /**
  * Derive a human label from the raw URL the server returns in
@@ -24,24 +27,21 @@ function sellerDisplay(raw: string | null): string {
 }
 
 export default function Purchased() {
-  const [rows, setRows] = useState<PurchaseWithTracker[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  // Null until they have loaded.
+  const [rows, setRows] = useState<PurchaseWithTracker[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   useTitle('Purchased');
 
-  useEffect(() => {
-    listPurchases({ limit: 200 })
-      .then(r => setRows(r.purchases))
-      .catch(e => setError(e instanceof Error ? e.message : String(e)))
-      .finally(() => setLoading(false));
-  }, []);
+  const load = () => listPurchases({ limit: 200 }).then(
+    r => { setRows(r.purchases); setLoadError(null); },
+    e => { setLoadError(errorText(e)); },
+  );
+  useEffect(() => { load(); }, []);
 
-  if (loading) {
+  if (loadError) return <LoadFailed what="your purchases" reason={loadError} onRetry={load} />;
+  if (rows === null) {
     return <div className="flex items-center justify-center h-64 text-text-muted">Loading...</div>;
-  }
-
-  if (error) {
-    return <div className="bg-danger/10 text-danger rounded-lg px-3 py-2 text-sm">{error}</div>;
   }
 
   if (rows.length === 0) {
@@ -60,17 +60,24 @@ export default function Purchased() {
 
   async function onDelete(id: number) {
     if (!confirm('Delete this purchase? If it was the only one for its tracker, the tracker will be re-activated.')) return;
+    setDeleteError(null);
     try {
       await apiDeletePurchase(id);
-      setRows(prev => prev.filter(r => r.id !== id));
+      setRows(prev => prev && prev.filter(r => r.id !== id));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setDeleteError(errorText(e));
     }
   }
 
   return (
     <div>
       <h1 className="text-2xl font-bold mb-6">Purchased</h1>
+
+      {deleteError && (
+        <p role="alert" className="mb-4 text-sm text-danger bg-danger/10 rounded-lg px-3 py-2">
+          Couldn't delete that purchase. {deleteError}
+        </p>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
         <Stat label="TOTAL SAVED" value={formatTotals(totalSaved)} valueClass="text-success" />
@@ -109,7 +116,7 @@ export default function Purchased() {
                   <td className="py-2 px-3 text-right text-success font-medium">{formatMoney(savedAmount(r), purchaseCurrency(r))}</td>
                   <td className="py-2 px-3 text-right">{r.quantity}</td>
                   <td className="py-2 px-3 text-text-muted whitespace-nowrap">
-                    {new Date(r.purchased_at).toLocaleDateString()}
+                    {formatPurchaseDay(r)}
                   </td>
                   <td className="py-2 px-3 text-right">
                     <button

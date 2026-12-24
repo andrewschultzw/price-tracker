@@ -5,6 +5,8 @@ import {
   getWishlistShareToken,
   rotateWishlistShareTokenApi,
 } from '../api';
+import { errorText } from '../lib/error-text';
+import { LoadFailed } from './LoadFailed';
 
 /**
  * Settings card for the Wishlist / gift mode feature. Shows:
@@ -19,6 +21,7 @@ import {
 export function WishlistCard() {
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [count, setCount] = useState<number>(0);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -31,8 +34,9 @@ export function WishlistCard() {
       ]);
       setShareUrl(share.share_url);
       setCount(mine.count);
+      setLoadError(null);
     } catch (e) {
-      setError(String(e));
+      setLoadError(errorText(e));
     }
   }
 
@@ -48,7 +52,7 @@ export function WishlistCard() {
       const r = await rotateWishlistShareTokenApi();
       setShareUrl(r.share_url);
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -73,7 +77,8 @@ export function WishlistCard() {
         never know which.
       </p>
 
-      {error && <div className="text-danger text-sm mb-2">{error}</div>}
+      {loadError && <LoadFailed compact what="your wishlist link" reason={loadError} onRetry={refresh} />}
+      {error && <div role="alert" className="text-danger text-sm mb-2">{error}</div>}
 
       {shareUrl && (
         <>

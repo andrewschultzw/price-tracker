@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { MessageSquarePlus } from 'lucide-react'
 import { listMyFeedback, feedbackAttachmentUrl, type FeedbackItem, type FeedbackStatus } from '../api'
 import useTitle from '../useTitle'
+import { errorText } from '../lib/error-text'
+import { LoadFailed } from '../components/LoadFailed'
 import { LinkedText, SafeLink } from '../components/SafeLink'
 
 const STATUS: Record<FeedbackStatus, { label: string; className: string }> = {
@@ -65,20 +67,18 @@ function FeedbackCard({ item }: { item: FeedbackItem }) {
 export default function MyFeedback() {
   useTitle('My feedback')
   const [items, setItems] = useState<FeedbackItem[] | null>(null)
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState<string | null>(null)
 
-  useEffect(() => {
-    listMyFeedback()
-      .then(setItems)
-      .catch(err => {
-        console.error('Failed to load feedback', err)
-        setFailed(true)
-      })
-  }, [])
+  const load = () => listMyFeedback().then(
+    list => { setItems(list); setFailed(null) },
+    err => {
+      console.error('Failed to load feedback', err)
+      setFailed(errorText(err))
+    },
+  )
+  useEffect(() => { load() }, [])
 
-  if (failed) {
-    return <div className="flex items-center justify-center h-64 text-text-muted">Something went wrong loading your feedback.</div>
-  }
+  if (failed) return <LoadFailed what="your feedback" reason={failed} onRetry={load} />
   if (items === null) {
     return <div className="flex items-center justify-center h-64 text-text-muted">Loading...</div>
   }

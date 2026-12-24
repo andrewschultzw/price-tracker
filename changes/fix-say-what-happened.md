@@ -1,0 +1,1 @@
+When a page can't load or a change can't be saved, the app now says so and why, with Try again, instead of looking empty. Purchase dates show the day you picked, including evenings in the US. "Notify off" no longer appears when you get alerts by email or browser push.

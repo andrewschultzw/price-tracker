@@ -4,6 +4,8 @@ import { useAuth } from '../context/AuthContext';
 import { getPublicProduct, type PublicProduct } from '../api';
 import { SafeLink } from '../components/SafeLink';
 import { currencyFor, formatMoney } from '../lib/money';
+import { errorText } from '../lib/error-text';
+import { LoadFailed } from '../components/LoadFailed';
 
 // Lazy-load PriceChart so the recharts bundle doesn't pull into the
 // public-page initial paint until the data arrives.
@@ -44,7 +46,7 @@ function formatDate(value: string | null): string {
 type LoadState =
   | { kind: 'loading' }
   | { kind: 'not-found' }
-  | { kind: 'error'; message: string }
+  | { kind: 'error'; message: string | null }
   | { kind: 'ready'; product: PublicProduct };
 
 export default function PublicProductPage() {
@@ -72,6 +74,8 @@ export default function PublicProductPage() {
     }
   }, [currentSlug, slug, navigate]);
 
+  // Bumped by "Try again".
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     // No slug: not found, worked out as the page renders.
     if (!slug) return;
@@ -83,11 +87,11 @@ export default function PublicProductPage() {
         if (err instanceof Error && err.message === 'NOT_FOUND') {
           setLoaded({ slug, state: { kind: 'not-found' } });
         } else {
-          setLoaded({ slug, state: { kind: 'error', message: err instanceof Error ? err.message : 'Unknown error' } });
+          setLoaded({ slug, state: { kind: 'error', message: errorText(err) } });
         }
       });
     return () => { cancelled = true; };
-  }, [slug]);
+  }, [slug, attempt]);
 
   useEffect(() => {
     if (state.kind !== 'ready') return;
@@ -115,9 +119,7 @@ export default function PublicProductPage() {
           </div>
         )}
         {state.kind === 'error' && (
-          <div className="bg-danger/10 border border-danger/30 text-danger rounded-xl p-4 text-sm">
-            Something went wrong loading this page. ({state.message})
-          </div>
+          <LoadFailed what="this product" reason={state.message} onRetry={() => { setLoaded(null); setAttempt(n => n + 1); }} />
         )}
         {state.kind === 'ready' && <ProductView product={state.product} />}
     </div>

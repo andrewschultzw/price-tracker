@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { KeyRound } from 'lucide-react';
 import { changePassword } from '../api';
 import { useAuth } from '../context/AuthContext';
+import { errorText } from '../lib/error-text';
 
 const inputClass =
   'w-full bg-bg border border-border rounded-lg px-4 py-2.5 text-text placeholder-text-muted/50 focus:outline-none focus:border-primary';
@@ -51,7 +52,7 @@ export function ChangePasswordForm({
       setRevoke(false);
       await onChanged(revoked_api_tokens);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
+      setError(errorText(err) ?? '');
     } finally {
       setSubmitting(false);
     }

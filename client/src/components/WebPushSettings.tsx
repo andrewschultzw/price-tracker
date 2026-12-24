@@ -10,6 +10,8 @@ import {
 } from '../lib/web-push';
 import { getSettings, updateSettings } from '../api';
 import type { WebPushDevice } from '../types';
+import { errorText } from '../lib/error-text';
+import { LoadFailed } from './LoadFailed';
 
 function formatRelative(iso: string | null): string {
   if (!iso) return '';
@@ -26,7 +28,10 @@ export function WebPushSettings() {
   const [devices, setDevices] = useState<WebPushDevice[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [minConfidence, setMinConfidence] = useState<string>('');
+  const [loadError, setLoadError] = useState<string | null>(null);
+  // Null until the settings have loaded: a choice that was never read must
+  // not be saved over the real one.
+  const [minConfidence, setMinConfidence] = useState<string | null>(null);
   const [savingConfidence, setSavingConfidence] = useState(false);
   const [savedConfidence, setSavedConfidence] = useState(false);
 
@@ -39,8 +44,9 @@ export function WebPushSettings() {
       setDevices(await getDevices());
       const settings = await getSettings();
       setMinConfidence(settings.web_push_min_confidence || '');
+      setLoadError(null);
     } catch (e) {
-      setError(String(e));
+      setLoadError(errorText(e));
     }
   }, []);
 
@@ -53,7 +59,7 @@ export function WebPushSettings() {
       await subscribePush();
       await refresh();
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -66,7 +72,7 @@ export function WebPushSettings() {
       await unsubscribePush();
       await refresh();
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -78,19 +84,23 @@ export function WebPushSettings() {
       await removeDevice(id);
       await refresh();
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     }
   }
 
   async function handleSaveMinConfidence() {
+    if (minConfidence === null) return;
     setSavingConfidence(true);
     setSavedConfidence(false);
+    setError(null);
     try {
       await updateSettings({
         web_push_min_confidence: minConfidence === 'LOW' ? '' : minConfidence,
       });
       setSavedConfidence(true);
       setTimeout(() => setSavedConfidence(false), 3000);
+    } catch (e) {
+      setError(errorText(e));
     } finally {
       setSavingConfidence(false);
     }
@@ -134,9 +144,10 @@ export function WebPushSettings() {
         </button>
       </div>
 
-      {error && <div className="text-error text-sm mb-2">{error}</div>}
+      {loadError && <LoadFailed compact what="your push settings" reason={loadError} onRetry={refresh} />}
+      {error && <div role="alert" className="text-danger text-sm mb-2">{error}</div>}
 
-      <div className="border-t border-border pt-3 mt-3">
+      {minConfidence !== null && <div className="border-t border-border pt-3 mt-3">
         <div className="text-sm font-medium text-text mb-3">Minimum confidence</div>
         <div className="flex items-end gap-3">
           <div className="flex-1">
@@ -159,7 +170,7 @@ export function WebPushSettings() {
             {savedConfidence ? 'Saved!' : savingConfidence ? 'Saving...' : 'Save'}
           </button>
         </div>
-      </div>
+      </div>}
 
       {devices.length > 0 && (
         <div className="border-t border-border pt-3 mt-3">
@@ -176,7 +187,7 @@ export function WebPushSettings() {
                 </span>
                 <button
                   onClick={() => handleRemoveDevice(d.id)}
-                  className="text-text-muted hover:text-error text-xs"
+                  className="text-text-muted hover:text-danger text-xs"
                 >
                   Remove
                 </button>
