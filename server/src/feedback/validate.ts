@@ -43,8 +43,18 @@ export interface FeedbackSubmission {
   screenshots: Buffer[];
 }
 
+/** Refuse a list that is too long. Anything that isn't a list is left to the schema. */
+function checkListLength(list: unknown, max: number, name: string): void {
+  if (Array.isArray(list) && list.length > max) throw new FeedbackInputError(`At most ${max} ${name}, please.`);
+}
+
 /** Check a submission body. Throws FeedbackInputError with a user-facing message. */
 export function parseSubmission(body: unknown): FeedbackSubmission {
+  // Lengths first: the schema looks at every entry.
+  const raw = body as { links?: unknown; screenshots?: unknown } | null | undefined;
+  checkListLength(raw?.links, L.linksMax, 'links');
+  checkListLength(raw?.screenshots, L.screenshotsMax, 'screenshots');
+
   const parsed = schema.safeParse(body);
   if (!parsed.success) throw new FeedbackInputError('That feedback could not be read. Please try again.');
   const { links, page_path, screenshots } = parsed.data;
@@ -57,12 +67,12 @@ export function parseSubmission(body: unknown): FeedbackSubmission {
     .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
     .trim();
   if (!message) throw new FeedbackInputError('Please write a message.');
-  if (Array.from(message).length > L.messageMax) {
+  // A character is at most two UTF-16 units, so the first test needs no counting.
+  if (message.length > 2 * L.messageMax || Array.from(message).length > L.messageMax) {
     throw new FeedbackInputError(`Messages can be at most ${L.messageMax} characters.`);
   }
 
   const cleanLinks = links.map(l => l.trim()).filter(Boolean);
-  if (cleanLinks.length > L.linksMax) throw new FeedbackInputError(`At most ${L.linksMax} links, please.`);
   const safeLinks: string[] = [];
   for (const link of cleanLinks) {
     const safe = link.length <= L.linkMaxLength ? safeHttpUrl(link) : null;
@@ -73,14 +83,13 @@ export function parseSubmission(body: unknown): FeedbackSubmission {
   let path: string | null = null;
   if (page_path) {
     // Pathname only: no query or fragment (they can carry tokens).
-    const p = page_path.split(/[?#]/)[0];
+    const p = page_path.split(/[?#]/, 1)[0];
     if (!p.startsWith('/') || p.startsWith('//') || p.length > L.pagePathMax || /[\p{Cc}\s]/u.test(p)) {
       throw new FeedbackInputError('That feedback could not be read. Please try again.');
     }
     path = p;
   }
 
-  if (screenshots.length > L.screenshotsMax) throw new FeedbackInputError(`At most ${L.screenshotsMax} screenshots, please.`);
   const images = screenshots.map(s => {
     if (s.length > BASE64_MAX || !BASE64.test(s)) {
       throw new FeedbackInputError(`Screenshots must be images of at most ${L.screenshotMaxBytes / 1024 / 1024} MB.`);
