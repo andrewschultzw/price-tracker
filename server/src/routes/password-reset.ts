@@ -8,6 +8,7 @@ import {
   findResetAccount, recordResetRequest, checkResetToken, completeReset, sha256, TOKEN_PATTERN,
 } from '../db/password-resets.js';
 import { notifyAdminsOfResetRequest } from '../auth/reset-notify.js';
+import { textOf } from '../lib/text-length.js';
 
 /**
  * The public side of an admin-approved password reset, mounted at
@@ -117,7 +118,7 @@ router.post('/check', (req: Request, res: Response) => {
 
 const completeSchema = z.object({
   token: z.string().regex(TOKEN_PATTERN),
-  new_password: z.string().min(8).max(200),
+  new_password: textOf(8, 200),
 });
 
 const INVALID = { error: 'This link is invalid or has expired', code: 'invalid_or_expired' };

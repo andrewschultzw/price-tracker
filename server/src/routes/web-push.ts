@@ -12,6 +12,7 @@ import { asyncRoute } from '../lib/http-errors.js';
 import { assertAllowedUrl, EgressBlockedError, NOT_ALLOWED, policyForRole, withEgressPolicy } from '../net/egress.js';
 import { testLimits } from '../notifications/test-limits.js';
 import { sendWebPushTest } from '../notifications/web-push.js';
+import { textOf } from '../lib/text-length.js';
 
 const router = Router();
 
@@ -25,7 +26,7 @@ const SubscribeSchema = z.object({
     p256dh: z.string().min(1),
     auth: z.string().min(1),
   }),
-  device_label: z.string().max(120).optional(),
+  device_label: textOf(0, 120).optional(),
 });
 
 // POST /api/web-push/subscribe

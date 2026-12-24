@@ -67,7 +67,7 @@ export function usableScrapedTitle(raw: string | null | undefined): string | nul
     .join('')
     .replace(/\s+/g, ' ')
     .trim();
-  // Same 200 limit as the API's names (zod counts UTF-16 units): whole code points only.
+  // Same 200 limit as the API's names (textOf counts UTF-16 units): whole code points only.
   let capped = '';
   for (const ch of t) {
     if (capped.length + ch.length > MAX_NAME_LENGTH) break;

@@ -24,6 +24,7 @@ import { FEEDBACK_STATUSES } from '../feedback/transitions.js';
 import { changeFeedbackStatus, feedbackCounts, getFeedbackForAdmin, listFeedbackForAdmin } from '../feedback/admin-queries.js';
 import { currentRelease } from '../release/releases.js';
 import { MAX_ACTIVE_AGENT_KEYS, createAgentKey, listAgentKeys, revokeAgentKey } from '../feedback/agent-keys.js';
+import { textOf } from '../lib/text-length.js';
 
 const NOTE_MAX = 1000;
 
@@ -31,7 +32,7 @@ const statusEnum = z.enum(FEEDBACK_STATUSES as [FeedbackStatus, ...FeedbackStatu
 
 const statusBody = z.object({
   status: statusEnum,
-  note: z.string().max(NOTE_MAX).optional(),
+  note: textOf(0, NOTE_MAX).optional(),
 }).strict();
 
 const listQuery = z.object({
