@@ -35,9 +35,8 @@ export interface Tracker {
   best_seller_url?: string | null;
   // List endpoint only: why the first failing seller failed (v23).
   failure_kind?: FailureKind | null;
-  // AI Buyer's Assistant fields (server migration v8). All optional in the
-  // type because legacy responses + endpoints that don't populate them may
-  // omit them. Snake_case mirrors the server pass-through convention.
+  // Today's advice, worked out by the server when asked (server/src/db/advice.ts),
+  // null when there is none to give; and the AI summary (migration v8).
   ai_verdict_tier?: 'BUY' | 'WAIT' | 'HOLD' | null;
   ai_verdict_reason?: string | null;
   ai_verdict_reason_key?: string | null;
@@ -82,7 +81,9 @@ export interface TrackerPriceStats {
   windows: { w30: WindowStats; w90: WindowStats; w365: WindowStats; all: WindowStats };
   suggested_threshold: number | null;
   threshold_staleness: 'stale_low' | 'stale_high' | null;
-  current_percentile_90d: number | null;
+  // Days in the last 90 that cost more, about the same, or less than today;
+  // null when there is no advice on today's price.
+  days_compared_90d: { days: number; higher: number; same: number; lower: number } | null;
   low_alert_mode: 'all' | 'record_only' | 'off';
 }
 
@@ -216,6 +217,7 @@ export interface BasketMember {
   position: number;
   ai_verdict_tier: 'BUY' | 'WAIT' | 'HOLD' | null;
   ai_verdict_reason: string | null;
+  ai_verdict_reason_key?: string | null;
   /** Its tracker's store's currency; last_price is in it (absent from older servers: dollars). */
   currency?: string;
 }

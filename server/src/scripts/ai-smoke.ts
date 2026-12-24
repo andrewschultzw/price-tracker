@@ -1,8 +1,8 @@
 /**
  * AI Buyer's Assistant smoke test — local dev tool.
  *
- * Picks one tracker by id (CLI arg) and runs the verdict + summary
- * generators against it using the real Anthropic API. Prints the
+ * Picks one tracker by id (CLI arg) and runs the summary
+ * generator against it using the real Anthropic API. Prints the
  * resulting prose so the operator can eyeball it before flipping the
  * AI_ENABLED flag globally.
  *
@@ -13,8 +13,9 @@
  * on demand. NOT part of the test suite.
  */
 
-import { generateVerdictForTracker, generateSummaryForTracker } from '../ai/generators.js';
+import { generateSummaryForTracker } from '../ai/generators.js';
 import { getTrackerById } from '../db/queries.js';
+import { getAdvice } from '../db/advice.js';
 import { initSettingsCrypto } from '../crypto/settings-crypto.js';
 import { runMigrations } from '../db/migrations.js';
 
@@ -39,9 +40,6 @@ async function main() {
   }
   runMigrations();
 
-  console.log(`Tracker ${id}: generating verdict...`);
-  await generateVerdictForTracker(id);
-
   console.log(`Tracker ${id}: generating summary...`);
   await generateSummaryForTracker(id);
 
@@ -53,11 +51,8 @@ async function main() {
 
   console.log('--- result ---');
   console.log({
-    tier: t.ai_verdict_tier,
-    reasonKey: t.ai_verdict_reason_key,
-    reason: t.ai_verdict_reason,
+    advice: getAdvice([id]).get(id),
     summary: t.ai_summary,
-    verdictUpdatedAt: t.ai_verdict_updated_at && new Date(t.ai_verdict_updated_at).toISOString(),
     summaryUpdatedAt: t.ai_summary_updated_at && new Date(t.ai_summary_updated_at).toISOString(),
     failureCount: t.ai_failure_count,
   });

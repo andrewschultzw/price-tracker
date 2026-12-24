@@ -1,4 +1,5 @@
 import { getStoredToken } from '../lib/api.js';
+import { adviceLabel } from '../lib/advice.js';
 import { unsupportedReason, blockedRetailerReason } from '../lib/url-guard.js';
 import type {
   ExtensionResponse,
@@ -180,7 +181,7 @@ function renderDup(tracker: Tracker) {
     tracker.last_price !== null ? `$${tracker.last_price.toFixed(2)}` : '—';
   if (tracker.ai_verdict_tier) {
     const pill = root.querySelector('[data-verdict]') as HTMLElement;
-    pill.textContent = tracker.ai_verdict_tier;
+    pill.textContent = adviceLabel(tracker.ai_verdict_tier, tracker.ai_verdict_reason_key);
     pill.classList.remove('hidden');
     pill.classList.add(tracker.ai_verdict_tier.toLowerCase());
   }

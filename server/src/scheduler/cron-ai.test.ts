@@ -72,48 +72,9 @@ beforeEach(() => {
 });
 
 describe('cron AI hook', () => {
-  it('fires verdict generation after a price-change scrape', async () => {
+  it('a price change records the price and calls no AI (advice is worked out when asked)', async () => {
     const userId = seedUser();
     const { trackerId, trackerUrlId } = seedTrackerWith30dHistory(userId, 95);
-    vi.mocked(extractPrice).mockResolvedValue({
-      price: 80, currency: 'USD', strategy: 'mock', finalUrl: 'https://amazon.com/dp/A',
-    } as never);
-    mockClient.mockResolvedValueOnce({
-      text: 'At the all-time low.',
-      inputTokens: 100, outputTokens: 5, cachedTokens: 90, latencyMs: 50,
-    });
-
-    await checkTrackerUrl(trackerUrlId);
-    // Wait a tick for the fire-and-forget verdict generator to settle.
-    await new Promise(r => setTimeout(r, 100));
-
-    expect(mockClient).toHaveBeenCalledTimes(1);
-    const t = getDb().prepare('SELECT * FROM trackers WHERE id=?').get(trackerId) as Record<string, unknown>;
-    expect(t.ai_verdict_tier).toBeTruthy();
-    expect(t.ai_verdict_reason).toBe('At the all-time low.');
-  });
-
-  it('scrape pipeline completes even if AI generator throws', async () => {
-    const userId = seedUser();
-    const { trackerId, trackerUrlId } = seedTrackerWith30dHistory(userId, 95);
-    vi.mocked(extractPrice).mockResolvedValue({
-      price: 80, currency: 'USD', strategy: 'mock', finalUrl: 'https://amazon.com/dp/A',
-    } as never);
-    mockClient.mockRejectedValue(new Error('claude down'));
-
-    await expect(checkTrackerUrl(trackerUrlId)).resolves.not.toThrow();
-    await new Promise(r => setTimeout(r, 100));
-
-    const t = getDb().prepare('SELECT * FROM trackers WHERE id=?').get(trackerId) as Record<string, unknown>;
-    expect(t.ai_failure_count).toBe(1);
-    const ph = getDb().prepare('SELECT COUNT(*) as c FROM price_history WHERE tracker_id=?').get(trackerId) as { c: number };
-    // Original 30 history rows + the new scrape = 31. (The old plan said >30 which still holds.)
-    expect(ph.c).toBeGreaterThan(30);
-  });
-
-  it('does NOT fire verdict generation when price did not change', async () => {
-    const userId = seedUser();
-    const { trackerUrlId } = seedTrackerWith30dHistory(userId, 80);
     vi.mocked(extractPrice).mockResolvedValue({
       price: 80, currency: 'USD', strategy: 'mock', finalUrl: 'https://amazon.com/dp/A',
     } as never);
@@ -122,5 +83,7 @@ describe('cron AI hook', () => {
     await new Promise(r => setTimeout(r, 100));
 
     expect(mockClient).not.toHaveBeenCalled();
+    const ph = getDb().prepare('SELECT COUNT(*) as c FROM price_history WHERE tracker_id=?').get(trackerId) as { c: number };
+    expect(ph.c).toBe(31);
   });
 });

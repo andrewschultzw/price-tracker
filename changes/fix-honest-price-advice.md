@@ -1,0 +1,1 @@
+Price advice now says "Good price", "Usual price" or "High price" against what the item usually costs, and tells you why. Items out of stock, paused or failing get no advice, and a suggested target is always below today's price and your own target. The reason is no longer written by AI.

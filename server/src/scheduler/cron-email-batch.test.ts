@@ -42,7 +42,6 @@ vi.mock('../notifications/discord.js', () => ({
 vi.mock('../ai/generators.js', () => ({
   computeSignalsAndVerdictForTracker: vi.fn().mockResolvedValue(null),
   generateAlertCopy: vi.fn().mockResolvedValue(null),
-  generateVerdictForTracker: vi.fn(),
 }));
 
 import { _setDbForTesting, getDb } from '../db/connection.js';

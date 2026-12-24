@@ -125,16 +125,6 @@ describe('project membership', () => {
     expect(members[0].position).toBe(3);
   });
 
-  it('getBasketMembersForProject surfaces AI verdict fields when populated', () => {
-    const u = seedUser();
-    const t = seedTracker(u);
-    getDb().prepare(`UPDATE trackers SET ai_verdict_tier='BUY', ai_verdict_reason='At low.' WHERE id=?`).run(t);
-    const p = createProject({ user_id: u, name: 'P', target_total: 100 });
-    addProjectTracker({ project_id: p, tracker_id: t });
-    const members = getBasketMembersForProject(p);
-    expect(members[0].ai_verdict_tier).toBe('BUY');
-    expect(members[0].ai_verdict_reason).toBe('At low.');
-  });
 });
 
 describe('cron lookup', () => {

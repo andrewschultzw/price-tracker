@@ -25,7 +25,7 @@ Built as a homelab project, designed to be portable. Runs in a single Node proce
 
 ### Deal intelligence (2026-07)
 - **Record-low alerts** — 30-day / 90-day / all-time lows computed from the tracker's own daily-min history; fire even with no threshold set, with coverage gates so young trackers stay quiet
-- **Threshold suggestions & staleness warnings** — a Price Context card suggests a target from your history (10th percentile of recent daily lows) and flags targets that can never fire or fire trivially
+- **Threshold suggestions & staleness warnings** — a Price Context card suggests a target from your history (a price it has reached before, below today's price and your own target) and flags targets that can never fire or fire trivially
 - **Share-to-track** — Android share sheet via PWA share_target; iOS via a 2-minute Shortcut. Already-tracked products jump to their page; new ones land on an add form with the name and live price auto-detected
 - **Weekly digest** — one summary per week (default Sunday 8am): biggest drops, record lows, restocks, failing trackers, stale targets, and deals you hit but never bought. Quiet weeks send nothing
 - **Back-in-stock alerts** — per-seller availability from page signals (never inferred from scrape failures); "back in stock at $X" on the out-of-stock → priced transition

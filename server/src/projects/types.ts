@@ -25,9 +25,10 @@ export interface BasketMember {
   tracker_status: 'active' | 'paused' | 'error' | 'blocked';
   per_item_ceiling: number | null;
   position: number;
-  // Surfaced for the project detail view (set by AI Buyer's Assistant).
+  // Surfaced for the project detail view (today's advice, db/advice.ts).
   ai_verdict_tier: 'BUY' | 'WAIT' | 'HOLD' | null;
   ai_verdict_reason: string | null;
+  ai_verdict_reason_key?: string | null;
   /** Its tracker's store's currency (lib/currency.ts); last_price is in it. */
   currency: string;
 }

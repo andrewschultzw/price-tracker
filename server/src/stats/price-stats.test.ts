@@ -57,9 +57,9 @@ describe('computePriceStats', () => {
     expect(s.all.min).toBe(50);
   });
 
-  it('median is exact for odd and averaged for even counts', () => {
+  it('the median is a price it had: the middle one, or the lower of the two middle ones', () => {
     expect(computePriceStats(series([1, 2, 9], 3), NOW).all.median).toBe(2);
-    expect(computePriceStats(series([1, 2, 8, 9], 4), NOW).all.median).toBe(5);
+    expect(computePriceStats(series([1, 2, 8, 9], 4), NOW).all.median).toBe(2);
   });
 });
 
@@ -119,7 +119,7 @@ describe('evaluateLowTier', () => {
 
 describe('suggestThreshold', () => {
   it('null under 21 days of span', () => {
-    expect(suggestThreshold(computePriceStats(flat(50, 10), NOW))).toBeNull();
+    expect(suggestThreshold(computePriceStats(series([40, ...Array(9).fill(50)], 10), NOW), 50, 50, null)).toBeNull();
   });
 
   it('10th percentile of 90d dailies, rounded down to cents', () => {
@@ -128,7 +128,24 @@ describe('suggestThreshold', () => {
       [...series(Array(81).fill(50), 90), ...series(Array(9).fill(44.999), 9)],
       NOW,
     );
-    expect(suggestThreshold(s)).toBe(44.99);
+    expect(suggestThreshold(s, 50, 50, null)).toBe(44.99);
+    expect(suggestThreshold(s, 50, 50, 45)).toBe(44.99);
+  });
+
+  it("null at or above the user's own target, within 5% of today's price, or with no price", () => {
+    const s = computePriceStats([...series(Array(81).fill(50), 90), ...series(Array(9).fill(45), 9)], NOW);
+    expect(suggestThreshold(s, 50, 50, null)).toBe(45);
+    expect(suggestThreshold(s, 50, 50, 45)).toBeNull();
+    expect(suggestThreshold(s, 50, 50, 40)).toBeNull();
+    expect(suggestThreshold(s, 45, 50, null)).toBeNull();
+    expect(suggestThreshold(s, 47, 50, null)).toBeNull();
+    expect(suggestThreshold(s, null, 50, null)).toBeNull();
+  });
+
+  it('null at or near the usual price, or while that is unknown', () => {
+    const s = computePriceStats([...series(Array(50).fill(90), 90), ...series(Array(40).fill(120), 40)], NOW);
+    expect(suggestThreshold(s, 120, 90, 95)).toBeNull();
+    expect(suggestThreshold(s, 120, null, null)).toBeNull();
   });
 });
 
@@ -136,26 +153,26 @@ describe('thresholdStaleness', () => {
   const mature = computePriceStats(flat(50, 100), NOW);
 
   it('stale_low when unreachably below all-time min', () => {
-    expect(thresholdStaleness(40, mature)).toBe('stale_low'); // < 47.50
+    expect(thresholdStaleness(40, mature, 50)).toBe('stale_low'); // < 47.50
   });
 
-  it('stale_high when at/above the 30d median', () => {
-    expect(thresholdStaleness(50, mature)).toBe('stale_high');
-    expect(thresholdStaleness(60, mature)).toBe('stale_high');
+  it('stale_high when at/above the usual price', () => {
+    expect(thresholdStaleness(50, mature, 50)).toBe('stale_high');
+    expect(thresholdStaleness(60, mature, 50)).toBe('stale_high');
   });
 
   it('healthy threshold between the bands is null', () => {
-    expect(thresholdStaleness(48, mature)).toBeNull();
+    expect(thresholdStaleness(48, mature, 50)).toBeNull();
   });
 
   it('null threshold / no data are null', () => {
-    expect(thresholdStaleness(null, mature)).toBeNull();
-    expect(thresholdStaleness(48, computePriceStats([], NOW))).toBeNull();
+    expect(thresholdStaleness(null, mature, 50)).toBeNull();
+    expect(thresholdStaleness(48, computePriceStats([], NOW), null)).toBeNull();
   });
 
   it('stale_low needs >=60d span (young tracker thresholds are not judged)', () => {
     const young = computePriceStats(flat(50, 30), NOW);
-    expect(thresholdStaleness(40, young)).toBeNull();
+    expect(thresholdStaleness(40, young, 50)).toBeNull();
   });
 });
 

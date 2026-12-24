@@ -16,11 +16,12 @@ import { checkTracker, checkTrackerUrl, enqueueSellerCheck } from '../scheduler/
 import { forgetPreview, rememberPreview, takePreview } from '../scraper/preview-cache.js';
 import { logger } from '../logger.js';
 import { asyncRoute } from '../lib/http-errors.js';
-import { getDailyMinHistoryForTracker, getRecentLowTiers, getTrackerIdByNormalizedUrl } from '../db/queries.js';
+import { adviceWindowStart, compareDays, usualPriceOf } from '../ai/verdict.js';
+import { getAdvice, getDailyLows, withAdvice } from '../db/advice.js';
+import { getRecentLowTiers, getTrackerIdByNormalizedUrl } from '../db/queries.js';
 import { canonicalSellerUrl, normalizeTrackerUrl } from '../lib/normalize-url.js';
 import {
   computePriceStats,
-  percentileRank90d,
   suggestThreshold,
   thresholdStaleness,
 } from '../stats/price-stats.js';
@@ -118,13 +119,18 @@ async function urlRefused(req: Request, res: Response, url: string | undefined):
   }
 }
 
+/** One tracker as its owner sees it: today's advice, and affiliate links. */
+function ownerView<T extends { id: number; url: string }>(tracker: T): T {
+  return affiliateTracker(withAdvice([tracker])[0]);
+}
+
 router.get('/', (req: Request, res: Response) => {
   const trackers = getAllTrackers(req.user!.userId);
   // Dashboard record-low chips (phase 1): additive computed field, not part
   // of the Tracker row shape (extension parity unaffected).
   const lowTiers = getRecentLowTiers(req.user!.userId);
   res.json(
-    affiliateTrackers(trackers).map(t => ({
+    affiliateTrackers(withAdvice(trackers)).map(t => ({
       ...t,
       recent_low_tier: lowTiers.get(t.id) ?? null,
     })),
@@ -208,7 +214,7 @@ router.post('/', asyncRoute(async (req: Request, res: Response) => {
   if (outcome && primary && primary.status !== 'blocked') {
     await recordPreviewOnNewSeller(userId, tracker.id, primary, outcome);
   }
-  res.status(201).json(affiliateTracker(getTrackerById(tracker.id, userId) ?? tracker));
+  res.status(201).json(ownerView(getTrackerById(tracker.id, userId) ?? tracker));
 }));
 
 /**
@@ -312,14 +318,16 @@ router.get('/:id', (req: Request, res: Response) => {
     res.status(404).json({ error: 'Tracker not found' });
     return;
   }
-  res.json(affiliateTracker(tracker));
+  res.json(ownerView(tracker));
 });
 
 /**
  * Price-context stats for the tracker detail page (deal-intelligence phase 1):
- * windowed min/median/max over daily-min history ('new'-condition sellers),
- * a suggested threshold, threshold staleness, and where the current price
- * sits in the last 90 days. Computed on demand — a tracker's history is a few
+ * windowed min/median/max over daily lows, a suggested threshold, threshold
+ * staleness, and how the current price compares with the last 90 days. All
+ * of it, like the advice, counts every present seller, new and refurbished
+ * (db/advice.ts): so does the price shown, and so does the target.
+ * Computed on demand — a tracker's history is a few
  * hundred daily rows at most.
  */
 router.get('/:id/stats', (req: Request, res: Response) => {
@@ -328,22 +336,30 @@ router.get('/:id/stats', (req: Request, res: Response) => {
     res.status(404).json({ error: 'Tracker not found' });
     return;
   }
-  const dailyMins = getDailyMinHistoryForTracker(tracker.id);
-  const stats = computePriceStats(dailyMins, Date.now());
+  const now = Date.now();
+  const dailyMins = getDailyLows([tracker.id]).get(tracker.id)!;
+  const stats = computePriceStats(dailyMins, now);
+  const usual = usualPriceOf(dailyMins, now);
+  // The advice's own 90 days, so the middle price here is its "usual" one.
+  const w90 = computePriceStats(dailyMins.filter(d => d.date >= adviceWindowStart(now)), now).all;
+  // Neither a suggestion nor a comparison for a price we give no advice on
+  // (out of stock, paused, failing, bought).
+  const price = getAdvice([tracker.id], now).get(tracker.id) ? tracker.last_price : null;
   res.json({
     span_days: stats.spanDays,
     windows: {
       w30: stats.w30,
-      w90: stats.w90,
+      w90,
       w365: stats.w365,
       all: stats.all,
     },
-    suggested_threshold: suggestThreshold(stats),
-    threshold_staleness: thresholdStaleness(tracker.threshold_price, stats),
-    current_percentile_90d:
-      tracker.last_price !== null && tracker.last_price > 0
-        ? percentileRank90d(dailyMins, Date.now(), tracker.last_price)
-        : null,
+    suggested_threshold: suggestThreshold(stats, price, usual, tracker.threshold_price),
+    threshold_staleness: thresholdStaleness(tracker.threshold_price, stats, usual),
+    // A page opened before days_compared_90d replaced this reads it once more:
+    // null keeps its line hidden, where a missing field said "NaN%".
+    // TODO(debt): drop it in a later release (tasks/todo.md).
+    current_percentile_90d: null,
+    days_compared_90d: price !== null ? compareDays(price, dailyMins, now) : null,
     low_alert_mode: tracker.low_alert_mode,
   });
 });
@@ -401,7 +417,7 @@ router.put('/:id', asyncRoute(async (req: Request, res: Response) => {
   if (parsed.data.buy_armed === false) {
     cancelOpenIntentsForTracker(Number(req.params.id));
   }
-  res.json(affiliateTracker(tracker));
+  res.json(ownerView(tracker));
 }));
 
 router.delete('/:id', (req: Request, res: Response) => {
@@ -423,7 +439,7 @@ router.post('/:id/check', asyncRoute(async (req: Request, res: Response) => {
   try {
     await checkTracker(tracker.id);
     const updated = getTrackerById(tracker.id, req.user!.userId);
-    res.json(updated ? affiliateTracker(updated) : updated);
+    res.json(updated ? ownerView(updated) : updated);
   } catch (err) {
     // A scrape that fails is not an error here (it's recorded on the tracker
     // and the 200 shows it); this is the check itself breaking. The detail

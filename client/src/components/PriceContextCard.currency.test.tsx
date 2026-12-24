@@ -10,7 +10,7 @@ const STATS = {
   windows: { w30: win(40, 45), w90: win(38, 44), w365: win(35, 43), all: win(35, 43) },
   suggested_threshold: 39,
   threshold_staleness: null,
-  current_percentile_90d: 50,
+  days_compared_90d: { days: 90, higher: 60, same: 20, lower: 10 },
   low_alert_mode: 'all',
 } as unknown as TrackerPriceStats
 

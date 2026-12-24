@@ -34,7 +34,7 @@ export function deriveBasketTotal(members: BasketMember[]): number | null {
  * Composite project verdict computed deterministically from member verdicts
  * and basket eligibility. Mirrors the spec rules:
  *   HOLD if total is missing or above target
- *   WAIT if any member's per-tracker AI verdict is WAIT
+ *   WAIT if any member is at a high price
  *   BUY otherwise
  * Pure — no Claude call, no server round-trip.
  */
@@ -43,4 +43,12 @@ export function deriveCompositeVerdict(project: Project, members: BasketMember[]
   if (total === null || total > project.target_total) return 'HOLD';
   if (members.some(m => m.ai_verdict_tier === 'WAIT')) return 'WAIT';
   return 'BUY';
+}
+
+/** What that verdict says about the project: its total, not whether prices are good. */
+export function compositeLabel(project: Project, members: BasketMember[]): string {
+  const total = deriveBasketTotal(members);
+  if (total === null) return 'No total';
+  if (total > project.target_total) return 'Over target';
+  return deriveCompositeVerdict(project, members) === 'WAIT' ? 'On target, with a high price' : 'On target';
 }

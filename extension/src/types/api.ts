@@ -18,4 +18,6 @@ export interface Tracker {
   last_price: number | null;
   ai_verdict_tier: 'BUY' | 'WAIT' | 'HOLD' | null;
   ai_verdict_reason: string | null;
+  // Tells "usual price" from "not enough history yet" (both HOLD).
+  ai_verdict_reason_key?: string | null;
 }

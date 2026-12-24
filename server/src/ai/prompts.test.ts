@@ -1,10 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { buildVerdictPrompt, buildSummaryPrompt, buildAlertCopyPrompt, buildBasketAlertCopyPrompt } from './prompts.js';
+import { buildSummaryPrompt, buildAlertCopyPrompt, buildBasketAlertCopyPrompt } from './prompts.js';
 import type { Signals } from './types.js';
 import type { Project, BasketState, BasketMember } from '../projects/types.js';
 
 const sampleSignals: Signals = {
-  data_days: 90, data_points: 90, current_price: 279, all_time_low: 279, all_time_high: 389,
+  usual_price: 389, data_days: 90, data_points: 90, current_price: 279, all_time_low: 279, all_time_high: 389,
   current_percentile: 0.05,
   vs_30d_low: 1.0, vs_90d_low: 1.0, vs_all_time_low: 1.0, vs_all_time_high: 0.72,
   days_since_all_time_low: 0, days_at_current_or_lower: 1,
@@ -13,37 +13,6 @@ const sampleSignals: Signals = {
   threshold: 300, pct_below_threshold: 7,
   community_low: 275, vs_community_low: 1.014,
 };
-
-describe('buildVerdictPrompt', () => {
-  it('marks the system block as cache-controlled ephemeral', () => {
-    const p = buildVerdictPrompt(sampleSignals, 'BUY', 'at_all_time_low');
-    expect(p.system[0].cache_control).toEqual({ type: 'ephemeral' });
-  });
-
-  it('serializes signals in the user block as JSON', () => {
-    const p = buildVerdictPrompt(sampleSignals, 'BUY', 'at_all_time_low');
-    expect(p.user).toContain('"current_percentile": 0.05');
-    expect(p.user).toContain('"reasonKey": "at_all_time_low"');
-    expect(p.user).toContain('"tier": "BUY"');
-  });
-
-  it('system block contains hallucination guard wording', () => {
-    const p = buildVerdictPrompt(sampleSignals, 'BUY', 'at_all_time_low');
-    const sys = p.system[0].text;
-    expect(sys).toMatch(/only use values present in the signals/i);
-    expect(sys).toMatch(/do not invent/i);
-  });
-
-  it('system block declares the length limit', () => {
-    const p = buildVerdictPrompt(sampleSignals, 'BUY', 'at_all_time_low');
-    expect(p.system[0].text).toMatch(/150 char/i);
-    expect(p.maxOutputChars).toBe(150);
-  });
-
-  it('promptName is "verdict"', () => {
-    expect(buildVerdictPrompt(sampleSignals, 'BUY', 'at_all_time_low').promptName).toBe('verdict');
-  });
-});
 
 describe('buildSummaryPrompt', () => {
   it('promptName is "summary" and limit is 400 chars', () => {
@@ -67,7 +36,7 @@ describe("buildAlertCopyPrompt: the price's currency", () => {
   const base = {
     trackerName: 'Made-up kettle',
     oldPrice: 60, newPrice: 41.5,
-    reasonKey: 'at_all_time_low' as const,
+    verdict: null,
   };
   const userJson = (p: { user: string }) => JSON.parse(p.user.slice(0, p.user.lastIndexOf('}') + 1));
 
@@ -87,12 +56,32 @@ describe("buildAlertCopyPrompt: the price's currency", () => {
   });
 });
 
+describe('prompts judge a price against the usual one', () => {
+  const verdict = { tier: 'BUY' as const, reasonKey: 'below_usual' as const, reason: '28% below its usual $389.00.', usualPrice: 389 };
+  const alert = buildAlertCopyPrompt({
+    trackerId: 1, trackerName: 'Made-up drive', oldPrice: 389, newPrice: 279, signals: sampleSignals, verdict,
+  });
+
+  it.each([
+    ['summary', buildSummaryPrompt(sampleSignals, [])],
+    ['alert', alert],
+  ])('%s: has the usual price and the rule, not the rank that called it a rare low', (_name, p) => {
+    expect(p.user).toContain('"usual_price": 389');
+    expect(p.user).not.toMatch(/current_percentile|times_at_or_below_current|days_at_current_or_lower/);
+    expect(p.system[0].text).toMatch(/within 5% of usual_price is its ordinary price/);
+  });
+
+  it('the alert line gets our verdict in words', () => {
+    expect(alert.user).toContain('"our_verdict": "28% below its usual $389.00."');
+  });
+});
+
 describe('buildAlertCopyPrompt', () => {
   it('promptName is "alert" and limit is 120 chars', () => {
     const p = buildAlertCopyPrompt({
       trackerName: 'Samsung 990 Pro 4TB',
       oldPrice: 349.99, newPrice: 279,
-      signals: sampleSignals, reasonKey: 'at_all_time_low',
+      signals: sampleSignals, verdict: null,
     });
     expect(p.promptName).toBe('alert');
     expect(p.maxOutputChars).toBe(120);
@@ -103,7 +92,7 @@ describe('buildAlertCopyPrompt', () => {
       trackerId: 987654,
       trackerName: 'Samsung 990 Pro 4TB',
       oldPrice: 349.99, newPrice: 279,
-      signals: sampleSignals, reasonKey: 'at_all_time_low',
+      signals: sampleSignals, verdict: null,
     });
     expect(p.user).not.toContain('987654');
     expect(JSON.stringify(p.system)).not.toContain('987654');
@@ -113,7 +102,7 @@ describe('buildAlertCopyPrompt', () => {
     const p = buildAlertCopyPrompt({
       trackerName: 'Samsung 990 Pro 4TB',
       oldPrice: 349.99, newPrice: 279,
-      signals: sampleSignals, reasonKey: 'at_all_time_low',
+      signals: sampleSignals, verdict: null,
     });
     expect(p.user).toContain('Samsung 990 Pro 4TB');
     expect(p.user).toContain('349.99');
@@ -124,7 +113,7 @@ describe('buildAlertCopyPrompt', () => {
     const p = buildAlertCopyPrompt({
       trackerName: 'Samsung 990 Pro 4TB',
       oldPrice: 349.99, newPrice: 279,
-      signals: sampleSignals, reasonKey: 'at_all_time_low',
+      signals: sampleSignals, verdict: null,
       confidence: { level: 'HIGH', reasons: ['12-month low', 'typically holds ~5 days'] },
     });
     expect(p.user).toContain('"level": "HIGH"');
@@ -136,7 +125,7 @@ describe('buildAlertCopyPrompt', () => {
     const p = buildAlertCopyPrompt({
       trackerName: 'Samsung 990 Pro 4TB',
       oldPrice: 349.99, newPrice: 279,
-      signals: sampleSignals, reasonKey: 'at_all_time_low',
+      signals: sampleSignals, verdict: null,
     });
     expect(p.user).toContain('"confidence": null');
   });

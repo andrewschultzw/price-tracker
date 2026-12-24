@@ -146,11 +146,12 @@ describe('the currency is worked out per tracker, never per price row', () => {
       ids.push(createTracker({ name: 'Made-up item', url, user_id: user }).id);
     }
     const add = getDb().prepare(
-      `INSERT INTO price_history (tracker_id, price, currency, source, scraped_at) VALUES (?, ?, ?, 'json-ld', datetime('now', ?))`,
+      `INSERT INTO price_history (tracker_id, tracker_url_id, price, currency, source, scraped_at)
+       VALUES (?, (SELECT id FROM tracker_urls WHERE tracker_id = ?), ?, ?, 'json-ld', datetime('now', ?))`,
     );
     getDb().transaction(() => {
       for (let i = 0; i < 2000; i++) {
-        ids.forEach((id, k) => add.run(id, 10 + (i % 7), ['USD', 'GBP', 'EUR'][k], `-${i} minutes`));
+        ids.forEach((id, k) => add.run(id, id, 10 + (i % 7), ['USD', 'GBP', 'EUR'][k], `-${i} minutes`));
       }
     })();
     // The same function, counted.

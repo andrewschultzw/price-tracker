@@ -51,13 +51,24 @@ const GATES = {
 
 const DAY_MS = 86_400_000;
 
+/**
+ * The middle price of a non-empty list. With an even count, the lower of the
+ * two middle ones: an average could be a price the item never had, and the
+ * lower one never makes today's price look better than it is.
+ */
+export function middlePrice(prices: number[]): number {
+  const sorted = [...prices].sort((a, b) => a - b);
+  return sorted[Math.floor((sorted.length - 1) / 2)];
+}
+
 function windowStats(prices: number[]): WindowStats {
   if (prices.length === 0) return { min: null, max: null, median: null, points: 0 };
-  const sorted = [...prices].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  const median =
-    sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-  return { min: sorted[0], max: sorted[sorted.length - 1], median, points: sorted.length };
+  return {
+    min: Math.min(...prices),
+    max: Math.max(...prices),
+    median: middlePrice(prices),
+    points: prices.length,
+  };
 }
 
 /** Nearest-rank percentile (p in 0..100) of a non-empty array; null when empty. */
@@ -151,48 +162,42 @@ export function evaluateLowTier(
  * Suggested threshold: the 10th percentile of daily mins (90d basis with
  * all-time fallback, see computePriceStats.p10), rounded DOWN to the cent.
  * Null until the tracker has >=21 days of span — a suggestion from a week of
- * data is noise dressed as advice.
+ * data is noise dressed as advice — and unless it asks for something: at
+ * least 5% below both today's price and the usual one (else it would fire on
+ * ordinary days), and below the target the user already has.
  */
-export function suggestThreshold(stats: PriceStats): number | null {
-  if (stats.spanDays < 21 || stats.p10 === null) return null;
-  return Math.floor(stats.p10 * 100) / 100;
+export function suggestThreshold(
+  stats: PriceStats,
+  currentPrice: number | null,
+  usualPrice: number | null,
+  ownTarget: number | null,
+): number | null {
+  if (stats.spanDays < 21 || stats.p10 === null || currentPrice === null || usualPrice === null) return null;
+  const suggested = Math.floor(stats.p10 * 100) / 100;
+  if (suggested > Math.min(currentPrice, usualPrice) * 0.95) return null;
+  if (ownTarget !== null && suggested >= ownTarget) return null;
+  return suggested;
 }
 
 /**
  * Threshold staleness (spec §Phase 1, decision 7):
  *  - stale_low:  unreachable — below 95% of the all-time min with >=60d tracked
- *  - stale_high: fires trivially — at/above the 30-day median
+ *  - stale_high: fires trivially — at/above the usual price (ai/verdict.ts
+ *    usualPriceOf; null while there is too little history to say)
  */
 export function thresholdStaleness(
   threshold: number | null | undefined,
   stats: PriceStats,
+  usualPrice: number | null,
 ): ThresholdStaleness {
   if (threshold == null || threshold <= 0) return null;
   if (stats.spanDays >= 60 && stats.all.min !== null && threshold < stats.all.min * 0.95) {
     return 'stale_low';
   }
-  if (stats.w30.median !== null && threshold >= stats.w30.median) {
+  if (usualPrice !== null && threshold >= usualPrice) {
     return 'stale_high';
   }
   return null;
-}
-
-/**
- * Percentile rank of `value` among the last 90 days of daily mins: the share
- * of days strictly more expensive than `value`, inverted — "5" means cheaper
- * than 95% of tracked days. Null when there is no 90-day history.
- */
-export function percentileRank90d(
-  dailyMins: DailyMin[],
-  nowMs: number,
-  value: number,
-): number | null {
-  const prices = dailyMins
-    .filter(d => d.price > 0 && nowMs - dateToMs(d.date) <= 90 * DAY_MS)
-    .map(d => d.price);
-  if (prices.length === 0) return null;
-  const below = prices.filter(p => p < value).length;
-  return Math.round((below / prices.length) * 100);
 }
 
 const TIER_LABEL: Record<LowTier, string> = {
