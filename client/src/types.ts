@@ -143,7 +143,40 @@ export interface TrackerUrl {
   // before then), so a share link's store is the one it led to. '' when the
   // page couldn't be keyed.
   page_key?: string | null;
+  // A changed link the patient browser hasn't read yet.
+  new_link_waiting?: boolean;
 }
+
+// Changing a store's link (server/src/db/link-change.ts).
+export interface NewLink { url: string; condition: TrackerUrlCondition }
+
+export interface LinkReading {
+  name: string | null;
+  // Null: out of stock.
+  price: number | null;
+  currency: string;
+  url: string;
+}
+
+export interface LinkCheck {
+  // Null: the patient browser reads this store, so nothing was read yet.
+  reading: LinkReading | null;
+  // The item had this page before; its prices from then come back.
+  was_here: boolean;
+  // This store's link before a change: the history goes back to it, too.
+  goes_back: boolean;
+  at_target: boolean;
+  // Whether prices with the chosen label count for the item.
+  counts: boolean;
+  // Changing it switches "count every condition" on.
+  turns_on: boolean;
+}
+
+export type LinkChange =
+  // `added`: put next to the old link, which stays (the patient browser's stores).
+  | { changed: true; added: boolean; stores: TrackerUrl[] }
+  // The page isn't what was confirmed any more: ask again.
+  | { changed: false; check: LinkCheck };
 
 // How "Check now" went at each store, by id: read now, failed, put off (the
 // store asked us to slow down), or asked for (the patient browser). Left out
@@ -158,6 +191,10 @@ export interface PriceRecord {
   // The URL of the seller that produced this price. Nullable for pre-migration
   // rows. Used by the PriceChart to color-code per-seller lines.
   seller_url?: string | null;
+  // Read before its store's link was changed: that store's link now.
+  replaced_by_url?: string | null;
+  // The key of the page it was read on, e.g. "shop.example/lamp".
+  page_key?: string | null;
   price: number;
   currency: string;
   // The store's label now, or a removed store's when it was removed.

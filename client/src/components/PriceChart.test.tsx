@@ -55,6 +55,15 @@ describe('the time line', () => {
   });
 });
 
+it('marks where the link was changed, with room for the words', () => {
+  const c = draw([...readings(20, null, { step: 24 }).map(r => ({ ...r, replaced_by_url: A })), ...readings(2, A, { step: 24, from: 480 })]);
+  expect(xs(c)[0]).toHaveLength(22);
+  const label = [...c.querySelectorAll('text')].find(t => t.textContent === 'Link changed')!;
+  // Near the right edge, so it ends there.
+  expect(label.getAttribute('text-anchor')).toBe('end');
+  expect(draw(readings(20, A)).textContent).not.toContain('Link changed');
+});
+
 describe('the target', () => {
   it.each([[49], [50], [51], [52.9], [53]])('at %d, its label starts inside the chart', target => {
     const c = draw(readings(20, A), target);

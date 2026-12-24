@@ -1,0 +1,1 @@
+You can now change a store's link when its page has moved or stopped working. We read the new page first and show it next to the old one, and you confirm it's the same product. The item keeps its price history, target and lists, and no alert is sent for the change.

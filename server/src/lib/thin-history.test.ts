@@ -65,4 +65,13 @@ describe('thinHistory', () => {
     expect(thin).toContain(rows[999]);
     expect(thin.length).toBeLessThan(100);
   });
+
+  it("readings from before a link change are thinned with their store's, as the one line they are drawn as", () => {
+    const NOW = 'https://b.example/lamp';
+    const row = (i: number, more: object) => ({ id: i, price: 50, scraped_at: at(i), seller_url: null as string | null, ...more });
+    const before = Array.from({ length: 600 }, (_, i) => row(i, { replaced_by_url: NOW }));
+    const own = Array.from({ length: 600 }, (_, i) => row(600 + i, { seller_url: NOW }));
+    // A flat line keeps one point of each of its 200 slices, and the newest 50: two lines would keep 400.
+    expect(thinHistory([...before, ...own]).length).toBeLessThanOrEqual(260);
+  });
 });

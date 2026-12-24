@@ -8,9 +8,9 @@ const p = (kind: ProblemKind, more: Partial<StoreProblem> = {}): StoreProblem =>
 const all = KINDS.flatMap(k => [p(k), p(k, { needs_you: false })])
 
 describe('the words for a store that cannot be read', () => {
-  it('never use our own terms, or mention a new link (there is no such thing yet)', () => {
+  it('never use our own terms', () => {
     for (const one of all) {
-      expect(`${problemText(one)} ${problemShort(one)}`).not.toMatch(/dormant|scrape|backoff|captcha|paste|new link|undefined/i)
+      expect(`${problemText(one)} ${problemShort(one)}`).not.toMatch(/dormant|scrape|backoff|captcha|undefined/i)
     }
   })
 
@@ -21,11 +21,11 @@ describe('the words for a store that cannot be read', () => {
     }
   })
 
-  it('offer another store first, and trying again last where a store turns us away', () => {
-    expect(problemActions(p('blocked', { retries: false }))).toEqual(['add', 'stop', 'try'])
-    expect(problemActions(p('captcha'))).toEqual(['add', 'stop', 'try'])
-    expect(problemActions(p('listing_gone'))).toEqual(['add', 'try', 'stop'])
-    expect(problemActions(p('not_allowed'))).toEqual(['add', 'stop'])
+  it('offer a new link first, and trying again last where a store turns us away', () => {
+    expect(problemActions(p('blocked', { retries: false }))).toEqual(['link', 'stop', 'try'])
+    expect(problemActions(p('captcha'))).toEqual(['link', 'stop', 'try'])
+    expect(problemActions(p('listing_gone'))).toEqual(['link', 'try', 'stop'])
+    expect(problemActions(p('not_allowed'))).toEqual(['link', 'stop'])
   })
 })
 

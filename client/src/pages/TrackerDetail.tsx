@@ -1,7 +1,7 @@
-import { Fragment, lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useParams, useNavigate, useLocation, Link } from 'react-router-dom'
-import { ArrowLeft, Bell, ExternalLink, RefreshCw, Play, Pencil, Plus, X, Store, Users, TrendingDown, Zap, ShoppingBag } from 'lucide-react'
+import { ArrowLeft, Bell, ExternalLink, RefreshCw, Play, Pencil, Plus, Link2, X, Store, Users, TrendingDown, Zap, ShoppingBag } from 'lucide-react'
 import {
   getTracker, getPriceHistory, checkTracker, updateTracker,
   getTrackerStats, getNotificationHistory,
@@ -12,12 +12,13 @@ import {
 } from '../api'
 import type { HttpError, NotificationHistoryRow } from '../api'
 import { currencyFor, formatMoney, sellerCurrency } from '../lib/money'
-import type { StoreChecks, Tracker, TrackerUrl, TrackerUrlCondition, PriceRecord, Overlap, Purchase } from '../types'
+import type { NewLink, StoreChecks, Tracker, TrackerUrl, TrackerUrlCondition, PriceRecord, Overlap, Purchase } from '../types'
 import { AlertList } from '../components/AlertList'
 import { AlertSetupCard } from '../components/AlertSetupCard'
 import { MoreTools } from '../components/MoreTools'
 import { PriceFacts } from '../components/PriceFacts'
 import { TargetSettings } from '../components/TargetSettings'
+import { ChangeLinkModal } from '../components/ChangeLinkModal'
 import { WhatCounts } from '../components/WhatCounts'
 import { CONDITION_LABELS, conditionCounts, noNewPriceReason, noPriceTitle, priceLabel } from '../lib/condition'
 import { doorbusterState } from '../lib/doorbuster'
@@ -80,6 +81,10 @@ export default function TrackerDetail() {
   // failed one never holds up or hides the rest.
   const [chart, setChart] = useState<{ trackerId: number; range: string; prices: PriceRecord[] } | null>(null)
   const [chartError, setChartError] = useState<string | null>(null)
+  // The store whose link is being changed, and the last change made here.
+  const [linkOf, setLinkOf] = useState<TrackerUrl | null>(null)
+  const [linkBack, setLinkBack] = useState<NewLink | undefined>()
+  const [linkChanged, setLinkChanged] = useState<{ old: NewLink; storeId?: number; added: boolean } | null>(null)
   const [allTimeLow, setAllTimeLow] = useState<{ price: number; at: string } | null>(null)
   const [alerts, setAlerts] = useState<NotificationHistoryRow[]>([])
   const [range, setRange] = useState('30d')
@@ -118,6 +123,9 @@ export default function TrackerDetail() {
     setChartError(null)
     setEditing(false)
     setTurnedOn(false)
+    setLinkOf(null)
+    setLinkBack(undefined)
+    setLinkChanged(null)
   }, [trackerId])
   // How a check went is news until the item is left, paused or resumed.
   const paused = tracker?.status === 'paused'
@@ -195,6 +203,8 @@ export default function TrackerDetail() {
   /** After something changed: the whole page. */
   const reload = async () => { await Promise.all([load(), loadChart()]) }
 
+  const closeLink = useCallback(() => { setLinkOf(null); setLinkBack(undefined) }, [])
+
   /** After what counts changed: the usual and lowest prices too, even when the price is the same. */
   const reloadCounted = async (justTurnedOn: boolean) => {
     // Another item is open by now: this one has nothing left to show.
@@ -257,7 +267,7 @@ export default function TrackerDetail() {
   }
 
   const handleDeleteSeller = async (sellerId: number) => {
-    if (!confirm("Remove this store? Its past prices are kept, without the store's name.")) return
+    if (!confirm("Remove this store? Its past prices are kept, without the store's name, but no longer count towards the item's usual and lowest price. If you changed its link before, that goes for the old link's prices too. If that change was a mistake, change the link back instead.")) return
     setSellerError(null)
     try {
       const updated = await deleteTrackerUrl(trackerId, sellerId)
@@ -304,7 +314,8 @@ export default function TrackerDetail() {
         console.error('Could not load the public page link', err)
         setPublicSlug(null)
       })
-  }, [trackerId])
+    // A changed link can be another page's.
+  }, [trackerId, linkChanged])
 
   const handleCheck = async () => {
     const failing = sellers.filter(s => !!s.problem || s.status !== 'active' || s.consecutive_failures > 0).map(s => s.id)
@@ -444,14 +455,17 @@ export default function TrackerDetail() {
           : !sellers.some(s => checkedNow[s.id]) ? null // nothing below says how it went
             : `${sellers.some(s => checkedNow[s.id] === 'read' || checkedNow[s.id] === 'failed') ? 'We tried just now. ' : ''}How it went is next to each store, below.`
   const itemActions = (kinds: ProblemAction[]) => kinds.map(kind => ({
+    link: { kind, label: 'Paste a new link', run: () => setLinkOf(sellers[0]) },
     add: { kind, label: 'Add a store', run: addAnotherStore },
     try: { kind, label: 'Try now', run: handleCheck },
     stop: { kind, label: 'Stop tracking', run: stopTracking },
   }[kind]))
   // With other stores listed, "stop" is taking this one off.
-  const storeActions = (s: TrackerUrl, kinds: ProblemAction[]) => kinds.filter(k => k !== 'add').map(kind =>
+  const storeActions = (s: TrackerUrl, kinds: ProblemAction[]) => kinds.map(kind =>
     kind === 'try' ? { kind, label: 'Try now', run: handleCheck }
+      : kind === 'link' ? { kind, label: 'Paste a new link', run: () => setLinkOf(s) }
       : { kind, label: 'Remove this store', run: () => handleDeleteSeller(s.id) })
+  const changedStore = linkChanged && sellers.find(s => s.id === linkChanged.storeId)
   const problem = tracker.problem
   // Also when only a store that doesn't count asks for something.
   const needsYou = !!problem?.needs_you || (!!problem && sellers.some(s => s.problem?.needs_you))
@@ -475,6 +489,29 @@ export default function TrackerDetail() {
       {sharedDuplicate && (
         <div className="bg-primary/10 border border-primary/30 text-primary rounded-lg px-4 py-2 mb-4 text-sm">
           You&apos;re already tracking this product — the shared link matched this tracker.
+        </div>
+      )}
+
+      {linkChanged && (
+        <div role="status" className="bg-success/10 border border-success/30 text-text rounded-lg px-4 py-3 mb-4 text-sm">
+          {linkChanged.added
+            ? "The new link was added and is waiting for its first check. The old link stays until you remove it."
+            : (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <span>The link was changed.{changedStore && ' Was that a mistake?'}</span>
+                {changedStore && (
+                  <>
+                    <button
+                      onClick={() => { setLinkBack(linkChanged.old); setLinkOf(changedStore) }}
+                      className="px-3 py-1.5 bg-surface border border-border hover:bg-surface-hover text-text rounded-lg text-sm font-medium transition-colors"
+                    >
+                      Change it back
+                    </button>
+                    <span className="text-text-muted break-all">{linkChanged.old.url}</span>
+                  </>
+                )}
+              </div>
+            )}
         </div>
       )}
 
@@ -755,9 +792,10 @@ export default function TrackerDetail() {
                 const host = getHostname(s.url)
                 // One store: the notice at the top says it.
                 const explain = sellers.length > 1 ? s.problem : null
+                const waiting = !s.problem && s.new_link_waiting
                 return (
                   <Fragment key={s.id}>
-                  <tr className={explain ? '' : 'border-b border-border/50'}>
+                  <tr className={explain || waiting ? '' : 'border-b border-border/50'}>
                     <td className="py-2 pr-2 min-w-0">
                       <SafeLink
                         href={s.url}
@@ -812,6 +850,8 @@ export default function TrackerDetail() {
                         <span className={`text-xs ${s.problem.needs_you ? 'text-danger' : 'text-text-muted'}`}>
                           {s.problem.kind === 'unknown' ? 'Not working' : FAILURE_KIND_LABELS[s.problem.kind]}
                         </span>
+                      ) : waiting ? (
+                        <span className="text-text-muted text-xs">Waiting</span>
                       ) : sellers.length > 1 && checkedNow?.[s.id] ? (
                         <span className="text-text-muted text-xs">{storeResult(s)}</span>
                       ) : stopped ? (
@@ -823,7 +863,15 @@ export default function TrackerDetail() {
                         <span className="text-text-muted text-xs">Active</span>
                       )}
                     </td>
-                    <td className="py-2 text-right">
+                    <td className="py-2 text-right whitespace-nowrap">
+                      <button
+                        onClick={() => setLinkOf(s)}
+                        aria-label={`Change the link to ${host}`}
+                        title="Change link"
+                        className="p-1 rounded text-text-muted hover:text-text hover:bg-surface-hover transition-colors"
+                      >
+                        <Link2 className="w-4 h-4" />
+                      </button>
                       <button
                         onClick={() => handleDeleteSeller(s.id)}
                         disabled={sellers.length <= 1}
@@ -847,6 +895,15 @@ export default function TrackerDetail() {
                             tried={storeResult(s)}
                           />
                         </div>
+                      </td>
+                    </tr>
+                  )}
+                  {waiting && (
+                    <tr className="border-b border-border/50">
+                      <td colSpan={6} className="pb-3">
+                        <p className="sticky left-0 max-w-[calc(100vw-4.5rem)] text-text-muted text-xs">
+                          Waiting for its first check.{sellers.length === 2 && ' The other link stays until you remove it.'}{sellers.length > 2 && ' The other links stay until you remove them.'}
+                        </p>
                       </td>
                     </tr>
                   )}
@@ -948,6 +1005,30 @@ export default function TrackerDetail() {
         onChanged={load}
         onDeleted={() => navigate('/')}
       />
+
+      {linkOf && (
+        <ChangeLinkModal
+          tracker={tracker}
+          store={linkOf}
+          back={linkBack}
+          onClose={closeLink}
+          onChanged={(change, justTurnedOn) => {
+            // Another item is open by now: this change is not its.
+            if (showing.current.trackerId !== trackerId) return
+            closeLink()
+            setLinkChanged({
+              old: { url: linkOf.url, condition: linkOf.condition },
+              // It has the old store's place.
+              storeId: change.stores.find(s => s.position === linkOf.position)?.id,
+              added: change.added,
+            })
+            // The check before it was of the old link.
+            setLastCheck(null)
+            setSellers(change.stores)
+            reloadCounted(justTurnedOn)
+          }}
+        />
+      )}
 
       {showPurchaseModal && (
         <PurchaseModal

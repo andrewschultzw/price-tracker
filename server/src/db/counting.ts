@@ -8,9 +8,10 @@
  * count too. Stores that don't count are still checked and shown, labelled.
  *
  * A reading follows its store's label as it is now, so correcting a label
- * corrects that store's past too. A removed store's readings keep the label
- * it had when it was removed (price_history.condition); NULL there is a store
- * removed before migration v48, counted as new.
+ * corrects that store's past too. The readings of a store that was removed,
+ * or whose link was changed, keep the label it had then
+ * (price_history.condition); NULL there is a store removed before migration
+ * v48, counted as new.
  */
 import { currencyFor } from '../lib/currency.js';
 import { getDb } from './connection.js';
@@ -29,10 +30,34 @@ export const storeCountsSql = (store: string, tracker: string): string =>
   `(${store}.condition = 'new' OR ${tracker}.count_all_conditions IS 1)`;
 
 /**
- * SQL condition: a price_history row (by alias) counts for its item. The
- * stores that don't count are listed once per query, not looked up per row.
+ * SQL condition: a price_history row (by alias) counts for its item. Its
+ * label counts, and it was read at a store the item has: on its link, or on
+ * one it had before (price_history.replaced_link: the same product, so its
+ * past goes on under the new link). A removed store's don't count, unless the
+ * item has no store rows at all.
  */
-export const readingCountsSql = (p: string): string => `(CASE
+export const readingCountsSql = (p: string): string => `(${labelCountsSql(p)}
+    AND (${p}.tracker_url_id IS NOT NULL OR ${p}.replaced_link IS NOT NULL
+      OR NOT EXISTS (SELECT 1 FROM tracker_urls ps WHERE ps.tracker_id = ${p}.tracker_id)))`;
+
+/**
+ * SQL condition: a price_history row (by alias) wasn't read on a link its
+ * owner took back (replaced_links with no store). That was another product,
+ * so nothing about the item's prices goes by it.
+ */
+export const sameProductSql = (p: string): string => `(${p}.replaced_link IS NULL
+    OR ${p}.replaced_link NOT IN (SELECT id FROM replaced_links WHERE store_id IS NULL))`;
+
+/**
+ * SQL condition: the label a price_history row (by alias) was read under
+ * counts, whether or not its store is still there. Used by itself only for
+ * what a removal must not change: record-low alerts (a store going doesn't
+ * make an ordinary price a record), how sure the AI's verdict is (which
+ * channels get an alert), and the first price a purchase is measured from.
+ * The stores that don't count are listed once per query, not looked up per
+ * row.
+ */
+export const labelCountsSql = (p: string): string => `(${sameProductSql(p)} AND CASE
     WHEN ${p}.tracker_url_id IS NOT NULL THEN ${p}.tracker_url_id NOT IN (
       SELECT us.id FROM tracker_urls us JOIN trackers ut ON ut.id = us.tracker_id WHERE NOT ${storeCountsSql('us', 'ut')})
     WHEN COALESCE(${p}.condition, 'new') = 'new' THEN 1

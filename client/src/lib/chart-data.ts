@@ -44,6 +44,8 @@ export interface ChartData {
   /** True if all rows came from the same seller (or no seller info at all).
    * When true, the chart can fall back to its single-line rendering. */
   isSingleSeller: boolean
+  /** When the first price was read after a store's link was changed. */
+  linkChanges: string[]
 }
 
 // Palette picked for dark-theme readability and distinctiveness. Order
@@ -82,29 +84,53 @@ function sellerKeyFor(url: string): string {
 }
 
 /**
+ * The line a reading is on, null if it has no store. What was read before a
+ * store's link was changed is on that store's line, unless it was read under
+ * another label: then it has a line of its own.
+ */
+function lineOf(r: PriceRecord): { key: string; url: string } | null {
+  const url = r.seller_url ?? r.replaced_by_url
+  if (!url) return null
+  return { key: sellerKeyFor(url) + (r.condition && r.condition !== 'new' ? `_${r.condition}` : ''), url }
+}
+
+function linkChangesIn(records: PriceRecord[]): string[] {
+  const lastBefore = new Map<string, string>()
+  for (const r of records) {
+    if (r.replaced_by_url && r.scraped_at > (lastBefore.get(r.replaced_by_url) ?? '')) lastBefore.set(r.replaced_by_url, r.scraped_at)
+  }
+  return [...lastBefore].flatMap(([url, last]) =>
+    records.filter(r => r.seller_url === url && r.scraped_at >= last).map(r => r.scraped_at).sort().slice(0, 1))
+}
+
+/**
  * Reshape a long-format price history into wide format for recharts. Pure
  * function, fully tested.
  */
 export function buildChartData(records: PriceRecord[]): ChartData {
   if (records.length === 0) {
-    return { rows: [], sellers: [], isSingleSeller: true }
+    return { rows: [], sellers: [], isSingleSeller: true, linkChanges: [] }
   }
 
   // Unique sellers in first-seen order so the legend shows them in a
   // stable sequence (primary / first-added first).
   const sellerByKey = new Map<string, SellerMeta>()
+  const named = new Set<string>()
   for (const r of records) {
-    const url = r.seller_url
-    if (!url) continue
-    const key = sellerKeyFor(url)
-    if (!sellerByKey.has(key)) {
-      sellerByKey.set(key, {
-        key,
-        label: [hostnameOf(url), priceLabel(r.condition)].filter(Boolean).join(', '),
-        url,
-        color: SELLER_COLORS[sellerByKey.size % SELLER_COLORS.length],
-      })
+    const line = lineOf(r)
+    if (!line) continue
+    const { key, url } = line
+    // Named after the store as it is now; after the page the prices were read
+    // on if every one is from before the change.
+    const host = r.seller_url ? hostnameOf(url) : r.page_key ? hostnameOf(`https://${r.page_key}`) : hostnameOf(url)
+    const label = [host, priceLabel(r.condition)].filter(Boolean).join(', ')
+    const seen = sellerByKey.get(key)
+    if (!seen) {
+      sellerByKey.set(key, { key, label, url, color: SELLER_COLORS[sellerByKey.size % SELLER_COLORS.length] })
+    } else if (r.seller_url && !named.has(key)) {
+      seen.label = label
     }
+    if (r.seller_url) named.add(key)
   }
   const sellers = Array.from(sellerByKey.values())
 
@@ -125,9 +151,9 @@ export function buildChartData(records: PriceRecord[]): ChartData {
     for (const s of sellers) {
       if (!(s.key in row)) row[s.key] = null
     }
-    if (r.seller_url) {
-      const key = sellerKeyFor(r.seller_url)
-      row[key] = r.price
+    const line = lineOf(r)
+    if (line) {
+      row[line.key] = r.price
     } else if (sellers.length === 0) {
       // Legacy pre-multi-seller rows without seller_url — stash under a
       // generic key so the fallback single-line rendering still works.
@@ -143,5 +169,5 @@ export function buildChartData(records: PriceRecord[]): ChartData {
     String(a.scraped_at).localeCompare(String(b.scraped_at)),
   )
 
-  return { rows, sellers, isSingleSeller }
+  return { rows, sellers, isSingleSeller, linkChanges: linkChangesIn(records) }
 }

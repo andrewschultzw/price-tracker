@@ -118,11 +118,11 @@ async function failure(res: Response): Promise<HttpError> {
       && window.location.pathname !== CHANGE_PASSWORD_PATH) {
     window.location.href = CHANGE_PASSWORD_PATH;
   }
-  return httpError(replyText(body, res.status), res.status);
+  return Object.assign(httpError(replyText(body, res.status), res.status), typeof body?.code === 'string' ? { code: body.code } : {});
 }
 
-/** An Error from request(), carrying the HTTP status. */
-export type HttpError = Error & { status?: number };
+/** An Error from request(), carrying the HTTP status, and the reply's code if it has one. */
+export type HttpError = Error & { status?: number; code?: string };
 
 function httpError(message: string, status: number): HttpError {
   return Object.assign(new Error(message), { status });
@@ -430,7 +430,7 @@ export const markNotificationsRead = () =>
   request<{ marked: number }>('/notifications/mark-read', { method: 'POST' })
 
 // Seller URLs (tracker_urls)
-import type { TrackerUrl } from './types'
+import type { LinkChange, LinkCheck, LinkReading, NewLink, TrackerUrl } from './types'
 export const getTrackerUrls = (trackerId: number) =>
   request<TrackerUrl[]>(`/trackers/${trackerId}/urls`);
 export const addTrackerUrl = (
@@ -450,6 +450,16 @@ export const updateTrackerUrlCondition = (
 ) =>
   request<void>(`/trackers/${trackerId}/urls/${urlId}`, {
     method: 'PATCH', body: JSON.stringify({ condition }),
+  });
+/** Have the server read a new link for a store. Changes nothing. */
+export const checkNewLink = (trackerId: number, urlId: number, link: NewLink) =>
+  request<LinkCheck>(`/trackers/${trackerId}/urls/${urlId}/link/check`, {
+    method: 'POST', body: JSON.stringify(link),
+  });
+/** Change a store's link. `seen`: what the page showed; if the server has read something else, nothing changes and it is asked again. */
+export const changeLink = (trackerId: number, urlId: number, link: NewLink, seen: LinkReading | null) =>
+  request<LinkChange>(`/trackers/${trackerId}/urls/${urlId}/link`, {
+    method: 'POST', body: JSON.stringify({ ...link, seen }),
   });
 
 // Settings

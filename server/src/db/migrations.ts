@@ -1711,6 +1711,25 @@ const migrations: Migration[] = [
       add('price_history', 'condition', 'TEXT');
     },
   },
+  {
+    version: 49,
+    description: "replaced_links, and price_history.replaced_link: the link a price was read on before its store's link was changed",
+    up: () => {
+      // The table is schema.ts's. Here one empty column; no row is written.
+      // What goes when a store, an item or an account is deleted is the
+      // foreign keys' doing, so an older build does it too. The index is for
+      // that: without it, each line that goes reads every price.
+      // Idempotent: some migration tests re-run later migrations, and some
+      // have only part of the schema.
+      const db = getDb();
+      const cols = (db.pragma('table_info(price_history)') as { name: string }[]).map(c => c.name);
+      if (cols.length === 0) return;
+      if (!cols.includes('replaced_link')) {
+        db.prepare('ALTER TABLE price_history ADD COLUMN replaced_link INTEGER REFERENCES replaced_links(id) ON DELETE SET NULL').run();
+      }
+      db.prepare('CREATE INDEX IF NOT EXISTS idx_price_history_replaced_link ON price_history(replaced_link) WHERE replaced_link IS NOT NULL').run();
+    },
+  },
 ];
 
 /**

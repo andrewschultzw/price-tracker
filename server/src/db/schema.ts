@@ -139,7 +139,27 @@ export function initializeSchema(): void {
       key_rule INTEGER,
       -- The label of a store that was removed, written when it is removed
       -- (migration v48). NULL while the store exists: its own label counts.
-      condition TEXT
+      condition TEXT,
+      -- The link it was read on, when its store's link was changed since
+      -- (migration v49, which also makes the index). tracker_url_id is NULL
+      -- then.
+      replaced_link INTEGER REFERENCES replaced_links(id) ON DELETE SET NULL
+    );
+
+    -- Links that were changed for another (migration v49; db/link-change.ts).
+    -- The addresses are the item owner's: no other view shows them.
+    CREATE TABLE IF NOT EXISTS replaced_links (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      tracker_id INTEGER NOT NULL REFERENCES trackers(id) ON DELETE CASCADE,
+      -- The address, page and label its store had.
+      url TEXT NOT NULL,
+      page_key TEXT,
+      condition TEXT NOT NULL,
+      -- The store that has its place now: what was read on this link counts
+      -- (db/counting.ts). Removing that store removes the line, and the
+      -- readings are a removed store's. NULL: its owner went back to an
+      -- earlier link, so this one was a mistake and never counts.
+      store_id INTEGER REFERENCES tracker_urls(id) ON DELETE CASCADE
     );
 
     CREATE INDEX IF NOT EXISTS idx_price_history_tracker_id ON price_history(tracker_id);
