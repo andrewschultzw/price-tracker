@@ -1,4 +1,4 @@
-import { Router, type Request, type Response } from 'express';
+import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import {
   upsertWebPushSubscription,
@@ -9,7 +9,9 @@ import {
 import { deriveDeviceLabel } from '../lib/device-label.js';
 import { logger } from '../logger.js';
 import { asyncRoute } from '../lib/http-errors.js';
-import { assertAllowedUrl, EgressBlockedError, NOT_ALLOWED, policyForRole } from '../net/egress.js';
+import { assertAllowedUrl, EgressBlockedError, NOT_ALLOWED, policyForRole, withEgressPolicy } from '../net/egress.js';
+import { testLimits } from '../notifications/test-limits.js';
+import { sendWebPushTest } from '../notifications/web-push.js';
 
 const router = Router();
 
@@ -98,6 +100,23 @@ router.get('/devices', (req: Request, res: Response) => {
     last_used_at: s.last_used_at,
   })));
 });
+
+// POST /api/web-push/subscriptions/:id/test: a test notification to one of
+// the user's own devices. Limited like test emails.
+router.post('/subscriptions/:id/test', (req: Request, res: Response, next: NextFunction) => {
+  const sub = getWebPushSubscriptionById(Number(req.params.id));
+  if (!sub || sub.user_id !== req.user!.userId) {
+    res.status(404).json({ error: 'not_found' });
+    return;
+  }
+  next();
+}, ...testLimits('push'), asyncRoute(async (req: Request, res: Response) => {
+  const result = await withEgressPolicy(
+    policyForRole(req.user?.role),
+    () => sendWebPushTest(Number(req.params.id), req.user!.userId),
+  );
+  res.json({ success: result.ok, error: result.error });
+}));
 
 // DELETE /api/web-push/subscriptions/:id
 router.delete('/subscriptions/:id', (req: Request, res: Response) => {

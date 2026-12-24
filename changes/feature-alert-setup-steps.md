@@ -1,0 +1,1 @@
+Settings now shows iPhone and iPad users how to get notifications: add Price Tracker to the Home Screen first. "Send a test" checks that notifications work on your device. You can send up to five test emails and five test notifications an hour.

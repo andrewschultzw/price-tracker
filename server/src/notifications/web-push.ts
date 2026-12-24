@@ -1,12 +1,14 @@
 // server/src/notifications/web-push.ts
+import { randomUUID } from 'crypto';
 import webpush from 'web-push';
 import {
   getActiveWebPushSubscriptionsForUser,
+  getWebPushSubscriptionById,
   deleteWebPushSubscriptionByEndpoint,
   updateWebPushLastUsedAt,
 } from '../db/queries.js';
 import { logger } from '../logger.js';
-import type { Tracker, TrackerUrlCondition } from '../db/queries.js';
+import type { Tracker, TrackerUrlCondition, WebPushSubscriptionRecord } from '../db/queries.js';
 import type { Confidence } from '../ai/confidence.js';
 import type { Project, BasketState, BasketMember } from '../projects/types.js';
 import { formatPriceWithCondition } from './condition-label.js';
@@ -49,6 +51,43 @@ interface PushPayload {
   tag: string;
 }
 
+/** Send to one device. 'gone': the browser dropped its subscription, so its row was removed. */
+async function sendToDevice(sub: WebPushSubscriptionRecord, body: string): Promise<'sent' | 'gone' | 'failed'> {
+  const subscription = {
+    endpoint: sub.endpoint,
+    keys: { p256dh: sub.p256dh_key, auth: sub.auth_key },
+  };
+  const startMs = Date.now();
+  try {
+    // The VAPID token must not travel in clear (web-push's own sender was
+    // https-only; new subscriptions must be https, older rows may not be).
+    if (!sub.endpoint.startsWith('https://')) throw new Error('push endpoint is not https');
+    // Push endpoints are user-supplied: only where the user may send (net/egress.ts).
+    await sendPush(subscription, body, currentEgressPolicy());
+    updateWebPushLastUsedAt(sub.id);
+    logger.info({
+      user_id: sub.user_id, subscription_id: sub.id, status: 'ok',
+      endpoint_host: new URL(sub.endpoint).hostname,
+      latency_ms: Date.now() - startMs,
+    }, 'web_push_send');
+    return 'sent';
+  } catch (err) {
+    const wpe = err as WebPushError;
+    const status = wpe.statusCode;
+    if (status === 410 || status === 404) {
+      deleteWebPushSubscriptionByEndpoint(sub.endpoint);
+      logger.info({
+        user_id: sub.user_id, subscription_id: sub.id, status,
+      }, 'web_push_subscription_stale');
+      return 'gone';
+    }
+    logger.warn({
+      user_id: sub.user_id, subscription_id: sub.id, status, err: String(err),
+    }, 'web_push_send_failed');
+    return 'failed';
+  }
+}
+
 async function dispatchToAllSubs(userId: number, payload: PushPayload): Promise<boolean> {
   if (!configureVapid()) return false;
 
@@ -56,44 +95,35 @@ async function dispatchToAllSubs(userId: number, payload: PushPayload): Promise<
   if (subs.length === 0) return false;
 
   const body = JSON.stringify(payload);
-  // Push endpoints are user-supplied: only where the user may send (net/egress.ts).
-  const egress = currentEgressPolicy();
-  const results = await Promise.allSettled(subs.map(async (sub) => {
-    const subscription = {
-      endpoint: sub.endpoint,
-      keys: { p256dh: sub.p256dh_key, auth: sub.auth_key },
-    };
-    const startMs = Date.now();
-    try {
-      // The VAPID token must not travel in clear (web-push's own sender was
-      // https-only; new subscriptions must be https, older rows may not be).
-      if (!sub.endpoint.startsWith('https://')) throw new Error('push endpoint is not https');
-      await sendPush(subscription, body, egress);
-      updateWebPushLastUsedAt(sub.id);
-      logger.info({
-        user_id: userId, subscription_id: sub.id, status: 'ok',
-        endpoint_host: new URL(sub.endpoint).hostname,
-        latency_ms: Date.now() - startMs,
-      }, 'web_push_send');
-      return true;
-    } catch (err) {
-      const wpe = err as WebPushError;
-      const status = wpe.statusCode;
-      if (status === 410 || status === 404) {
-        deleteWebPushSubscriptionByEndpoint(sub.endpoint);
-        logger.info({
-          user_id: userId, subscription_id: sub.id, status,
-        }, 'web_push_subscription_stale');
-      } else {
-        logger.warn({
-          user_id: userId, subscription_id: sub.id, status, err: String(err),
-        }, 'web_push_send_failed');
-      }
-      return false;
-    }
-  }));
+  const results = await Promise.allSettled(subs.map(sub => sendToDevice(sub, body)));
+  return results.some(r => r.status === 'fulfilled' && r.value === 'sent');
+}
 
-  return results.some(r => r.status === 'fulfilled' && r.value === true);
+/**
+ * A test notification to one of the user's own devices, in our own fixed
+ * words. ok: the push service took it, which doesn't say it was shown.
+ */
+export async function sendWebPushTest(deviceId: number, userId: number): Promise<{ ok: boolean; error?: string }> {
+  const sub = getWebPushSubscriptionById(deviceId);
+  if (!sub || sub.user_id !== userId) {
+    return { ok: false, error: 'Notifications are no longer on for this device. Turn them on again.' };
+  }
+  if (!configureVapid()) return { ok: false, error: "Browser notifications aren't set up on this server." };
+  const result = await sendToDevice(sub, JSON.stringify({
+    title: 'Price Tracker test',
+    body: 'Notifications work on this device.',
+    url: '/settings',
+    // A new tag each time: a second notification with the same one replaces
+    // the first without a sound.
+    tag: `test-${randomUUID()}`,
+  } satisfies PushPayload));
+  if (result === 'sent') return { ok: true };
+  return {
+    ok: false,
+    error: result === 'gone'
+      ? 'This device no longer accepts our notifications. Turn them on again.'
+      : 'The test could not be sent. Please try again later.',
+  };
 }
 
 export async function sendWebPushPriceAlert(

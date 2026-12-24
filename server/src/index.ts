@@ -1,5 +1,5 @@
 import { dirname, resolve } from 'path';
-import { config, isWebPushConfigured } from './config.js';
+import { config, missingEmailSettings, missingWebPushSettings } from './config.js';
 import { initializeSchema } from './db/schema.js';
 import { closeDb } from './db/connection.js';
 import { generateSetupToken } from './routes/auth.js';
@@ -53,9 +53,10 @@ const app = createApp();
 
 const server = app.listen(config.port, () => {
   logger.info(`Price Tracker running on port ${config.port}`);
-  if (!isWebPushConfigured()) {
-    logger.warn({}, 'web_push_vapid_missing — set WEB_PUSH_VAPID_PUBLIC_KEY / WEB_PUSH_VAPID_PRIVATE_KEY / WEB_PUSH_SUBJECT to enable the web push channel');
-  }
+  const missingPush = missingWebPushSettings();
+  if (missingPush.length > 0) logger.warn({ missing: missingPush }, 'Push notifications are off: settings missing');
+  const missingEmail = missingEmailSettings();
+  if (missingEmail.length > 0) logger.warn({ missing: missingEmail }, 'Email is off: settings missing');
   logBrowserBoxSettings();
   startScheduler();
   startBackfillCron();

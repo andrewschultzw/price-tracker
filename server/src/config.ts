@@ -151,7 +151,15 @@ if (config.isProduction && !process.env.JWT_SECRET) {
  * by the Settings UI to decide whether to expose the email card.
  */
 export function isEmailConfigured(): boolean {
-  return !!(config.smtpHost && config.smtpPort && config.smtpUser && config.smtpPass && config.smtpFrom);
+  return missingEmailSettings().length === 0;
+}
+
+/** The names of the settings email still needs. Names only, never a value. */
+export function missingEmailSettings(): string[] {
+  return Object.entries({
+    SMTP_HOST: config.smtpHost, SMTP_PORT: config.smtpPort, SMTP_USER: config.smtpUser,
+    SMTP_PASS: config.smtpPass, SMTP_FROM: config.smtpFrom,
+  }).filter(([, value]) => !value).map(([name]) => name);
 }
 
 /**
@@ -162,7 +170,16 @@ export function isEmailConfigured(): boolean {
  * use this helper.
  */
 export function isWebPushConfigured(): boolean {
-  return !!(config.webPushVapidPublic && config.webPushVapidPrivate && config.webPushSubject);
+  return missingWebPushSettings().length === 0;
+}
+
+/** The names of the settings push still needs. Names only, never a value. */
+export function missingWebPushSettings(): string[] {
+  return Object.entries({
+    WEB_PUSH_VAPID_PUBLIC_KEY: config.webPushVapidPublic,
+    WEB_PUSH_VAPID_PRIVATE_KEY: config.webPushVapidPrivate,
+    WEB_PUSH_SUBJECT: config.webPushSubject,
+  }).filter(([, value]) => !value).map(([name]) => name);
 }
 
 /**
