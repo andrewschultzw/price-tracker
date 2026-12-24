@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useParams, useNavigate, useLocation, Link } from 'react-router-dom'
 import { ArrowLeft, ExternalLink, RefreshCw, Trash2, Play, Pause, Pencil, Download, Plus, X, Store, Users, TrendingDown, Zap, ShoppingBag } from 'lucide-react'
 import {
@@ -9,7 +9,7 @@ import {
   listPurchases, createPurchase,
   setTrackerArm, getTrackerPublicSlug, downloadPriceHistory, SessionExpiredError,
 } from '../api'
-import type { NotificationHistoryRow } from '../api'
+import type { HttpError, NotificationHistoryRow } from '../api'
 import { currencyFor, formatMoney, sellerCurrency } from '../lib/money'
 import type { Tracker, TrackerUrl, TrackerUrlCondition, PriceRecord, Overlap, Purchase } from '../types'
 import { PriceContextCard } from '../components/PriceContextCard'
@@ -42,6 +42,8 @@ import useTitle from '../useTitle'
 import { FAILURE_KIND_LABELS } from '../lib/failure-kind'
 import { formatSqliteUtcLocal, localizeTimes } from '../lib/local-time'
 import { SafeLink, LinkedText } from '../components/SafeLink'
+import { LoadFailed } from '../components/LoadFailed'
+import { errorText } from '../lib/error-text'
 
 // PriceChart pulls in recharts (~180 KB). Lazy load it so the initial
 // TrackerDetail render can paint everything else while recharts streams
@@ -93,6 +95,10 @@ export default function TrackerDetail() {
   const [loading, setLoading] = useState(true)
   const [checking, setChecking] = useState(false)
   const [checkFailed, setCheckFailed] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [missing, setMissing] = useState(false)
+  // A change that didn't go through, shown beside the control it came from.
+  const [actionError, setActionError] = useState<{ at: 'item' | 'arm'; text: string } | null>(null)
   const [editing, setEditing] = useState(false)
   const [editName, setEditName] = useState('')
   const [editThreshold, setEditThreshold] = useState('')
@@ -113,13 +119,27 @@ export default function TrackerDetail() {
   // user's full purchase list — keeps things simple while volume is low.
   const [showPurchaseModal, setShowPurchaseModal] = useState(false)
   const [purchases, setPurchases] = useState<Purchase[]>([])
+  const [purchasesError, setPurchasesError] = useState<string | null>(null)
 
   const trackerId = Number(id)
   useTitle(tracker?.name || 'Tracker')
-  // A failed check belongs to the tracker it happened on.
-  useEffect(() => setCheckFailed(false), [trackerId])
+  // A failure belongs to the tracker it happened on.
+  useEffect(() => {
+    setCheckFailed(false)
+    setLoadError(null)
+    setMissing(false)
+    setActionError(null)
+  }, [trackerId])
 
+  // Only the newest load may answer: a slow one is for another chart range or tracker.
+  const latest = useRef(0)
+  // What the page shows now. A check or a save reloads when it finishes, and
+  // the range or tracker may have changed since it was started.
+  const showing = useRef({ trackerId, range })
   const load = async () => {
+    const { trackerId, range } = showing.current
+    const mine = ++latest.current
+    let boughtError: string | null = null
     try {
       const [t, p, stats, notifs, sellerRows, overlapData, purchaseList] = await Promise.all([
         getTracker(trackerId),
@@ -131,8 +151,13 @@ export default function TrackerDetail() {
         // Filter to this tracker's purchases client-side. The server returns
         // the authed user's whole purchase list, newest first; volume is
         // expected to stay low enough that a 200-row fetch is acceptable.
-        listPurchases({ limit: 200 }).catch(() => ({ purchases: [], total: 0 })),
+        // Without them the page still works, with a note.
+        listPurchases({ limit: 200 }).catch(err => {
+          boughtError = errorText(err)
+          return null
+        }),
       ])
+      if (mine !== latest.current) return
       setTracker(t)
       // Seed arm quantity from the latest tracker state (default 1 if unset).
       setArmQuantity(t.buy_quantity != null ? String(t.buy_quantity) : '1')
@@ -140,7 +165,8 @@ export default function TrackerDetail() {
       setAlerts(notifs)
       setSellers(sellerRows)
       setOverlap(overlapData)
-      setPurchases(purchaseList.purchases.filter(pp => pp.tracker_id === trackerId))
+      setPurchases(before => (purchaseList?.purchases ?? before).filter(pp => pp.tracker_id === trackerId))
+      setPurchasesError(boughtError)
       // Seed doorbuster editor inputs from the latest tracker state.
       setDoorbusterStart(isoToDateTimeLocal(t.doorbuster_start_at))
       setDoorbusterEnd(isoToDateTimeLocal(t.doorbuster_end_at))
@@ -153,10 +179,34 @@ export default function TrackerDetail() {
       } else {
         setAllTimeLow(null)
       }
-    } catch {
-      navigate('/')
-    } finally {
+      setLoadError(null)
+      setMissing(false)
       setLoading(false)
+    } catch (err) {
+      const message = errorText(err)
+      if (mine !== latest.current) return
+      // On its way to the sign-in page: stay as it is.
+      if (message === null) return
+      console.error('tracker detail: load failed', { trackerId, error: message })
+      if ((err as HttpError).status === 404) setMissing(true)
+      else setLoadError(message)
+      setLoading(false)
+    }
+  }
+
+  /** Make a change; a failure is logged and shown, and answers false. */
+  const change = async (at: 'item' | 'arm', what: string, call: () => Promise<unknown>): Promise<boolean> => {
+    setActionError(null)
+    try {
+      await call()
+      return true
+    } catch (err) {
+      const reason = errorText(err)
+      if (reason !== null) {
+        console.error('tracker detail: change failed', { trackerId, what, error: reason })
+        setActionError({ at, text: `Couldn't ${what}. ${reason}` })
+      }
+      return false
     }
   }
 
@@ -173,7 +223,7 @@ export default function TrackerDetail() {
       // Reload to pick up the freshly-scraped price on the tracker card
       await load()
     } catch (err) {
-      setSellerError(err instanceof Error ? err.message : String(err))
+      setSellerError(errorText(err))
     } finally {
       setAddingSellerBusy(false)
     }
@@ -189,7 +239,7 @@ export default function TrackerDetail() {
       await updateTrackerUrlCondition(trackerId, sellerId, c)
     } catch (err) {
       setSellers(before)
-      setSellerError(err instanceof Error ? err.message : String(err))
+      setSellerError(errorText(err))
     }
   }
 
@@ -201,7 +251,7 @@ export default function TrackerDetail() {
       setSellers(updated)
       await load()
     } catch (err) {
-      setSellerError(err instanceof Error ? err.message : String(err))
+      setSellerError(errorText(err))
     }
   }
 
@@ -219,7 +269,11 @@ export default function TrackerDetail() {
     return `${Math.floor(seconds / 86400)}d ago`
   }
 
-  useEffect(() => { load() }, [trackerId, range])
+  useEffect(() => {
+    showing.current = { trackerId, range }
+    load()
+    return () => { latest.current++ }
+  }, [trackerId, range])
 
   // Resolve the public-page slug for this tracker (if it has one).
   // Auto-created at tracker creation when normalized_url is present;
@@ -260,8 +314,8 @@ export default function TrackerDetail() {
     // Pause from any live state (an all-dormant tracker shows as 'error' and
     // must still be pausable); Resume only from a manual pause or purchase.
     const newStatus = tracker.status === 'paused' || tracker.status === 'purchased' ? 'active' : 'paused'
-    await updateTracker(trackerId, { status: newStatus } as Partial<Tracker>)
-    await load()
+    const what = newStatus === 'paused' ? 'pause this tracker' : 'resume this tracker'
+    if (await change('item', what, () => updateTracker(trackerId, { status: newStatus }))) await load()
   }
 
   const handleExport = async (format: 'csv' | 'json') => {
@@ -285,16 +339,17 @@ export default function TrackerDetail() {
 
   const handleDelete = async () => {
     if (!confirm('Delete this tracker and all price history?')) return
-    await deleteTracker(trackerId)
-    navigate('/')
+    if (await change('item', 'delete this tracker', () => deleteTracker(trackerId))) navigate('/')
   }
 
   const handleSaveEdit = async () => {
-    await updateTracker(trackerId, {
+    const saved = await change('item', 'save your changes', () => updateTracker(trackerId, {
       name: editName,
       threshold_price: editThreshold ? parseFloat(editThreshold) : null,
       check_interval_minutes: parseInt(editInterval),
-    } as Partial<Tracker>)
+    }))
+    // Not saved: stay in the form, with what was typed.
+    if (!saved) return
     setEditing(false)
     await load()
   }
@@ -321,7 +376,7 @@ export default function TrackerDetail() {
       } as Partial<Tracker>)
       await load()
     } catch (err) {
-      setDoorbusterError(err instanceof Error ? err.message : String(err))
+      setDoorbusterError(errorText(err))
     } finally {
       setDoorbusterSaving(false)
     }
@@ -338,7 +393,7 @@ export default function TrackerDetail() {
       } as Partial<Tracker>)
       await load()
     } catch (err) {
-      setDoorbusterError(err instanceof Error ? err.message : String(err))
+      setDoorbusterError(errorText(err))
     } finally {
       setDoorbusterSaving(false)
     }
@@ -347,8 +402,9 @@ export default function TrackerDetail() {
   const handleToggleArm = async () => {
     if (!tracker) return
     const next = !tracker.buy_armed
-    await setTrackerArm(trackerId, next, Math.max(1, parseInt(armQuantity) || 1))
-    await load()
+    const armed = await change('arm', next ? 'arm this tracker' : 'disarm this tracker',
+      () => setTrackerArm(trackerId, next, Math.max(1, parseInt(armQuantity) || 1)))
+    if (armed) await load()
   }
 
   const startEdit = () => {
@@ -356,10 +412,34 @@ export default function TrackerDetail() {
     setEditName(tracker.name)
     setEditThreshold(tracker.threshold_price?.toString() ?? '')
     setEditInterval(tracker.check_interval_minutes.toString())
+    setActionError(null)
     setEditing(true)
   }
 
-  if (loading || !tracker) {
+  const backToDashboard = (
+    <Link to="/" className="inline-flex items-center gap-1.5 text-text-muted hover:text-text text-sm mb-4 no-underline">
+      <ArrowLeft className="w-4 h-4" />
+      Back to Dashboard
+    </Link>
+  )
+  if (missing) {
+    return (
+      <div>
+        {backToDashboard}
+        <p className="text-center text-text-muted py-12">This tracker isn't here any more. It may have been deleted.</p>
+      </div>
+    )
+  }
+  // Another tracker's data is never shown under this one's address.
+  if (loadError && tracker?.id !== trackerId) {
+    return (
+      <div>
+        {backToDashboard}
+        <LoadFailed what="this tracker" reason={loadError} onRetry={load} />
+      </div>
+    )
+  }
+  if (loading || !tracker || tracker.id !== trackerId) {
     return <div className="flex items-center justify-center h-64 text-text-muted">Loading...</div>
   }
   // The tracker's store says the currency: its key (the page the store
@@ -377,10 +457,19 @@ export default function TrackerDetail() {
 
   return (
     <div>
-      <Link to="/" className="inline-flex items-center gap-1.5 text-text-muted hover:text-text text-sm mb-4 no-underline">
-        <ArrowLeft className="w-4 h-4" />
-        Back to Dashboard
-      </Link>
+      {backToDashboard}
+
+      {loadError && (
+        <div className="mb-4">
+          <LoadFailed compact what="the latest, so this page may be out of date" reason={loadError} onRetry={load} />
+        </div>
+      )}
+
+      {purchasesError && (
+        <div className="mb-4">
+          <LoadFailed compact what="your purchases of this item" reason={purchasesError} onRetry={load} />
+        </div>
+      )}
 
       {sharedDuplicate && (
         <div className="bg-primary/10 border border-primary/30 text-primary rounded-lg px-4 py-2 mb-4 text-sm">
@@ -424,8 +513,8 @@ export default function TrackerDetail() {
             <button
               onClick={async () => {
                 const next = !tracker.is_wishlisted
-                await setTrackerWishlist(trackerId, next)
-                await load()
+                const what = next ? 'add this to your wishlist' : 'take this off your wishlist'
+                if (await change('item', what, () => setTrackerWishlist(trackerId, next))) await load()
               }}
               className={`mt-2 text-xs px-2 py-1 rounded inline-flex items-center gap-1 ${
                 tracker.is_wishlisted
@@ -511,7 +600,7 @@ export default function TrackerDetail() {
               <button onClick={handleSaveEdit} className="px-4 py-2 bg-primary hover:bg-primary-dark text-white rounded-lg text-sm font-medium transition-colors">
                 Save
               </button>
-              <button onClick={() => setEditing(false)} className="px-4 py-2 bg-surface-hover text-text-muted rounded-lg text-sm font-medium transition-colors">
+              <button onClick={() => { setEditing(false); setActionError(null) }} className="px-4 py-2 bg-surface-hover text-text-muted rounded-lg text-sm font-medium transition-colors">
                 Cancel
               </button>
             </>
@@ -543,6 +632,9 @@ export default function TrackerDetail() {
             </>
           )}
         </div>
+        {actionError?.at === 'item' && (
+          <p role="alert" className="mt-3 text-sm rounded-lg px-3 py-2 text-danger bg-danger/10">{actionError.text}</p>
+        )}
         {checkFailed && (
           <div role="alert" className="mt-3 text-xs rounded-lg px-3 py-2 text-danger bg-danger/10">
             Couldn't check this tracker. Try again.
@@ -836,6 +928,9 @@ export default function TrackerDetail() {
                 {tracker.buy_armed ? '🛒 Armed — tap to disarm' : 'Arm'}
               </button>
             </div>
+            {actionError?.at === 'arm' && (
+              <p role="alert" className="mt-3 text-sm rounded-lg px-3 py-2 text-danger bg-danger/10">{actionError.text}</p>
+            )}
             {!tracker.buy_armed && (
               <label className="mt-3 text-sm flex items-center gap-2 text-text-muted">
                 Quantity

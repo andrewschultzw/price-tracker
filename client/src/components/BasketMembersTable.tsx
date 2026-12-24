@@ -3,6 +3,7 @@ import type { BasketMember } from '../types';
 import { VerdictPill } from './VerdictPill';
 import { updateProjectTracker, removeProjectTracker } from '../api';
 import { formatMoney } from '../lib/money';
+import { errorText } from '../lib/error-text';
 
 interface Props {
   projectId: number;
@@ -27,17 +28,18 @@ export function BasketMembersTable({ projectId, members, onChange }: Props) {
       setEditingCeiling(null);
       onChange();
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     }
   }
 
   async function handleRemove(trackerId: number) {
     if (!confirm('Remove this tracker from the project?')) return;
+    setError(null);
     try {
       await removeProjectTracker(projectId, trackerId);
       onChange();
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     }
   }
 
@@ -47,7 +49,7 @@ export function BasketMembersTable({ projectId, members, onChange }: Props) {
 
   return (
     <div>
-      {error && <div className="text-error text-sm mb-2">{error}</div>}
+      {error && <div className="text-danger text-sm mb-2">{error}</div>}
       <ul className="divide-y divide-border">
         {members.map(m => (
           <li key={m.tracker_id} className="py-3 flex flex-wrap items-center gap-3">
@@ -91,7 +93,7 @@ export function BasketMembersTable({ projectId, members, onChange }: Props) {
             )}
             <button
               onClick={() => handleRemove(m.tracker_id)}
-              className="text-text-muted hover:text-error text-sm"
+              className="text-text-muted hover:text-danger text-sm"
               title="Remove from project"
             >
               ✕

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import MyFeedback from './MyFeedback';
 import * as api from '../api';
@@ -50,10 +50,12 @@ describe('My feedback page', () => {
 
   it('says so when loading fails', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.mocked(api.listMyFeedback).mockRejectedValue(new Error('boom'));
+    vi.mocked(api.listMyFeedback).mockRejectedValueOnce(new Error('The server had a problem.')).mockResolvedValueOnce([]);
     render(<MemoryRouter><MyFeedback /></MemoryRouter>);
-    await waitFor(() => screen.getByText(/Something went wrong/));
-    expect(screen.queryByText('boom')).not.toBeInTheDocument();
+    await screen.findByText("Couldn't load your feedback.");
+    expect(screen.queryByText(/Nothing sent yet/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByText(/Nothing sent yet/);
   });
 
   it('renders hostile text as text: no script, and only http(s) links become links', async () => {

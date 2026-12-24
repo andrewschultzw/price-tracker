@@ -132,7 +132,7 @@ describe('Admin password resets tab', () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.mocked(api.listResetRequests).mockRejectedValue(new Error('offline'));
     renderAdmin();
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the requests.');
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load the requests.");
     expect(logged).toHaveBeenCalled();
     logged.mockRestore();
   });

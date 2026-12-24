@@ -4,6 +4,7 @@ import { usePublicConfig } from '../lib/use-public-config'
 import { getPublicSavings } from '../api'
 import type { SavingsSummary } from '../types'
 import { formatTotals, savingsTotals } from '../lib/money'
+import { formatSavingsSince } from '../lib/purchase-date'
 
 /**
  * Public footer line showing cumulative savings + a link to the
@@ -28,10 +29,7 @@ function SavingsLine() {
   const totals = data ? savingsTotals(data) : new Map<string, number>()
   if (!data || totals.size === 0 || !data.since) return null
 
-  const sinceLabel = new Date(data.since).toLocaleDateString('en-US', {
-    month: 'short',
-    year: 'numeric',
-  })
+  const sinceLabel = formatSavingsSince(data.since, 'short')
   return (
     <div className="text-xs text-text-muted mb-2">
       <Link to="/savings" className="hover:text-primary no-underline">

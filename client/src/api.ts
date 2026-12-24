@@ -1,8 +1,26 @@
 import type { Tracker, PriceRecord, ScrapeResult, User, InviteCode, SetupStatus, Overlap, Project, BasketMember, ProjectDetail, WebPushDevice, SubscribePayload, TrackerUrlCondition, Purchase, PurchaseWithTracker, SavingsSummary, TrackerPriceStats } from './types';
 
 import { loginUrlReturningTo } from './lib/safe-return-path';
+import { replyText, SessionExpiredError, UNREACHABLE } from './lib/error-text';
+
+export { SessionExpiredError };
 
 const BASE = '/api';
+
+/**
+ * fetch(), but a request that never got a reply (offline, the server down)
+ * fails with a plain sentence instead of the browser's own ("Failed to
+ * fetch"). It carries no status, so it says nothing about the session
+ * (isSessionUnknown). A request its caller cancelled fails as it always did.
+ */
+async function send(url: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch (err) {
+    if (init?.signal?.aborted) throw err;
+    throw new Error(UNREACHABLE, { cause: err });
+  }
+}
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const res = await authedFetch(`${BASE}${path}`, {
@@ -30,31 +48,19 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
  * it does anything, so a 401 means nothing was written.
  */
 async function authedFetch(url: string, init?: RequestInit): Promise<Response> {
-  const send = () => fetch(url, { credentials: 'include', ...init });
-  const res = await send();
+  const attempt = () => send(url, { credentials: 'include', ...init });
+  const res = await attempt();
   if (res.status !== 401) return res;
   const renewed = await refreshSession();
   const unknown = sessionUnknown(renewed);
   if (unknown) throw unknown;
   if (renewed === 'renewed') {
-    const retry = await send();
+    const retry = await attempt();
     if (retry.status !== 401) return retry;
   }
   // A full page load, so the page to come back to rides in the URL (?next=).
   window.location.href = loginUrlReturningTo(window.location.pathname + window.location.search);
   throw new SessionExpiredError();
-}
-
-/**
- * Thrown by a signed-in call whose session is over, after the page has
- * been sent to sign in: the page is going away, so a caller shows no
- * error of its own for it.
- */
-export class SessionExpiredError extends Error {
-  constructor() {
-    super('Session expired');
-    this.name = 'SessionExpiredError';
-  }
 }
 
 /**
@@ -112,7 +118,7 @@ async function failure(res: Response): Promise<HttpError> {
       && window.location.pathname !== CHANGE_PASSWORD_PATH) {
     window.location.href = CHANGE_PASSWORD_PATH;
   }
-  return httpError(body?.error?.toString() || `Request failed: ${res.status}`, res.status);
+  return httpError(replyText(body, res.status), res.status);
 }
 
 /** An Error from request(), carrying the HTTP status. */
@@ -157,21 +163,21 @@ export function isSessionUnknown(err: unknown): boolean {
  * the 401, so the caller doesn't take it for a sign-out.
  */
 async function authRequest<T>(path: string, options?: RequestInit, renew = false): Promise<T> {
-  const send = () => fetch(`${BASE}${path}`, {
+  const attempt = () => send(`${BASE}${path}`, {
     headers: { 'Content-Type': 'application/json' },
     credentials: 'include',
     ...options,
   });
-  let res = await send();
+  let res = await attempt();
   if (renew && res.status === 401) {
     const renewed = await refreshSession();
     const unknown = sessionUnknown(renewed);
     if (unknown) throw unknown;
-    if (renewed === 'renewed') res = await send();
+    if (renewed === 'renewed') res = await attempt();
   }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw httpError(body.error?.toString() || `Request failed: ${res.status}`, res.status);
+    throw httpError(replyText(body, res.status), res.status);
   }
   if (res.status === 204) return undefined as T;
   return res.json();
@@ -305,14 +311,14 @@ export const getSetupStatus = () => authRequest<SetupStatus>('/auth/setup-status
  * redirect.
  */
 async function publicRequest<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
+  const res = await send(`${BASE}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'include',
     body: JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw httpError(data?.error?.toString() || `Request failed: ${res.status}`, res.status);
+  if (!res.ok) throw httpError(replyText(data, res.status), res.status);
   return data as T;
 }
 
@@ -337,7 +343,7 @@ export const getTrackers = () => request<Tracker[]>('/trackers');
 export async function getTrackerPublicSlug(id: number): Promise<string | null> {
   const r = await authedFetch(`${BASE}/trackers/${id}/public-slug`);
   if (r.status === 404) return null;
-  if (!r.ok) throw new Error(`getTrackerPublicSlug failed: ${r.status}`);
+  if (!r.ok) throw await failure(r);
   const data = await r.json() as { slug?: string | null };
   return data.slug ?? null;
 }
@@ -607,7 +613,7 @@ export interface CreatedApiToken extends ApiTokenSummary {
 
 export async function listApiTokens(): Promise<ApiTokenSummary[]> {
   const r = await authedFetch('/api/settings/api-tokens');
-  if (!r.ok) throw new Error(`listApiTokens failed: ${r.status}`);
+  if (!r.ok) throw await failure(r);
   return r.json();
 }
 
@@ -617,7 +623,7 @@ export async function createApiToken(name: string): Promise<CreatedApiToken> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name }),
   });
-  if (!r.ok) throw new Error(`createApiToken failed: ${r.status}`);
+  if (!r.ok) throw await failure(r);
   return r.json();
 }
 
@@ -625,7 +631,7 @@ export async function revokeApiToken(id: number): Promise<void> {
   const r = await authedFetch(`/api/settings/api-tokens/${id}`, {
     method: 'DELETE',
   });
-  if (!r.ok) throw new Error(`revokeApiToken failed: ${r.status}`);
+  if (!r.ok) throw await failure(r);
 }
 
 // === Per-user invites (Settings → Invites card) ===
@@ -639,13 +645,13 @@ export interface InviteQuota {
 
 export async function getMyInvites(): Promise<InviteCode[]> {
   const r = await authedFetch('/api/invites');
-  if (!r.ok) throw new Error(`getMyInvites failed: ${r.status}`);
+  if (!r.ok) throw await failure(r);
   return r.json();
 }
 
 export async function getMyInviteQuota(): Promise<InviteQuota> {
   const r = await authedFetch('/api/invites/quota');
-  if (!r.ok) throw new Error(`getMyInviteQuota failed: ${r.status}`);
+  if (!r.ok) throw await failure(r);
   return r.json();
 }
 
@@ -656,7 +662,7 @@ export async function createMyInvite(expires_at?: string): Promise<InviteCode> {
     body: JSON.stringify({ expires_at }),
   });
   if (r.status === 429) throw new Error('QUOTA_REACHED');
-  if (!r.ok) throw new Error(`createMyInvite failed: ${r.status}`);
+  if (!r.ok) throw await failure(r);
   return r.json();
 }
 
@@ -664,7 +670,7 @@ export async function deleteMyInvite(id: number): Promise<void> {
   const r = await authedFetch(`/api/invites/${id}`, {
     method: 'DELETE',
   });
-  if (!r.ok) throw new Error(`deleteMyInvite failed: ${r.status}`);
+  if (!r.ok) throw await failure(r);
 }
 
 // === Public product pages (anonymous /p/<slug>) ===
@@ -690,9 +696,9 @@ export interface PublicProduct {
  * "Product not found" state.
  */
 export async function getPublicProduct(slug: string): Promise<PublicProduct> {
-  const r = await fetch(`/api/public/products/${encodeURIComponent(slug)}`);
+  const r = await send(`/api/public/products/${encodeURIComponent(slug)}`);
   if (r.status === 404) throw new Error('NOT_FOUND');
-  if (!r.ok) throw new Error(`getPublicProduct failed: ${r.status}`);
+  if (!r.ok) throw await failure(r);
   return r.json();
 }
 
@@ -722,7 +728,7 @@ export interface PublicWishlist {
 
 export async function getMyWishlist(): Promise<OwnerWishlist> {
   const r = await authedFetch('/api/wishlist/me');
-  if (!r.ok) throw new Error(`getMyWishlist failed: ${r.status}`);
+  if (!r.ok) throw await failure(r);
   return r.json();
 }
 
@@ -732,7 +738,7 @@ export async function getWishlistShareToken(): Promise<{ token: string; share_ur
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({}),
   });
-  if (!r.ok) throw new Error(`getWishlistShareToken failed: ${r.status}`);
+  if (!r.ok) throw await failure(r);
   return r.json();
 }
 
@@ -742,7 +748,7 @@ export async function rotateWishlistShareTokenApi(): Promise<{ token: string; sh
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ rotate: true }),
   });
-  if (!r.ok) throw new Error(`rotateWishlistShareToken failed: ${r.status}`);
+  if (!r.ok) throw await failure(r);
   return r.json();
 }
 
@@ -752,7 +758,7 @@ export async function setTrackerWishlist(trackerId: number, isWishlisted: boolea
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ is_wishlisted: isWishlisted }),
   });
-  if (!r.ok) throw new Error(`setTrackerWishlist failed: ${r.status}`);
+  if (!r.ok) throw await failure(r);
 }
 
 /**
@@ -762,30 +768,30 @@ export async function setTrackerWishlist(trackerId: number, isWishlisted: boolea
  * 'NOT_FOUND' on 404 so the page can render a clean error state.
  */
 export async function getPublicWishlist(token: string): Promise<PublicWishlist> {
-  const r = await fetch(`/api/public/wishlist/${encodeURIComponent(token)}`);
+  const r = await send(`/api/public/wishlist/${encodeURIComponent(token)}`);
   if (r.status === 404) throw new Error('NOT_FOUND');
-  if (!r.ok) throw new Error(`getPublicWishlist failed: ${r.status}`);
+  if (!r.ok) throw await failure(r);
   return r.json();
 }
 
 export async function claimWishlistItem(token: string, trackerId: number): Promise<{ claim_token: string }> {
-  const r = await fetch(`/api/public/wishlist/${encodeURIComponent(token)}/claim/${trackerId}`, {
+  const r = await send(`/api/public/wishlist/${encodeURIComponent(token)}/claim/${trackerId}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({}),
   });
   if (r.status === 409) throw new Error('ALREADY_CLAIMED');
-  if (!r.ok) throw new Error(`claimWishlistItem failed: ${r.status}`);
+  if (!r.ok) throw await failure(r);
   return r.json();
 }
 
 export async function unclaimWishlistItem(token: string, trackerId: number, claimToken: string): Promise<void> {
-  const r = await fetch(`/api/public/wishlist/${encodeURIComponent(token)}/claim/${trackerId}`, {
+  const r = await send(`/api/public/wishlist/${encodeURIComponent(token)}/claim/${trackerId}`, {
     method: 'DELETE',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ claim_token: claimToken }),
   });
-  if (!r.ok) throw new Error(`unclaimWishlistItem failed: ${r.status}`);
+  if (!r.ok) throw await failure(r);
 }
 
 // === Community deal feed (anonymous /deals) ===
@@ -812,8 +818,8 @@ export interface DealFeedResponse {
  * it isn't needed.
  */
 export async function getCommunityDeals(): Promise<DealFeedResponse> {
-  const r = await fetch('/api/public/deals');
-  if (!r.ok) throw new Error(`getCommunityDeals failed: ${r.status}`);
+  const r = await send('/api/public/deals');
+  if (!r.ok) throw await failure(r);
   return r.json();
 }
 
@@ -885,7 +891,7 @@ export interface BuyIntentView {
 export async function getBuyIntent(token: string): Promise<BuyIntentView> {
   const r = await authedFetch(`/api/buy/${encodeURIComponent(token)}`);
   if (r.status === 404) throw new Error('NOT_FOUND');
-  if (!r.ok) throw new Error(`getBuyIntent failed: ${r.status}`);
+  if (!r.ok) throw await failure(r);
   return r.json();
 }
 
@@ -923,8 +929,8 @@ export async function resolveBuyIntent(
  * to send a cookie when it isn't needed.
  */
 export async function getPublicSavings(): Promise<SavingsSummary> {
-  const r = await fetch('/api/public/savings');
-  if (!r.ok) throw new Error(`getPublicSavings failed: ${r.status}`);
+  const r = await send('/api/public/savings');
+  if (!r.ok) throw await failure(r);
   return r.json();
 }
 

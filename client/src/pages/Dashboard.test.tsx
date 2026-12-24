@@ -77,6 +77,7 @@ function mockHappyPath(trackers: Tracker[]) {
   vi.mocked(api.getTrackerStats).mockResolvedValue({});
   vi.mocked(api.getSettings).mockResolvedValue({} as Awaited<ReturnType<typeof api.getSettings>>);
   vi.mocked(api.getOverlapCounts).mockResolvedValue({});
+  vi.mocked(api.listWebPushDevices).mockResolvedValue([]);
   // checkTracker's response body isn't asserted on by any test — only that
   // it was called and that the promise resolves.
   vi.mocked(api.checkTracker).mockResolvedValue(baseTracker);

@@ -1,9 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Plug, Copy, X } from 'lucide-react';
 import { listApiTokens, createApiToken, revokeApiToken, type ApiTokenSummary, type CreatedApiToken } from '../api';
+import { errorText } from '../lib/error-text';
+import { LoadFailed } from './LoadFailed';
 
 export function ConnectedAppsCard() {
-  const [tokens, setTokens] = useState<ApiTokenSummary[]>([]);
+  // Null until they have loaded.
+  const [tokens, setTokens] = useState<ApiTokenSummary[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [showDialog, setShowDialog] = useState(false);
   const [name, setName] = useState('');
   const [created, setCreated] = useState<CreatedApiToken | null>(null);
@@ -11,8 +15,12 @@ export function ConnectedAppsCard() {
   const [busy, setBusy] = useState(false);
 
   async function refresh() {
-    try { setTokens(await listApiTokens()); }
-    catch (e) { setError(String(e)); }
+    try {
+      setTokens(await listApiTokens());
+      setLoadError(null);
+    } catch (e) {
+      setLoadError(errorText(e));
+    }
   }
 
   useEffect(() => { refresh(); }, []);
@@ -27,7 +35,7 @@ export function ConnectedAppsCard() {
       setName('');
       await refresh();
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -35,11 +43,12 @@ export function ConnectedAppsCard() {
 
   async function handleRevoke(id: number) {
     if (!confirm('Revoke this token? Anything using it will stop working.')) return;
+    setError(null);
     try {
       await revokeApiToken(id);
       await refresh();
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     }
   }
 
@@ -47,6 +56,7 @@ export function ConnectedAppsCard() {
     setShowDialog(false);
     setCreated(null);
     setName('');
+    setError(null);
   }
 
   function fmtDate(ms: number): string {
@@ -75,9 +85,10 @@ export function ConnectedAppsCard() {
         </button>
       </header>
 
-      {error && <div className="text-danger text-sm mb-2">{error}</div>}
+      {error && !showDialog && <div role="alert" className="text-danger text-sm mb-2">{error}</div>}
+      {loadError && <LoadFailed compact what="your tokens" reason={loadError} onRetry={refresh} />}
 
-      {tokens.length === 0 ? (
+      {tokens === null ? (!loadError && <p className="text-text-muted text-sm">Loading...</p>) : tokens.length === 0 ? (
         <p className="text-text-muted text-sm">
           No tokens yet. Generate one to connect the browser extension or other API clients.
         </p>
@@ -122,6 +133,7 @@ export function ConnectedAppsCard() {
                   placeholder="e.g. Browser Extension"
                   className="w-full bg-bg border border-border rounded px-2 py-1.5 mb-3"
                 />
+                {error && <div role="alert" className="text-danger text-sm mb-3">{error}</div>}
                 <div className="flex justify-end gap-2">
                   <button onClick={closeDialog} className="text-sm px-3 py-1.5">Cancel</button>
                   <button

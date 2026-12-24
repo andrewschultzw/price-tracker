@@ -212,7 +212,7 @@ describe('Admin feedback tab', () => {
 
   it('says when the item is gone', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.mocked(api.getAdminFeedback).mockRejectedValue(new Error('Not found'));
+    vi.mocked(api.getAdminFeedback).mockRejectedValue(Object.assign(new Error("That isn't here any more."), { status: 404 }));
     renderAdmin('/admin?tab=feedback&id=7');
     await screen.findByText('That feedback no longer exists.');
   });

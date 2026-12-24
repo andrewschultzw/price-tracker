@@ -11,6 +11,8 @@ import { WishlistCard } from '../components/WishlistCard'
 import { AffiliateStatusCard } from '../components/AffiliateStatusCard'
 import { DigestCard } from '../components/DigestCard'
 import { SafeLink } from '../components/SafeLink'
+import { LoadFailed } from '../components/LoadFailed'
+import { errorText } from '../lib/error-text'
 
 type ChannelKey = 'discord' | 'ntfy' | 'webhook' | 'email' | 'web_push'
 
@@ -119,8 +121,15 @@ export default function SettingsPage() {
   const [testingKey, setTestingKey] = useState<ChannelKey | null>(null)
   const [testResult, setTestResult] = useState<{ key: ChannelKey; ok: boolean; error?: string } | null>(null)
 
-  useEffect(() => {
-    getSettings().then(s => {
+  // Nothing here can be edited or saved until the real settings have loaded:
+  // blank fields saved over them would turn alerts off.
+  const [loaded, setLoaded] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [saveError, setSaveError] = useState<{ key: ChannelKey | 'community'; text: string } | null>(null)
+
+  const load = async () => {
+    try {
+      const s = await getSettings()
       setValues({
         discord: s.discord_webhook_url || '',
         ntfy: s.ntfy_url || '',
@@ -145,12 +154,29 @@ export default function SettingsPage() {
       setNtfyToken(s.ntfy_token || '')
       setShareDisplayName(s.share_display_name === 'true')
       setShareInDealFeed(s.share_in_deal_feed === 'true')
-    })
-  }, [])
+      setLoadError(null)
+      setLoaded(true)
+    } catch (err) {
+      setLoadError(errorText(err))
+    }
+  }
+  useEffect(() => { load() }, [])
+
+  const showSaveError = (key: ChannelKey | 'community', err: unknown) => {
+    const text = errorText(err)
+    if (text) setSaveError({ key, text })
+  }
 
   const handleSave = async (ch: ChannelConfig) => {
-    setSavingKey(ch.key)
     setSavedKey(null)
+    setSaveError(null)
+    // Before anything is sent: the server saves one setting after another, so
+    // refusing this there would leave the ones before it saved.
+    if (ch.cooldownKey && !/^\d*$/.test(cooldowns[ch.key])) {
+      setSaveError({ key: ch.key, text: 'The cooldown must be a whole number of hours, 0 or more.' })
+      return
+    }
+    setSavingKey(ch.key)
     try {
       const payload: Record<string, string> = {}
       if (ch.settingKey) payload[ch.settingKey] = values[ch.key]
@@ -160,6 +186,8 @@ export default function SettingsPage() {
       await updateSettings(payload)
       setSavedKey(ch.key)
       setTimeout(() => setSavedKey(k => (k === ch.key ? null : k)), 3000)
+    } catch (err) {
+      showSaveError(ch.key, err)
     } finally {
       setSavingKey(null)
     }
@@ -168,6 +196,7 @@ export default function SettingsPage() {
   const handleCommunitySave = async () => {
     setSavingCommunity(true)
     setSavedCommunity(false)
+    setSaveError(null)
     try {
       await updateSettings({
         share_display_name: shareDisplayName ? 'true' : 'false',
@@ -175,6 +204,8 @@ export default function SettingsPage() {
       })
       setSavedCommunity(true)
       setTimeout(() => setSavedCommunity(false), 3000)
+    } catch (err) {
+      showSaveError('community', err)
     } finally {
       setSavingCommunity(false)
     }
@@ -190,7 +221,8 @@ export default function SettingsPage() {
         : await ch.test(values[ch.key])
       setTestResult({ key: ch.key, ok: result.success, error: result.error })
     } catch (err) {
-      setTestResult({ key: ch.key, ok: false, error: err instanceof Error ? err.message : String(err) })
+      const text = errorText(err)
+      if (text) setTestResult({ key: ch.key, ok: false, error: text })
     } finally {
       setTestingKey(null)
       // Success auto-dismisses after 5s; failure sticks until next interaction
@@ -205,7 +237,11 @@ export default function SettingsPage() {
         Configure one or more notification channels. You'll receive alerts on every channel you set up.
       </p>
 
-      <div className="flex flex-col gap-4">
+      {!loaded && (loadError
+        ? <div className="mb-4"><LoadFailed compact what="your notification settings" reason={loadError} onRetry={load} /></div>
+        : <div className="flex items-center justify-center h-32 text-text-muted">Loading...</div>)}
+
+      {loaded && <div className="flex flex-col gap-4">
         {CHANNELS.map(ch => {
           const val = values[ch.key]
           const saving = savingKey === ch.key
@@ -309,6 +345,9 @@ export default function SettingsPage() {
                   </span>
                 )}
               </div>
+              {saveError?.key === ch.key && (
+                <p role="alert" className="mt-3 text-sm text-danger bg-danger/10 rounded-lg px-3 py-2">Couldn't save. {saveError.text}</p>
+              )}
               {testForThis && !testForThis.ok && (
                 <div className="mt-3 flex items-start gap-2 text-sm text-danger bg-danger/10 rounded-lg px-3 py-2">
                   <XCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
@@ -323,7 +362,7 @@ export default function SettingsPage() {
             </div>
           )
         })}
-      </div>
+      </div>}
 
       <WebPushSettings />
 
@@ -343,7 +382,7 @@ export default function SettingsPage() {
         <WishlistCard />
       </div>
 
-      <div className="bg-surface border border-border rounded-xl p-4 sm:p-6 mt-4">
+      {loaded && <div className="bg-surface border border-border rounded-xl p-4 sm:p-6 mt-4">
         <div className="flex items-center gap-2 mb-2">
           <Users className="w-5 h-5 text-primary" />
           <h2 className="text-lg font-semibold">Community</h2>
@@ -384,7 +423,10 @@ export default function SettingsPage() {
           {savedCommunity ? <CheckCircle className="w-4 h-4" /> : <Save className="w-4 h-4" />}
           {savedCommunity ? 'Saved!' : savingCommunity ? 'Saving...' : 'Save'}
         </button>
-      </div>
+        {saveError?.key === 'community' && (
+          <p role="alert" className="mt-3 text-sm text-danger bg-danger/10 rounded-lg px-3 py-2">Couldn't save. {saveError.text}</p>
+        )}
+      </div>}
 
       <DigestCard />
 

@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { BarChart3, Shield } from 'lucide-react';
 import { register } from '../api';
 import { useAuth } from '../context/AuthContext';
+import { errorText } from '../lib/error-text';
 
 export default function Setup() {
   const [searchParams] = useSearchParams();
@@ -30,7 +31,7 @@ export default function Setup() {
       setUser(user);
       navigate('/');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Setup failed');
+      setError(errorText(err) ?? '');
     } finally {
       setSubmitting(false);
     }

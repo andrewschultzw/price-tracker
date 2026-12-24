@@ -4,6 +4,7 @@ import {
   listAdminFeedback, getAdminFeedback, setAdminFeedbackStatus, feedbackAttachmentUrl,
   type AdminFeedbackDetail, type AdminFeedbackList, type FeedbackCounts, type FeedbackStatus,
 } from '../api'
+import type { HttpError } from '../api'
 import { LinkedText, SafeLink } from './SafeLink'
 
 // Everything from users is shown as text: React escapes it, and the only
@@ -171,6 +172,8 @@ function FeedbackDetail({ id, onBack, onChanged }: { id: number; onBack: () => v
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [moveError, setMoveError] = useState<string | null>(null)
+  // Bumped by "Try again".
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     let cancelled = false
@@ -182,10 +185,10 @@ function FeedbackDetail({ id, onBack, onChanged }: { id: number; onBack: () => v
       .then(d => { if (!cancelled) setItem(d) })
       .catch(err => {
         console.error('Failed to load feedback item', err)
-        if (!cancelled) setFailed(err instanceof Error && err.message === 'Not found' ? 'missing' : 'error')
+        if (!cancelled) setFailed((err as HttpError).status === 404 ? 'missing' : 'error')
       })
     return () => { cancelled = true }
-  }, [id])
+  }, [id, attempt])
 
   const move = async (to: FeedbackStatus) => {
     if (!item || busy) return
@@ -224,7 +227,12 @@ function FeedbackDetail({ id, onBack, onChanged }: { id: number; onBack: () => v
       <div>
         {back}
         <div className="bg-surface border border-border rounded-xl p-8 text-center text-text-muted">
-          {failed === 'missing' ? 'That feedback no longer exists.' : 'Something went wrong loading this feedback.'}
+          {failed === 'missing' ? 'That feedback no longer exists.' : (
+            <>
+              Something went wrong loading this feedback.{' '}
+              <button onClick={() => setAttempt(n => n + 1)} className="text-primary hover:underline">Try again</button>
+            </>
+          )}
         </div>
       </div>
     )

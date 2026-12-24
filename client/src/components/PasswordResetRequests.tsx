@@ -3,6 +3,8 @@ import { CheckCircle, Send, X, ShieldCheck } from 'lucide-react';
 import {
   listResetRequests, approveResetRequest, resendResetLink, denyResetRequest, type ResetRequest,
 } from '../api';
+import { errorText } from '../lib/error-text';
+import { LoadFailed } from './LoadFailed';
 
 /** Stored UTC without the "Z" → a short local date and time. */
 function when(value: string | null): string {
@@ -29,6 +31,7 @@ export default function PasswordResetRequests({ highlightId, onCount }: {
 }) {
   const [requests, setRequests] = useState<ResetRequest[] | null>(null);
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [busyId, setBusyId] = useState<number | null>(null);
 
@@ -36,10 +39,11 @@ export default function PasswordResetRequests({ highlightId, onCount }: {
     try {
       const list = await listResetRequests('open');
       setRequests(list);
+      setLoadError(null);
       onCount(list.filter(r => r.status === 'pending').length);
     } catch (err) {
       console.error('Failed to load password reset requests', err);
-      setError('Could not load the requests.');
+      setLoadError(errorText(err));
     }
   }, [onCount]);
 
@@ -61,14 +65,14 @@ export default function PasswordResetRequests({ highlightId, onCount }: {
         setNotice(`Emailed a reset link to ${r.email}.`);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Something went wrong.');
+      setError(errorText(err) ?? '');
     } finally {
       setBusyId(null);
       await load();
     }
   };
 
-  if (requests === null && !error) return <div className="text-text-muted text-sm">Loading...</div>;
+  if (requests === null && !loadError) return <div className="text-text-muted text-sm">Loading...</div>;
 
   const now = Date.now();
   return (
@@ -77,6 +81,7 @@ export default function PasswordResetRequests({ highlightId, onCount }: {
         Someone asked to reset the password of these accounts. Approving emails a one-time link, good for an hour,
         to the account's own address; only its owner can use it. Deny anything you don't expect.
       </p>
+      {loadError && <LoadFailed compact what="the requests" reason={loadError} onRetry={load} />}
       {error && <div role="alert" className="bg-danger/10 border border-danger/30 text-danger rounded-lg px-4 py-2 text-sm">{error}</div>}
       {notice && <div role="status" className="bg-success/10 border border-success/30 text-success rounded-lg px-4 py-2 text-sm">{notice}</div>}
       {requests && requests.length === 0 && <div className="text-text-muted text-sm">No open requests.</div>}

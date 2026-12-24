@@ -118,7 +118,7 @@ describe('FeedbackModal', () => {
     fireEvent.click(screen.getByText('Send'));
     expect(await screen.findByRole('alert')).toHaveTextContent('Something went wrong sending your feedback');
 
-    vi.mocked(api.submitFeedback).mockRejectedValueOnce(new Error('Request failed: 413'));
+    vi.mocked(api.submitFeedback).mockRejectedValueOnce(new SyntaxError('Unexpected token <'));
     fireEvent.click(screen.getByText('Send'));
     await waitFor(() => expect(api.submitFeedback).toHaveBeenCalledTimes(2));
     expect(screen.getByRole('alert')).toHaveTextContent('Something went wrong sending your feedback');

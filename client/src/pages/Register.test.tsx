@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { BrowserRouter } from 'react-router-dom';
 import { AuthProvider } from '../context/AuthContext';
 import Register from './Register';
@@ -97,6 +97,28 @@ describe('Register - Invite Validation', () => {
     await waitFor(() => {
       expect(screen.getByText('This invite link doesn\'t exist.')).toBeInTheDocument();
     });
+  });
+
+  it.each([
+    ['no reply at all', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['a rate limit', async () => ({ status: 429, json: async () => ({ error: 'Too many requests' }) })],
+  ])('%s: never calls the invite invalid, and Try again checks it', async (_label, answer) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let down = true;
+    globalThis.fetch = vi.fn((url: string) => (
+      url.includes('/invite-info/') && !down
+        ? Promise.resolve({ json: async () => ({ valid: true, inviter_name: 'Alice', expires_at: null }) })
+        : answer()
+    )) as never;
+    window.history.pushState({}, '', '/register?code=testcode123');
+
+    renderWithRouter(<Register />);
+
+    expect(await screen.findByText("Couldn't load your invite.")).toBeInTheDocument();
+    expect(screen.queryByText(/doesn't exist|Invite Invalid/)).toBeNull();
+    down = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Invited by Alice')).toBeInTheDocument();
   });
 
   it('shows "expired" error for expired codes', async () => {

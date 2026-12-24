@@ -228,6 +228,6 @@ describe('helpers keep their own status handling after a renewal', () => {
     route = () => json(404, { error: 'No public page' });
     await expect(getTrackerPublicSlug(5)).resolves.toBeNull();
     route = () => json(500, { error: 'boom' });
-    await expect(getTrackerPublicSlug(5)).rejects.toThrow('getTrackerPublicSlug failed: 500');
+    await expect(getTrackerPublicSlug(5)).rejects.toThrow('The server had a problem');
   });
 });

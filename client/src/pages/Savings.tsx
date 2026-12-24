@@ -4,6 +4,9 @@ import { getPublicSavings } from '../api';
 import type { SavingsSummary } from '../types';
 import { currencySymbol, formatMoney, formatTotals, savingsTotals } from '../lib/money';
 import useTitle from '../useTitle';
+import { LoadFailed } from '../components/LoadFailed';
+import { errorText } from '../lib/error-text';
+import { formatSavingsSince } from '../lib/purchase-date';
 
 /**
  * Public-facing cumulative-savings page. Backed by
@@ -17,19 +20,13 @@ export default function Savings() {
   const [error, setError] = useState<string | null>(null);
   useTitle('Savings');
 
-  useEffect(() => {
-    getPublicSavings()
-      .then(setData)
-      .catch(e => setError(e instanceof Error ? e.message : String(e)));
-  }, []);
+  const load = () => getPublicSavings().then(
+    d => { setData(d); setError(null); },
+    e => { setError(errorText(e)); },
+  );
+  useEffect(() => { load(); }, []);
 
-  if (error) {
-    return (
-      <div className="max-w-3xl mx-auto p-8 text-center text-text-muted">
-        Couldn't load savings data.
-      </div>
-    );
-  }
+  if (error) return <LoadFailed what="the savings" reason={error} onRetry={load} />;
   if (!data) {
     return <div className="max-w-3xl mx-auto p-8 text-center text-text-muted">Loading...</div>;
   }
@@ -41,10 +38,7 @@ export default function Savings() {
     );
   }
 
-  const since = new Date(data.since).toLocaleDateString('en-US', {
-    month: 'long',
-    year: 'numeric',
-  });
+  const since = formatSavingsSince(data.since, 'long');
   // A figure per currency: pounds and dollars can't be added. An older
   // server sends dollars only.
   const totals = savingsTotals(data);

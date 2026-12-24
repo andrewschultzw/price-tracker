@@ -3,12 +3,14 @@ import { useParams } from 'react-router-dom';
 import { getBuyIntent, approveBuyIntent, resolveBuyIntent, type BuyIntentView } from '../api';
 import { SafeLink, safeHttpUrl } from '../components/SafeLink';
 import { currencyFor, formatMoney } from '../lib/money';
+import { LoadFailed } from '../components/LoadFailed';
+import { errorText } from '../lib/error-text';
 
 type State =
   | { kind: 'loading' }
   | { kind: 'ready'; data: BuyIntentView }
   | { kind: 'not-found' }
-  | { kind: 'error'; message: string };
+  | { kind: 'error'; message: string | null };
 
 /** The largest price the server takes (routes/buy.ts). */
 const MAX_PRICE = 1_000_000;
@@ -65,7 +67,7 @@ function BuyIntentPage({ token }: { token: string | undefined }) {
       })
       .catch(err => setState(err.message === 'NOT_FOUND'
         ? { kind: 'not-found' }
-        : { kind: 'error', message: String(err.message ?? err) }));
+        : { kind: 'error', message: errorText(err) }));
   };
   useEffect(load, [token]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -82,7 +84,7 @@ function BuyIntentPage({ token }: { token: string | undefined }) {
 
   if (state.kind === 'loading') return <div className="p-6">Loading…</div>;
   if (state.kind === 'not-found') return <div className="p-6">This purchase link isn't valid anymore.</div>;
-  if (state.kind === 'error') return <div className="p-6 text-red-600">Error: {state.message}</div>;
+  if (state.kind === 'error') return <LoadFailed what="this purchase" reason={state.message} onRetry={load} />;
 
   const { intent, tracker, buyUrl } = state.data;
   // The store's currency, from its buy link (armed buys are amazon.com only

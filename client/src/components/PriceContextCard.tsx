@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { TrendingDown } from 'lucide-react'
 import { getTrackerPriceStats, updateTracker } from '../api'
 import type { Tracker, TrackerPriceStats } from '../types'
 import { currencyFor, formatMoney } from '../lib/money'
+import { errorText } from '../lib/error-text'
+import { LoadFailed } from './LoadFailed'
 
 interface Props {
   tracker: Tracker
@@ -29,16 +31,28 @@ function money(v: number | null, currency: string): string {
 export function PriceContextCard({ tracker, onTrackerUpdated }: Props) {
   const [stats, setStats] = useState<TrackerPriceStats | null>(null)
   const [busy, setBusy] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  // Only the newest load may answer: a slow one is for an older price or tracker.
+  const latest = useRef(0)
+
+  const load = useCallback(() => {
+    const mine = ++latest.current
+    return getTrackerPriceStats(tracker.id).then(
+      s => { if (mine === latest.current) { setStats(s); setLoadError(null) } },
+      err => { if (mine === latest.current) setLoadError(errorText(err)) },
+    )
+  }, [tracker.id])
 
   useEffect(() => {
-    let cancelled = false
-    getTrackerPriceStats(tracker.id)
-      .then(s => { if (!cancelled) setStats(s) })
-      .catch(() => { /* card is optional context — render nothing on failure */ })
-    return () => { cancelled = true }
-    // Re-fetch when the visible price or threshold changes (post-check/apply).
-  }, [tracker.id, tracker.last_price, tracker.threshold_price])
+    load()
+    return () => { latest.current++ }
+    // Re-fetch when the visible price, threshold or alert mode changes (post-check/apply/save).
+  }, [load, tracker.last_price, tracker.threshold_price, tracker.low_alert_mode])
 
+  if (loadError && !stats) {
+    return <div className="mb-6"><LoadFailed compact what="the price context" reason={loadError} onRetry={load} /></div>
+  }
   if (!stats || stats.span_days === 0) return null
 
   const { windows } = stats
@@ -51,24 +65,24 @@ export function PriceContextCard({ tracker, onTrackerUpdated }: Props) {
   // Counting today, as "6 days so far" in the advice does.
   const daysTracked = stats.span_days + 1
 
-  async function applySuggestion() {
-    if (stats?.suggested_threshold == null) return
+  async function save(change: Partial<Tracker>) {
     setBusy(true)
+    setSaveError(null)
     try {
-      onTrackerUpdated(await updateTracker(tracker.id, { threshold_price: stats.suggested_threshold }))
+      onTrackerUpdated(await updateTracker(tracker.id, change))
+    } catch (err) {
+      setSaveError(errorText(err))
     } finally {
       setBusy(false)
     }
   }
 
-  async function changeMode(mode: 'all' | 'record_only' | 'off') {
-    setBusy(true)
-    try {
-      onTrackerUpdated(await updateTracker(tracker.id, { low_alert_mode: mode }))
-    } finally {
-      setBusy(false)
-    }
+  async function applySuggestion() {
+    if (stats?.suggested_threshold == null) return
+    await save({ threshold_price: stats.suggested_threshold })
   }
+
+  const changeMode = (mode: 'all' | 'record_only' | 'off') => save({ low_alert_mode: mode })
 
   return (
     <div className="bg-surface border border-border rounded-xl p-4 sm:p-6 mb-6">
@@ -77,6 +91,13 @@ export function PriceContextCard({ tracker, onTrackerUpdated }: Props) {
         <h2 className="font-semibold">Price Context</h2>
         <span className="text-xs text-muted ml-auto">{daysTracked} days tracked</span>
       </div>
+
+      {/* What had loaded stays, with a note: it may be for the price or target before. */}
+      {loadError && (
+        <div className="mb-4">
+          <LoadFailed compact what="the latest price context, so this may be out of date" reason={loadError} onRetry={load} />
+        </div>
+      )}
 
       <div className="grid grid-cols-3 gap-3 mb-4 text-sm">
         {([['30 days', windows.w30], ['90 days', windows.w90], ['All-time', windows.all]] as const).map(
@@ -142,6 +163,7 @@ export function PriceContextCard({ tracker, onTrackerUpdated }: Props) {
           ))}
         </select>
       </div>
+      {saveError && <p role="alert" className="mt-3 text-sm text-danger">Couldn't save. {saveError}</p>}
     </div>
   )
 }

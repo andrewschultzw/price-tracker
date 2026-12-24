@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { AUDIT_EVENTS, listAudit, type AuditEntry, type AuditEvent } from '../api';
 import type { User } from '../types';
+import { errorText } from '../lib/error-text';
+import { LoadFailed } from './LoadFailed';
 
 export const AUDIT_PAGE_SIZE = 50;
 
@@ -20,7 +22,9 @@ export default function AuditLog({ users }: { users: User[] }) {
   const [userId, setUserId] = useState<number | ''>('');
   const [offset, setOffset] = useState(0);
   const [page, setPage] = useState<{ total: number; items: AuditEntry[] } | null>(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  // Bumped by "Try again".
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     // The last load's error is cleared where a new load is asked for
@@ -37,17 +41,17 @@ export default function AuditLog({ users }: { users: User[] }) {
       .then(r => { if (current) setPage(prev => ({ items: r.items, total: r.total ?? prev?.total ?? 0 })); })
       .catch(err => {
         console.error('Failed to load the audit log', err);
-        if (current) setError('Could not load the audit log.');
+        if (current) setError(errorText(err));
       });
     return () => { current = false; };
-  }, [event, userId, offset]);
+  }, [event, userId, offset, attempt]);
 
   // A new filter starts from its own first page: the old filter's rows and
   // total go at once, so there's no "Older" under a total that isn't this
   // filter's until its first page (which brings the total) arrives.
-  const newFilter = () => { setOffset(0); setPage(null); setError(''); };
+  const newFilter = () => { setOffset(0); setPage(null); setError(null); };
   // Another page of the same filters.
-  const goTo = (at: number) => { setOffset(at); setError(''); };
+  const goTo = (at: number) => { setOffset(at); setError(null); };
 
   const nameOf = (id: number | null) => {
     if (id === null) return '';
@@ -96,7 +100,7 @@ export default function AuditLog({ users }: { users: User[] }) {
         </label>
       </div>
 
-      {error && <div role="alert" className="bg-danger/10 border border-danger/30 text-danger rounded-lg px-4 py-2 text-sm">{error}</div>}
+      {error && <LoadFailed compact what="the audit log" reason={error} onRetry={() => { setError(null); setAttempt(n => n + 1); }} />}
       {page === null && !error && <div className="text-text-muted text-sm">Loading...</div>}
       {page && page.items.length === 0 && <div className="text-text-muted text-sm">No entries.</div>}
       {page && page.items.length > 0 && (

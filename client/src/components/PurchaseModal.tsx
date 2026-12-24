@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import type { Tracker } from '../types';
 import { formatMoney } from '../lib/money';
+import { errorText } from '../lib/error-text';
+import { dayToSave, today } from '../lib/purchase-date';
 
 /**
  * Convert a raw URL string (the server aliases `tracker_urls.url AS
@@ -46,10 +48,9 @@ interface Props {
 export default function PurchaseModal({ tracker, firstPrice, sellers, currency = 'USD', onClose, onSubmit }: Props) {
   const [price, setPrice] = useState<number>(tracker.last_price ?? 0);
   const [qty, setQty] = useState<number>(1);
-  // YYYY-MM-DD local-date string for the <input type="date">. We convert
-  // this to a full ISO-8601 UTC string at submit time so the server's
-  // strict `z.string().datetime()` validator accepts the payload.
-  const [date, setDate] = useState<string>(new Date().toISOString().slice(0, 10));
+  // A calendar day (YYYY-MM-DD), offered as today in the user's time zone;
+  // lib/purchase-date.ts turns it into the instant the server stores.
+  const [date, setDate] = useState<string>(() => today());
   const [sellerId, setSellerId] = useState<number | null>(sellers?.[0]?.id ?? null);
   const [keepWatching, setKeepWatching] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
@@ -70,16 +71,13 @@ export default function PurchaseModal({ tracker, firstPrice, sellers, currency =
       await onSubmit({
         purchase_price: price,
         quantity: qty,
-        // <input type="date"> returns YYYY-MM-DD; new Date() parses it as
-        // local midnight, and .toISOString() yields UTC with the Z suffix
-        // that the server-side zod.datetime() requires.
-        purchased_at: new Date(date).toISOString(),
+        purchased_at: dayToSave(date),
         tracker_url_id: sellerId,
         keep_watching: keepWatching,
       });
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setSubmitting(false);
     }
@@ -126,6 +124,7 @@ export default function PurchaseModal({ tracker, firstPrice, sellers, currency =
           Date
           <input
             type="date"
+            required
             value={date}
             onChange={e => setDate(e.target.value)}
             aria-label="date"
@@ -164,7 +163,7 @@ export default function PurchaseModal({ tracker, firstPrice, sellers, currency =
         </label>
 
         {error && (
-          <div className="text-xs text-danger bg-danger/10 rounded-lg px-3 py-2 mb-3">
+          <div role="alert" className="text-xs text-danger bg-danger/10 rounded-lg px-3 py-2 mb-3">
             {error}
           </div>
         )}

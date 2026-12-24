@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { BarChart3, LogIn } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { returnPathAfterLogin } from '../lib/safe-return-path';
+import { errorText } from '../lib/error-text';
 
 export default function Login() {
   const [email, setEmail] = useState('');
@@ -27,7 +28,7 @@ export default function Login() {
       const from = (location.state as { from?: unknown } | null)?.from;
       navigate(returnPathAfterLogin(from, location.search));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Login failed');
+      setError(errorText(err) ?? '');
     } finally {
       setSubmitting(false);
     }

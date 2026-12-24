@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
 import { getCommunityDeals, type DealFeedEntry } from '../api';
 import { currencyFor, formatMoney } from '../lib/money';
+import { LoadFailed } from '../components/LoadFailed';
+import { errorText } from '../lib/error-text';
 
 /**
  * Imperatively set <title> + <meta> tags. Same pattern as PublicProduct —
@@ -30,23 +32,23 @@ function fmtHoursAgo(hours: number): string {
 
 type LoadState =
   | { kind: 'loading' }
-  | { kind: 'error'; message: string }
+  | { kind: 'error'; message: string | null }
   | { kind: 'ready'; entries: DealFeedEntry[] };
 
 export default function CommunityDealsPage() {
   const [state, setState] = useState<LoadState>({ kind: 'loading' });
 
+  const gone = useRef(false);
+  const load = () => getCommunityDeals()
+    // Only prices at or below their threshold are deals.
+    .then(res => { if (!gone.current) setState({ kind: 'ready', entries: res.entries.filter(e => dropPctLabel(e.drop_pct) !== null) }); })
+    .catch(err => {
+      if (!gone.current) setState({ kind: 'error', message: errorText(err) });
+    });
   useEffect(() => {
-    // Runs once, from the initial 'loading' state.
-    let cancelled = false;
-    getCommunityDeals()
-      // Only prices at or below their threshold are deals.
-      .then(res => { if (!cancelled) setState({ kind: 'ready', entries: res.entries.filter(e => dropPctLabel(e.drop_pct) !== null) }); })
-      .catch(err => {
-        if (cancelled) return;
-        setState({ kind: 'error', message: err instanceof Error ? err.message : 'Unknown error' });
-      });
-    return () => { cancelled = true; };
+    gone.current = false;
+    load();
+    return () => { gone.current = true; };
   }, []);
 
   useEffect(() => {
@@ -78,9 +80,7 @@ export default function CommunityDealsPage() {
           <div className="flex items-center justify-center h-64 text-text-muted">Loading…</div>
         )}
         {state.kind === 'error' && (
-          <div className="bg-danger/10 border border-danger/30 text-danger rounded-xl p-4 text-sm">
-            Something went wrong loading the deal feed. ({state.message})
-          </div>
+          <LoadFailed what="the deals" reason={state.message} onRetry={load} />
         )}
         {state.kind === 'ready' && state.entries.length === 0 && (
           <div className="bg-surface border border-border rounded-xl p-8 text-center">

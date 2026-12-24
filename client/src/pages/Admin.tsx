@@ -14,6 +14,8 @@ import AgentKeysPanel from '../components/AgentKeysPanel';
 import ResetPasswordModal from '../components/ResetPasswordModal';
 import PasswordResetRequests from '../components/PasswordResetRequests';
 import AuditLog from '../components/AuditLog';
+import { LoadFailed } from '../components/LoadFailed';
+import { errorText } from '../lib/error-text';
 
 export default function Admin() {
   useTitle('Admin');
@@ -48,15 +50,35 @@ export default function Admin() {
   const [copied, setCopied] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [resetTarget, setResetTarget] = useState<User | null>(null);
+  // Whether users and invites have ever arrived.
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const loadData = async () => {
     try {
       const [u, i] = await Promise.all([getUsers(), getInvites()]);
       setUsers(u);
       setInvites(i);
+      setLoaded(true);
+      setLoadError(null);
+    } catch (err) {
+      setLoadError(errorText(err));
     } finally {
       setLoading(false);
     }
+  };
+
+  /** Make a change, then reload; a failure says what wasn't done. */
+  const act = async (what: string, change: () => Promise<unknown>) => {
+    setActionError(null);
+    try {
+      await change();
+    } catch (err) {
+      const reason = errorText(err);
+      if (reason) setActionError(`Couldn't ${what}. ${reason}`);
+    }
+    await loadData();
   };
 
   useEffect(() => { loadData(); }, []);
@@ -71,10 +93,7 @@ export default function Admin() {
       .catch(err => console.error('Failed to load password reset counts', err));
   }, []);
 
-  const handleCreateInvite = async () => {
-    await createInvite();
-    loadData();
-  };
+  const handleCreateInvite = () => act('create an invite', () => createInvite());
 
   const handleCopyLink = (code: string, id: number) => {
     const url = `${window.location.origin}/register?code=${code}`;
@@ -83,25 +102,21 @@ export default function Admin() {
     setTimeout(() => setCopied(null), 2000);
   };
 
-  const handleDeleteInvite = async (id: number) => {
-    await deleteInvite(id);
-    loadData();
-  };
+  const handleDeleteInvite = (id: number) => act('revoke that invite', () => deleteInvite(id));
 
-  const handleToggleActive = async (user: User) => {
-    await adminUpdateUser(user.id, { is_active: user.is_active ? 0 : 1 });
-    loadData();
-  };
+  const handleToggleActive = (user: User) => act(
+    `${user.is_active ? 'deactivate' : 'activate'} ${user.display_name}`,
+    () => adminUpdateUser(user.id, { is_active: user.is_active ? 0 : 1 }),
+  );
 
-  const handleToggleRole = async (user: User) => {
-    await adminUpdateUser(user.id, { role: user.role === 'admin' ? 'user' : 'admin' });
-    loadData();
-  };
+  const handleToggleRole = (user: User) => act(
+    `change the role of ${user.display_name}`,
+    () => adminUpdateUser(user.id, { role: user.role === 'admin' ? 'user' : 'admin' }),
+  );
 
   const handleDeleteUser = async (user: User) => {
     if (!confirm(`Delete ${user.display_name}? This will delete all their data.`)) return;
-    await adminDeleteUser(user.id);
-    loadData();
+    await act(`delete ${user.display_name}`, () => adminDeleteUser(user.id));
   };
 
   if (loading) {
@@ -157,6 +172,13 @@ export default function Admin() {
         </button>
       </div>
 
+      {actionError && (tab === 'users' || tab === 'invites') && (
+        <p role="alert" className="mb-4 text-sm text-danger bg-danger/10 rounded-lg px-3 py-2">{actionError}</p>
+      )}
+      {loadError && (tab === 'users' || tab === 'invites') && (
+        <div className="mb-4"><LoadFailed compact what="the users and invites" reason={loadError} onRetry={loadData} /></div>
+      )}
+
       {tab === 'audit' && <AuditLog users={users} />}
 
       {tab === 'resets' && <PasswordResetRequests highlightId={resetId} onCount={onResetCount} />}
@@ -172,7 +194,7 @@ export default function Admin() {
         </>
       )}
 
-      {tab === 'users' && (
+      {tab === 'users' && loaded && (
         <div className="bg-surface border border-border rounded-xl overflow-hidden">
           <table className="w-full text-sm">
             <thead>
@@ -250,7 +272,7 @@ export default function Admin() {
 
       {resetTarget && <ResetPasswordModal user={resetTarget} onClose={() => setResetTarget(null)} />}
 
-      {tab === 'invites' && (
+      {tab === 'invites' && loaded && (
         <div>
           <button onClick={handleCreateInvite}
             className="flex items-center gap-2 px-4 py-2.5 bg-primary hover:bg-primary-dark text-white rounded-lg text-sm font-medium transition-colors mb-4">
