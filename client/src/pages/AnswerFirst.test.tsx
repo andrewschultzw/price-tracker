@@ -236,6 +236,27 @@ describe('the lowest price ever', () => {
   });
 });
 
+describe('past alerts', () => {
+  it('say why and how each was sent, and savings only under the target', async () => {
+    const base = { tracker_id: 7, tracker_url_id: 1, tracker_name: 'Made-up kettle', tracker_url: KETTLE.url, seller_url: KETTLE.url, sent_at: '2026-01-02 14:00:00' };
+    vi.mocked(api.getNotificationHistory).mockResolvedValue([
+      { ...base, id: 1, price: 79, threshold_price: 50, alert_type: 'low_90d', channel: 'web_push' },
+      { ...base, id: 2, price: 45.5, threshold_price: 50, alert_type: 'threshold', channel: 'email' },
+    ]);
+    await show();
+    const list = screen.getByRole('heading', { name: 'Past alerts' }).parentElement!;
+    const [low, target] = within(list).getAllByRole('listitem');
+    expect(within(low).getByText('Lowest price in 90 days')).toBeInTheDocument();
+    expect(within(low).getByText('Browser notification')).toBeInTheDocument();
+    expect(within(low).queryByText('Savings')).toBeNull();
+    expect(list).not.toHaveTextContent('-$');
+    expect(within(target).getByText('At or below your target')).toBeInTheDocument();
+    expect(within(target).getByText('$4.50')).toBeInTheDocument();
+    // On its own page the item isn't named again.
+    expect(within(list).queryByText('Made-up kettle')).toBeNull();
+  });
+});
+
 describe('the target', () => {
   it.each(['0', '-5'])('%s is not one that can be sent', async value => {
     await show();

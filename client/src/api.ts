@@ -399,9 +399,14 @@ export interface NotificationHistoryRow {
   tracker_url: string
   seller_url: string | null
   price: number
+  /** The target then; 0 when there was none. */
   threshold_price: number
+  /** Why it was sent (server migration v20). */
+  alert_type?: 'threshold' | 'low_30d' | 'low_90d' | 'low_all_time' | 'back_in_stock' | 'digest'
   sent_at: string
   channel: string | null
+  /** The product key of the page the price was read on, if known. */
+  page_key?: string | null
   // The price's store's currency, from the page it was read on (older
   // servers: absent; lib/money.ts alertCurrency then goes by the links).
   currency?: string

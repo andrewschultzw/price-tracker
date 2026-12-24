@@ -1,6 +1,7 @@
 import type { ProjectNotificationRecord } from '../types';
 import { LinkedText } from './SafeLink';
 import { formatBasketMoney } from '../lib/basket';
+import { channelName } from '../lib/alert-history';
 
 interface Props {
   notifications: ProjectNotificationRecord[];
@@ -17,13 +18,6 @@ function formatRelative(iso: string): string {
   return `${Math.round(hr / 24)}d ago`;
 }
 
-const CHANNEL_LABELS: Record<string, string> = {
-  discord: 'Discord',
-  ntfy: 'ntfy',
-  email: 'Email',
-  webhook: 'Webhook',
-};
-
 export function RecentAlertsSection({ notifications, currency }: Props) {
   if (notifications.length === 0) {
     return <div className="text-text-muted text-sm py-2">No alerts yet.</div>;
@@ -34,7 +28,7 @@ export function RecentAlertsSection({ notifications, currency }: Props) {
         <li key={n.id} className="flex flex-wrap gap-2 text-text-muted">
           <span>•</span>
           <span>{formatRelative(n.sent_at)}</span>
-          <span className="text-text">{CHANNEL_LABELS[n.channel] ?? n.channel}</span>
+          <span className="text-text">{channelName(n.channel)}</span>
           <span>{formatBasketMoney(n.basket_total, currency === undefined ? 'USD' : currency)} → fired</span>
           {n.ai_commentary && <span className="italic break-words min-w-0">"<LinkedText text={n.ai_commentary} />"</span>}
         </li>
