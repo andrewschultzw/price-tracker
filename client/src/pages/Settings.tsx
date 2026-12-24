@@ -112,6 +112,8 @@ export default function SettingsPage() {
   // ntfy has an optional second input — the Bearer token, for self-hosted
   // instances with auth-default-access=deny-all. Empty string = no auth.
   const [ntfyToken, setNtfyToken] = useState('')
+  // The saved alert address is one the server doesn't send to.
+  const [emailRefused, setEmailRefused] = useState(false)
   const [shareDisplayName, setShareDisplayName] = useState(false)
   const [shareInDealFeed, setShareInDealFeed] = useState(false)
   const [savingCommunity, setSavingCommunity] = useState(false)
@@ -152,6 +154,7 @@ export default function SettingsPage() {
         web_push: s.web_push_min_confidence || '',
       })
       setNtfyToken(s.ntfy_token || '')
+      setEmailRefused(s.email_recipient_refused === 'true')
       setShareDisplayName(s.share_display_name === 'true')
       setShareInDealFeed(s.share_in_deal_feed === 'true')
       setLoadError(null)
@@ -184,6 +187,7 @@ export default function SettingsPage() {
       payload[ch.minConfidenceKey] = minConfidences[ch.key]
       if (ch.key === 'ntfy') payload.ntfy_token = ntfyToken
       await updateSettings(payload)
+      if (ch.key === 'email') setEmailRefused(false) // a refused address isn't saved
       setSavedKey(ch.key)
       setTimeout(() => setSavedKey(k => (k === ch.key ? null : k)), 3000)
     } catch (err) {
@@ -269,6 +273,12 @@ export default function SettingsPage() {
                     className="w-full bg-bg border border-border rounded-lg px-4 py-2.5 text-text placeholder-text-muted/50 focus:outline-none focus:border-primary mb-4"
                   />
                 </>
+              )}
+
+              {ch.key === 'email' && emailRefused && (
+                <p role="alert" className="mb-4 text-sm text-danger bg-danger/10 rounded-lg px-3 py-2">
+                  Alert emails are off: we can't send to the address saved here. Enter just the email address, like name@example.com, and press Save.
+                </p>
               )}
 
               {ch.key === 'ntfy' && (

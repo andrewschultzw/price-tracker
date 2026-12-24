@@ -7,11 +7,13 @@ import type { Confidence } from '../ai/confidence.js';
 import {
   buildPriceAlertEmail,
   buildCombinedPriceAlertEmail,
+  mailErrorForLog,
   sendEmail,
   type CombinedAlertItem,
   type EmailContent,
 } from './email.js';
 import { currencyFor } from '../lib/currency.js';
+import { isBareEmail } from '../lib/bare-email.js';
 
 /**
  * Email price alerts go through this outbox instead of straight to SMTP,
@@ -225,6 +227,12 @@ async function sendBatch(batchId: string, now: number): Promise<void> {
       logger.warn(logCtx, 'Email alert batch dropped: the user has no email recipient set');
       return;
     }
+    // Queued before the address was refused; its owner is told apart from this.
+    if (!isBareEmail(recipient)) {
+      fail('email address refused');
+      logger.warn(logCtx, 'Email alert batch dropped: the saved address is refused');
+      return;
+    }
     try {
       content = render(rows);
     } catch (err) {
@@ -237,7 +245,9 @@ async function sendBatch(batchId: string, now: number): Promise<void> {
     // Nothing was delivered (SMTP refused, or an error before sending):
     // count an attempt on each row and release it to retry after its
     // backoff, or give up on rows that have used all their attempts.
-    const message = err instanceof Error ? err.message : String(err);
+    // Neither the row nor the log gets the address a mail error can carry.
+    const detail = mailErrorForLog(err);
+    const message = String(detail.message ?? [detail.code, detail.originalCode, detail.responseCode, detail.command].filter(Boolean).join(' '));
     const gaveUp = db.prepare(`
       SELECT COUNT(*) AS c FROM email_outbox
       WHERE batch_id = ? AND sent_at_ms IS NULL AND attempts + 1 >= ?
@@ -262,9 +272,9 @@ async function sendBatch(batchId: string, now: number): Promise<void> {
       batchId,
     );
     if (gaveUp.c > 0) {
-      logger.error({ ...logCtx, gaveUp: gaveUp.c, err }, 'Email alert batch failed; giving up on alerts out of attempts');
+      logger.error({ ...logCtx, gaveUp: gaveUp.c, err: detail }, 'Email alert batch failed; giving up on alerts out of attempts');
     } else {
-      logger.warn({ ...logCtx, err }, 'Email alert batch failed; will retry');
+      logger.warn({ ...logCtx, err: detail }, 'Email alert batch failed; will retry');
     }
     return;
   }

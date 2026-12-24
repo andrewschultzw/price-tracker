@@ -8,6 +8,7 @@ import { sweepResetRequests } from './db/password-resets.js';
 import { startScheduler, stopScheduler, waitForBackgroundAlerts } from './scheduler/cron.js';
 import { logBrowserBoxSettings } from './scheduler/browser-box.js';
 import { waitForEmailOutboxIdle } from './notifications/email-outbox.js';
+import { tellOwnersOfRefusedAddress } from './notifications/alert-address.js';
 import { startBackfillCron, stopBackfillCron } from './ai/backfill-cron.js';
 import { startDigestCron, stopDigestCron } from './digest/cron.js';
 import { closeBrowser } from './scraper/browser.js';
@@ -61,6 +62,7 @@ const server = app.listen(config.port, () => {
   startScheduler();
   startBackfillCron();
   startDigestCron();
+  tellOwnersOfRefusedAddress().catch(err => logger.error({ err }, 'Checking the saved alert addresses failed'));
   void probeImageSupport();
 });
 
