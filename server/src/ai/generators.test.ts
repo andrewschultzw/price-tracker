@@ -5,7 +5,6 @@ import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
 import {
-  generateVerdictForTracker,
   generateSummaryForTracker,
   generateAlertCopy,
   computeSignalsAndVerdictForTracker,
@@ -46,65 +45,67 @@ beforeEach(() => {
 afterEach(() => _setDbForTesting(null));
 
 describe("signals carry the tracker's store's currency", () => {
-  it('a pound tracker: the signals, and so the verdict prompt, say GBP', async () => {
+  it('a pound tracker: the signals, and so the summary prompt, say GBP', async () => {
     const id = seedTrackerWithHistory();
     getDb().prepare('UPDATE trackers SET url = ? WHERE id = ?').run('https://www.amazon.co.uk/dp/B0MADEUP01', id);
     getDb().prepare("UPDATE price_history SET currency = 'GBP' WHERE tracker_id = ?").run(id);
-    expect((await computeSignalsAndVerdictForTracker(id))!.signals.currency).toBe('GBP');
+    expect((await computeSignalsAndVerdictForTracker(id, { price: 100, currency: 'USD' }))!.signals.currency).toBe('GBP');
 
     mockCall.mockResolvedValueOnce({ text: 'At the low.', inputTokens: 1, outputTokens: 1, cachedTokens: 0, latencyMs: 1 });
-    await generateVerdictForTracker(id);
+    await generateSummaryForTracker(id);
     expect(mockCall.mock.calls[0][0].user).toContain('"currency": "GBP"');
   });
 
   it('a share link goes by its resolved key; a US store is USD', async () => {
     const id = seedTrackerWithHistory();
-    expect((await computeSignalsAndVerdictForTracker(id))!.signals.currency).toBe('USD');
+    expect((await computeSignalsAndVerdictForTracker(id, { price: 100, currency: 'USD' }))!.signals.currency).toBe('USD');
     getDb().prepare('UPDATE trackers SET url = ?, normalized_url = ? WHERE id = ?')
       .run('https://amzn.eu/d/madeup1', 'amazon.de/dp/B0MADEUP02', id);
     getDb().prepare("UPDATE price_history SET currency = 'EUR' WHERE tracker_id = ?").run(id);
-    expect((await computeSignalsAndVerdictForTracker(id))!.signals.currency).toBe('EUR');
+    expect((await computeSignalsAndVerdictForTracker(id, { price: 100, currency: 'USD' }))!.signals.currency).toBe('EUR');
   });
 });
 
-describe('generateVerdictForTracker', () => {
-  it('writes tier, reason, signals_json on success', async () => {
-    const id = seedTrackerWithHistory();
-    const resp: ClaudeResponse = { text: 'At the all-time low.', inputTokens: 100, outputTokens: 5, cachedTokens: 90, latencyMs: 50 };
-    mockCall.mockResolvedValueOnce(resp);
-    await generateVerdictForTracker(id);
-    const t = getDb().prepare('SELECT * FROM trackers WHERE id=?').get(id) as Record<string, unknown>;
-    expect(t.ai_verdict_tier).toBeTruthy();
-    expect(t.ai_verdict_reason).toBe('At the all-time low.');
-    expect(t.ai_verdict_reason_key).toBeTruthy();
-    expect(t.ai_signals_json).toBeTruthy();
-    expect(t.ai_failure_count).toBe(0);
-    expect(t.ai_verdict_updated_at).toBeGreaterThan(0);
+describe('computeSignalsAndVerdictForTracker', () => {
+  it("judges the alert's own price, and carries the usual price in the signals", async () => {
+    const id = seedTrackerWithHistory(); // 31 days, $85 up to $100; the middle is $92.50
+    const at = async (price: number) => (await computeSignalsAndVerdictForTracker(id, { price, currency: 'USD' }))!;
+    expect((await at(80)).verdict).toMatchObject({ tier: 'BUY', usualPrice: 92.5 });
+    expect((await at(100)).verdict).toMatchObject({ tier: 'WAIT' });
+    expect((await at(80)).signals.usual_price).toBe(92.5);
+    expect((await at(80)).signals).toEqual((await at(100)).signals);
   });
 
-  it('increments failure count and leaves prior values intact on error', async () => {
+  it("gives no verdict on a price in another currency than the tracker's", async () => {
     const id = seedTrackerWithHistory();
-    getDb().prepare(`UPDATE trackers SET ai_verdict_tier='BUY', ai_verdict_reason='old' WHERE id=?`).run(id);
+    expect((await computeSignalsAndVerdictForTracker(id, { price: 80, currency: 'GBP' }))!.verdict).toBeNull();
+  });
+});
+
+describe('generateSummaryForTracker', () => {
+  it('stores the summary with the signals it was written from', async () => {
+    const id = seedTrackerWithHistory();
+    getDb().prepare('UPDATE trackers SET ai_failure_count = 2 WHERE id = ?').run(id);
+    mockCall.mockResolvedValueOnce({ text: 'Rose from $85.', inputTokens: 1, outputTokens: 1, cachedTokens: 0, latencyMs: 1 });
+    await generateSummaryForTracker(id);
+    const t = getDb().prepare('SELECT * FROM trackers WHERE id=?').get(id) as Record<string, string | number>;
+    expect(t).toMatchObject({ ai_summary: 'Rose from $85.', ai_failure_count: 0 });
+    expect(JSON.parse(t.ai_signals_json as string).usual_price).toBe(92.5);
+  });
+
+  it('on an error, counts it and keeps the summary it had', async () => {
+    const id = seedTrackerWithHistory();
+    getDb().prepare("UPDATE trackers SET ai_summary = 'old' WHERE id = ?").run(id);
     mockCall.mockRejectedValueOnce(new AIGenerationError('rate_limit', '429'));
-    await generateVerdictForTracker(id);
-    const t = getDb().prepare('SELECT * FROM trackers WHERE id=?').get(id) as Record<string, unknown>;
-    expect(t.ai_verdict_tier).toBe('BUY');
-    expect(t.ai_verdict_reason).toBe('old');
-    expect(t.ai_failure_count).toBe(1);
+    await generateSummaryForTracker(id);
+    expect(getDb().prepare('SELECT ai_summary, ai_failure_count FROM trackers WHERE id=?').get(id))
+      .toEqual({ ai_summary: 'old', ai_failure_count: 1 });
   });
 
-  it('skips Claude entirely when signals are null (sparse data)', async () => {
-    const db = getDb();
-    db.prepare(`INSERT INTO users (email, password_hash, display_name) VALUES ('a@b.c','h','A')`).run();
-    const userId = (db.prepare('SELECT id FROM users WHERE email=?').get('a@b.c') as { id: number }).id;
-    db.prepare(
-      `INSERT INTO trackers (name, url, user_id, threshold_price, status, check_interval_minutes, jitter_minutes, last_price)
-       VALUES ('Sparse', 'https://example.com/sparse', ?, 100, 'active', 60, 0, 100)`
-    ).run(userId);
-    const id = (db.prepare('SELECT id FROM trackers WHERE name=?').get('Sparse') as { id: number }).id;
-    db.prepare(`INSERT INTO price_history (tracker_id, price, scraped_at) VALUES (?, 100, ?)`)
-      .run(id, new Date().toISOString());
-    await generateVerdictForTracker(id);
+  it('asks for nothing with too few prices', async () => {
+    const id = seedTrackerWithHistory();
+    getDb().prepare('DELETE FROM price_history WHERE id > 1').run();
+    await generateSummaryForTracker(id);
     expect(mockCall).not.toHaveBeenCalled();
   });
 });
@@ -115,7 +116,7 @@ describe('generateAlertCopy', () => {
     mockCall.mockResolvedValueOnce(resp);
     const out = await generateAlertCopy({
       trackerId: 1, trackerName: 'X', oldPrice: 100, newPrice: 80,
-      signals: {} as never, reasonKey: 'at_all_time_low',
+      signals: {} as never, verdict: null,
     });
     expect(out).toBe('9-month low.');
   });
@@ -124,7 +125,7 @@ describe('generateAlertCopy', () => {
     mockCall.mockRejectedValueOnce(new AIGenerationError('rate_limit', '429'));
     const out = await generateAlertCopy({
       trackerId: 1, trackerName: 'X', oldPrice: 100, newPrice: 80,
-      signals: {} as never, reasonKey: 'at_all_time_low',
+      signals: {} as never, verdict: null,
     });
     expect(out).toBeNull();
   });

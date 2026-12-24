@@ -3,6 +3,7 @@ import { normalizeTrackerUrl, canonicalSellerUrl, publicProductKey, isShortLinkU
 import { publicSourceSql, STRUCTURED_PRICE_SOURCES } from '../lib/public-sources.js';
 import { untitledSlug } from '../lib/public-name.js';
 import { currencyFor } from '../lib/currency.js';
+import { COUNTED_READING, getAdvice } from './advice.js';
 import { slugRedirectKey } from '../crypto/settings-crypto.js';
 import { randomBytes, createHash } from 'crypto';
 import { logger } from '../logger.js';
@@ -1194,7 +1195,8 @@ export function getTrackerStats(userId: number, sparklineLimit: number = 10): Re
   // All-time low per tracker, plus the earliest timestamp at which that low
   // was reached. Window function picks the row with the smallest price per
   // tracker, ties broken by earliest scrape time. Both count only readings in
-  // the tracker's currency: another store's prices can't be compared.
+  // the tracker's currency: another store's prices can't be compared. The low
+  // counts the same readings as the advice (db/advice.ts), so they agree.
   const lowRows = db.prepare(`
     ${USER_TRACKER_CURRENCIES}
     SELECT tracker_id, min_price, min_price_at FROM (
@@ -1203,7 +1205,7 @@ export function getTrackerStats(userId: number, sparklineLimit: number = 10): Re
         p.price as min_price,
         p.scraped_at as min_price_at,
         ROW_NUMBER() OVER (PARTITION BY p.tracker_id ORDER BY p.price ASC, p.scraped_at ASC) as rn
-      FROM tc JOIN price_history p ON p.tracker_id = tc.id AND p.currency = tc.cur
+      FROM tc JOIN price_history p ON p.tracker_id = tc.id AND ${COUNTED_READING}
     ) WHERE rn = 1
   `).all(userId) as { tracker_id: number; min_price: number; min_price_at: string }[];
 
@@ -1239,20 +1241,17 @@ export function searchTrackersByName(userId: number, q: string, limit: number = 
   const trimmed = q.trim();
   if (!trimmed) return [];
   const pattern = '%' + trimmed.toLowerCase() + '%';
-  return getDb().prepare(`
-    SELECT id, name, last_price, ai_verdict_tier
+  const rows = getDb().prepare(`
+    SELECT id, name, last_price
     FROM trackers
     WHERE user_id = ?
       AND status = 'active'
       AND lower(name) LIKE ?
     ORDER BY length(name) ASC, name ASC
     LIMIT ?
-  `).all(userId, pattern, limit) as Array<{
-    id: number;
-    name: string;
-    last_price: number | null;
-    ai_verdict_tier: 'BUY' | 'WAIT' | 'HOLD' | null;
-  }>;
+  `).all(userId, pattern, limit) as Array<{ id: number; name: string; last_price: number | null }>;
+  const advice = getAdvice(rows.map(r => r.id));
+  return rows.map(r => ({ ...r, ai_verdict_tier: advice.get(r.id)?.tier ?? null }));
 }
 
 // --- Notifications ---
@@ -1507,31 +1506,18 @@ export function getOverlapCountsForUser(userId: number): Record<number, number> 
 
 // --- AI Buyer's Assistant ---
 
-// AI Buyer's Assistant write helpers — only generators.ts (Task 9) calls these.
+// AI Buyer's Assistant write helpers — only generators.ts calls these.
 
-export function updateTrackerAIVerdict(
-  trackerId: number,
-  args: { tier: VerdictTier; reason: string; reasonKey: ReasonKey; signalsJson: string }
-): void {
-  getDb().prepare(`
-    UPDATE trackers SET
-      ai_verdict_tier = ?,
-      ai_verdict_reason = ?,
-      ai_verdict_reason_key = ?,
-      ai_verdict_updated_at = ?,
-      ai_signals_json = ?,
-      ai_failure_count = 0
-    WHERE id = ?
-  `).run(args.tier, args.reason, args.reasonKey, Date.now(), args.signalsJson, trackerId);
-}
-
-export function updateTrackerAISummary(trackerId: number, summary: string): void {
+/** `signalsJson` is what the summary was written from (db/advice.ts checks it). */
+export function updateTrackerAISummary(trackerId: number, summary: string, signalsJson: string): void {
   getDb().prepare(`
     UPDATE trackers SET
       ai_summary = ?,
-      ai_summary_updated_at = ?
+      ai_summary_updated_at = ?,
+      ai_signals_json = ?,
+      ai_failure_count = 0
     WHERE id = ?
-  `).run(summary, Date.now(), trackerId);
+  `).run(summary, Date.now(), signalsJson, trackerId);
 }
 
 export function incrementAIFailureCount(trackerId: number): void {
@@ -1548,33 +1534,6 @@ export function getTrackersWithStaleSummary(stalerThanMs: number, limit: number)
     ORDER BY COALESCE(ai_summary_updated_at, 0) ASC
     LIMIT ?
   `).all(Date.now() - stalerThanMs, limit) as Tracker[];
-}
-
-/**
- * Trackers whose AI verdict is stale or missing. Used by the nightly
- * backfill cron to ensure trackers with stable prices (no change events
- * to trigger fire-and-forget verdict generation) still get a verdict
- * computed periodically.
- *
- * Returns rows where:
- *   - status = 'active' AND last_price IS NOT NULL (eligible for verdict)
- *   - ai_verdict_updated_at IS NULL OR ai_verdict_updated_at < (now - stalenessMs)
- *
- * Sorted oldest-first (NULLs first, then ascending) so newest-stale rows
- * get processed in subsequent sweeps if `limit` is hit. The
- * `(col IS NULL) DESC, col ASC` form avoids depending on SQLite's
- * `NULLS FIRST` keyword, which only landed in 3.30+.
- */
-export function getTrackersWithStaleOrMissingVerdict(stalenessMs: number, limit: number): Array<{ id: number }> {
-  const cutoff = Date.now() - stalenessMs;
-  return getDb().prepare(`
-    SELECT id FROM trackers
-    WHERE status = 'active'
-      AND last_price IS NOT NULL
-      AND (ai_verdict_updated_at IS NULL OR ai_verdict_updated_at < ?)
-    ORDER BY (ai_verdict_updated_at IS NULL) DESC, ai_verdict_updated_at ASC
-    LIMIT ?
-  `).all(cutoff, limit) as Array<{ id: number }>;
 }
 
 /**
@@ -1673,7 +1632,6 @@ export function touchTokenLastUsed(tokenId: number): void {
 
 export type { Project, ProjectTracker, BasketMember, BasketState, IneligibleReason } from '../projects/types.js';
 import type { Project, BasketMember } from '../projects/types.js';
-import type { VerdictTier, ReasonKey } from '../ai/types.js';
 
 export function listProjectsForUser(userId: number, status?: 'active' | 'archived'): Project[] {
   if (status) {
@@ -1766,7 +1724,7 @@ export function getActiveProjectIdsForTracker(trackerId: number): number[] {
 
 /**
  * Loads basket members for a project — joins project_trackers + trackers
- * and surfaces the AI verdict fields populated by the AI Buyer's Assistant.
+ * with today's advice on each (db/advice.ts).
  * Sorted by position, then tracker name as a stable tiebreaker.
  */
 export function getBasketMembersForProject(projectId: number): BasketMember[] {
@@ -1778,16 +1736,23 @@ export function getBasketMembersForProject(projectId: number): BasketMember[] {
        t.status AS tracker_status,
        pt.per_item_ceiling,
        pt.position,
-       t.ai_verdict_tier,
-       t.ai_verdict_reason,
        -- Its tracker's store's currency (db/connection.ts store_currency).
        store_currency(COALESCE(NULLIF(t.normalized_url, ''), t.url)) AS currency
      FROM project_trackers pt
      INNER JOIN trackers t ON t.id = pt.tracker_id
      WHERE pt.project_id = ?
      ORDER BY pt.position ASC, t.name ASC`
-  ).all(projectId) as BasketMember[];
-  return rows;
+  ).all(projectId) as Array<Omit<BasketMember, 'ai_verdict_tier' | 'ai_verdict_reason' | 'ai_verdict_reason_key'>>;
+  const advice = getAdvice(rows.map(r => r.tracker_id));
+  return rows.map(r => {
+    const a = advice.get(r.tracker_id);
+    return {
+      ...r,
+      ai_verdict_tier: a?.tier ?? null,
+      ai_verdict_reason: a?.reason ?? null,
+      ai_verdict_reason_key: a?.reasonKey ?? null,
+    };
+  });
 }
 
 // === Project notifications (cooldown source-of-truth + history) ===
@@ -2383,17 +2348,25 @@ export function getPublicWishlistByToken(
   if (!owner) return null;
   const rows = getDb().prepare(`
     SELECT t.id AS tracker_id, t.name, t.url, t.last_price,
-           t.ai_verdict_tier, t.ai_verdict_reason,
            CASE WHEN c.id IS NOT NULL THEN 1 ELSE 0 END AS is_claimed,
            t.normalized_url
     FROM trackers t
     LEFT JOIN wishlist_claims c ON c.tracker_id = t.id
     WHERE t.user_id = ? AND t.is_wishlisted = 1
     ORDER BY t.name
-  `).all(owner.id) as Array<Omit<PublicWishlistItem, 'is_claimed' | 'currency'> & {
+  `).all(owner.id) as Array<Pick<PublicWishlistItem, 'tracker_id' | 'name' | 'url' | 'last_price'> & {
     is_claimed: number;
     normalized_url: string | null;
   }>;
+  // Worked out now, never the stored verdict: an old one's reason was written
+  // by a model that had seen the owner's target. Nothing while still
+  // gathering prices, which is no news to a guest.
+  const advice = getAdvice(rows.map(r => r.tracker_id));
+  const adviceFor = (id: number) => {
+    const a = advice.get(id);
+    const says = a && a.reasonKey !== 'gathering_data' ? a : null;
+    return { ai_verdict_tier: says?.tier ?? null, ai_verdict_reason: says?.reason ?? null };
+  };
   // share_display_name is a per-user setting (the same one that gates
   // overlap-name visibility). Reuse it here so users have one consistent
   // "show my name in public surfaces" toggle.
@@ -2404,6 +2377,7 @@ export function getPublicWishlistByToken(
     // The key isn't sent (the page shows the link); only its currency is.
     items: rows.map(({ normalized_url, ...r }) => ({
       ...r,
+      ...adviceFor(r.tracker_id),
       is_claimed: r.is_claimed === 1,
       currency: storeCurrency(normalized_url, r.url),
     })),

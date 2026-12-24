@@ -158,9 +158,11 @@ When the user's message reads as a question (no product URL, or no clear "track/
    ```
 3. Apply the disambiguation rule (below) for 0 or 2+ hits.
 
-**Reply:** `[name] is **$X.XX** right now. AI says [TIER] — [short reason if available].`
+**Reply:** `[name] is **$X.XX** right now. [Label]: [ai_verdict_reason]`
 
-If `ai_verdict_tier` is null, drop the AI clause: `[name] is **$X.XX** right now.`
+Label: `BUY` = Good price, `WAIT` = High price, `HOLD` = Usual price, or "Not enough history yet" when `ai_verdict_reason_key` is `gathering_data`. The reason compares today's price with what the item usually costs.
+
+If `ai_verdict_tier` is null, drop the label and reason: `[name] is **$X.XX** right now.`
 
 ## Intent 2: `all_time_low`
 
@@ -226,13 +228,13 @@ If N > 10, list the first 8 and add `...and N-8 more.`
 
 1. Resolve the tracker via search.
 2. Fetch `GET /api/trackers/<id>`.
-3. Read `ai_verdict_tier` and `ai_verdict_reason`.
+3. Read `ai_verdict_tier`, `ai_verdict_reason_key` and `ai_verdict_reason`.
 
-**Reply:** `[TIER]: [reason]. Currently $X.XX.`
+**Reply:** `[Label]: [reason] Currently $X.XX.` (labels as in intent 1)
 
-Example: `HOLD: Price is 67th percentile with rising trend. Currently $103.`
+Example: `Usual price: About its usual $101.00. Currently $103.`
 
-If `ai_verdict_tier` is null: `No verdict yet — needs 14+ days of price history.`
+If `ai_verdict_tier` is null: `No advice on [name] right now.` It is null when the item is out of stock, paused, failing, bought or not read lately; say which if `status` or `last_error` shows it.
 
 ## Intent 6: `deals_top`
 
@@ -306,7 +308,7 @@ curl -sS "{{env.PRICE_TRACKER_URL}}/api/trackers/42" \
   -H "X-API-Key: {{env.PRICE_TRACKER_API_KEY}}"
 ```
 
-Reply: `JetKVM is **$35.99** right now. AI says BUY — at all-time low. → https://prices.schultzsolutions.tech/tracker/42`
+Reply: `JetKVM is **$35.99** right now. Good price: 12% below its usual $41.00. → https://prices.schultzsolutions.tech/tracker/42`
 
 ### "should I buy the LG monitor?"
 

@@ -1,7 +1,7 @@
 // server/src/ai/backfill-cron.ts
 import cron from 'node-cron';
-import { getTrackersWithStaleSummary, getTrackersWithStaleOrMissingVerdict } from '../db/queries.js';
-import { generateSummaryForTracker, generateVerdictForTracker } from './generators.js';
+import { getTrackersWithStaleSummary } from '../db/queries.js';
+import { generateSummaryForTracker } from './generators.js';
 import { expireStaleIntents } from '../db/purchase-intents.js';
 import { pruneAudit, AUDIT_RETENTION_DAYS } from '../audit/log.js';
 import { runInactivitySweep } from '../inactivity/sweep.js';
@@ -25,29 +25,9 @@ export async function runSummaryBackfillSweep(): Promise<{ attempted: number }> 
   return { attempted: candidates.length };
 }
 
-export async function runVerdictBackfillSweep(): Promise<{ attempted: number }> {
-  if (process.env.AI_ENABLED !== 'true') return { attempted: 0 };
-
-  const stalenessMs = config.aiVerdictStalenessDays * 86_400_000;
-  const candidates = getTrackersWithStaleOrMissingVerdict(stalenessMs, PER_SWEEP_LIMIT);
-  logger.info({ count: candidates.length }, 'ai_verdict_backfill_sweep_start');
-
-  for (const t of candidates) {
-    await generateVerdictForTracker(t.id);
-  }
-
-  logger.info({ attempted: candidates.length }, 'ai_verdict_backfill_sweep_done');
-  return { attempted: candidates.length };
-}
-
 /**
- * Combined nightly backfill orchestrator. Runs the verdict sweep first
- * (single Haiku call per tracker — cheaper and faster) so a fresh verdict
- * is in place before the heavier summary sweep runs. Returns the sum of
- * `attempted` across both sweeps.
- *
- * Each sweep applies PER_SWEEP_LIMIT independently — verdict and summary
- * each pull up to LIMIT trackers per nightly run.
+ * The nightly job: inactive accounts, AI summaries (up to PER_SWEEP_LIMIT),
+ * expired purchase intents, old audit entries. Returns the summaries tried.
  */
 export async function runBackfillSweep(): Promise<{ attempted: number }> {
   // Inactive accounts first (the 60-day reminder and the 90-day pause), so a
@@ -59,7 +39,6 @@ export async function runBackfillSweep(): Promise<{ attempted: number }> {
     logger.error({ err }, 'nightly_inactivity_sweep_failed');
   }
 
-  const verdict = await runVerdictBackfillSweep();
   const summary = await runSummaryBackfillSweep();
 
   // Retire armed/approved purchase intents whose window elapsed.
@@ -75,7 +54,7 @@ export async function runBackfillSweep(): Promise<{ attempted: number }> {
     logger.error({ err }, 'nightly_audit_prune_failed');
   }
 
-  return { attempted: verdict.attempted + summary.attempted };
+  return { attempted: summary.attempted };
 }
 
 let task: cron.ScheduledTask | null = null;

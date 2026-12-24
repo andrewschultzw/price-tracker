@@ -2,19 +2,15 @@
 
 export type VerdictTier = 'BUY' | 'WAIT' | 'HOLD';
 
-export type ReasonKey =
-  | 'gathering_data'
-  | 'at_all_time_low'
-  | 'in_bottom_decile'
-  | 'below_threshold_at_window_low'
-  | 'fake_msrp_or_near_high'
-  | 'rising_trend'
-  | 'at_30d_low'
-  | 'no_notable_signal';
+export type ReasonKey = 'gathering_data' | 'below_usual' | 'at_usual' | 'above_usual';
 
 export interface Verdict {
   tier: VerdictTier;
   reasonKey: ReasonKey;
+  /** One or two plain sentences, shown beside the label (wishlist guests see it too). */
+  reason: string;
+  /** What the price was judged against; null while still gathering prices. */
+  usualPrice: number | null;
 }
 
 export interface PriceObservation {
@@ -26,6 +22,10 @@ export interface Signals {
   // The ISO 4217 currency every price here is in (the tracker's store,
   // lib/currency.ts). Absent on signals stored before it: dollars.
   currency?: string;
+
+  // The item's usual price (ai/verdict.ts), null while still gathering
+  // prices. Absent on signals stored before advice was judged against it.
+  usual_price?: number | null;
 
   // data sufficiency
   data_days: number;

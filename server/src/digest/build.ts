@@ -175,7 +175,7 @@ export function renderDigestText(d: DigestData, publicUrl: string): { title: str
       lines.push(
         x.kind === 'stale_low'
           ? `  • ${x.name}: target ${money(x.tracker_id, x.threshold)} is below anything ever seen`
-          : `  • ${x.name}: target ${money(x.tracker_id, x.threshold)} is at/above the typical price`,
+          : `  • ${x.name}: target ${money(x.tracker_id, x.threshold)} is at or above its usual price`,
       );
     }
   }
@@ -224,7 +224,7 @@ export function renderDigestHtml(d: DigestData, publicUrl: string): string {
     section('🎯 Targets worth revisiting', d.staleThresholds.map(x =>
       x.kind === 'stale_low'
         ? `${link(x.tracker_id, x.name)}: target ${money(x.tracker_id, x.threshold)} is below anything ever seen`
-        : `${link(x.tracker_id, x.name)}: target ${money(x.tracker_id, x.threshold)} is at/above the typical price`)),
+        : `${link(x.tracker_id, x.name)}: target ${money(x.tracker_id, x.threshold)} is at or above its usual price`)),
     section('🛒 Hit your target, never bought', d.unclaimedWins.map(x =>
       `${link(x.tracker_id, x.name)}: saw <strong>${money(x.tracker_id, x.bestPrice)}</strong> (target ${money(x.tracker_id, x.threshold)}) ${x.daysAgo}d ago`)),
   ].join('');

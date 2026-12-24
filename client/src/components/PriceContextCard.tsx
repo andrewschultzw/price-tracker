@@ -45,9 +45,11 @@ export function PriceContextCard({ tracker, onTrackerUpdated }: Props) {
   // The tracker's store says the currency: its key (where the link led),
   // else the link as typed.
   const currency = currencyFor(tracker.normalized_url ?? tracker.url)
-  const suggestionApplies =
-    stats.suggested_threshold !== null &&
-    stats.suggested_threshold !== tracker.threshold_price
+  // Only ever below today's price and the target already set (server).
+  const suggestionApplies = stats.suggested_threshold !== null
+  const compared = stats.days_compared_90d
+  // Counting today, as "6 days so far" in the advice does.
+  const daysTracked = stats.span_days + 1
 
   async function applySuggestion() {
     if (stats?.suggested_threshold == null) return
@@ -73,7 +75,7 @@ export function PriceContextCard({ tracker, onTrackerUpdated }: Props) {
       <div className="flex items-center gap-2 mb-3">
         <TrendingDown className="w-4 h-4 text-primary" />
         <h2 className="font-semibold">Price Context</h2>
-        <span className="text-xs text-muted ml-auto">{stats.span_days} days tracked</span>
+        <span className="text-xs text-muted ml-auto">{daysTracked} days tracked</span>
       </div>
 
       <div className="grid grid-cols-3 gap-3 mb-4 text-sm">
@@ -88,22 +90,23 @@ export function PriceContextCard({ tracker, onTrackerUpdated }: Props) {
         )}
       </div>
 
-      {stats.current_percentile_90d !== null && (
+      {compared && compared.days > 1 && (
         <p className="text-sm text-muted mb-3">
-          Today&apos;s price is cheaper than {100 - stats.current_percentile_90d}% of the last 90 days.
+          Of the last {compared.days} days with a price, it cost more than today on {compared.higher}, about the
+          same on {compared.same} and less on {compared.lower}.
         </p>
       )}
 
       {stats.threshold_staleness === 'stale_low' && (
         <p className="text-sm text-amber-600 dark:text-amber-400 mb-3">
           Your target of {money(tracker.threshold_price, currency)} is below anything seen in{' '}
-          {stats.span_days} days of tracking — it may never fire.
+          {daysTracked} days of tracking — it may never fire.
         </p>
       )}
       {stats.threshold_staleness === 'stale_high' && (
         <p className="text-sm text-amber-600 dark:text-amber-400 mb-3">
-          Your target of {money(tracker.threshold_price, currency)} is at or above the typical price — it
-          fires on ordinary days, not deals.
+          Your target of {money(tracker.threshold_price, currency)} is at or above its usual price, so it
+          alerts you on ordinary days, not only at good prices.
         </p>
       )}
 
@@ -111,7 +114,7 @@ export function PriceContextCard({ tracker, onTrackerUpdated }: Props) {
         <div className="flex items-center gap-3 mb-3">
           <span className="text-sm">
             Suggested target: <span className="font-semibold">{money(stats.suggested_threshold, currency)}</span>
-            <span className="text-xs text-muted ml-1">(10th percentile of recent daily lows)</span>
+            <span className="text-xs text-muted ml-1">(it has been this low before)</span>
           </span>
           <button
             onClick={applySuggestion}

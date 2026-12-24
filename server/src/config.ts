@@ -107,18 +107,12 @@ export const config = {
   // beforeEach) take effect at call-time. Don't add a cached `aiEnabled` field
   // here — it would be a stale snapshot under tests.
   anthropicApiKey: process.env.ANTHROPIC_API_KEY || '',
-  // Verdict + alert copy: short, high-volume, alert copy races a 3s timeout.
+  // Alert copy: short, and races a 3s timeout.
   aiModel: process.env.AI_MODEL || 'claude-haiku-5-5',
   // Nightly summaries: the longest text, no tight timeout.
   aiSummaryModel: process.env.AI_SUMMARY_MODEL || 'claude-sonnet-5-5',
   aiAlertCopyTimeoutMs: 3000,
   aiSummaryStalenessDays: 7,
-  // Verdict staleness window for the nightly backfill sweep. Same default
-  // as summaries (7 days). Configurable separately so the verdict sweep
-  // (single Haiku call per tracker) can be tuned independently of the
-  // heavier summary sweep if cost or volume profiles diverge.
-  aiVerdictStalenessDays: 7,
-  aiVerdictMinDataDays: 14,
   // Price-extraction fallback (scraper/ai-fallback.ts): Haiku calls allowed
   // per seller per UTC day when every deterministic strategy fails. At the
   // default 6h interval a seller is checked ~4x/day, so 2 covers a bad day

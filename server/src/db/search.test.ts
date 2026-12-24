@@ -96,7 +96,7 @@ describe('searchTrackersByName', () => {
     expect(results[0].name).toBe('Active Monitor');
   });
 
-  it('returns id, name, last_price, ai_verdict_tier', () => {
+  it("returns id, name, last_price and today's advice, never the stored one (none here: no prices yet)", () => {
     const u = seedUser();
     seedTracker(u, 'Thing', { last_price: 99.99, ai_verdict_tier: 'BUY' });
     const results = searchTrackersByName(u, 'thing');
@@ -104,6 +104,6 @@ describe('searchTrackersByName', () => {
     expect(results[0].id).toBeGreaterThan(0);
     expect(results[0].name).toBe('Thing');
     expect(results[0].last_price).toBe(99.99);
-    expect(results[0].ai_verdict_tier).toBe('BUY');
+    expect(results[0].ai_verdict_tier).toBeNull();
   });
 });

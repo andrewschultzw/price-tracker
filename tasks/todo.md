@@ -60,6 +60,13 @@ Deployed and live at `prices.schultzsolutions.tech` (CT 302, `192.168.1.166:3100
 
 ## Open items
 
+### Alert strength (2026-12-24, open choice for Andy)
+
+`fix/honest-price-advice` judges a price against its usual price, but the deal score behind STRONG BUY / GOOD DEAL (`server/src/ai/confidence.ts`) still ranks a price among all past readings, so a price that never moved scores as a deal. That PR took option A: the badge and its reasons show only beside a good price, while which alerts are sent and the webhook's `confidence` field stay as they were.
+
+- [ ] Option B, not decided: fix the score itself. Anyone with a channel's minimum strength set would get fewer alerts (none at a usual price), and the webhook's `confidence.level` would change. `cron-alert-strength.test.ts` pins today's send decisions and would change with it.
+- [ ] Debt: `GET /api/trackers/:id/stats` still sends `current_percentile_90d: null` for pages opened before `days_compared_90d` replaced it. Drop it in a later release.
+
 ### Placeholder product names (2026-12-17)
 
 A made-up name ("Amazon Product B0...") from an API client was frozen as a public page's display name. Fixed: a priced primary-seller scrape replaces a placeholder tracker name and page name with the page's own title, and public pages show "<Store> product (name not available)" for any placeholder left.

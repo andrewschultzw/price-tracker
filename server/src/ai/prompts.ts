@@ -1,5 +1,5 @@
 // server/src/ai/prompts.ts
-import type { Signals, ReasonKey, VerdictTier, PriceObservation } from './types.js';
+import type { Signals, Verdict, PriceObservation } from './types.js';
 import type { ClaudePromptInput } from './client.js';
 import type { Confidence } from './confidence.js';
 import type { Project, BasketState, BasketMember } from '../projects/types.js';
@@ -10,44 +10,22 @@ const HALLUCINATION_GUARD = `STRICT RULE: Every quantitative claim in your outpu
 
 Money amounts are in the ISO 4217 currency given as "currency" (US dollars when it is absent). Write each amount with that currency's sign (for example £ for GBP, € for EUR, CA$ for CAD); never write "$" for a currency other than USD.`;
 
-const REASON_KEY_GLOSSARY = `reasonKey meanings:
-- gathering_data: not enough history yet
-- at_all_time_low: current price is at or within 2% of the all-time low
-- in_bottom_decile: current price is in the lowest 10% of all observed prices
-- below_threshold_at_window_low: price below user's threshold AND at the 30-day low
-- fake_msrp_or_near_high: current is suspiciously close to all-time high (markup not deal)
-- rising_trend: 30-day trend is rising and current is in the top 30%
-- at_30d_low: current is at the 30-day window low (modest deal)
-- no_notable_signal: nothing stands out`;
+const USUAL_PRICE_RULE = `"usual_price" in the signals is what this item normally costs: the median of its lowest price on each of the last 90 days. Judge the price only against it. A price within 5% of usual_price is its ordinary price: never call that low, a deal or a drop worth acting on, even if it equals all_time_low. If usual_price is null there is not enough history to say. Never tell the reader to buy or to wait.`;
+
+/**
+ * The signals as a model sees them. The rank and counts are left out: they
+ * count a price the item usually has as "cheaper than" nothing, so an
+ * ordinary price reads as a rare low.
+ */
+function promptSignals(signals: Signals): Partial<Signals> {
+  const {
+    current_percentile: _rank, times_at_or_below_current: _times, days_at_current_or_lower: _run, ...rest
+  } = signals;
+  return rest;
+}
 
 function ephemeralSystem(text: string): ClaudePromptInput['system'] {
   return [{ type: 'text', text, cache_control: { type: 'ephemeral' } }];
-}
-
-export function buildVerdictPrompt(
-  signals: Signals,
-  tier: VerdictTier,
-  reasonKey: ReasonKey,
-): ClaudePromptInput {
-  const systemText = `${TONE_BLOCK}
-
-You are composing a one-sentence reason for a BUY/WAIT/HOLD verdict pill on a tracker card. Length: max 150 characters. Output the sentence only — no quotes, no labels, no preamble.
-
-${REASON_KEY_GLOSSARY}
-
-${HALLUCINATION_GUARD}`;
-
-  const userText = `${JSON.stringify({ tier, reasonKey, signals }, null, 2)}
-
-Compose the reason sentence.`;
-
-  return {
-    system: ephemeralSystem(systemText),
-    user: userText,
-    maxTokens: 80,
-    maxOutputChars: 150,
-    promptName: 'verdict',
-  };
 }
 
 export function buildSummaryPrompt(
@@ -56,13 +34,15 @@ export function buildSummaryPrompt(
 ): ClaudePromptInput {
   const systemText = `${TONE_BLOCK}
 
-You are composing a 2-4 sentence narrative summary of a product's price story for a tracker detail page. Cover (when relevant): price range, recency of low, dwell behavior at low, fake-MSRP vs. real-discount distinction, trend. Length: max 400 characters. Output the paragraph only — no headings, no labels.
+You are composing a 2-4 sentence narrative summary of a product's price story for a tracker detail page. Cover (when relevant): price range, recency of low, dwell behavior at low, how today's price compares with usual_price, trend. Length: max 400 characters. Output the paragraph only — no headings, no labels.
+
+${USUAL_PRICE_RULE}
 
 ${HALLUCINATION_GUARD}`;
 
   const obs = recentObservations.slice(-30).map(o => ({ p: o.price, t: o.recorded_at }));
 
-  const userText = `${JSON.stringify({ signals, recent_observations: obs }, null, 2)}
+  const userText = `${JSON.stringify({ signals: promptSignals(signals), recent_observations: obs }, null, 2)}
 
 Compose the summary.`;
 
@@ -85,7 +65,8 @@ export interface AlertCopyContext {
   oldPrice: number;
   newPrice: number;
   signals: Signals;
-  reasonKey: ReasonKey;
+  /** Our verdict on the alert's price; null when it can't be compared. */
+  verdict: Verdict | null;
   // Optional pre-computed deterministic confidence — when provided, it's
   // included in the cached signals block so the LLM can narrate naturally
   // ("Strong buy — 12-month low, first time in 4 months."). Zero new
@@ -98,9 +79,9 @@ export interface AlertCopyContext {
 export function buildAlertCopyPrompt(ctx: AlertCopyContext): ClaudePromptInput {
   const systemText = `${TONE_BLOCK}
 
-You are composing a one-sentence punchy line to append to a price-drop alert. Reference the most striking signal (e.g., "12-month low", "matches February's drop", "first time below <price>"). Length: max 120 characters. Output the sentence only.
+You are composing a one-sentence punchy line to append to a price-drop alert. Reference the most striking signal (e.g. "31% below its usual price", "lowest in 12 months"). Length: max 120 characters. Output the sentence only.
 
-${REASON_KEY_GLOSSARY}
+${USUAL_PRICE_RULE}
 
 ${HALLUCINATION_GUARD}`;
 
@@ -109,8 +90,8 @@ ${HALLUCINATION_GUARD}`;
     currency: ctx.currency ?? ctx.signals.currency ?? 'USD',
     old_price: ctx.oldPrice,
     new_price: ctx.newPrice,
-    reasonKey: ctx.reasonKey,
-    signals: ctx.signals,
+    our_verdict: ctx.verdict?.reason ?? null,
+    signals: promptSignals(ctx.signals),
     confidence: ctx.confidence ?? null,
   }, null, 2)}
 
@@ -134,7 +115,7 @@ export interface BasketAlertCopyContext {
 export function buildBasketAlertCopyPrompt(ctx: BasketAlertCopyContext): ClaudePromptInput {
   const systemText = `${TONE_BLOCK}
 
-You are composing a one-sentence punchy line to append to a "bundle ready" alert. The user has set a target total budget for a basket of products, and the basket has just dropped at or below the target. Reference the most striking signal across the basket — e.g. the savings amount, the number of items at recent lows, or the largest individual contributor to the savings. Length: max 120 characters. Output the sentence only — no quotes, no labels, no preamble.
+You are composing a one-sentence punchy line to append to a "bundle ready" alert. The user has set a target total budget for a basket of products, and the basket has just dropped at or below the target. Reference the most striking signal across the basket — e.g. the savings amount, the number of items well below their usual price, or the largest individual contributor to the savings. Length: max 120 characters. Output the sentence only — no quotes, no labels, no preamble.
 
 ${HALLUCINATION_GUARD}`;
 
@@ -148,7 +129,7 @@ ${HALLUCINATION_GUARD}`;
     members: ctx.members.map(m => ({
       name: m.tracker_name,
       price: m.last_price,
-      verdict: m.ai_verdict_tier,
+      against_usual_price: m.ai_verdict_reason,
     })),
   }, null, 2)}
 

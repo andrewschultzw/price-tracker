@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import type { Project, BasketMember } from '../types';
-import { basketCurrency, deriveBasketTotal, deriveCompositeVerdict, formatBasketMoney } from '../lib/basket';
+import { basketCurrency, compositeLabel, deriveBasketTotal, deriveCompositeVerdict, formatBasketMoney } from '../lib/basket';
 import { VerdictPill } from './VerdictPill';
 
 interface Props {
@@ -31,7 +31,7 @@ export function ProjectListCard({ project, members, lastAlertAt }: Props) {
     >
       <div className="flex items-center justify-between mb-2">
         <h3 className="font-semibold text-text">{project.name}</h3>
-        <VerdictPill tier={verdict} reason={null} size="sm" />
+        <VerdictPill tier={verdict} label={compositeLabel(project, members)} size="sm" />
       </div>
       <div className="text-sm text-text-muted mb-2">
         {members.length} {members.length === 1 ? 'item' : 'items'} ·{' '}

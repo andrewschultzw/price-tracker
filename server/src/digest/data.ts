@@ -6,6 +6,8 @@
  */
 
 import { getDb } from '../db/connection.js';
+import { usualPriceOf } from '../ai/verdict.js';
+import { getDailyLows } from '../db/advice.js';
 import { utcTimesInText } from '../lib/instant-text.js';
 import { getDailyMinHistoryForTracker, storeCurrency } from '../db/queries.js';
 import { computePriceStats, thresholdStaleness } from '../stats/price-stats.js';
@@ -120,8 +122,9 @@ function staleThresholds(trackers: TrackerRow[], nowMs: number): DigestStaleThre
   const out: DigestStaleThreshold[] = [];
   for (const t of trackers) {
     if (t.status !== 'active' || !t.threshold_price) continue;
-    const stats = computePriceStats(getDailyMinHistoryForTracker(t.id), nowMs);
-    const kind = thresholdStaleness(t.threshold_price, stats);
+    // Every present seller, as on the item's page: a target fires on any.
+    const days = getDailyLows([t.id]).get(t.id)!;
+    const kind = thresholdStaleness(t.threshold_price, computePriceStats(days, nowMs), usualPriceOf(days, nowMs));
     if (kind) out.push({ tracker_id: t.id, name: t.name, threshold: t.threshold_price, kind });
     if (out.length >= 10) break;
   }

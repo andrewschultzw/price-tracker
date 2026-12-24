@@ -1,5 +1,5 @@
 import type { Project, BasketMember } from '../types';
-import { basketCurrency, deriveBasketTotal, deriveCompositeVerdict, formatBasketMoney } from '../lib/basket';
+import { basketCurrency, compositeLabel, deriveBasketTotal, deriveCompositeVerdict, formatBasketMoney } from '../lib/basket';
 import { formatTotals, totalsByCurrency } from '../lib/money';
 import { VerdictPill } from './VerdictPill';
 
@@ -23,7 +23,7 @@ export function BasketTotalCard({ project, members }: Props) {
   return (
     <div className="bg-surface border border-border rounded-xl p-4 sm:p-6 mb-6">
       <div className="flex flex-wrap items-center gap-3 mb-3">
-        <VerdictPill tier={verdict} reason={null} size="md" />
+        <VerdictPill tier={verdict} label={compositeLabel(project, members)} size="md" />
         <div className="text-2xl font-bold">
           {total !== null ? formatBasketMoney(total, currency) : (mixed || '—')}{' '}
           <span className="text-base font-normal text-text-muted">

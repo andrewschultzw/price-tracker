@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { BarChart3, Gift, ExternalLink, Check, X } from 'lucide-react';
-import { SafeLink, LinkedText } from '../components/SafeLink';
+import { SafeLink } from '../components/SafeLink';
+import { VerdictPill } from '../components/VerdictPill';
 import { currencyFor, formatMoney } from '../lib/money';
 import {
   getPublicWishlist,
@@ -275,13 +276,11 @@ function WishlistView({
                     {formatPrice(item.last_price, item)}
                   </span>
                   {item.ai_verdict_tier && (
-                    <span className="text-xs px-2 py-0.5 rounded bg-primary/15 text-primary">
-                      {item.ai_verdict_tier}
-                    </span>
+                    <VerdictPill tier={item.ai_verdict_tier} />
                   )}
                 </div>
                 {item.ai_verdict_reason && (
-                  <p className="text-xs text-text-muted break-words"><LinkedText text={item.ai_verdict_reason} /></p>
+                  <p className="text-xs text-text-muted break-words">{item.ai_verdict_reason}</p>
                 )}
                 <SafeLink
                   href={item.url}

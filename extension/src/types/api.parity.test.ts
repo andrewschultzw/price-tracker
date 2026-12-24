@@ -51,7 +51,6 @@ const IGNORED_SERVER_FIELDS = new Set<string>([
   'user_id',
   // AI Buyer's Assistant — popup shows verdict_tier + verdict_reason,
   // the rest are derivatives the dashboard renders, not the popup.
-  'ai_verdict_reason_key',
   'ai_verdict_updated_at',
   'ai_summary',
   'ai_summary_updated_at',

@@ -94,7 +94,7 @@ describe('WishlistPublic', () => {
           url: 'https://store.example/cool',
           last_price: 49.99,
           ai_verdict_tier: 'BUY',
-          ai_verdict_reason: 'Lowest in 30 days',
+          ai_verdict_reason: '31% below its usual $72.00.',
           is_claimed: false,
         },
       ],
@@ -102,6 +102,8 @@ describe('WishlistPublic', () => {
     renderAtToken('wl_x');
     expect(await screen.findByText('Cool Thing')).toBeInTheDocument();
     expect(screen.getByText('$49.99')).toBeInTheDocument();
+    expect(screen.getByText('Good price')).toBeInTheDocument();
+    expect(screen.getByText('31% below its usual $72.00.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Claim this gift/i })).toBeInTheDocument();
     // No display_name → "A Wishlist"
     expect(screen.getByText(/A Wishlist/)).toBeInTheDocument();

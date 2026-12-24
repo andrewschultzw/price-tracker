@@ -1,20 +1,21 @@
 // server/src/ai/generators.ts
 import { computeSignals } from './signals.js';
-import { signalsToVerdict } from './verdict.js';
-import { buildVerdictPrompt, buildSummaryPrompt, buildAlertCopyPrompt } from './prompts.js';
+import { adviceWindowStart, judgePrice } from './verdict.js';
+import { buildSummaryPrompt, buildAlertCopyPrompt } from './prompts.js';
 import type { AlertCopyContext } from './prompts.js';
 import { callClaude } from './client.js';
 import type { ClaudeResponse, ClaudePromptInput } from './client.js';
 import { AIGenerationError } from './types.js';
+import type { Verdict } from './types.js';
 import {
   getTrackerById,
   getRecentSuccessfulPricesForTracker,
   getOverlapForTracker,
-  updateTrackerAIVerdict,
   updateTrackerAISummary,
   incrementAIFailureCount,
   storeCurrency,
 } from '../db/queries.js';
+import { getDailyLows } from '../db/advice.js';
 import { logger } from '../logger.js';
 
 let clientFn: (input: ClaudePromptInput) => Promise<ClaudeResponse> = callClaude;
@@ -49,35 +50,15 @@ async function loadSignalsForTracker(trackerId: number) {
   if (!signals) return null;
   // The tracker's store's currency, so the model and the confidence reasons
   // write its prices with the right sign.
-  signals.currency = storeCurrency(tracker.normalized_url, tracker.url);
+  const currency = storeCurrency(tracker.normalized_url, tracker.url);
+  signals.currency = currency;
 
-  return { tracker, signals, observations };
-}
+  const now = Date.now();
+  const days = getDailyLows([trackerId], adviceWindowStart(now)).get(trackerId)!;
+  const judge = (price: number) => judgePrice(price, days, now, currency);
+  signals.usual_price = judge(tracker.last_price).usualPrice;
 
-export async function generateVerdictForTracker(trackerId: number): Promise<void> {
-  try {
-    const ctx = await loadSignalsForTracker(trackerId);
-    if (!ctx) return;
-
-    const verdict = signalsToVerdict(ctx.signals);
-    const prompt = buildVerdictPrompt(ctx.signals, verdict.tier, verdict.reasonKey);
-
-    const resp = await clientFn(prompt);
-    updateTrackerAIVerdict(trackerId, {
-      tier: verdict.tier,
-      reason: resp.text,
-      reasonKey: verdict.reasonKey,
-      signalsJson: JSON.stringify(ctx.signals),
-    });
-  } catch (err) {
-    if (err instanceof AIGenerationError) {
-      logger.warn({ tracker_id: trackerId, category: err.category, msg: err.message }, 'ai_verdict_failed');
-      incrementAIFailureCount(trackerId);
-      return;
-    }
-    logger.error({ tracker_id: trackerId, err: String(err) }, 'ai_verdict_unexpected');
-    incrementAIFailureCount(trackerId);
-  }
+  return { signals, observations, currency, judge };
 }
 
 export async function generateSummaryForTracker(trackerId: number): Promise<void> {
@@ -87,11 +68,8 @@ export async function generateSummaryForTracker(trackerId: number): Promise<void
 
     const prompt = buildSummaryPrompt(ctx.signals, ctx.observations);
     const resp = await clientFn(prompt);
-    updateTrackerAISummary(trackerId, resp.text);
+    updateTrackerAISummary(trackerId, resp.text, JSON.stringify(ctx.signals));
   } catch (err) {
-    // Symmetric with generateVerdictForTracker — both writers feed the
-    // same ai_failure_count column, which gates verdict-failure circuit
-    // breaking. A run of summary failures should bump the same counter.
     if (err instanceof AIGenerationError) {
       logger.warn({ tracker_id: trackerId, category: err.category }, 'ai_summary_failed');
       incrementAIFailureCount(trackerId);
@@ -117,10 +95,18 @@ export async function generateAlertCopy(ctx: AlertCopyContext): Promise<string |
   }
 }
 
-// Helper used by cron.ts to compute signals + verdict for the alert path
-// without re-querying. Returns null when sparse.
-export async function computeSignalsAndVerdictForTracker(trackerId: number) {
+/**
+ * For an alert: the tracker's signals, and the verdict on the alert's own
+ * price (one seller's; the tracker's shown price may be another's). A seller
+ * in another currency can't be compared, so it gets no verdict. Null when
+ * there are too few prices.
+ */
+export async function computeSignalsAndVerdictForTracker(
+  trackerId: number,
+  alert: { price: number; currency: string },
+) {
   const ctx = await loadSignalsForTracker(trackerId);
   if (!ctx) return null;
-  return { signals: ctx.signals, verdict: signalsToVerdict(ctx.signals) };
+  const verdict: Verdict | null = alert.currency === ctx.currency ? ctx.judge(alert.price) : null;
+  return { signals: ctx.signals, verdict };
 }

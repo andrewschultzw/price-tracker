@@ -51,16 +51,21 @@ export function BasketMembersTable({ projectId, members, onChange }: Props) {
       <ul className="divide-y divide-border">
         {members.map(m => (
           <li key={m.tracker_id} className="py-3 flex flex-wrap items-center gap-3">
-            <a
-              href={`/tracker/${m.tracker_id}`}
-              className="font-medium text-text hover:text-primary flex-1 min-w-0 truncate"
-            >
-              {m.tracker_name}
-            </a>
+            <div className="flex-1 min-w-0 basis-40">
+              <a
+                href={`/tracker/${m.tracker_id}`}
+                className="block font-medium text-text hover:text-primary truncate"
+              >
+                {m.tracker_name}
+              </a>
+              {m.ai_verdict_tier && (
+                <p className="text-xs text-text-muted">{m.ai_verdict_reason}</p>
+              )}
+            </div>
             <span className="text-text font-semibold tabular-nums">
               {m.last_price !== null ? formatMoney(m.last_price, m.currency ?? 'USD') : '—'}
             </span>
-            <VerdictPill tier={m.ai_verdict_tier} reason={m.ai_verdict_reason} size="sm" />
+            <VerdictPill tier={m.ai_verdict_tier} reasonKey={m.ai_verdict_reason_key} size="sm" />
             {editingCeiling === m.tracker_id ? (
               <input
                 autoFocus

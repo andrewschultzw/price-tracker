@@ -58,7 +58,7 @@ import { logger } from '../logger.js';
 import { amazonStorefront, extractAmazonAsin } from '../lib/affiliate.js';
 import { getOpenIntentForTracker, getMostRecentTerminalIntent, createIntent } from '../db/purchase-intents.js';
 import { firePurchaseArm } from '../notifications/purchase-arm.js';
-import { generateVerdictForTracker, generateAlertCopy, computeSignalsAndVerdictForTracker } from '../ai/generators.js';
+import { generateAlertCopy, computeSignalsAndVerdictForTracker } from '../ai/generators.js';
 import { computeConfidence } from '../ai/confidence.js';
 import type { Confidence } from '../ai/confidence.js';
 import { evaluateAndFireForProject } from '../projects/firer.js';
@@ -367,12 +367,18 @@ async function firePriceAlertsForOwner(
   // signals once, reuse for both the (optional) AI alert-copy prompt and
   // the per-channel confidence rendering.
   let confidence: Confidence | null = null;
+  // What a person reads: the badge and "all-time low" line only at a good
+  // price (ai/verdict.ts). `confidence` itself still decides which channels
+  // send and is the webhook's field, both unchanged (tasks/todo.md has the
+  // open choice of fixing the score too).
+  let shownConfidence: Confidence | null = null;
   let aiCommentary: string | null = null;
 
   try {
-    const sv = await computeSignalsAndVerdictForTracker(alertTracker.id);
+    const sv = await computeSignalsAndVerdictForTracker(alertTracker.id, { price: currentPrice, currency });
     if (sv) {
       confidence = computeConfidence(sv.signals);
+      shownConfidence = sv.verdict?.tier === 'BUY' ? confidence : null;
 
       if (process.env.AI_ENABLED === 'true') {
         const oldPrice = seller.last_price ?? currentPrice;
@@ -383,8 +389,8 @@ async function firePriceAlertsForOwner(
             oldPrice,
             newPrice: currentPrice,
             signals: sv.signals,
-            reasonKey: sv.verdict.reasonKey,
-            confidence,
+            verdict: sv.verdict,
+            confidence: shownConfidence,
             currency,
           }),
           new Promise<null>(resolve => setTimeout(() => resolve(null), ALERT_COPY_WAIT_MS)),
@@ -393,6 +399,7 @@ async function firePriceAlertsForOwner(
     }
   } catch {
     confidence = null;
+    shownConfidence = null;
     aiCommentary = null;
   }
 
@@ -458,10 +465,10 @@ async function firePriceAlertsForOwner(
     let promise: Promise<boolean>;
     switch (name) {
       case 'discord':
-        promise = sendDiscordPriceAlert(alertTracker, currentPrice, channels.discord!, aiCommentary, confidence, sellerCondition, low, currency, held);
+        promise = sendDiscordPriceAlert(alertTracker, currentPrice, channels.discord!, aiCommentary, shownConfidence, sellerCondition, low, currency, held);
         break;
       case 'ntfy':
-        promise = sendNtfyPriceAlert(alertTracker, currentPrice, channels.ntfy!, channels.ntfyToken, aiCommentary, confidence, sellerCondition, low, currency, held);
+        promise = sendNtfyPriceAlert(alertTracker, currentPrice, channels.ntfy!, channels.ntfyToken, aiCommentary, shownConfidence, sellerCondition, low, currency, held);
         break;
       case 'webhook':
         promise = sendGenericPriceAlert(alertTracker, currentPrice, channels.webhook!, aiCommentary, confidence, sellerCondition, low, currency, held);
@@ -480,7 +487,7 @@ async function firePriceAlertsForOwner(
           oldPrice: seller.last_price ?? null,
           thresholdPrice: alertTracker.threshold_price ?? null,
           aiCommentary,
-          confidence,
+          confidence: shownConfidence,
           condition: sellerCondition ?? null,
           low,
           currency,
@@ -488,7 +495,7 @@ async function firePriceAlertsForOwner(
         }));
         break;
       case 'web_push':
-        promise = sendWebPushPriceAlert(alertTracker, currentPrice, userId, aiCommentary, confidence, sellerCondition, low, currency, held);
+        promise = sendWebPushPriceAlert(alertTracker, currentPrice, userId, aiCommentary, shownConfidence, sellerCondition, low, currency, held);
         break;
     }
     tasks.push({ name, promise });
@@ -739,14 +746,6 @@ export async function checkTrackerUrl(
       }
 
       refreshTrackerAggregates(tracker.id);
-
-      // AI Buyer's Assistant: regenerate verdict on price change.
-      // Fire-and-forget — never await, never block the scrape pipeline.
-      // Generator catches all errors internally and increments
-      // ai_failure_count without throwing.
-      if (process.env.AI_ENABLED === 'true' && seller.last_price !== result.price) {
-        void generateVerdictForTracker(tracker.id).catch(() => { /* generator already logs */ });
-      }
 
       // Project basket re-eval — fire-and-forget for every active project
       // containing this tracker. Independent of AI flag.
