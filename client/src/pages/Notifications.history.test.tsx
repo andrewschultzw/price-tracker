@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import * as api from '../api'
 import type { NotificationHistoryRow } from '../api'
@@ -35,6 +35,24 @@ describe('Notifications: why each alert was sent, and how', () => {
   ])('%s reads "%s"', async (alert_type, why) => {
     show([alert(1, { alert_type })])
     expect((await cardOf('Made-up thing 1')).getByText(why)).toBeInTheDocument()
+  })
+
+  it('says which of the newer rules it was sent for, alone or beside the target, and finds it', async () => {
+    show([
+      alert(1, { alert_type: 'digest', reason: '15% below its usual $45.00', threshold_price: 0 }),
+      alert(2, { alert_type: 'threshold', reason: 'Dropped from $45.00 to $42.50' }),
+      alert(3, { alert_type: 'threshold', reason: null }),
+    ])
+    const first = await cardOf('Made-up thing 1')
+    expect(first.getByText('15% below its usual $45.00')).toBeInTheDocument()
+    expect(first.queryByText('Price alert')).toBeNull()
+    const second = await cardOf('Made-up thing 2')
+    expect(second.getByText('At or below your target')).toBeInTheDocument()
+    expect(second.getByText('Dropped from $45.00 to $42.50')).toBeInTheDocument()
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'dropped' } })
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Made-up thing 1' })).toBeNull())
+    expect(screen.getByRole('link', { name: 'Made-up thing 2' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Made-up thing 3' })).toBeNull()
   })
 
   it.each([

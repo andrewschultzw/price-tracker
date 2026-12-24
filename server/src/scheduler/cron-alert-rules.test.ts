@@ -71,6 +71,14 @@ function seed(price: number, days: number, store: number = stores()[0], currency
   db().prepare("UPDATE tracker_urls SET last_price = ?, availability = 'in_stock' WHERE id = ?").run(price, store);
   db().prepare('UPDATE trackers SET last_price = ? WHERE id = ?').run(price, item);
 }
+/** One check that finds the store sold out. */
+async function soldOut(store: number = stores()[0]): Promise<void> {
+  vi.mocked(extractPrice).mockResolvedValueOnce({ outOfStock: true, finalUrl: 'https://shop.example/lamp', title: null } as never);
+  vi.mocked(notifyFetch).mockClear();
+  await checkTrackerUrl(store);
+  expect(getTrackerUrlsForTracker(item).find(s => s.id === store)!.availability).toBe('out_of_stock');
+  expect(vi.mocked(notifyFetch)).not.toHaveBeenCalled();
+}
 const rules = (below: number | null, drop: boolean) => setAlertRules(item, { below_usual_pct: below, any_drop: drop });
 const cooldown = (hours: number) => setSetting('ntfy_cooldown_hours', String(hours), userId);
 
@@ -195,8 +203,8 @@ describe('any drop', () => {
     // Twice: the second one is past the wait for a possible misread.
     for (let i = 0; i < 2; i++) expect(await said(20, undefined, { strategy: 'css-patterns' })).toBeNull();
     expect(db().prepare('SELECT source FROM price_history ORDER BY id DESC LIMIT 1').pluck().get()).toBe('css-patterns-held');
-    const { reading: _a, ...was } = JSON.parse(before);
-    const { reading: _b, ...is } = JSON.parse(db().prepare('SELECT rule_state FROM trackers').pluck().get() as string);
+    const { reading: _a, away: _c, ...was } = JSON.parse(before);
+    const { reading: _b, away: _d, ...is } = JSON.parse(db().prepare('SELECT rule_state FROM trackers').pluck().get() as string);
     expect(is).toEqual(was);
     expect(await said(43)).toContain('from $45.00 to $43.00');
   });
@@ -283,6 +291,21 @@ describe('X% below its usual price', () => {
     expect(await said(38)).toContain('16% below its usual $45.00');
   });
 
+  it.each([
+    ['two misreads in a row', [20, 4.5, 40]],
+    ['a misread and then a few cents less', [4.5, 39.9]],
+    ['a misread, and a few cents less twice', [4.5, 39.9, 4.5, 39.8]],
+    ['a misread and one wrong high price', [4.5, 60, 40]],
+  ])('after the line has passed the price, %s are no drop', async (_, prices) => {
+    await said(40);
+    db().prepare('UPDATE price_history SET price = 50 WHERE price = 45').run();
+    expect(await said(40)).toBeNull();
+    for (const p of prices) expect(await said(p)).toBeNull();
+    expect(alertRulesView(item, 50)!.below_usual_state).toBe('passed');
+    // Small steps add up, from the price where the line passed it.
+    expect(await said(39.6)).toContain('21% below its usual $50.00');
+  });
+
   it('crossed during a cooldown: sent after it', async () => {
     cooldown(72);
     await said(38);
@@ -351,7 +374,7 @@ describe('several reasons at once', () => {
   it('back in stock leads', async () => {
     rules(null, true);
     db().prepare("UPDATE tracker_urls SET availability = 'out_of_stock'").run();
-    expect(await said(40)).toContain('Back in Stock: Made-up lamp @ shop.example | Now $40.00 | 📦 Back in stock at $40.00. Also: dropped from $45.00 to $40.00');
+    expect(await said(40)).toMatch(/Back in Stock: Made-up lamp @ shop\.example \| Now \$40\.00 \| 📦 Back in stock at \$40\.00$/);
     expect(await said(40)).toBeNull();
   });
 
@@ -432,7 +455,7 @@ describe('several stores', () => {
 
   it("a store's price that the app doubts does not silence the others", async () => {
     for (let i = 0; i < 2; i++) expect(await said(20, undefined, { strategy: 'css-patterns' })).toBeNull();
-    expect(await said(40, other)).toContain('Dropped from $45.00 to $40.00');
+    expect(await said(40, other)).toContain('Dropped from $50.00 to $40.00');
   });
 
   it("a store whose page the app keeps doubting is left out, and comes back with the price it had", async () => {
@@ -450,6 +473,113 @@ describe('several stores', () => {
     await doubted();
     await said(50, other);
     expect(await said(43)).toContain('Dropped from $45.00 to $43.00');
+  });
+
+  describe('a store that is left out and comes back', () => {
+    const doubted = async (store?: number) => {
+      for (let i = 0; i < 2; i++) expect(await said(150, store, { strategy: 'css-patterns' })).toBeNull();
+    };
+    beforeEach(() => rules(null, true));
+
+    it('a drop that was not sent before it is still news after it', async () => {
+      cooldown(72);
+      expect(await said(43)).toContain('from $45.00 to $43.00');
+      expect(await said(38)).toBeNull();
+      await doubted();
+      wait(4);
+      expect(await said(38)).toContain('Dropped from $43.00 to $38.00');
+    });
+
+    it('so is one that waited as a possible misread, under both rules', async () => {
+      rules(15, true);
+      expect(await said(20)).toBeNull();
+      await doubted();
+      for (let i = 0; i < 2; i++) await said(60, other); // above the line meanwhile
+      expect(await said(20)).toBeNull();
+      expect(await said(20)).toMatch(/56% below its usual \$45\.00\. Also: dropped from \$45\.00 to \$20\.00/);
+    });
+
+    it('what its owner was told before it is not news again', async () => {
+      rules(15, false);
+      expect(await said(36)).not.toBeNull();
+      wait(31);
+      await doubted();
+      for (let i = 0; i < 2; i++) await said(60, other);
+      expect(await said(35)).toBeNull();
+      expect(alertRulesView(item, 45)!.below_usual_state).toBe('told');
+    });
+
+    it("back at a higher price, it does not hide another store's drop", async () => {
+      await doubted();
+      for (let i = 0; i < 2; i++) await said(60, other);
+      expect(await said(70)).toBeNull();
+      expect(await said(50, other)).toContain('Dropped from $60.00 to $50.00');
+    });
+
+    it('back with one wrong high price, its old price is no drop', async () => {
+      for (const high of [70, 50]) {
+        await doubted();
+        for (let i = 0; i < 2; i++) await said(60, other);
+        expect([await said(high), await said(45), await said(45)]).toEqual([null, null, null]);
+      }
+    });
+
+    it('also when it is left out again before its price was read twice', async () => {
+      await doubted();
+      for (let i = 0; i < 2; i++) await said(60, other);
+      expect(await said(70)).toBeNull();
+      await doubted();
+      expect([await said(45), await said(45)]).toEqual([null, null]);
+      expect(await said(43)).toContain('Dropped from $45.00 to $43.00');
+      // Told at 43, left out twice more: 43 is no news, also when the 30 days are over.
+      for (let i = 0; i < 2; i++) {
+        await doubted();
+        for (let j = 0; j < 2; j++) await said(60, other);
+        wait(31);
+        expect(await said(43)).toBeNull();
+      }
+    });
+
+    it('nor is a drop lost that was not sent before it was left out again', async () => {
+      rules(15, false);
+      await doubted();
+      down.add('ntfy');
+      expect(await said(36)).not.toBeNull();
+      await doubted();
+      down.clear();
+      expect(await said(36)).toContain('20% below its usual $45.00');
+    });
+
+    it.each([
+      ['any drop', null, true, 40, 42, 'Dropped from $45.00 to $42.00'],
+      ['below usual', 15, false, 33, 36, '20% below its usual $45.00'],
+    ] as const)("nor one that another store's alert came before: %s", async (_, pct, drop, told, price, words) => {
+      rules(pct, drop);
+      await doubted();
+      for (let i = 0; i < 2; i++) await said(60, other);
+      expect(await said(70)).toBeNull();
+      expect(await said(told, other)).not.toBeNull();
+      await doubted();
+      for (let i = 0; i < 2; i++) await said(60, other);
+      expect(await said(price)).toContain(words);
+    });
+
+    it("another store's first drop right after it is sent", async () => {
+      for (let i = 0; i < 2; i++) await said(60, other);
+      await doubted();
+      expect(await said(50, other)).toContain('Dropped from $60.00 to $50.00');
+    });
+
+    it('a rule switched on meanwhile says nothing about the price it comes back with', async () => {
+      rules(null, false);
+      for (let i = 0; i < 2; i++) await said(60, other);
+      await doubted();
+      rules(15, true);
+      expect([await said(45), await said(45)]).toEqual([null, null]);
+      await doubted();
+      rules(20, true);
+      expect([await said(45), await said(44)].map(m => m !== null)).toEqual([false, true]);
+    });
   });
 
   it('a store that moved to another currency no longer sets the price', async () => {
@@ -541,12 +671,197 @@ describe('several stores', () => {
   });
 });
 
+describe('sold-out stores', () => {
+  let other: number;
+  beforeEach(() => {
+    other = addTrackerUrl(item, 'https://other.example/lamp', 'new').id;
+    seed(60, 20, other);
+    db().prepare('UPDATE trackers SET last_price = 45').run();
+    rules(null, true);
+  });
+
+  it("are left out of the item's price, which stays as it is on its page", async () => {
+    await soldOut();
+    expect(getTrackerById(item)!.last_price).toBe(45);
+    expect(alertRulesView(item, null)!.sold_out).toBe('some');
+    expect(await said(50, other)).toContain('Dropped from $60.00 to $50.00');
+  });
+
+  it('also for "X% below usual": the next store to cross the line is news', async () => {
+    rules(15, false);
+    expect(await said(36)).not.toBeNull();
+    await soldOut();
+    expect(alertRulesView(item, 45)!.below_usual_state).toBe('above');
+    expect(await said(34, other)).toContain('24% below its usual $45.00');
+  });
+
+  it.each([45, 40, 30, 55])('back at $%s, its restock alert is the news, not a drop', async price => {
+    rules(15, true);
+    await soldOut();
+    expect(await said(price)).toMatch(/^Back in Stock: [^|]*\| Now [^|]*\| 📦 Back in stock at \$\d\d\.00$/);
+    expect(await said(price)).toBeNull();
+    expect(alertRulesView(item, 45)!.sold_out).toBeNull();
+    expect(await said(28)).toContain(`ropped from $${price}.00 to $28.00`);
+  });
+
+  it('also when the app doubts the first price it is back with', async () => {
+    rules(15, true);
+    await soldOut();
+    await said(150, undefined, { strategy: 'css-patterns' });
+    expect([await said(36), await said(36)]).toEqual([null, null]);
+    expect(await said(30)).toMatch(/📉 Dropped from \$36\.00 to \$30\.00$/);
+  });
+
+  it.each([
+    ['twice after it is back', 0, 2],
+    ['once before it sells out, and when it is back', 1, 1],
+  ])('also when that happens %s', async (_, before, after) => {
+    const doubted = () => said(150, undefined, { strategy: 'css-patterns' });
+    for (let i = 0; i < before; i++) await doubted();
+    await soldOut();
+    for (let i = 0; i < after; i++) await doubted();
+    expect([await said(45), await said(45)]).toEqual([null, null]);
+    expect(await said(40)).toContain('Dropped from $45.00 to $40.00');
+  });
+
+  it('nor when the percentage is changed meanwhile', async () => {
+    rules(15, true);
+    await soldOut();
+    await said(150, undefined, { strategy: 'css-patterns' });
+    rules(20, true);
+    expect([await said(45), await said(45)]).toEqual([null, null]);
+  });
+
+  it('back at a higher price than it had, less than that is a drop, from the price it is back with', async () => {
+    await soldOut();
+    expect(await said(55)).toContain('Back in stock at $55.00');
+    expect(await said(46)).toContain('Dropped from $55.00 to $46.00');
+  });
+
+  it.each([[46, 'from $55.00 to $46.00'], [44, 'from $55.00 to $44.00']])('the same with a single store: then $%s', async (price, words) => {
+    removeStore(other, item);
+    await soldOut();
+    expect(await said(55)).toContain('Back in stock at $55.00');
+    expect(await said(price)).toContain(`Dropped ${words}`);
+  });
+
+  describe('one high reading sets where drops count from only when a store is back in stock with it', () => {
+    const known = () => JSON.parse(db().prepare('SELECT rule_state FROM trackers').pluck().get() as string).known as number;
+    const doubted = () => said(150, undefined, { strategy: 'css-patterns' });
+
+    it('not a later one, nor one of a store that was never sold out', async () => {
+      removeStore(other, item);
+      expect([await said(55), await said(45)]).toEqual([null, null]);
+      expect(known()).toBe(45);
+      await soldOut();
+      await said(45);
+      expect([await said(55), await said(45)]).toEqual([null, null]);
+      expect(known()).toBe(45);
+    });
+
+    it("the first one that isn't doubted, also when a doubted one came before it", async () => {
+      removeStore(other, item);
+      await soldOut();
+      await doubted();
+      expect(await said(55)).toBeNull();
+      expect(await said(46)).toContain('Dropped from $55.00 to $46.00');
+    });
+
+    it('not a price the app doubts', async () => {
+      removeStore(other, item);
+      await soldOut();
+      for (let i = 0; i < 3; i++) {
+        await doubted();
+        expect(known()).toBe(45);
+      }
+      // The first price it doesn't doubt is where they count from.
+      expect(await said(55)).toBeNull();
+      expect(known()).toBe(55);
+      expect([await said(70), await said(55)]).toEqual([null, null]);
+      expect(await said(46)).toContain('Dropped from $55.00 to $46.00');
+    });
+
+    it('not that of a store that is dearer than another', async () => {
+      await soldOut();
+      expect(known()).toBe(60);
+      expect(await said(70)).toContain('Back in stock at $70.00');
+      expect(known()).toBe(60);
+      expect(await said(58, other)).toContain('Dropped from $60.00 to $58.00');
+    });
+  });
+
+  it("another store's drop meanwhile is where the next one counts from", async () => {
+    await soldOut();
+    expect(await said(70)).toContain('Back in stock at $70.00');
+    expect(await said(50, other)).toContain('Dropped from $60.00 to $50.00');
+    expect(await said(47)).toContain('Dropped from $50.00 to $47.00');
+  });
+
+  it('back at a higher price than the others ask, it changes nothing', async () => {
+    await soldOut();
+    expect(await said(70)).toContain('Back in Stock');
+    expect(await said(50, other)).toContain('Dropped from $60.00 to $50.00');
+  });
+
+  it('back while a cooldown holds its alert, its price is still no drop', async () => {
+    cooldown(72);
+    updateTracker(item, { threshold_price: 46 });
+    expect(await said(45)).not.toBeNull();
+    updateTracker(item, { threshold_price: null });
+    await soldOut();
+    expect([await said(40), await said(40)]).toEqual([null, null]);
+    wait(4);
+    expect([await said(40), await said(38)].map(m => m !== null)).toEqual([false, true]);
+  });
+
+  it('when every store is sold out nothing is sent and nothing starts over', async () => {
+    rules(15, true);
+    await soldOut();
+    await soldOut(other);
+    expect(alertRulesView(item, 45)).toMatchObject({ below_usual_state: 'above', sold_out: 'all' });
+    const kept = JSON.parse(db().prepare('SELECT rule_state FROM trackers').pluck().get() as string);
+    await soldOut();
+    expect(JSON.parse(db().prepare('SELECT rule_state FROM trackers').pluck().get() as string)).toEqual(kept);
+    expect(kept).toMatchObject({ known: 60, below: 'ready' });
+    expect(await said(60, other)).toContain('Back in Stock');
+    expect(await said(50, other)).toContain('Dropped from $60.00 to $50.00');
+  });
+
+  it('one that is dearer than the rest, or does not count, makes no difference', async () => {
+    await soldOut(other);
+    expect(alertRulesView(item, null)!.sold_out).toBeNull();
+    expect(await said(43)).toContain('Dropped from $45.00 to $43.00');
+    const refurb = addTrackerUrl(item, 'https://refurb.example/lamp', 'refurb').id;
+    await said(20, refurb);
+    await soldOut(refurb);
+    expect(alertRulesView(item, null)!.sold_out).toBeNull();
+    expect(await said(41)).toContain('Dropped from $43.00 to $41.00');
+  });
+
+  it('switching a rule on while one is sold out starts from the others', async () => {
+    await soldOut();
+    rules(null, false);
+    rules(null, true);
+    expect(await said(58, other)).toContain('Dropped from $60.00 to $58.00');
+  });
+
+  it('with every store sold out, a rule switched on says nothing about the first price', async () => {
+    await soldOut();
+    await soldOut(other);
+    rules(15, false);
+    rules(15, true);
+    expect(await said(30)).toMatch(/📦 Back in stock at \$30\.00$/);
+    expect(await said(30)).toBeNull();
+    expect(await said(28)).toContain('Dropped from $30.00 to $28.00');
+  });
+});
+
 describe('what the owner does', () => {
   it('switching a rule on says nothing about the price as it is, and the page is told', async () => {
     seed(30, 1);
     rules(15, true);
     expect(alertRulesView(item, 45)).toEqual({
-      smallest_drop: { amount: 0.25, pct: 1 }, usual_price: 45, below_usual_at: 38.25, below_usual_state: 'told',
+      smallest_drop: { amount: 0.25, pct: 1 }, usual_price: 45, below_usual_pct: 15, below_usual_at: 38.25, below_usual_state: 'told', sold_out: null,
     });
     expect(await said(30)).toBeNull();
     expect(await said(29)).toBe('Price Drop: Made-up lamp @ shop.example | Now $29.00 | 📉 Dropped from $30.00 to $29.00');
@@ -693,44 +1008,103 @@ describe('against a separate model, over random readings', () => {
 
     // The model: days gone by, what was told and when, and where each rule stands.
     let day = 0;
-    const told: { store: number; day: number; price: number }[] = [];
+    const told: { store: number; day: number; price: number; restock: boolean }[] = [];
+    const sold = new Set<number>();
     let base = 45;
     let line: 'above' | 'due' | 'known' | number = 'above'; // a number: the line passed the price there
     let rose: number | null = null; // due, but at this price nothing had crossed
+    // As it was when a store was left out, until that store was read twice again.
+    const aside: Record<number, { base: number; line: typeof line; rose: number | null }> = {};
     const doubts: Record<number, number> = {}; // doubted readings in a row
-    const counting = () => Object.fromEntries(Object.entries(past).filter(([s]) => (doubts[Number(s)] ?? 0) < 2));
+    const counting = () => Object.fromEntries(Object.entries(past).filter(([s]) => (doubts[Number(s)] ?? 0) < 2 && !sold.has(Number(s))));
     const low = (of: Record<number, number[]>) => Math.min(...Object.values(of).flatMap(p => p.slice(-2)));
     const step = (from: number) => Math.max(0.25, from / 100) - 1e-9;
+    const cost = () => Math.min(...Object.values(counting()).map(p => p[p.length - 1]));
+    const lineAt = () => (pct === null ? -1 : (usualPriceOf(getDailyLows([item]).get(item)!, Date.now())! * (100 - pct)) / 100 + 1e-9);
+    const goesUp = (at: number) => {
+      if (Object.keys(counting()).length === 0) return;
+      base = Math.max(base, low(counting()));
+      if (low(counting()) > at) [line, rose] = ['above', null];
+      if (line === 'due' && cost() > at) rose = Math.min(rose ?? cost(), cost());
+    };
 
     for (let i = 0; i < 40; i++) {
       const store = pick(stores());
+      if (next() < 0.1) {
+        await soldOut(store);
+        sold.add(store);
+        goesUp(lineAt());
+      }
       while (next() < 0.15) {
-        expect(await said(16, store, { strategy: 'css-patterns' })).toBeNull();
+        down = new Set();
+        const doubted = await said(16, store, { strategy: 'css-patterns' });
+        const back = sold.delete(store);
+        const quiet = told.some(t => t.restock && t.store === store && (day - t.day) * 24 < hours);
+        expect({ i, back, sent: doubted !== null }).toEqual({ i, back, sent: back && !quiet });
+        if (doubted !== null) told.push({ store, day, price: NaN, restock: true });
+        const cost1 = cost();
         doubts[store] = (doubts[store] ?? 0) + 1;
+        const kept = aside[store];
+        if (doubts[store] === 2 && kept) {
+          // Left out again before it was read twice: as at first, but for what was told since.
+          if (kept.base !== -Infinity && past[store][past[store].length - 1] === cost1) {
+            aside[store] = { ...(line === 'above' ? kept : { line, rose }), base: Math.min(kept.base, base) };
+          }
+        } else if (doubts[store] === 2) {
+          if (past[store][past[store].length - 1] === cost1) aside[store] = { base, line, rose };
+        }
+        if (doubts[store] === 2) goesUp(lineAt());
+        // Its next price is no drop, whatever it is.
+        if (back) aside[store] = { base: -Infinity, line: 'known', rose: null };
       }
       const price = pick([45, 45, 44.9, 44, 42, 40, 40, 38.25, 38, 36, 34, 50, 60]);
       const fails = next() < 0.15;
-      if (doubts[store] >= 2) base = Math.min(base, past[store][past[store].length - 1]);
-      const lowBefore = Math.min(low(counting()), doubts[store] >= 2 ? past[store][past[store].length - 1] : Infinity);
+      const last = past[store][past[store].length - 1];
+      const isBack = doubts[store] >= 2;
+      if (isBack) aside[store] ??= { base: last, line: 'above', rose: null };
+      const lowBefore = Math.min(low(counting()), isBack ? last : Infinity);
+      const restocked = sold.delete(store);
       doubts[store] = 0;
       past[store].push(price);
-      const lowNow = low(counting());
-      const costs = Math.min(...Object.values(counting()).map(p => p[p.length - 1]));
-      const isPrice = price === costs;
+      const isPrice = price === cost();
       down = new Set(fails ? ['ntfy'] : []);
       const got = await said(price, store);
-      const usual = usualPriceOf(getDailyLows([item]).get(item)!, Date.now())!;
-      const at = pct === null ? -1 : (usual * (100 - pct)) / 100 + 1e-9;
+      const at = lineAt();
 
-      base = Math.max(base, lowNow);
-      if (lowNow > at) [line, rose] = ['above', null];
-      if (line === 'due' && costs > at) rose = costs;
+      const wasBack = restocked || aside[store]?.base === -Infinity;
+      if (aside[store]) {
+        base = Math.min(base, Math.max(aside[store].base, price));
+        if (isPrice && price <= at && line !== 'known' && aside[store].line !== 'above') ({ line, rose } = aside[store]);
+        if (!isBack) delete aside[store];
+      }
+      if (wasBack) {
+        delete aside[store];
+        if (isPrice) base = price; // its owner has just been told it is back at that
+      }
+      goesUp(at);
       const why: string[] = [];
+      if (restocked) {
+        // News of its own, unless a restock alert of this store was just sent.
+        const quiet = told.some(t => t.restock && t.store === store && (day - t.day) * 24 < hours);
+        expect({ i, store, price, got: got?.includes('Back in stock at') ?? null }).toEqual({ i, store, price, got: quiet ? null : true });
+        expect(got ?? '').not.toMatch(/ropped from|its usual/);
+        if (isPrice) {
+          base = Math.min(base, price);
+          if (price <= at) [line, rose] = ['known', null];
+        }
+        if (!quiet && !fails) {
+          told.push({ store, day, price, restock: true });
+          base = Math.min(base, price);
+        }
+        continue;
+      }
       if (isPrice) {
         if (price <= at) {
           if (line === 'above') line = price < lowBefore ? 'due' : price;
-          else if (typeof line === 'number' && line - price >= step(line)) [rose, line] = [line, 'due'];
-          else if (line === 'due' && rose !== null) [line, rose] = [price < rose ? 'due' : price, null];
+          else if (typeof line === 'number' || (line === 'due' && rose !== null)) {
+            const from: number = typeof line === 'number' ? line : rose!;
+            [line, rose] = from > at || from - price >= step(from) ? ['due', from] : [from, null];
+          }
           if (line === 'due') why.push('below its usual');
         }
         if (drop && base - price >= step(base)) {
@@ -749,7 +1123,7 @@ describe('against a separate model, over random readings', () => {
         for (const w of why) expect(got).toContain(w);
         expect(got!.includes('usual')).toBe(why[0] === 'below its usual');
         if (!fails) {
-          told.push({ store, day, price });
+          told.push({ store, day, price, restock: false });
           base = Math.min(base, price);
           if (why[0] === 'below its usual') line = 'known';
         }

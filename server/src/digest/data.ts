@@ -15,6 +15,7 @@ import { problemMessage } from '../scraper/failure-kind.js';
 import { computePriceStats, thresholdStaleness } from '../stats/price-stats.js';
 import type {
   DigestAttention,
+  DigestBelowUsual,
   DigestData,
   DigestDrop,
   DigestRecordLow,
@@ -89,6 +90,26 @@ function weeklyRecordLows(userId: number): DigestRecordLow[] {
     price: r.price,
     condition: alertCondition(r.tracker_id, 'low_%', r.price, 7),
   }));
+}
+
+/**
+ * Alerts of the last 7 days for "X% below its usual price", the lowest one of
+ * each item. By newer_rules, not alert_type: one that also met the target is
+ * stored as that.
+ */
+function weeklyBelowUsual(userId: number): DigestBelowUsual[] {
+  return getDb().prepare(`
+    SELECT n.tracker_id, t.name, MIN(n.price) AS price, json_extract(n.newer_rules, '$.usual') AS usual,
+           COALESCE(n.condition, s.condition) AS condition
+    FROM notifications n
+    INNER JOIN trackers t ON t.id = n.tracker_id
+    LEFT JOIN tracker_urls s ON s.id = n.tracker_url_id
+    WHERE t.user_id = ?
+      AND json_extract(n.newer_rules, '$.usual') > 0 AND ${alertCountsSql('n', 't')}
+      AND n.sent_at >= datetime('now', '-7 days')
+    GROUP BY n.tracker_id
+    ORDER BY MIN(n.price) / json_extract(n.newer_rules, '$.usual')
+  `).all(userId) as DigestBelowUsual[];
 }
 
 /** Back-in-stock alerts fired in the last 7 days (phase 4). */
@@ -191,6 +212,7 @@ export function gatherDigestData(userId: number, nowMs: number): DigestData {
   return {
     drops: weeklyDrops(trackers, nowMs),
     recordLows: weeklyRecordLows(userId),
+    belowUsual: weeklyBelowUsual(userId),
     restocks: weeklyRestocks(userId),
     attention: attentionList(trackers, nowMs),
     staleThresholds: staleThresholds(trackers, nowMs),

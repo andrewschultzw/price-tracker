@@ -77,7 +77,7 @@ export function DigestCard() {
         <h2 className="text-lg font-semibold">Weekly Digest</h2>
       </div>
       <p className="text-text-muted text-sm mb-4">
-        One summary per week: biggest drops, record lows, trackers that need attention,
+        One summary per week: biggest drops, record lows, prices well below usual, trackers that need attention,
         targets worth revisiting, and deals you hit but never bought. Quiet weeks send
         nothing.
       </p>

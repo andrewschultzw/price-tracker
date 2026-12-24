@@ -23,9 +23,14 @@ const WHY: Record<string, string> = {
   back_in_stock: 'Back in stock',
 }
 
-/** Why the alert was sent. */
-export function alertWhy(a: Pick<NotificationHistoryRow, 'alert_type'>): string {
-  return (a.alert_type && WHY[a.alert_type]) || 'Price alert'
+/** Why the alert was sent: the strongest reason. */
+export function alertWhy(a: Pick<NotificationHistoryRow, 'alert_type' | 'reason'>): string {
+  return (a.alert_type && WHY[a.alert_type]) || a.reason || 'Price alert'
+}
+
+/** What else it was sent for, or null. */
+export function alertAlso(a: Pick<NotificationHistoryRow, 'alert_type' | 'reason'>): string | null {
+  return a.reason && a.reason !== alertWhy(a) ? a.reason : null
 }
 
 /** The target when the alert was sent, or null: the server stores 0 for "no target". */
@@ -86,7 +91,7 @@ export function searchAlerts(rows: NotificationHistoryRow[], query: string): Not
   if (words.length === 0) return rows
   return rows.filter(r => {
     const names = `${r.tracker_name}\n${alertStore(r) ?? STORE_REMOVED}`.toLowerCase()
-    const how = ` ${alertWhy(r)} ${otherWords(r)} ${priceLabel(r.condition) ?? ''} ${channelName(r.channel)}`.toLowerCase()
+    const how = ` ${alertWhy(r)} ${alertAlso(r) ?? ''} ${otherWords(r)} ${priceLabel(r.condition) ?? ''} ${channelName(r.channel)}`.toLowerCase()
     return words.every(w => names.includes(w) || how.includes(` ${w}`))
   })
 }

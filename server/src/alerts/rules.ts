@@ -11,6 +11,8 @@
  * - Up slowly: one high reading can be a misread. `floor` is the lowest, over
  *   the item's stores, of each one's last two readings, so the item is only
  *   taken to cost more once that was read twice.
+ * - A sold-out store sets no price. When it is back, that is news of its own
+ *   (its restock alert), and its price is only where the rules go on from.
  * - Down only when its owner was told, or changed what the price is made of.
  *   So small drops add up, and a drop that can't be sent now (a cooldown, a
  *   send that failed) is still news at the next check.
@@ -48,9 +50,10 @@ export interface RuleState {
   known: number | null;
   below: BelowState;
   /**
-   * While 'passed': the price when the line passed it. While 'crossed': the
-   * last price that wasn't a crossing, if there was one since: back at that
-   * price (after a misread, say), nothing has dropped.
+   * The last price that wasn't a crossing, kept until one is sent: where the
+   * line passed the price ('passed'), or what it went back up to before the
+   * crossing was sent ('crossed'). Back near it (after a misread, say),
+   * nothing has dropped.
    */
   passedAt: number | null;
 }
@@ -60,7 +63,7 @@ export interface RuleReading {
   price: number;
   /** What the item costs now: this price, unless another store that counts is cheaper. */
   itemPrice: number | null;
-  /** Not the price changed but what is read: a new store or link, another label, the first check after a pause. */
+  /** Not the price changed but what is read: a new store or link, another label, the first check after a pause or a restock. */
   startsOver: boolean;
   /** `floor` (see above) without this reading, and with it. */
   floorBefore: number | null;
@@ -97,16 +100,35 @@ export function startingState(floor: number | null, usual: number | null, pct: n
   return { known: floor, below: floor !== null && belowLine(floor, usual, pct) ? 'told' : 'ready', passedAt: null };
 }
 
-/** The state after a reading. What is sent for it is newReasons' matter. */
-export function afterReading(state: RuleState, r: RuleReading, pct: number | null, currency: string): RuleState {
+/** The part that goes up: what the item's prices are now, whichever store was read or left out. */
+export function afterRise(state: RuleState, r: Pick<RuleReading, 'itemPrice' | 'floor' | 'usual'>, pct: number | null): RuleState {
   let { known, below, passedAt } = state;
   if (known !== null && r.floor !== null) known = Math.max(known, r.floor);
   if (r.floor !== null && r.usual !== null && !belowLine(r.floor, r.usual, pct)) {
     below = 'ready';
     passedAt = null;
   }
-  // Not sent yet, and the item is above the line again.
-  if (below === 'crossed' && r.usual !== null && r.itemPrice !== null && !belowLine(r.itemPrice, r.usual, pct)) passedAt = r.itemPrice;
+  // Not sent yet, and the item is above the line again. The lowest such price: one can be a wrong high reading.
+  if (below === 'crossed' && r.usual !== null && r.itemPrice !== null && !belowLine(r.itemPrice, r.usual, pct)) {
+    passedAt = Math.min(passedAt ?? r.itemPrice, r.itemPrice);
+  }
+  return { known, below, passedAt };
+}
+
+/**
+ * The state when a store that was left out for a while is back at `price`.
+ * `then`: the state when it was left out. What was news then still is, what
+ * wasn't still isn't: the other stores' prices may have moved the state up
+ * meanwhile. A higher price than was known then is where a drop counts from.
+ */
+export function afterComingBack(state: RuleState, then: RuleState, price: number, isBelowLine: boolean): RuleState {
+  const known = Math.min(state.known ?? Infinity, Math.max(then.known ?? price, price));
+  return isBelowLine && state.below !== 'told' && then.below !== 'ready' ? { ...then, known } : { ...state, known };
+}
+
+/** The state after a reading. What is sent for it is newReasons' matter. */
+export function afterReading(state: RuleState, r: RuleReading, pct: number | null, currency: string): RuleState {
+  let { known, below, passedAt } = afterRise(state, r, pct);
   if (r.itemPrice !== r.price) return { known, below, passedAt };
 
   const under = belowLine(r.price, r.usual, pct);
@@ -120,15 +142,19 @@ export function afterReading(state: RuleState, r: RuleReading, pct: number | nul
         ? { known, below: 'crossed', passedAt: null }
         : { known, below: 'passed', passedAt: r.price };
     }
-    if (below === 'passed' && passedAt !== null && isDrop(passedAt, r.price, currency)) {
-      return { known, below: 'crossed', passedAt };
-    }
-    // Back below: by a drop, or because the line moved?
-    if (below === 'crossed' && passedAt !== null) {
-      return r.price < passedAt ? { known, below, passedAt: null } : { known, below: 'passed', passedAt: r.price };
+    // Below since that price: by a drop, or because the line moved?
+    if (below !== 'told' && passedAt !== null) {
+      const dropped = !belowLine(passedAt, r.usual, pct) || isDrop(passedAt, r.price, currency);
+      return { known, below: dropped ? 'crossed' : 'passed', passedAt };
     }
   }
   return { known, below, passedAt };
+}
+
+/** "15% below its usual $45.00". */
+export function belowUsualText(price: number, usual: number, currency: string): string {
+  const pct = Math.round(((cents(usual) - cents(price)) / cents(usual)) * 100);
+  return `${pct}% below its usual ${formatMoney(usual, currency)}`;
 }
 
 /** A new rule that a price meets, and why, in one sentence with both prices (no full stop). */
@@ -155,8 +181,7 @@ export function newReasons(
   const reasons: NewReason[] = [];
   const under = belowLine(price, usual, rules.belowUsualPct);
   if (state.below === 'crossed' && usual !== null && under) {
-    const pct = Math.round(((cents(usual) - cents(price)) / cents(usual)) * 100);
-    reasons.push({ rule: 'below_usual', text: `${pct}% below its usual ${formatMoney(usual, currency)}`, comparedWith: usual });
+    reasons.push({ rule: 'below_usual', text: belowUsualText(price, usual, currency), comparedWith: usual });
   }
   if (rules.anyDrop && state.known !== null && isDrop(state.known, price, currency)) {
     reasons.push({

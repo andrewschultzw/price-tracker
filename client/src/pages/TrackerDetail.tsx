@@ -201,7 +201,12 @@ export default function TrackerDetail() {
   }
 
   /** After something changed: the whole page. */
-  const reload = async () => { await Promise.all([load(), loadChart()]) }
+  const reload = async () => {
+    // Where the alert rules stand can change while the price stays the same.
+    // Not waited for: a slow one must not hold up what the check found.
+    if (showing.current.trackerId === trackerId) void priceStats.reload()
+    await Promise.all([load(), loadChart()])
+  }
 
   const closeLink = useCallback(() => { setLinkOf(null); setLinkBack(undefined) }, [])
 
@@ -210,7 +215,7 @@ export default function TrackerDetail() {
     // Another item is open by now: this one has nothing left to show.
     if (showing.current.trackerId !== trackerId) return
     setTurnedOn(justTurnedOn)
-    await Promise.all([reload(), priceStats.reload()])
+    await reload()
   }
 
   /** Make a change; a failure is logged and shown, and answers false. */

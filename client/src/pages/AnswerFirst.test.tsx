@@ -238,7 +238,7 @@ describe('the chart ranges', () => {
 
   it('changing the range reads only the chart, and keeps what was typed elsewhere', async () => {
     await show();
-    const target = screen.getByLabelText(/tell me at or below/i);
+    const target = screen.getByLabelText('Target price, or less');
     fireEvent.change(target, { target: { value: '44' } });
     const interval = screen.getByLabelText(/check every \(minutes\)/i);
     fireEvent.change(interval, { target: { value: '5' } });
@@ -287,10 +287,31 @@ describe('past alerts', () => {
   });
 });
 
+it('where the alert rules stand is read again after a check and when a store is removed, at the same price', async () => {
+  const at = (below_usual_state: 'crossed' | 'told') => ({ ...STATS, alert_rules: {
+    smallest_drop: { amount: 0.25, pct: 1 }, usual_price: 58, below_usual_pct: 15, below_usual_at: 49.3, below_usual_state, sold_out: null,
+  } });
+  vi.mocked(api.getTrackerPriceStats).mockResolvedValue(at('crossed'));
+  vi.mocked(api.getTrackerUrls).mockResolvedValue([seller(1, KETTLE.url), seller(2, 'https://other.example/kettle')]);
+  vi.mocked(api.checkTracker).mockResolvedValue({ store_checks: { 1: 'read' } } as never);
+  await show({ below_usual_pct: 15 });
+  expect(await screen.findByText(/no alert has gone out yet/)).toBeInTheDocument();
+  vi.mocked(api.getTrackerPriceStats).mockResolvedValue(at('told'));
+  fireEvent.click(screen.getByRole('button', { name: 'Check now' }));
+  expect(await screen.findByText(/has to go back above \$49\.30/)).toBeInTheDocument();
+  expect(screen.queryByText(/no alert has gone out yet/)).toBeNull();
+
+  vi.mocked(api.getTrackerPriceStats).mockResolvedValue(at('crossed'));
+  vi.mocked(api.deleteTrackerUrl).mockResolvedValue([seller(1, KETTLE.url)]);
+  vi.spyOn(globalThis, 'confirm').mockReturnValue(true);
+  fireEvent.click(screen.getAllByTitle('Remove store')[1]);
+  expect(await screen.findByText(/no alert has gone out yet/)).toBeInTheDocument();
+});
+
 describe('the target', () => {
   it.each(['0', '-5'])('%s is not one that can be sent', async value => {
     await show();
-    const target = screen.getByLabelText(/tell me at or below/i) as HTMLInputElement;
+    const target = screen.getByLabelText('Target price, or less') as HTMLInputElement;
     fireEvent.change(target, { target: { value } });
     expect(target.checkValidity()).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Save target' }));
@@ -300,7 +321,7 @@ describe('the target', () => {
   it('is set, and cleared, where the alerts are', async () => {
     await show();
     vi.mocked(api.updateTracker).mockImplementation(async (_id, change) => ({ ...KETTLE, ...change }) as Tracker);
-    const target = screen.getByLabelText(/tell me at or below/i);
+    const target = screen.getByLabelText('Target price, or less');
     const save = screen.getByRole('button', { name: 'Save target' });
     expect(target).toHaveValue(50);
     expect(save).toBeDisabled();
@@ -317,7 +338,7 @@ describe('the target', () => {
   it('a target that was refused stays typed, with the reason', async () => {
     await show();
     vi.mocked(api.updateTracker).mockRejectedValueOnce(new Error('The target price must be more than 0.'));
-    const target = screen.getByLabelText(/tell me at or below/i);
+    const target = screen.getByLabelText('Target price, or less');
     fireEvent.change(target, { target: { value: '12' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save target' }));
     expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't save. The target price must be more than 0.");

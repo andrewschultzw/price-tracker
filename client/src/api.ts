@@ -403,6 +403,8 @@ export interface NotificationHistoryRow {
   threshold_price: number
   /** Why it was sent (server migration v20). */
   alert_type?: 'threshold' | 'low_30d' | 'low_90d' | 'low_all_time' | 'back_in_stock' | 'digest'
+  /** "15% below its usual $45.00", "Dropped from $45.00 to $42.50" or both; null when it was sent for neither (server migration v50). */
+  reason?: string | null
   sent_at: string
   channel: string | null
   /** The product key of the page the price was read on, if known. */

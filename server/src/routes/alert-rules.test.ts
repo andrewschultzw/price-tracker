@@ -1,3 +1,4 @@
+import type { NewReason } from '../alerts/rules.js';
 import { randomBytes } from 'crypto';
 import Database from 'better-sqlite3';
 import cookieParser from 'cookie-parser';
@@ -62,7 +63,7 @@ describe('the two newer alert rules in the API', () => {
   it('are off, and are switched on and off', async () => {
     expect((await get(`/${item}`)).body).toMatchObject({ below_usual_pct: null, any_drop: null });
     expect((await get(`/${item}/stats`)).body.alert_rules).toEqual({
-      smallest_drop: { amount: 0.25, pct: 1 }, usual_price: 45, below_usual_at: null, below_usual_state: null,
+      smallest_drop: { amount: 0.25, pct: 1 }, usual_price: 45, below_usual_pct: null, below_usual_at: null, below_usual_state: null, sold_out: null,
     });
     const on = await put({ below_usual_pct: 15, any_drop: true });
     expect(on.status).toBe(200);
@@ -92,6 +93,18 @@ describe('the two newer alert rules in the API', () => {
     expect(stored()).toMatchObject({ any_drop: null });
   });
 
+  it('says which channels in use leave out the weaker alerts', async () => {
+    const limits = async () => (await get(`/${item}/stats`)).body.strength_limits;
+    setSetting('ntfy_min_confidence', 'HIGH', userId);
+    expect(await limits()).toEqual([]); // not in use
+    setSetting('ntfy_url', 'https://ntfy.example/dana', userId);
+    setSetting('discord_webhook_url', 'https://discord.com/api/webhooks/fake', userId);
+    setSetting('generic_webhook_url', 'https://hook.example/in', userId);
+    setSetting('discord_min_confidence', 'LOW', userId);
+    setSetting('webhook_min_confidence', 'MEDIUM', userId);
+    expect(await limits()).toEqual([{ channel: 'ntfy', level: 'HIGH' }, { channel: 'webhook', level: 'MEDIUM' }]);
+  });
+
   it('no answer carries the stored note', async () => {
     const answers = [await put({ below_usual_pct: 15, any_drop: true }), await get(), await get(`/${item}`), await get(`/${item}/stats`)];
     for (const a of answers) {
@@ -119,6 +132,22 @@ describe('an alert sent only for them', () => {
     expect(getLastNotificationForSellerChannel(item, store, 'ntfy')).toBeDefined();
     addNotification(item, 39, 40, 'ntfy', store, 'threshold', undefined, 'json-ld', { news, only: false });
     expect(seen()).toEqual([1, 1, 0, 0, true]);
+  });
+
+  it('the weekly summary lists what fell well below usual, once per item, also when the target led', () => {
+    const below = (price: number) => ({ rule: 'below_usual' as const, text: 'made up', comparedWith: price + 5 });
+    const send = (price: number, only: boolean, of: NewReason = news[0]) =>
+      addNotification(item, price, 40, 'ntfy', store, 'threshold', undefined, 'json-ld', { news: [of], only });
+    const listed = () => gatherDigestData(userId, Date.now()).belowUsual;
+    send(30, true);
+    expect(listed()).toEqual([]); // any drop only
+    send(38, true, below(38));
+    send(36, false, below(36));
+    send(37, true, below(37));
+    expect(listed()).toEqual([{ tracker_id: item, name: 'Made-up lamp', price: 36, usual: 41, condition: 'new' }]);
+    expect(gatherDigestData(seedUser('sam@household.example'), Date.now()).belowUsual).toEqual([]);
+    getDb().prepare("UPDATE notifications SET sent_at = datetime('now', '-8 days')").run();
+    expect(listed()).toEqual([]);
   });
 
   it('says why in the history; the others say nothing new', () => {

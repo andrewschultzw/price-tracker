@@ -222,10 +222,10 @@ describe('failures after a good load keep what is on the page', () => {
       windows: { w30: win, w90: win, all: win },
     } as never).mockRejectedValueOnce(DOWN);
     const { rerender } = render(<PriceContext tracker={KETTLE} onTrackerUpdated={() => {}} />);
-    await screen.findByRole('combobox');
+    await screen.findByRole('combobox', { name: 'Record lows' });
     rerender(<PriceContext tracker={{ ...KETTLE, last_price: 39 }} onTrackerUpdated={() => {}} />);
     expect(await screen.findByRole('alert')).toHaveTextContent(/may be out of date/);
-    expect(screen.getByRole('combobox')).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Record lows' })).toBeInTheDocument();
     expect(screen.getAllByText('$31.00')).toHaveLength(3);
   });
 });
@@ -448,13 +448,13 @@ describe('a failed save is shown', () => {
     vi.mocked(api.getTrackerPriceStats).mockResolvedValueOnce(stats('all')).mockResolvedValue(stats('off'));
     vi.mocked(api.updateTracker).mockRejectedValueOnce(DOWN);
     const { rerender } = render(<PriceContext tracker={KETTLE} onTrackerUpdated={t => rerender(<PriceContext tracker={t} onTrackerUpdated={() => {}} />)} />);
-    const select = await screen.findByRole('combobox');
+    const select = await screen.findByRole('combobox', { name: 'Record lows' });
     fireEvent.change(select, { target: { value: 'off' } });
     expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't save.");
     expect(select).toHaveValue('all');
     vi.mocked(api.updateTracker).mockResolvedValueOnce({ ...KETTLE, low_alert_mode: 'off' } as Tracker);
     fireEvent.change(select, { target: { value: 'off' } });
-    await waitFor(() => expect(screen.getByRole('combobox')).toHaveValue('off'));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Record lows' })).toHaveValue('off'));
     expect(screen.queryByRole('alert')).toBeNull();
   });
 });

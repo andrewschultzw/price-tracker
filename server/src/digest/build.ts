@@ -7,6 +7,7 @@
  * scheduling in cron.ts.
  */
 
+import { belowUsualText } from '../alerts/rules.js';
 import type { TrackerUrlCondition } from '../db/queries.js';
 import { formatMoney } from '../lib/currency.js';
 import { formatPriceWithCondition } from '../notifications/condition-label.js';
@@ -75,9 +76,20 @@ export interface DigestRestock {
   condition?: TrackerUrlCondition | null;
 }
 
+/** An alert for "X% below its usual price". */
+export interface DigestBelowUsual {
+  tracker_id: number;
+  name: string;
+  price: number;
+  usual: number;
+  /** The label of the store the price is from; absent or 'new' says nothing. */
+  condition?: TrackerUrlCondition | null;
+}
+
 export interface DigestData {
   drops: DigestDrop[];
   recordLows: DigestRecordLow[];
+  belowUsual: DigestBelowUsual[];
   restocks: DigestRestock[];
   attention: DigestAttention[];
   staleThresholds: DigestStaleThreshold[];
@@ -96,6 +108,7 @@ export function isDigestEmpty(d: DigestData): boolean {
   return (
     d.drops.length === 0 &&
     d.recordLows.length === 0 &&
+    d.belowUsual.length === 0 &&
     d.restocks.length === 0 &&
     d.attention.length === 0 &&
     d.staleThresholds.length === 0 &&
@@ -148,9 +161,11 @@ const TIER_SHORT: Record<string, string> = {
   low_all_time: 'ALL-TIME low',
 };
 
+const currencyIn = (d: DigestData, id: number): string => d.currencies?.[id] ?? 'USD';
+
 /** An amount in its tracker's store's currency, with its label when it isn't new. */
 const moneyFor = (d: DigestData) => (id: number, v: number, condition?: TrackerUrlCondition | null): string =>
-  condition ? formatPriceWithCondition(v, condition, d.currencies?.[id] ?? 'USD') : formatMoney(v, d.currencies?.[id] ?? 'USD');
+  condition ? formatPriceWithCondition(v, condition, currencyIn(d, id)) : formatMoney(v, currencyIn(d, id));
 
 const belowAll = (x: DigestStaleThreshold): string =>
   `is below ${x.newOnly ? 'any new price' : 'anything'} ever seen`;
@@ -173,6 +188,12 @@ export function renderDigestText(d: DigestData, publicUrl: string): { title: str
     lines.push('', '🏆 Record lows hit');
     for (const x of d.recordLows) {
       lines.push(`  • ${x.name}: ${money(x.tracker_id, x.price, x.condition)} — ${TIER_SHORT[x.tier] ?? x.tier}`);
+    }
+  }
+  if (d.belowUsual.length > 0) {
+    lines.push('', '🏷️ Well below usual');
+    for (const x of d.belowUsual) {
+      lines.push(`  • ${x.name}: ${money(x.tracker_id, x.price, x.condition)} — ${belowUsualText(x.price, x.usual, currencyIn(d, x.tracker_id))}`);
     }
   }
   if (d.restocks.length > 0) {
@@ -235,6 +256,8 @@ export function renderDigestHtml(d: DigestData, publicUrl: string): string {
       `${link(x.tracker_id, x.name)}: ${money(x.tracker_id, x.from)} → <strong>${money(x.tracker_id, x.to, x.condition)}</strong> (−${x.pct.toFixed(1)}%)`)),
     section('🏆 Record lows hit', d.recordLows.map(x =>
       `${link(x.tracker_id, x.name)}: <strong>${money(x.tracker_id, x.price, x.condition)}</strong> — ${TIER_SHORT[x.tier] ?? esc(x.tier)}`)),
+    section('🏷️ Well below usual', d.belowUsual.map(x =>
+      `${link(x.tracker_id, x.name)}: <strong>${money(x.tracker_id, x.price, x.condition)}</strong> — ${belowUsualText(x.price, x.usual, currencyIn(d, x.tracker_id))}`)),
     section('📦 Back in stock', d.restocks.map(x =>
       `${link(x.tracker_id, x.name)}: <strong>${money(x.tracker_id, x.price, x.condition)}</strong>`)),
     section('⚠️ Needs attention', d.attention.map(x =>
