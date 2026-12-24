@@ -135,24 +135,24 @@ function priceAlertHtml(
 </body></html>`;
 }
 
-function errorAlertText(tracker: Tracker, error: string): string {
+function errorAlertText(tracker: Tracker, error: string, itemUrl: string): string {
   return [
-    `Tracker error: ${tracker.name}`,
+    `Can't check the price: ${tracker.name}`,
     '',
-    `${error}`,
-    `${tracker.consecutive_failures} consecutive failures.`,
+    error,
     '',
-    `Tracker URL: ${tracker.url}`,
+    `In Price Tracker: ${itemUrl}`,
+    `The store's page: ${tracker.url}`,
   ].join('\n');
 }
 
-function errorAlertHtml(tracker: Tracker, error: string): string {
+function errorAlertHtml(tracker: Tracker, error: string, itemUrl: string): string {
   return `<!doctype html>
 <html><body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #1a1a1a; max-width: 520px; margin: 0 auto; padding: 24px;">
-  <h2 style="margin: 0 0 8px 0; font-size: 18px;">Tracker error: ${escapeHtml(tracker.name)}</h2>
+  <h2 style="margin: 0 0 8px 0; font-size: 18px;">Can't check the price: ${escapeHtml(tracker.name)}</h2>
   <div style="background: #fef2f2; color: #991b1b; padding: 12px 16px; border-radius: 8px; margin: 12px 0;">${escapeHtml(error)}</div>
-  <p style="color: #6b7280;">${tracker.consecutive_failures} consecutive failures.</p>
-  <a href="${escapeAttr(tracker.url)}" style="color: #2563eb;">Open tracker URL</a>
+  <p><a href="${escapeAttr(itemUrl)}" style="color: #2563eb;">Open the item in Price Tracker</a></p>
+  <p><a href="${escapeAttr(tracker.url)}" style="color: #6b7280;">Open the store's page</a></p>
 </body></html>`;
 }
 
@@ -418,14 +418,15 @@ export async function sendEmailErrorAlert(
   tracker: Tracker,
   errorMsg: string,
   recipient: string,
+  itemUrl: string,
 ): Promise<boolean> {
   try {
     await getTransport().sendMail({
       from: config.smtpFrom,
       to: recipient,
-      subject: `Tracker error: ${tracker.name}`,
-      text: errorAlertText(tracker, errorMsg),
-      html: errorAlertHtml(tracker, errorMsg),
+      subject: `Can't check the price: ${tracker.name}`,
+      text: errorAlertText(tracker, errorMsg, itemUrl),
+      html: errorAlertHtml(tracker, errorMsg, itemUrl),
     });
     logger.info({ trackerId: tracker.id }, 'Email error alert sent');
     return true;

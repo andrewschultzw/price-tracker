@@ -64,7 +64,7 @@ describe('TrackerDetail: Check Now', () => {
     // The raw error stays out of the page.
     expect(screen.queryByText(/Request failed/)).toBeNull()
 
-    vi.mocked(api.checkTracker).mockResolvedValueOnce(TRACKER)
+    vi.mocked(api.checkTracker).mockResolvedValueOnce({ ...TRACKER, store_checks: {} })
     fireEvent.click(screen.getByRole('button', { name: /check now/i }))
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
     expect(api.checkTracker).toHaveBeenCalledTimes(2)
@@ -74,7 +74,7 @@ describe('TrackerDetail: Check Now', () => {
     renderPage()
     const button = await screen.findByRole('button', { name: /check now/i })
     const loadsBefore = vi.mocked(api.getTracker).mock.calls.length
-    vi.mocked(api.checkTracker).mockResolvedValueOnce(TRACKER)
+    vi.mocked(api.checkTracker).mockResolvedValueOnce({ ...TRACKER, store_checks: {} })
     fireEvent.click(button)
     await waitFor(() => expect(vi.mocked(api.getTracker).mock.calls.length).toBeGreaterThan(loadsBefore))
     expect(screen.queryByRole('alert')).toBeNull()

@@ -3,6 +3,7 @@ import {
   classifyFailure,
   failureKindForHttpStatus,
   plainFailureMessage,
+  problemAlertText,
   storedFailureMessage,
   FAILURE_KINDS,
 } from './failure-kind.js';
@@ -19,6 +20,20 @@ describe('failureKindForHttpStatus', () => {
     [503, 'network'],
   ])('%i → %s', (status, kind) => {
     expect(failureKindForHttpStatus(status)).toBe(kind);
+  });
+});
+
+describe('problemAlertText', () => {
+  it('says for every kind what happened and where to go, in plain words', () => {
+    for (const kind of FAILURE_KINDS) {
+      expect(problemAlertText(kind)).toMatch(/^\S.{25,}\. Open the item in Price Tracker to see more\.$/);
+      expect(problemAlertText(kind)).not.toMatch(/dormant|scrape|backoff|captcha|paste|new link/i);
+    }
+  });
+
+  it('asks for nothing yet where waiting may fix it', () => {
+    for (const kind of ['timeout', 'network', 'internal'] as const) expect(problemAlertText(kind)).toContain("nothing to do yet");
+    for (const kind of ['listing_gone', 'no_price', 'blocked', 'captcha', 'not_allowed'] as const) expect(problemAlertText(kind)).not.toContain('nothing to do');
   });
 });
 

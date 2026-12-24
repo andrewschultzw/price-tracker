@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { ReactElement } from 'react';
 import * as api from '../api';
 import { SessionExpiredError } from '../lib/error-text';
-import type { InviteCode, Project, ProjectDetail, Tracker } from '../types';
+import type { StoreChecks, InviteCode, Project, ProjectDetail, Tracker } from '../types';
 import { AddTrackerModal } from '../components/AddTrackerModal';
 import { ConnectedAppsCard } from '../components/ConnectedAppsCard';
 import { DigestCard } from '../components/DigestCard';
@@ -167,7 +167,7 @@ describe('a failed load', () => {
 
 describe('failures after a good load keep what is on the page', () => {
   it('Dashboard: the list stays, with a note that it may be out of date', async () => {
-    vi.mocked(api.checkTracker).mockResolvedValue(KETTLE);
+    vi.mocked(api.checkTracker).mockResolvedValue({ ...KETTLE, store_checks: {} });
     show(<Dashboard />);
     await screen.findByText('Made-up kettle');
     vi.mocked(api.getTrackers).mockRejectedValueOnce(DOWN);
@@ -204,13 +204,13 @@ describe('failures after a good load keep what is on the page', () => {
   });
 
   it('an item: a check that finishes after the range changed reads the range now shown', async () => {
-    let finish: (t: Tracker) => void = () => {};
+    let finish: (t: Tracker & { store_checks: StoreChecks }) => void = () => {};
     vi.mocked(api.checkTracker).mockReturnValueOnce(new Promise(r => { finish = r; }));
     show(<TrackerDetail />, '/t/:id', '/t/7');
     fireEvent.click(await screen.findByRole('button', { name: /check now/i }));
     fireEvent.click(screen.getByRole('button', { name: '90d' }));
     await waitFor(() => expect(api.getPriceHistory).toHaveBeenCalledTimes(2));
-    finish(KETTLE);
+    finish({ ...KETTLE, store_checks: {} });
     await waitFor(() => expect(api.getPriceHistory).toHaveBeenCalledTimes(3));
     expect(vi.mocked(api.getPriceHistory).mock.calls.map(c => c[1])).toEqual(['30d', '90d', '90d']);
   });

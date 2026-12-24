@@ -8,6 +8,18 @@ export type TrackerStatus = 'active' | 'paused' | 'error' | 'blocked' | 'purchas
 export type FailureKind =
   | 'listing_gone' | 'captcha' | 'blocked' | 'no_price' | 'timeout' | 'network' | 'not_allowed' | 'internal';
 
+export type ProblemKind = FailureKind | 'unknown';
+
+// Why a store can't be read, and whose move it is (server/src/db/problems.ts).
+export interface StoreProblem {
+  kind: ProblemKind;
+  // Waiting won't fix it: its owner is asked to do something.
+  needs_you: boolean;
+  // Whether we check it again by ourselves, and when (ISO 8601; null = unknown).
+  retries: boolean;
+  next_check_at: string | null;
+}
+
 export interface Tracker {
   id: number;
   name: string;
@@ -47,6 +59,10 @@ export interface Tracker {
   uncounted?: { tracker_url_id: number; url: string; condition: TrackerUrlCondition; price: number } | null;
   // List endpoint only: why the first failing seller failed (v23).
   failure_kind?: FailureKind | null;
+  // Set when none of the stores whose prices count can be read.
+  problem?: StoreProblem | null;
+  // How many stores need their owner, whether or not others work.
+  stores_needing_you?: number;
   // Today's advice, worked out by the server when asked (server/src/db/advice.ts),
   // null when there is none to give; and the AI summary (migration v8).
   ai_verdict_tier?: 'BUY' | 'WAIT' | 'HOLD' | null;
@@ -113,10 +129,11 @@ export interface TrackerUrl {
   last_checked_at: string | null;
   last_error: string | null;
   consecutive_failures: number;
-  // 'dormant' (v23): retried on a 1/3/7-day backoff until a check succeeds.
   status: 'active' | 'paused' | 'error' | 'blocked' | 'dormant';
-  next_retry_at?: string | null;
-  failure_kind?: FailureKind | null;
+  // What is wrong with it; null when nothing is, or the item isn't checked.
+  problem?: StoreProblem | null;
+  // 'browser_box': read by the patient browser, so Check now only asks for a check.
+  fetch_via?: 'server' | 'browser_box';
   condition: TrackerUrlCondition;
   created_at: string;
   updated_at: string;
@@ -127,6 +144,10 @@ export interface TrackerUrl {
   // page couldn't be keyed.
   page_key?: string | null;
 }
+
+// How "Check now" went at each store, by id: read now, put off (the store asked
+// us to slow down), or asked for (the patient browser). Left out when unknown.
+export type StoreChecks = Record<number, 'read' | 'put_off' | 'asked'>;
 
 export interface PriceRecord {
   id: number;

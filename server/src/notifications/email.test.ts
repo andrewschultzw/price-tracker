@@ -187,16 +187,19 @@ describe('sendEmailErrorAlert', () => {
   it('sends an error-themed message', async () => {
     const ok = await sendEmailErrorAlert(
       makeTracker({ consecutive_failures: 3 }),
-      'Product is currently unavailable on Amazon',
+      'This page is gone from the store.',
       'me@example.com',
+      'https://app.example/tracker/1',
     );
     expect(ok).toBe(true);
     const m = sentMessages[0];
-    expect(m.subject).toContain('Tracker error');
+    expect(m.subject).toContain("Can't check the price");
     expect(m.subject).toContain('WD Red Plus 10TB HDD');
-    expect(m.text).toContain('Product is currently unavailable on Amazon');
-    expect(m.text).toContain('3 consecutive');
-    expect(m.html).toContain('Product is currently unavailable on Amazon');
+    for (const body of [m.text, m.html]) {
+      expect(body).toContain('This page is gone from the store.');
+      expect(body).toContain('https://app.example/tracker/1');
+      expect(body).not.toMatch(/consecutive|tracker error/i);
+    }
   });
 });
 

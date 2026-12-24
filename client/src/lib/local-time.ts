@@ -42,16 +42,3 @@ export function localizeTimes(text: string, opts: LocalTimeOptions = {}): string
     return Number.isNaN(d.getTime()) ? iso : formatLocalTime(d, opts)
   })
 }
-
-/**
- * A SQLite UTC timestamp ("2026-01-02 15:42:00", as the server stores
- * next_retry_at) as the viewer's local date and time ("Jan 2, 3:42 PM").
- * Unparseable input is returned unchanged.
- */
-export function formatSqliteUtcLocal(value: string, opts: LocalTimeOptions = {}): string {
-  const d = new Date(value.trim().replace(' ', 'T') + (/[zZ]|[+-]\d\d:?\d\d$/.test(value.trim()) ? '' : 'Z'))
-  if (Number.isNaN(d.getTime())) return value
-  return d.toLocaleString(opts.locale, {
-    month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: opts.timeZone,
-  })
-}

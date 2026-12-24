@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { Tracker } from '../types'
-import { buildDashboardLayout, CATEGORY_COLLAPSE_THRESHOLD, sortByLastCheckedDesc } from './dashboard-sort'
+import { buildDashboardLayout, CATEGORY_COLLAPSE_THRESHOLD, isErrored, sortByLastCheckedDesc } from './dashboard-sort'
 
 function makeTracker({ id, url, ...rest }: Partial<Tracker> & { id: number; url: string }): Tracker {
   return {
@@ -53,6 +53,10 @@ describe('buildDashboardLayout', () => {
       const ids = items.map(i => (i as { tracker: Tracker }).tracker.id)
       expect(ids).toEqual([2, 1])
       expect(totalErrored).toBe(1)
+    })
+
+    it.each(['paused', 'purchased'] as const)('a %s tracker is never errored, whatever its last check said', status => {
+      expect(isErrored(makeTracker({ id: 1, url: 'https://a.example.com/1', status, last_error: 'boom', consecutive_failures: 3, errored_seller_count: 1 }))).toBe(false)
     })
 
     it('places below-target only for active trackers (not errored or paused)', () => {

@@ -1,0 +1,1 @@
+An item that can't be checked now says why in plain words, when we'll look again, and what you can do: try now, add another store, or stop tracking. If only one of its stores fails, that is shown at that store. Items you paused no longer count as errors.

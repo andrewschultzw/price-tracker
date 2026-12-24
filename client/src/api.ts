@@ -1,4 +1,4 @@
-import type { Tracker, PriceRecord, ScrapeResult, User, InviteCode, SetupStatus, Overlap, Project, BasketMember, ProjectDetail, WebPushDevice, SubscribePayload, TrackerUrlCondition, Purchase, PurchaseWithTracker, SavingsSummary, TrackerPriceStats } from './types';
+import type { StoreChecks, Tracker, PriceRecord, ScrapeResult, User, InviteCode, SetupStatus, Overlap, Project, BasketMember, ProjectDetail, WebPushDevice, SubscribePayload, TrackerUrlCondition, Purchase, PurchaseWithTracker, SavingsSummary, TrackerPriceStats } from './types';
 
 import { loginUrlReturningTo } from './lib/safe-return-path';
 import { replyText, SessionExpiredError, UNREACHABLE } from './lib/error-text';
@@ -359,7 +359,7 @@ export const updateTracker = (id: number, data: Partial<Tracker>) =>
 export const deleteTracker = (id: number) =>
   request<void>(`/trackers/${id}`, { method: 'DELETE' });
 export const checkTracker = (id: number) =>
-  request<Tracker>(`/trackers/${id}/check`, { method: 'POST' });
+  request<Tracker & { store_checks: StoreChecks }>(`/trackers/${id}/check`, { method: 'POST' });
 export const testScrape = (url: string, css_selector?: string, condition?: TrackerUrlCondition) =>
   request<ScrapeResult>('/trackers/test-scrape', {
     method: 'POST', body: JSON.stringify({ url, css_selector, condition }),

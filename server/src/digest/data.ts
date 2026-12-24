@@ -116,19 +116,16 @@ function weeklyRestocks(userId: number): DigestRestock[] {
   return rows.map(r => ({ ...r, condition: alertCondition(r.tracker_id, 'back_in_stock', r.price, 7) }));
 }
 
-/** Errored/blocked trackers plus auto-paused ones (failure-count signature). */
+/** Items that can't be checked. Never a paused one: its owner stopped it. */
 function attentionList(trackers: TrackerRow[], nowMs: number): DigestAttention[] {
   const out: DigestAttention[] = [];
   for (const t of trackers) {
-    let status: string | null = null;
-    if (t.status === 'error' || t.status === 'blocked') status = t.status;
-    else if (t.status === 'paused' && t.consecutive_failures >= 3) status = 'auto-paused';
-    if (!status) continue;
+    if (t.status !== 'error' && t.status !== 'blocked') continue;
     const checked = t.last_checked_at ? Date.parse(t.last_checked_at.replace(' ', 'T') + 'Z') : NaN;
     out.push({
       tracker_id: t.id,
       name: t.name,
-      status,
+      status: t.status,
       // An email has no viewer time zone: embedded instants read as UTC.
       detail: utcTimesInText(t.last_error ?? 'no error recorded').slice(0, 90),
       daysSince: Number.isFinite(checked) ? Math.floor((nowMs - checked) / DAY_MS) : null,

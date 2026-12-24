@@ -6,7 +6,7 @@ import type { TrackerStat } from '../api'
 import type { Tracker } from '../types'
 import TrackerCard from '../components/TrackerCard'
 import useTitle from '../useTitle'
-import { isBelowTarget } from '../lib/dashboard-sort'
+import { isBelowTarget, isErrored } from '../lib/dashboard-sort'
 import { canonicalDomain } from '../lib/domains'
 import { alertsConfigured } from '../lib/alert-channels'
 import { errorText } from '../lib/error-text'
@@ -52,9 +52,7 @@ export default function Category() {
   if (!loaded) return <LoadFailed what="your trackers" reason={loadError} onRetry={load} />
 
   // Same grouping/sort as Dashboard so users see familiar order
-  const errored = trackers.filter(
-    t => t.status === 'error' || (t.last_error != null && t.consecutive_failures > 0),
-  )
+  const errored = trackers.filter(isErrored)
   const erroredIds = new Set(errored.map(t => t.id))
   const remaining = trackers.filter(t => !erroredIds.has(t.id))
   const paused = remaining.filter(t => t.status === 'paused')

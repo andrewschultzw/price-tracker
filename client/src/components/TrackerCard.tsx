@@ -9,7 +9,7 @@ import { CONDITION_LABELS, noNewPriceReason, noPriceTitle, priceLabel, priceNow 
 import { checkTracker } from '../api'
 import { useEffect, useState } from 'react'
 import { localizeTimes } from '../lib/local-time'
-import { isErrored } from '../lib/dashboard-sort'
+import { problemShort } from '../lib/problem'
 import { SafeLink, LinkedText } from './SafeLink'
 import { currencyFor, formatMoney } from '../lib/money'
 
@@ -114,6 +114,13 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
     tracker.ai_verdict_tier === 'BUY' && minPrice != null && price != null && Math.abs(price - minPrice) < 0.01
   const note = targetNote(tracker)
   const sellerCount = tracker.seller_count ?? 1
+  const needingYou = tracker.stores_needing_you ?? 0
+  const failingStores = tracker.errored_seller_count ?? 0
+  const stopped = tracker.status === 'paused' || tracker.status === 'purchased'
+  // The server's message, only while nothing is failing: a failure's own
+  // words come from its kind.
+  const checkNote = tracker.last_error && !stopped && tracker.consecutive_failures === 0 && !tracker.blocked_seller_count
+    ? localizeTimes(tracker.last_error) : null
   const bestSellerHost = (() => {
     if (!tracker.best_seller_url) return null
     try { return new URL(tracker.best_seller_url).hostname.replace(/^www\./, '') } catch { return null }
@@ -302,18 +309,30 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
         </div>
       </div>
 
-      {tracker.last_error && (
-        <div
-          title={localizeTimes(tracker.last_error)}
-          className={`mt-3 text-xs rounded-lg px-3 py-2 ${
-            isErrored(tracker) || tracker.status === 'blocked' || (tracker.blocked_seller_count ?? 0) > 0
-              ? 'text-danger bg-danger/10 truncate'
-              // A note, not a failure (e.g. Shopify's limit deferred a check).
-              // Two lines, so the retry time at its end isn't cut off.
-              : 'text-text-muted bg-surface-hover line-clamp-2'
-          }`}
+      {tracker.problem && (
+        <div className={`mt-3 text-xs rounded-lg px-3 py-2 flex items-start justify-between gap-3 ${
+          tracker.problem.needs_you ? 'text-danger bg-danger/10' : 'text-text-muted bg-surface-hover'}`}
         >
-          <LinkedText text={localizeTimes(tracker.last_error)} />
+          <span>{problemShort(tracker.problem)}</span>
+          {tracker.problem.needs_you && (
+            <Link to={`/tracker/${tracker.id}`} className="font-medium underline whitespace-nowrap text-danger">Fix this</Link>
+          )}
+        </div>
+      )}
+      {!tracker.problem?.needs_you && needingYou > 0 ? (
+        <div className="mt-3 text-xs rounded-lg px-3 py-2 text-text-muted bg-surface-hover">
+          {needingYou} of {sellerCount} stores {needingYou === 1 ? 'needs' : 'need'} a look
+        </div>
+      ) : !tracker.problem && !stopped && failingStores > 0 ? (
+        // Why it is among the errors, though the item itself works.
+        <div className="mt-3 text-xs rounded-lg px-3 py-2 text-text-muted bg-surface-hover">
+          {failingStores} of {sellerCount} stores couldn't be checked. We'll try again.
+        </div>
+      ) : !tracker.problem && checkNote !== null && (
+        // Not a failure (e.g. Shopify's limit put a check off). Two lines, so
+        // the time at its end isn't cut off.
+        <div title={checkNote} className="mt-3 text-xs rounded-lg px-3 py-2 text-text-muted bg-surface-hover line-clamp-2">
+          <LinkedText text={checkNote} />
         </div>
       )}
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { formatSqliteUtcLocal, localizeTimes } from './local-time'
+import { localizeTimes } from './local-time'
 
 const NOW = new Date('2026-01-02T14:00:00Z')
 const NY = { locale: 'en-US', timeZone: 'America/New_York', now: NOW }
@@ -34,15 +34,5 @@ describe('localizeTimes', () => {
     ]) {
       expect(localizeTimes(text, NY)).toBe(text)
     }
-  })
-})
-
-describe('formatSqliteUtcLocal', () => {
-  it('reads a SQLite UTC timestamp as UTC and shows local date and time', () => {
-    expect(formatSqliteUtcLocal('2026-01-02 15:42:00', NY)).toBe('Jan 2, 10:42 AM')
-  })
-
-  it('returns unparseable input unchanged', () => {
-    expect(formatSqliteUtcLocal('soon', NY)).toBe('soon')
   })
 })
