@@ -7,13 +7,14 @@ import { join } from 'node:path';
 vi.mock('../notifications/ntfy.js', async importOriginal => ({
   ...(await importOriginal<typeof import('../notifications/ntfy.js')>()),
   sendNtfyDigest: vi.fn(async () => true),
+  sendNtfyPriceAlert: vi.fn(async () => true),
 }));
 
 import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
-import { createTracker, getTrackerUrlById, getDueTrackerUrls, setSetting, getAllTrackers } from '../db/queries.js';
-import { sendNtfyDigest } from '../notifications/ntfy.js';
+import { addNotification, createTracker, getTrackerUrlById, getDueTrackerUrls, setSetting, getAllTrackers } from '../db/queries.js';
+import { sendNtfyDigest, sendNtfyPriceAlert } from '../notifications/ntfy.js';
 import {
   browserBoxTick,
   claimBrowserJob,
@@ -473,7 +474,17 @@ describe('Check Now on a box seller', () => {
     expect(job).toEqual({ state: 'queued', manual: 1 });
   });
 
-  it('a Check Now result does not advance a dormant backoff', async () => {
+  it("the check that comes with adding a store isn't one by hand, so a failure counts", async () => {
+    enable();
+    const sellerId = seedSeller(seedUser('admin', 'a@example.com'));
+    expect(await enqueueSellerCheck(sellerId, true, { counts: true })).toBe('asked');
+    getDb().prepare('UPDATE browser_jobs SET not_before_ms = 0').run(); // stamped with the real clock
+    const claimed = claimBrowserJob(T10, zero)!;
+    await submitBrowserResult(claimed.job_id, { html: '<html><title>Bits</title><body>no price</body></html>', finalUrl: HD_URL }, T10 + MIN);
+    expect(getTrackerUrlById(sellerId)!.consecutive_failures).toBe(1);
+  });
+
+  it('a failed Check Now changes nothing about the store', async () => {
     enable();
     const sellerId = seedSeller(seedUser('admin', 'a@example.com'));
     browserBoxTick(T10, zero);
@@ -481,27 +492,59 @@ describe('Check Now on a box seller', () => {
       `UPDATE tracker_urls SET status = 'dormant', dormant_step = 1, consecutive_failures = 3, next_retry_at = '2099-01-01 00:00:00' WHERE id = ?`,
     ).run(sellerId);
     getDb().prepare('DELETE FROM browser_jobs').run();
+    const before = getTrackerUrlById(sellerId);
     await enqueueSellerCheck(sellerId, true);
     getDb().prepare('UPDATE browser_jobs SET not_before_ms = 0').run(); // stamped with the real clock
     const claimed = claimBrowserJob(T10, zero)!;
 
     await submitBrowserResult(claimed.job_id, { html: '<html><title>Bits</title><body>no price</body></html>', finalUrl: HD_URL }, T10 + MIN);
 
-    const seller = getTrackerUrlById(sellerId)!;
-    expect(seller.status).toBe('dormant');
-    expect(seller.dormant_step).toBe(1);
-    expect(seller.consecutive_failures).toBe(4);
+    expect(getTrackerUrlById(sellerId)).toEqual(before);
   });
 });
 
 describe('Check Now while the box holds the job', () => {
-  it('is remembered as manual without changing the claimed job', async () => {
+  it('leaves the job as it is, and it stays a scheduled one: a failure counts', async () => {
     enable();
     const sellerId = seedSeller(seedUser('admin', 'a@example.com'));
     const claimed = claimNow();
     await enqueueSellerCheck(sellerId, true);
     const job = getDb().prepare('SELECT state, manual, not_before_ms FROM browser_jobs WHERE id = ?').get(claimed.job_id);
-    expect(job).toMatchObject({ state: 'claimed', manual: 1 });
+    expect(job).toMatchObject({ state: 'claimed', manual: 2 });
+    await submitBrowserResult(claimed.job_id, { html: '<html><title>Bits</title><body>no price</body></html>', finalUrl: HD_URL }, T10 + MIN);
+    expect(getTrackerUrlById(sellerId)).toMatchObject({ consecutive_failures: 1, failure_kind: 'no_price' });
+  });
+
+  it.each([[true, 1], [false, 0]])('a price alert goes out in spite of the cooldown only if someone asked (%s)', async (asked, sent) => {
+    enable();
+    const admin = seedUser('admin', 'a@example.com');
+    setSetting('ntfy_url', 'https://ntfy.example/made-up', admin);
+    const sellerId = seedSeller(admin);
+    getDb().prepare('UPDATE trackers SET threshold_price = 50').run();
+    addNotification(getTrackerUrlById(sellerId)!.tracker_id, 45, 50, 'ntfy', sellerId);
+    const claimed = claimNow();
+    if (asked) await enqueueSellerCheck(sellerId, true);
+    await submitBrowserResult(claimed.job_id, { html: HD_HTML, finalUrl: HD_URL }, T10 + MIN);
+    expect(getTrackerUrlById(sellerId)!.last_price).toBe(42.97);
+    expect(vi.mocked(sendNtfyPriceAlert)).toHaveBeenCalledTimes(sent);
+  });
+
+  it('a job still waiting its turn becomes one by hand: a failure is not counted, and the next scheduled one is planned as usual', async () => {
+    enable();
+    const sellerId = seedSeller(seedUser('admin', 'a@example.com'));
+    browserBoxTick(T10, half); // planned for later today
+    await enqueueSellerCheck(sellerId, true);
+    getDb().prepare('UPDATE browser_jobs SET not_before_ms = 0').run(); // stamped with the real clock
+    const claimed = claimBrowserJob(T10, zero)!;
+    // Asked again while it runs: still by hand.
+    await enqueueSellerCheck(sellerId, true);
+    await submitBrowserResult(claimed.job_id, { html: '<html><title>Bits</title><body>no price</body></html>', finalUrl: HD_URL }, T10 + MIN);
+    expect(getTrackerUrlById(sellerId)).toMatchObject({ status: 'active', consecutive_failures: 0, last_error: "The last check you asked for didn't work." });
+    browserBoxTick(T10 + 2 * MIN, half);
+    const next = getDb().prepare("SELECT manual, not_before_ms FROM browser_jobs WHERE tracker_url_id = ? AND state = 'queued'").get(sellerId) as { manual: number; not_before_ms: number };
+    expect(next.manual).toBe(0);
+    // Tomorrow: the page was loaded today.
+    expect(next.not_before_ms).toBeGreaterThan(T10 + 12 * 60 * MIN);
   });
 
   it('a routing failure is a rejected check, not a throw', async () => {
@@ -509,7 +552,7 @@ describe('Check Now while the box holds the job', () => {
     const sellerId = seedSeller(seedUser('admin', 'a@example.com'));
     getDb().exec(`CREATE TRIGGER no_route BEFORE UPDATE OF fetch_via ON tracker_urls BEGIN SELECT RAISE(ABORT, 'made-up failure'); END`);
     let thrown = false;
-    let p: Promise<void> | undefined;
+    let p: Promise<unknown> | undefined;
     try {
       p = enqueueSellerCheck(sellerId, false);
     } catch {

@@ -9,8 +9,9 @@ import { getDb } from '../db/connection.js';
 import { usualPriceOf } from '../ai/verdict.js';
 import { getDailyLows } from '../db/advice.js';
 import { alertCountsSql, readingCountsSql, storeCountsSql } from '../db/counting.js';
-import { utcTimesInText } from '../lib/instant-text.js';
-import { getDailyMinHistoryForTracker, storeCurrency, type TrackerUrlCondition } from '../db/queries.js';
+import { withProblems, type ItemProblem } from '../db/problems.js';
+import { getDailyMinHistoryForTracker, storeCurrency, type Tracker, type TrackerUrlCondition } from '../db/queries.js';
+import { problemMessage } from '../scraper/failure-kind.js';
 import { computePriceStats, thresholdStaleness } from '../stats/price-stats.js';
 import type {
   DigestAttention,
@@ -24,17 +25,7 @@ import type {
 
 const DAY_MS = 86_400_000;
 
-interface TrackerRow {
-  id: number;
-  name: string;
-  url: string;
-  normalized_url: string | null;
-  threshold_price: number | null;
-  status: string;
-  last_error: string | null;
-  last_checked_at: string | null;
-  consecutive_failures: number;
-}
+type TrackerRow = Tracker & ItemProblem & { stores: number };
 
 /** The label of the store an alert's price was from: the lowest such alert in the last `days`. */
 function alertCondition(trackerId: number, types: string, price: number, days: number): TrackerUrlCondition | null {
@@ -48,10 +39,9 @@ function alertCondition(trackerId: number, types: string, price: number, days: n
 }
 
 function userTrackers(userId: number): TrackerRow[] {
-  return getDb().prepare(`
-    SELECT id, name, url, normalized_url, threshold_price, status, last_error, last_checked_at, consecutive_failures
-    FROM trackers WHERE user_id = ?
-  `).all(userId) as TrackerRow[];
+  return withProblems(getDb().prepare(`
+    SELECT t.*, (SELECT COUNT(*) FROM tracker_urls s WHERE s.tracker_id = t.id) AS stores FROM trackers t WHERE t.user_id = ?
+  `).all(userId) as Array<Tracker & { stores: number }>);
 }
 
 /** Top-5 percentage drops over the trailing week, daily-min basis. */
@@ -125,9 +115,10 @@ function attentionList(trackers: TrackerRow[], nowMs: number): DigestAttention[]
     out.push({
       tracker_id: t.id,
       name: t.name,
-      status: t.status,
-      // An email has no viewer time zone: embedded instants read as UTC.
-      detail: utcTimesInText(t.last_error ?? 'no error recorded').slice(0, 90),
+      // Each of several stores can fail for its own reason: the page says which.
+      detail: t.stores > 1
+        ? "The stores this item's price comes from can't be read right now. Open the item to see why."
+        : problemMessage(t.problem?.kind ?? 'unknown'),
       daysSince: Number.isFinite(checked) ? Math.floor((nowMs - checked) / DAY_MS) : null,
     });
   }

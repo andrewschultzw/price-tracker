@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { checkTracker } from '../api'
 import TrackerCard from './TrackerCard'
-import type { Tracker } from '../types'
+import type { StoreChecks, Tracker } from '../types'
 import { formatLocalTime } from '../lib/local-time'
 
 vi.mock('../api', () => ({ checkTracker: vi.fn() }))
@@ -157,7 +157,7 @@ describe('TrackerCard: clicking the card', () => {
   })
 
   it("a click on a store link or the Check button doesn't open the tracker", () => {
-    vi.mocked(checkTracker).mockResolvedValue(undefined as never)
+    vi.mocked(checkTracker).mockResolvedValue({ ...tracker(), store_checks: {} })
     renderRouted(t())
     fireEvent.click(screen.getByRole('link', { name: 'other.example' }))
     fireEvent.click(screen.getByRole('button', { name: /check now/i }))
@@ -209,7 +209,7 @@ describe('TrackerCard: Check now', () => {
   }
 
   it('a successful check refreshes the dashboard and shows no error', async () => {
-    vi.mocked(checkTracker).mockResolvedValue(tracker() as never)
+    vi.mocked(checkTracker).mockResolvedValue({ ...tracker(), store_checks: { 1: 'read' } })
     const onUpdate = renderCheck()
     fireEvent.click(screen.getByRole('button', { name: /check now/i }))
     await waitFor(() => expect(onUpdate).toHaveBeenCalled())
@@ -225,10 +225,26 @@ describe('TrackerCard: Check now', () => {
     expect(onUpdate).not.toHaveBeenCalled()
     expect(logged).toHaveBeenCalledWith('tracker card: check failed', expect.objectContaining({ trackerId: 1, error: 'HTTP 500: boom' }))
     // The button is usable again, and a retry that works clears the message.
-    vi.mocked(checkTracker).mockResolvedValue(tracker() as never)
+    vi.mocked(checkTracker).mockResolvedValue({ ...tracker(), store_checks: { 1: 'read' } })
     fireEvent.click(screen.getByRole('button', { name: /check now/i }))
     await waitFor(() => expect(onUpdate).toHaveBeenCalled())
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it.each<[string, StoreChecks, Partial<Tracker>, string | null]>([
+    ['a working item', { 1: 'failed' }, { last_error: "The last check you asked for didn't work." }, "We tried just now, and it didn't work."],
+    ['one already failing', { 1: 'failed', 2: 'put_off' }, { problem: { kind: 'timeout', needs_you: false, retries: true, next_check_at: null } }, "We tried just now, and it still didn't work."],
+    ['one read at another store', { 1: 'failed', 2: 'read' }, {}, null],
+    ['one put off', { 1: 'put_off' }, {}, null],
+  ])('says when a check asked for here read nothing: %s', async (_, store_checks, more, words) => {
+    vi.mocked(checkTracker).mockResolvedValue({ ...tracker(), store_checks })
+    const onUpdate = vi.fn()
+    render(<MemoryRouter><TrackerCard tracker={tracker(more)} sparklineData={[]} onUpdate={onUpdate} /></MemoryRouter>)
+    fireEvent.click(screen.getByRole('button', { name: /check now/i }))
+    await waitFor(() => expect(onUpdate).toHaveBeenCalled())
+    expect(screen.queryByRole('status')?.textContent ?? null).toBe(words)
+    // Said once, not again as the item's note.
+    expect(screen.queryByText("The last check you asked for didn't work.")).toBeNull()
   })
 
   it('fresh results from elsewhere (a newer last check) clear a stale failure message', async () => {

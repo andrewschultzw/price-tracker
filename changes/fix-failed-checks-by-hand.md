@@ -1,0 +1,1 @@
+If a check you ask for fails, it no longer counts against the store: it won't be checked less often, and you won't get an alert about it. If it works, the problem still clears. The weekly email now says in plain words why an item can't be checked.

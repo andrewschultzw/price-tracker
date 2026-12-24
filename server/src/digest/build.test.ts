@@ -28,7 +28,7 @@ function fullData(): DigestData {
     drops: [{ tracker_id: 1, name: 'Widget', from: 100, to: 80, pct: 20 }],
     recordLows: [{ tracker_id: 2, name: 'Gadget', tier: 'low_all_time', price: 49.4 }],
     restocks: [{ tracker_id: 6, name: 'Whatsit', price: 199 }],
-    attention: [{ tracker_id: 3, name: 'Doohickey', status: 'blocked', detail: 'WAF block', daysSince: 4 }],
+    attention: [{ tracker_id: 3, name: 'Doohickey', detail: 'This page is gone from the store.', daysSince: 4 }],
     staleThresholds: [{ tracker_id: 4, name: 'Gizmo', threshold: 10, kind: 'stale_low' }],
     unclaimedWins: [{ tracker_id: 5, name: 'Thingamajig', threshold: 50, bestPrice: 44, daysAgo: 12 }],
     footer: { active: 5, paused: 0, problem: 1, checksThisWeek: 99 },
@@ -88,7 +88,7 @@ describe('renderDigestText', () => {
     expect(body).toContain('Widget: $100.00 → $80.00 (−20.0%)');
     expect(body).toContain('Gadget: $49.40 — ALL-TIME low');
     expect(body).toContain('Whatsit: $199.00');
-    expect(body).toContain('Doohickey: blocked, 4d since last check — WAF block');
+    expect(body).toContain('Doohickey: This page is gone from the store. Last checked 4d ago.');
     expect(body).toContain('Gizmo: target $10.00 is below anything ever seen');
     expect(body).toContain('Thingamajig: saw $44.00 (target $50.00) 12d ago');
   });
@@ -116,6 +116,15 @@ describe("digest amounts in each tracker's store's currency", () => {
     }
     expect(html).not.toContain('$100.00');
     expect(html).not.toContain('$49.40');
+  });
+});
+
+describe('needs attention', () => {
+  it.each([[4, ' Last checked 4d ago.'], [0, ' Last checked today.'], [null, '']])('%s days since the last check', (daysSince, words) => {
+    const data = fullData();
+    data.attention[0].daysSince = daysSince;
+    expect(renderDigestText(data, 'https://x.test').body).toContain(`  • Doohickey: This page is gone from the store.${words}\n`);
+    expect(renderDigestHtml(data, 'https://x.test')).toContain(`Doohickey</a>: This page is gone from the store.${words}<`);
   });
 });
 

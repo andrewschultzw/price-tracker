@@ -248,8 +248,12 @@ describe('what the pages get', () => {
     expect((await request(server).post(`/trackers/${id}/check`)).body.store_checks).toEqual({ [storeId]: 'put_off' });
     vi.mocked(shopifyBackoffUntil).mockReturnValue(null);
     vi.mocked(extractPrice).mockRejectedValueOnce(new ScrapeError('HTTP 404 from u', false, 404, false, 'listing_gone'));
-    const read = (await request(server).post(`/trackers/${id}/check`)).body;
-    expect(read).toMatchObject({ store_checks: { [storeId]: 'read' }, problem: { kind: 'listing_gone' } });
+    const tried = (await request(server).post(`/trackers/${id}/check`)).body;
+    // Not the kind this check found: only a scheduled one says how the store is doing.
+    expect(tried).toMatchObject({ store_checks: { [storeId]: 'failed' }, problem: { kind: 'network' } });
+    vi.mocked(extractPrice).mockResolvedValueOnce({ price: 40, currency: 'USD', strategy: 'json-ld', finalUrl: 'https://shop.example/products/kettle', title: null });
+    const worked = (await request(server).post(`/trackers/${id}/check`)).body;
+    expect(worked).toMatchObject({ store_checks: { [storeId]: 'read' }, problem: null });
   });
 
   it('a check by hand says how it went at each store, and nothing where that is not known', async () => {
@@ -260,11 +264,10 @@ describe('what the pages get', () => {
     vi.stubEnv('BROWSER_BOX_ENABLED', 'true');
     vi.stubEnv('BROWSER_BOX_TOKEN_SHA256', 'a'.repeat(64));
     vi.stubEnv('BROWSER_BOX_HOSTS', 'shop3.example');
-    const unread = addTrackerUrl(id, 'https://shop4.example/kettle').id;
     const throttled = new ShopifyThrottledError(Date.now() + 40 * MIN);
     let added = 0;
     vi.mocked(extractPrice).mockImplementation(async url => {
-      if (url.includes('shop2') || url.includes('shop4')) throw throttled;
+      if (url.includes('shop2')) throw throttled;
       // A store added while the check runs, and read by something else.
       added = addTrackerUrl(id, 'https://shop5.example/kettle').id;
       updateTrackerUrl(added, { last_checked_at: sql(Date.now()) });
@@ -272,14 +275,8 @@ describe('what the pages get', () => {
     });
     const server = app();
     const check = async () => (await request(server).post(`/trackers/${id}/check`)).body.store_checks;
-    vi.mocked(shopifyBackoffUntil).mockReturnValue(Date.now() + 40 * MIN);
-    // shop4 isn't a Shopify store, so its limit says nothing about it.
-    expect(await check()).toEqual({ [plain]: 'read', [shopify]: 'put_off', [box]: 'asked' });
-    expect(added).toBeGreaterThan(unread);
-    // And with no limit on, nor does it for the Shopify store.
-    vi.mocked(shopifyBackoffUntil).mockReturnValue(null);
-    vi.mocked(extractPrice).mockReset().mockRejectedValue(throttled);
-    expect((await check())[shopify]).toBeUndefined();
+    expect(await check()).toEqual({ [plain]: 'failed', [shopify]: 'put_off', [box]: 'asked' });
+    expect(added).toBeGreaterThan(box);
     vi.mocked(extractPrice).mockReset();
   });
 

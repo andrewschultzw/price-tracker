@@ -44,9 +44,8 @@ export interface DigestRecordLow {
 export interface DigestAttention {
   tracker_id: number;
   name: string;
-  status: string; // error | blocked
-  detail: string; // last error text or block reason, trimmed
-  daysSince: number | null; // days since last successful check
+  detail: string; // what happened and what helps, in plain words
+  daysSince: number | null; // days since the last check
 }
 
 export interface DigestStaleThreshold {
@@ -86,6 +85,11 @@ export interface DigestData {
   footer: { active: number; paused: number; problem: number; checksThisWeek: number };
   /** Each tracker's store's currency, by tracker id (lib/currency.ts); dollars if absent. */
   currencies?: Record<number, string>;
+}
+
+function lastChecked(daysSince: number | null): string {
+  if (daysSince === null) return '';
+  return daysSince < 1 ? ' Last checked today.' : ` Last checked ${daysSince}d ago.`;
 }
 
 export function isDigestEmpty(d: DigestData): boolean {
@@ -180,8 +184,7 @@ export function renderDigestText(d: DigestData, publicUrl: string): { title: str
   if (d.attention.length > 0) {
     lines.push('', '⚠️ Needs attention');
     for (const x of d.attention) {
-      const since = x.daysSince !== null ? `, ${x.daysSince}d since last check` : '';
-      lines.push(`  • ${x.name}: ${x.status}${since} — ${x.detail}`);
+      lines.push(`  • ${x.name}: ${x.detail}${lastChecked(x.daysSince)}`);
     }
   }
   if (d.staleThresholds.length > 0) {
@@ -235,7 +238,7 @@ export function renderDigestHtml(d: DigestData, publicUrl: string): string {
     section('📦 Back in stock', d.restocks.map(x =>
       `${link(x.tracker_id, x.name)}: <strong>${money(x.tracker_id, x.price, x.condition)}</strong>`)),
     section('⚠️ Needs attention', d.attention.map(x =>
-      `${link(x.tracker_id, x.name)}: ${esc(x.status)}${x.daysSince !== null ? `, ${x.daysSince}d since last check` : ''} — ${esc(x.detail)}`)),
+      `${link(x.tracker_id, x.name)}: ${esc(x.detail)}${lastChecked(x.daysSince)}`)),
     section('🎯 Targets worth revisiting', d.staleThresholds.map(x =>
       x.kind === 'stale_low'
         ? `${link(x.tracker_id, x.name)}: target ${money(x.tracker_id, x.threshold)} ${belowAll(x)}`

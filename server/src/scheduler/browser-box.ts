@@ -463,30 +463,38 @@ export function planBrowserJobs(now: number, rand: () => number = Math.random, s
 }
 
 /**
+ * browser_jobs.manual: 0 scheduled, 1 asked for by hand, 2 a scheduled one
+ * the box already held when someone asked. 1 and 2 bypass the alert
+ * cooldown; a failure counts for 0 and 2.
+ */
+const BY_HAND = 1;
+const JOINED = 2;
+
+/**
  * Check Now (and plausibility confirmations) for a box seller: its open
  * queued job becomes due now, or a due job is created. Pacing still applies
- * at claim time, so the result arrives later. `manual` (Check Now) carries
- * through to the result, as on the server path: the alert cooldown is
- * bypassed and a failure doesn't advance a dormant backoff. A job the box
- * already holds is left alone.
+ * at claim time, so the result arrives later. `manual` (Check Now) is kept
+ * on the job, as BY_HAND or JOINED above, for when it does. The check that
+ * comes with adding a store isn't manual here: it counts, and there is no
+ * cooldown to bypass yet.
  */
 export function requestBoxCheck(sellerId: number, now: number, manual: boolean = false): void {
   const seller = getTrackerUrlById(sellerId);
   if (!seller) return;
   const open = openJobFor(sellerId);
   if (open) {
-    // Due sooner only while still queued; a Check Now is remembered either
-    // way, so a job the box already holds reports back as manual too.
+    // Due sooner, and turned into a check by hand, only while still queued.
     getDb().prepare(
       `UPDATE browser_jobs SET
          not_before_ms = CASE WHEN state = 'queued' THEN MIN(not_before_ms, ?) ELSE not_before_ms END,
-         manual = MAX(manual, ?), updated_at_ms = ? WHERE id = ?`,
+         manual = CASE WHEN NOT ? OR manual = ${BY_HAND} THEN manual WHEN state = 'queued' THEN ${BY_HAND} ELSE ${JOINED} END,
+         updated_at_ms = ? WHERE id = ?`,
     ).run(now, manual ? 1 : 0, now, open.id);
   } else {
     getDb().prepare(
       `INSERT INTO browser_jobs (tracker_url_id, host, state, not_before_ms, manual, created_at_ms, updated_at_ms)
        VALUES (?, ?, 'queued', ?, ?, ?, ?)`,
-    ).run(sellerId, hostOf(seller.url), now, manual ? 1 : 0, now, now);
+    ).run(sellerId, hostOf(seller.url), now, manual ? BY_HAND : 0, now, now);
   }
   logger.info({ trackerUrlId: sellerId, manual }, 'Patient browser check requested');
 }
@@ -776,13 +784,13 @@ export async function submitBrowserResult(jobId: number, input: BoxResultInput, 
   // TODO(debt): a tracker's own CSS selector (tracker.css_selector) isn't
   // applied to box pages; the server path tries it first. Tracked in
   // tasks/todo.md.
-  await checkTrackerUrl(job.tracker_url_id, job.manual === 1, async seller => {
+  await checkTrackerUrl(job.tracker_url_id, job.manual !== 0, async seller => {
     if (input.httpStatus !== undefined && input.httpStatus >= 400) {
       const err = httpErrorFor(seller.url, input.httpStatus, {}, input.html);
       if (err) throw err;
     }
     return extractFromHtml(input.html, input.finalUrl, { sellerId: seller.id, requestedUrl: seller.url, condition: seller.condition });
-  });
+  }, { counts: job.manual === JOINED });
   return { verdict, keep_tab: false };
 }
 

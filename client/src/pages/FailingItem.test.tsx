@@ -87,7 +87,7 @@ describe('an item with one store', () => {
 
   it('"Try now" says that it still fails, or that the check could not run', async () => {
     await show({ problem: GONE }, [store(1, GONE)]);
-    vi.mocked(api.checkTracker).mockResolvedValueOnce(ran({ 1: 'read' }));
+    vi.mocked(api.checkTracker).mockResolvedValueOnce(ran({ 1: 'failed' }));
     fireEvent.click(within(notice()).getByRole('button', { name: 'Try now' }));
     await waitFor(() => expect(within(notice()).getByRole('status')).toHaveTextContent("We tried just now, and it still didn't work."));
     vi.mocked(api.checkTracker).mockRejectedValueOnce(new Error('made-up'));
@@ -97,7 +97,7 @@ describe('an item with one store', () => {
 
   it('"Try now" claims nothing when the result could not be loaded', async () => {
     await show({ problem: GONE }, [store(1, GONE)]);
-    vi.mocked(api.checkTracker).mockResolvedValue(ran({ 1: 'read' }));
+    vi.mocked(api.checkTracker).mockResolvedValue(ran({ 1: 'failed' }));
     vi.mocked(api.getTracker).mockRejectedValue(new Error('made-up'));
     fireEvent.click(within(notice()).getByRole('button', { name: 'Try now' }));
     expect(await screen.findByText(/this page may be out of date/)).toBeInTheDocument();
@@ -157,7 +157,7 @@ describe('an item with one store', () => {
     vi.mocked(api.checkTracker).mockReturnValueOnce(new Promise(() => {}));
     fireEvent.click(within(notice()).getByRole('button', { name: 'Try now' }));
     const loads = vi.mocked(api.getTracker).mock.calls.length;
-    first(ran({ 1: 'read' }));
+    first(ran({ 1: 'failed' }));
     await waitFor(() => expect(vi.mocked(api.getTracker).mock.calls.length).toBeGreaterThan(loads));
     await new Promise(r => setTimeout(r, 20));
     expect(within(notice()).getByRole('button', { name: 'Trying...' })).toBeDisabled();
@@ -165,7 +165,7 @@ describe('an item with one store', () => {
 
   it('a result is old news once the item was stopped and resumed', async () => {
     await show({ problem: GONE }, [store(1, GONE)]);
-    vi.mocked(api.checkTracker).mockResolvedValue(ran({ 1: 'read' }));
+    vi.mocked(api.checkTracker).mockResolvedValue(ran({ 1: 'failed' }));
     vi.mocked(api.updateTracker).mockResolvedValue({} as Tracker);
     fireEvent.click(within(notice()).getByRole('button', { name: 'Try now' }));
     await waitFor(() => expect(within(notice()).getByRole('status')).toHaveTextContent('We tried just now'));
@@ -179,7 +179,7 @@ describe('an item with one store', () => {
 
   it('says nothing about a store added after the check', async () => {
     await show({ problem: GONE }, [store(1, GONE)]);
-    vi.mocked(api.checkTracker).mockResolvedValue(ran({ 1: 'read' }));
+    vi.mocked(api.checkTracker).mockResolvedValue(ran({ 1: 'failed' }));
     fireEvent.click(within(notice()).getByRole('button', { name: 'Try now' }));
     await waitFor(() => expect(within(notice()).getByRole('status')).toHaveTextContent('We tried just now'));
     const both = [store(1, GONE), store(2, null)];
@@ -196,9 +196,28 @@ describe('an item with one store', () => {
   it('a paused item checked by hand says that it failed', async () => {
     const failed = store(1, null, { last_error: 'raw detail', consecutive_failures: 1 });
     await show({ status: 'paused', problem: null }, [failed]);
-    vi.mocked(api.checkTracker).mockResolvedValue(ran({ 1: 'read' }));
+    vi.mocked(api.checkTracker).mockResolvedValue(ran({ 1: 'failed' }));
     fireEvent.click(screen.getByRole('button', { name: 'Check now' }));
     await waitFor(() => expect(screen.getByRole('status', { name: 'Last check' })).toHaveTextContent("it still didn't work"));
+  });
+
+  it('a working store that fails a check by hand: says so, and nothing else changes', async () => {
+    await show({ status: 'active', problem: null }, [store(1, null)]);
+    vi.mocked(api.checkTracker).mockResolvedValue(ran({ 1: 'failed' }));
+    vi.mocked(api.getTrackerUrls).mockResolvedValue([store(1, null, { last_error: "The last check you asked for didn't work." })]);
+    fireEvent.click(screen.getByRole('button', { name: 'Check now' }));
+    await waitFor(() => expect(screen.getByRole('status', { name: 'Last check' })).toHaveTextContent("We tried just now, and it didn't work."));
+    expect(screen.getByText("The last check you asked for didn't work.")).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: "Why this item can't be checked" })).toBeNull();
+  });
+
+  it('a working store whose scheduled check was joined and failed: not "still"', async () => {
+    await show({ status: 'active', problem: null }, [store(1, null)]);
+    vi.mocked(api.checkTracker).mockResolvedValue(ran({ 1: 'failed' }));
+    vi.mocked(api.getTracker).mockResolvedValue({ ...KETTLE, problem: SLOW });
+    vi.mocked(api.getTrackerUrls).mockResolvedValue([store(1, SLOW)]);
+    fireEvent.click(screen.getByRole('button', { name: 'Check now' }));
+    await waitFor(() => expect(within(notice()).getByRole('status')).toHaveTextContent("We tried just now, and it didn't work."));
   });
 
   it('"Add a store" goes to the link field', async () => {
@@ -240,7 +259,7 @@ describe('an item with several stores', () => {
 
   it('"Try now" says how it went at each store', async () => {
     await show({ problem: GONE, stores_needing_you: 2 }, [store(1, GONE), store(2, GONE), store(3, GONE, { fetch_via: 'browser_box' })]);
-    vi.mocked(api.checkTracker).mockResolvedValue(ran({ 1: 'read', 2: 'read', 3: 'asked' }));
+    vi.mocked(api.checkTracker).mockResolvedValue(ran({ 1: 'read', 2: 'failed', 3: 'asked' }));
     vi.mocked(api.getTracker).mockResolvedValue({ ...KETTLE, status: 'active', problem: null, stores_needing_you: 2 });
     vi.mocked(api.getTrackerUrls).mockResolvedValue([store(1, null), store(2, GONE), store(3, GONE, { fetch_via: 'browser_box' })]);
     fireEvent.click(within(notice()).getByRole('button', { name: 'Try now' }));
@@ -253,6 +272,7 @@ describe('an item with several stores', () => {
   it.each<[string, StoreChecks, string]>([
     ['both had to wait', { 1: 'put_off', 2: 'put_off' }, 'How it went is next to each store, below.'],
     ['both were only asked for', { 1: 'asked', 2: 'asked' }, 'How it went is next to each store, below.'],
+    ['one failed', { 1: 'failed', 2: 'put_off' }, 'We tried just now. How it went is next to each store, below.'],
     ['one was read', { 1: 'read', 2: 'put_off' }, 'We tried just now. How it went is next to each store, below.'],
     ['not known for either', {}, ''],
   ])('the top says "tried" only if a store was: %s', async (_, checks, words) => {

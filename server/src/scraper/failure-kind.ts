@@ -58,23 +58,43 @@ export function plainFailureMessage(kind: FailureKind): string {
   return PLAIN_MESSAGES[kind];
 }
 
+/** What happened, and what helps, for messages sent outside the app. */
+const PROBLEM_MESSAGES: Record<FailureKind | 'unknown', string> = {
+  listing_gone: 'This page is gone from the store.',
+  blocked: "This store doesn't let us read its prices. Try the same product at another store.",
+  captcha: "This store doesn't let us read its prices. Try the same product at another store.",
+  no_price: "We can't find a price on this page. Check that the link opens the product.",
+  not_allowed: "We can't check this address. Add the product's page at a store instead.",
+  timeout: "We couldn't load this page.",
+  network: "We couldn't load this page.",
+  internal: 'Something went wrong on our side.',
+  // A failure from before kinds were kept.
+  unknown: "We can't check this page.",
+};
+
+/** For the weekly email. */
+export function problemMessage(kind: FailureKind | 'unknown'): string {
+  return PROBLEM_MESSAGES[kind];
+}
+
 // The problem alert, sent once when a store stops being checked at its usual
 // pace. It is tried again a day later (config.dormantBackoffDays), then less
 // often, whatever the kind.
-const ALERT_MESSAGES: Record<FailureKind, string> = {
-  listing_gone: "This page is gone from the store. We'll look again in a day, in case it comes back.",
-  blocked: "This store doesn't let us read its prices. Try the same product at another store.",
-  captcha: "This store doesn't let us read its prices. Try the same product at another store.",
-  no_price: "We can't find a price on this page. Check that the link opens the product. We'll look again in a day.",
-  not_allowed: "We can't check this address. Add the product's page at a store instead.",
-  timeout: "We couldn't load this page. We'll try again in a day, so there's nothing to do yet.",
-  network: "We couldn't load this page. We'll try again in a day, so there's nothing to do yet.",
-  internal: "Something went wrong on our side. We'll try again in a day, so there's nothing to do yet.",
+const TRY_AGAIN = " We'll try again in a day, so there's nothing to do yet.";
+const ALERT_WHEN: Record<FailureKind, string> = {
+  listing_gone: " We'll look again in a day, in case it comes back.",
+  blocked: '',
+  captcha: '',
+  no_price: " We'll look again in a day.",
+  not_allowed: '',
+  timeout: TRY_AGAIN,
+  network: TRY_AGAIN,
+  internal: TRY_AGAIN,
 };
 
 /** What the problem alert says, and where to go from there. */
 export function problemAlertText(kind: FailureKind): string {
-  return `${ALERT_MESSAGES[kind]} Open the item in Price Tracker to see more.`;
+  return `${PROBLEM_MESSAGES[kind]}${ALERT_WHEN[kind]} Open the item in Price Tracker to see more.`;
 }
 
 /**

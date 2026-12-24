@@ -92,8 +92,7 @@ export function shopifyBackoffUntil(now: number = Date.now()): number | null {
  * A check deferred because the Shopify pool is backing off. Not a failure.
  * The message names an instant, not "in N minutes": it is stored as the
  * seller's last_error and read later. The instant is ISO-8601 UTC
- * (`retryAt`), which the web client shows in the viewer's local time and
- * plain-text channels show as UTC (lib/instant-text.ts).
+ * (`retryAt`), which the web client shows in the viewer's local time.
  */
 export class ShopifyThrottledError extends ScrapeError {
   /** The retry instant, rounded up to the minute, as ISO-8601 UTC. */

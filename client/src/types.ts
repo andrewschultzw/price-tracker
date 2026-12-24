@@ -145,9 +145,10 @@ export interface TrackerUrl {
   page_key?: string | null;
 }
 
-// How "Check now" went at each store, by id: read now, put off (the store asked
-// us to slow down), or asked for (the patient browser). Left out when unknown.
-export type StoreChecks = Record<number, 'read' | 'put_off' | 'asked'>;
+// How "Check now" went at each store, by id: read now, failed, put off (the
+// store asked us to slow down), or asked for (the patient browser). Left out
+// when unknown.
+export type StoreChecks = Record<number, 'read' | 'failed' | 'put_off' | 'asked'>;
 
 export interface PriceRecord {
   id: number;
