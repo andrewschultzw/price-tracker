@@ -18,7 +18,7 @@ touched one:
 
 ```bash
 (cd server    && npm test -- --run && npx tsc --noEmit)
-(cd client    && npm test -- --run && npx tsc --noEmit && npm run build)
+(cd client    && npm test -- --run && npx tsc -b && npm run build)
 (cd extension && npm test && npm run typecheck && npm run build)
 ```
 
