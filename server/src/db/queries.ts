@@ -5,6 +5,8 @@ import { untitledSlug } from '../lib/public-name.js';
 import { currencyFor } from '../lib/currency.js';
 import { COUNTED_READING, getAdvice } from './advice.js';
 import { alertCountsSql, labelCountsSql, sameProductSql, priceSources, readingCountsSql, storeCounts, storeCountsSql, trackerAggregates, type PriceSource } from './counting.js';
+import { alertRulesResumed } from './alert-rules.js';
+import type { NewReason } from '../alerts/rules.js';
 import { slugRedirectKey } from '../crypto/settings-crypto.js';
 import { randomBytes, createHash } from 'crypto';
 import { logger } from '../logger.js';
@@ -76,6 +78,10 @@ export interface Tracker {
   // those labelled new, 1 = every condition. NULL only until the next start,
   // on an item an older build added; it counts as 0.
   count_all_conditions: number | null;
+  // Two more alert rules (migration v50; alerts/rules.ts): tell the owner at
+  // this many percent below the usual price, and (0/1) at any drop. NULL: off.
+  below_usual_pct: number | null;
+  any_drop: number | null;
 }
 
 /**
@@ -203,6 +209,8 @@ export interface NotificationRecord {
   channel: string | null;
   // The store's label when the alert was sent (migration v48).
   condition?: TrackerUrlCondition | null;
+  // The newer rules it was sent for, as JSON (schema.ts; migration v50). Null: not for these.
+  newer_rules?: string | null;
 }
 
 export interface NotificationHistoryRow extends NotificationRecord {
@@ -213,6 +221,8 @@ export interface NotificationHistoryRow extends NotificationRecord {
   seller_url: string | null;
   /** The alert's price's store's currency (lib/currency.ts). */
   currency: string;
+  /** Why it was sent, for the newer rules (alerts/rules.ts); null when for none of them. */
+  reason: string | null;
 }
 
 // --- Purchases (migration v18) ---
@@ -495,6 +505,11 @@ export function updateTracker(id: number, data: Partial<{
     `).run(userId !== undefined
       ? { id, threshold_price: data.threshold_price, userId }
       : { id, threshold_price: data.threshold_price });
+  }
+
+  if (data.status === 'active') {
+    const was = getTrackerById(id, userId)?.status;
+    if (was === 'paused' || was === 'purchased') alertRulesResumed({ trackerId: id });
   }
 
   // No `url`: a tracker's link is its primary seller's (PUT /api/trackers/:id
@@ -1339,6 +1354,14 @@ export function searchTrackersByName(userId: number, q: string, limit: number = 
 
 // --- Notifications ---
 
+/**
+ * What alert_type says of an alert sent only for the newer rules. The column
+ * takes a fixed list of words (schema.ts), and rebuilding the table for a new
+ * one is the bigger risk; this one was reserved and never used. Write it
+ * here, never read it: `newer_rules` says what such an alert was for.
+ */
+const NEWER_RULES_ALERT_TYPE = 'digest';
+
 export function addNotification(
   trackerId: number,
   price: number,
@@ -1354,19 +1377,24 @@ export function addNotification(
   // The strategy that read the alert's price (price_history.source).
   // Omitted: the seller's last_source.
   source?: string | null,
+  // The newer rules it was sent for, and whether for nothing else.
+  newer: { news: NewReason[]; only: boolean } = { news: [], only: false },
 ): NotificationRecord {
+  const { news, only } = newer;
   const stmt = getDb().prepare(`
-    INSERT INTO notifications (tracker_id, tracker_url_id, price, threshold_price, channel, alert_type, page_key, source, key_rule, condition)
+    INSERT INTO notifications (tracker_id, tracker_url_id, price, threshold_price, channel, alert_type, page_key, source, key_rule, condition, newer_rules)
     VALUES (?, ?, ?, ?, ?, ?,
       ${pageKey === undefined ? '(SELECT page_key FROM tracker_urls WHERE id = ?)' : '?'},
       ${source === undefined ? '(SELECT last_source FROM tracker_urls WHERE id = ?)' : '?'}, ?,
-      (SELECT condition FROM tracker_urls WHERE id = ?))
+      (SELECT condition FROM tracker_urls WHERE id = ?), ?)
   `);
-  const result = stmt.run(trackerId, trackerUrlId, price, thresholdPrice, channel, alertType,
+  const result = stmt.run(trackerId, trackerUrlId, price, only ? 0 : thresholdPrice, channel, only ? NEWER_RULES_ALERT_TYPE : alertType,
     pageKey === undefined ? trackerUrlId : pageKey,
     source === undefined ? trackerUrlId : source,
     pageKey === undefined ? null : KEY_RULE.regional, // as addPriceRecord
-    trackerUrlId);
+    trackerUrlId,
+    news.length === 0 ? null
+      : JSON.stringify({ rules: news.map(n => n.rule), reason: news.map(n => n.text).join('. '), only: only ? 1 : 0 }));
   return getDb().prepare('SELECT * FROM notifications WHERE id = ?').get(Number(result.lastInsertRowid)) as NotificationRecord;
 }
 
@@ -1394,12 +1422,13 @@ export function getNotificationHistory(
     ORDER BY n.sent_at DESC
     LIMIT ?
   `).all(...(trackerId !== undefined ? [userId, trackerId, limit] : [userId, limit])) as Array<
-    Omit<NotificationHistoryRow, 'currency'> & { page_key?: string | null; seller_key: string | null; tracker_key: string | null }
+    Omit<NotificationHistoryRow, 'currency' | 'reason'> & { page_key?: string | null; seller_key: string | null; tracker_key: string | null }
   >;
   // An alert's currency is its price's store's: the page it was read on
   // (its page_key), else its seller's, else its tracker's.
-  return rows.map(({ seller_key, tracker_key, ...r }) => ({
+  return rows.map(({ seller_key, tracker_key, newer_rules, ...r }) => ({
     ...r,
+    reason: newer_rules ? (JSON.parse(newer_rules) as { reason: string }).reason : null,
     currency: r.page_key || seller_key || r.seller_url
       ? currencyFor(r.page_key || seller_key || r.seller_url)
       : storeCurrency(tracker_key, r.tracker_url),
@@ -1436,16 +1465,19 @@ export function markNotificationsRead(userId: number): number {
 /**
  * Most recent notification for a specific (seller, channel) pair. Drives
  * the per-channel cooldown gate in the scheduler — Discord firing does
- * not silence ntfy etc.
+ * not silence ntfy etc. `besidesNewerRules`: leave out alerts sent only for
+ * the newer rules (alerts/rules.ts), which don't hold back a target, a record
+ * low or a restock.
  */
 export function getLastNotificationForSellerChannel(
   trackerId: number,
   trackerUrlId: number,
   channel: string,
+  besidesNewerRules: boolean = false,
 ): NotificationRecord | undefined {
   return getDb().prepare(`
     SELECT * FROM notifications
-    WHERE tracker_id = ? AND tracker_url_id = ? AND channel = ?
+    WHERE tracker_id = ? AND tracker_url_id = ? AND channel = ? ${besidesNewerRules ? "AND json_extract(newer_rules, '$.only') IS NOT 1" : ''}
     ORDER BY sent_at DESC
     LIMIT 1
   `).get(trackerId, trackerUrlId, channel) as NotificationRecord | undefined;
@@ -2733,10 +2765,11 @@ export function deletePurchase(id: number): void {
     `SELECT COUNT(*) AS n FROM purchases WHERE tracker_id = ?`,
   ).get(p.tracker_id) as { n: number };
   if (remaining.n === 0) {
-    db.prepare(
+    const { changes } = db.prepare(
       `UPDATE trackers SET status = 'active', updated_at = datetime('now')
        WHERE id = ? AND status = 'purchased'`,
     ).run(p.tracker_id);
+    if (changes > 0) alertRulesResumed({ trackerId: p.tracker_id });
   }
 }
 

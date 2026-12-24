@@ -1,4 +1,5 @@
 import type { Tracker, TrackerUrlCondition } from '../db/queries.js';
+import type { NewReason } from '../alerts/rules.js';
 import type { Confidence } from '../ai/confidence.js';
 import { logger } from '../logger.js';
 import { notifyFetch, sendFailureMessage } from '../net/egress.js';
@@ -16,6 +17,9 @@ import { notifyFetch, sendFailureMessage } from '../net/egress.js';
  *     "current_price": number | null,
  *     "savings": number | null,     // price_drop only
  *     "price_unconfirmed": boolean, // price_drop only: read from the whole page, far from the usual price
+ *     "reasons": [{ "rule", "text", "compared_with" }],
+ *                                   // price_drop only, and only when one of these is a reason:
+ *                                   // "below_usual" (X% below its usual price), "any_drop"
  *     "error": string | null,       // tracker_error only
  *     "consecutive_failures": number | null,
  *     "timestamp": ISO-8601 string
@@ -41,9 +45,11 @@ export async function sendGenericPriceAlert(
   currency: string = 'USD',
   // A held read (notifications/held-read.ts): sent as price_unconfirmed.
   held: boolean = false,
+  // The newer rules it is sent for (alerts/rules.ts), besides a target or `low`.
+  news: NewReason[] = [],
 ): Promise<boolean> {
-  // Record-low alerts (phase 1) fire without a threshold; all others need one.
-  if (!tracker.threshold_price && !low) return false;
+  // Record-low alerts (phase 1) fire without a threshold; so do the newer rules'.
+  if (!tracker.threshold_price && !low && news.length === 0) return false;
 
   try {
     assertWebhookUrl(webhookUrl);
@@ -78,6 +84,8 @@ export async function sendGenericPriceAlert(
       // from the store's usual listed price, so the page may no longer show
       // the product (notifications/held-read.ts).
       price_unconfirmed: held,
+      // Additive, and only there when a newer rule is among the reasons.
+      ...(news.length > 0 ? { reasons: news.map(n => ({ rule: n.rule, text: n.text, compared_with: n.comparedWith })) } : {}),
       timestamp: new Date().toISOString(),
     };
 

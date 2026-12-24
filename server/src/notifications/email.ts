@@ -6,6 +6,7 @@ import type { Confidence } from '../ai/confidence.js';
 import { conditionLabel, formatPriceWithCondition, memberPrice } from './condition-label.js';
 import { isBareEmail } from '../lib/bare-email.js';
 import { formatMoney } from '../lib/currency.js';
+import { reasonLabel, reasonTitle } from './alert-reason.js';
 import { HELD_READ_EMAIL_ROW, HELD_READ_LABEL, HELD_READ_TAG } from './held-read.js';
 
 function emailSubjectPrefix(level: Confidence['level']): string {
@@ -90,12 +91,11 @@ function priceAlertText(
     '',
   );
   if (tracker.threshold_price) {
-    lines.push(
-      `Target: ${money(tracker.threshold_price, currency)}`,
-      `Savings: ${money(tracker.threshold_price - price, currency)}`,
-    );
+    lines.push(`Target: ${money(tracker.threshold_price, currency)}`);
+    // A record low can be above the target.
+    if (price <= tracker.threshold_price) lines.push(`Savings: ${money(tracker.threshold_price - price, currency)}`);
   }
-  if (low) lines.push(`${low.tier === 'back_in_stock' ? 'Stock' : 'Record'}: ${low.context}`);
+  if (low) lines.push(`${reasonLabel(low.tier)}: ${low.context}`);
   lines.push(`Seller: ${hostOf(tracker.url)}`);
   const condLabel = conditionLabel(condition);
   if (condLabel) lines.push(`Condition: ${condLabel}`);
@@ -119,11 +119,11 @@ function priceAlertHtml(
     ? `${money(price, currency)} <span style="font-size: 16px; color: #6b7280; font-weight: 500;">(${escapeHtml(condLabel)})</span>`
     : money(price, currency);
   const targetRows = tracker.threshold_price
-    ? `<tr><td style="color: #6b7280;">Target</td><td style="font-weight: 600;">${money(tracker.threshold_price, currency)}</td></tr>
-    <tr><td style="color: #6b7280;">Savings</td><td style="font-weight: 600; color: #16a34a;">${money(tracker.threshold_price - price, currency)}</td></tr>`
+    ? `<tr><td style="color: #6b7280;">Target</td><td style="font-weight: 600;">${money(tracker.threshold_price, currency)}</td></tr>${price <= tracker.threshold_price ? `
+    <tr><td style="color: #6b7280;">Savings</td><td style="font-weight: 600; color: #16a34a;">${money(tracker.threshold_price - price, currency)}</td></tr>` : ''}`
     : '';
   const recordRow = low
-    ? `<tr><td style="color: #6b7280;">${low.tier === 'back_in_stock' ? 'Stock' : 'Record'}</td><td style="font-weight: 600;">${escapeHtml(low.context)}</td></tr>`
+    ? `<tr><td style="color: #6b7280;">${reasonLabel(low.tier)}</td><td style="font-weight: 600;">${escapeHtml(low.context)}</td></tr>`
     : '';
   const conditionRow = condLabel
     ? `<tr><td style="color: #6b7280;">Condition</td><td style="font-weight: 600;">${escapeHtml(condLabel)}</td></tr>`
@@ -186,12 +186,9 @@ export type AlertTrackerFields = Pick<Tracker, 'name' | 'url' | 'threshold_price
 
 type LowInfo = { tier: string; context: string };
 
-/** "Price drop", or the record-low / restock wording when there is no target. */
+/** "Price drop", or what the reason is called when there is no target. */
 function alertKind(thresholdPrice: number | null, low?: LowInfo | null): string {
-  if (low && !thresholdPrice) {
-    return low.tier === 'back_in_stock' ? 'Back in stock' : 'Record low';
-  }
-  return 'Price drop';
+  return low && !thresholdPrice ? reasonTitle(low.tier) : 'Price drop';
 }
 
 /**
@@ -341,7 +338,7 @@ export function buildCombinedPriceAlertEmail(items: CombinedAlertItem[]): EmailC
         `${was !== null ? ` (was ${money(was, it.currency)})` : ''}${label ? ` [${label}]` : ''}`,
     ];
     if (it.thresholdPrice) lines.push(`  Target: ${money(it.thresholdPrice, it.currency)}`);
-    if (it.low) lines.push(`  ${it.low.tier === 'back_in_stock' ? 'Stock' : 'Record'}: ${it.low.context}`);
+    if (it.low) lines.push(`  ${reasonLabel(it.low.tier)}: ${it.low.context}`);
     if (it.confidence && it.confidence.reasons.length > 0) {
       lines.push(`  About this deal: ${it.confidence.reasons.join(' · ')}`);
     }

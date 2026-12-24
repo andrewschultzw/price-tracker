@@ -1,4 +1,5 @@
 import { randomBytes } from 'crypto';
+import { alertRulesResumed } from './alert-rules.js';
 import { getDb } from './connection.js';
 import { hashToken } from '../auth/tokens.js';
 import { config } from '../config.js';
@@ -140,6 +141,9 @@ export function updateUser(id: number, data: Partial<{ role: string; is_active: 
     }
   }
   if (fields.length === 0) return getSafeUserById(id);
+
+  // Its items weren't checked meanwhile, as after a pause.
+  if (data.is_active === 1 && getSafeUserById(id)?.is_active === 0) alertRulesResumed({ userId: id });
 
   fields.push("updated_at = datetime('now')");
   getDb().prepare(`UPDATE users SET ${fields.join(', ')} WHERE id = @id`).run(values);

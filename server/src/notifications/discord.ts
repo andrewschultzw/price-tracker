@@ -4,6 +4,7 @@ import { logger } from '../logger.js';
 import { notifyFetch, sendFailureMessage } from '../net/egress.js';
 import { conditionLabel, formatPriceWithCondition, memberPrice } from './condition-label.js';
 import { formatMoney } from '../lib/currency.js';
+import { reasonHeading, reasonLabel } from './alert-reason.js';
 import { HELD_READ_DISCORD_PREFIX, HELD_READ_LABEL, HELD_READ_LINE } from './held-read.js';
 
 function discordTitlePrefix(level: Confidence['level']): string {
@@ -46,12 +47,15 @@ export async function sendDiscordPriceAlert(
   if (tracker.threshold_price) {
     fields.push(
       { name: 'Threshold', value: formatMoney(tracker.threshold_price, currency), inline: true },
-      { name: 'Savings', value: formatMoney(tracker.threshold_price - currentPrice, currency), inline: true },
+      // A record low can be above the target.
+      ...(currentPrice <= tracker.threshold_price
+        ? [{ name: 'Savings', value: formatMoney(tracker.threshold_price - currentPrice, currency), inline: true }]
+        : []),
     );
   }
   if (low) {
     fields.push({
-      name: low.tier === 'back_in_stock' ? 'Stock' : 'Record',
+      name: reasonLabel(low.tier),
       value: low.context,
       inline: false,
     });
@@ -59,7 +63,7 @@ export async function sendDiscordPriceAlert(
 
   const embed: Record<string, unknown> = {
     title: low && !tracker.threshold_price
-      ? `${titlePrefix}${low.tier === 'back_in_stock' ? 'Back in Stock' : 'Record Low'}: ${tracker.name}`
+      ? `${titlePrefix}${reasonHeading(low.tier)}: ${tracker.name}`
       : `${titlePrefix}Price Drop Alert: ${tracker.name}`,
     color: 0x00c853,
     fields,

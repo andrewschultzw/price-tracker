@@ -1730,6 +1730,26 @@ const migrations: Migration[] = [
       db.prepare('CREATE INDEX IF NOT EXISTS idx_price_history_replaced_link ON price_history(replaced_link) WHERE replaced_link IS NOT NULL').run();
     },
   },
+  {
+    version: 50,
+    description: 'Two more alert rules: X% below the usual price, and any drop',
+    up: () => {
+      // Columns only, all empty: both rules start off for every item, and no
+      // row is written. An older build ignores them; what it does meanwhile
+      // is told from the readings (db/alert-rules.ts).
+      // Idempotent: some migration tests re-run later migrations, and some
+      // have only part of the schema.
+      const db = getDb();
+      const add = (table: string, column: string, type: string): void => {
+        const cols = (db.pragma(`table_info(${table})`) as { name: string }[]).map(c => c.name);
+        if (cols.length > 0 && !cols.includes(column)) db.prepare(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`).run();
+      };
+      add('trackers', 'below_usual_pct', 'INTEGER');
+      add('trackers', 'any_drop', 'INTEGER CHECK(any_drop IN (0,1))');
+      add('trackers', 'rule_state', 'TEXT');
+      add('notifications', 'newer_rules', 'TEXT');
+    },
+  },
 ];
 
 /**

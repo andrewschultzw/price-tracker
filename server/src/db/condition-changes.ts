@@ -6,11 +6,14 @@
  * - tracker_urls.quiet_price: the store's price when it started to count.
  *   Alerts for the store wait until its price goes below that, or goes above
  *   the target and comes back (scheduler/cron.ts quietAfter).
+ * - trackers.rule_state: the two newer alert rules start over from the price
+ *   the item has after the change (alert-rules.ts).
  * - projects.quiet_total: the same for a project the change brought to its
  *   target (projects/firer.ts).
  */
 import { evaluateBasket } from '../projects/basket.js';
 import { logger } from '../logger.js';
+import { restartAlertRules } from './alert-rules.js';
 import { getDb } from './connection.js';
 import { storeCounts } from './counting.js';
 import {
@@ -69,6 +72,7 @@ export function changeWhatCounts(trackerId: number, change: () => { relabelled?:
         db.prepare('UPDATE tracker_urls SET quiet_price = last_price WHERE id = ?').run(s.id);
       }
       refreshTrackerAggregates(trackerId);
+      restartAlertRules(trackerId);
     });
   })();
 }
@@ -91,7 +95,9 @@ export function removeStore(urlId: number, trackerId: number): ReturnType<typeof
     let result!: ReturnType<typeof deleteTrackerUrl>;
     keepProjectsQuiet(trackerId, () => {
       result = deleteTrackerUrl(urlId, trackerId);
-      if (result.deleted) refreshTrackerAggregates(trackerId);
+      if (!result.deleted) return;
+      refreshTrackerAggregates(trackerId);
+      restartAlertRules(trackerId);
     });
     return result;
   })();

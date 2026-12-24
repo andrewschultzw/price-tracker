@@ -1,5 +1,6 @@
 import type { Request } from 'express';
 import { getDb } from '../db/connection.js';
+import { alertRulesResumed } from '../db/alert-rules.js';
 import { audit } from '../audit/log.js';
 import { logger } from '../logger.js';
 
@@ -40,6 +41,7 @@ export function noteUserSeen(req: Pick<Request, 'ip'>, user: SeenState, now: Dat
       const cleared = db.prepare(
         'UPDATE users SET paused_at = NULL, paused_reason = NULL WHERE id = ? AND paused_at IS NOT NULL AND is_active = 1',
       ).run(user.id).changes === 1;
+      if (cleared) alertRulesResumed({ userId: user.id });
       db.prepare(
         'UPDATE users SET last_seen_at = ? WHERE id = ? AND is_active = 1 AND (last_seen_at IS NULL OR date(last_seen_at) < ?)',
       ).run(sqlTime(now), user.id, today);

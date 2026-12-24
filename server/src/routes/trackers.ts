@@ -17,9 +17,11 @@ import {
 } from '../scraper/preview-cache.js';
 import { logger } from '../logger.js';
 import { asyncRoute } from '../lib/http-errors.js';
+import { BELOW_USUAL_CHOICES } from '../alerts/rules.js';
 import { adviceWindowStart, compareDays, usualPriceOf } from '../ai/verdict.js';
 import { getAdvice, getDailyLows, withAdvice } from '../db/advice.js';
 import { relabelStore, removeStore, setCountAllConditions } from '../db/condition-changes.js';
+import { alertRulesView, setAlertRules } from '../db/alert-rules.js';
 import { withPriceSource } from '../db/counting.js';
 import { changeLink, checkLink, isRefusal, readingOf, sawThis, type LinkCheck, type LinkRefusal } from '../db/link-change.js';
 import { storeProblem, withProblems } from '../db/problems.js';
@@ -89,6 +91,10 @@ const updateSchema = z
     // Do refurbished, open-box and warehouse prices count (migration v48).
     // The row's 0/1 too: a client may send a tracker back as it came.
     count_all_conditions: z.union([z.boolean(), z.literal(0), z.literal(1)]).optional(),
+    // Two more alert rules (migration v50). A client that doesn't know them
+    // leaves them out, and nothing changes.
+    below_usual_pct: z.literal(BELOW_USUAL_CHOICES).nullable().optional(),
+    any_drop: z.union([z.boolean(), z.literal(0), z.literal(1)]).nullable().optional(),
   })
   .refine(
     data => {
@@ -387,6 +393,7 @@ router.get('/:id/stats', (req: Request, res: Response) => {
     current_percentile_90d: null,
     days_compared_90d: price !== null ? compareDays(price, dailyMins, now) : null,
     low_alert_mode: tracker.low_alert_mode,
+    alert_rules: alertRulesView(tracker.id, usual),
   });
 });
 
@@ -429,7 +436,7 @@ router.put('/:id', asyncRoute(async (req: Request, res: Response) => {
   // stored as 0/1 in SQLite; coerce at the boundary so the rest of the data
   // shape passes through to updateTracker unchanged.
   // buy_quantity is a plain number (min 1 enforced by zod) — no coercion needed.
-  const { is_wishlisted, buy_armed, count_all_conditions, ...rest } = parsed.data;
+  const { is_wishlisted, buy_armed, count_all_conditions, below_usual_pct, any_drop, ...rest } = parsed.data;
   const data: Record<string, unknown> = { ...rest };
   if (is_wishlisted !== undefined) data.is_wishlisted = is_wishlisted ? 1 : 0;
   if (buy_armed !== undefined) data.buy_armed = buy_armed ? 1 : 0;
@@ -442,6 +449,11 @@ router.put('/:id', asyncRoute(async (req: Request, res: Response) => {
   // already seen, and this then sets it.
   if (count_all_conditions !== undefined) {
     setCountAllConditions(tracker.id, Boolean(count_all_conditions));
+    tracker = getTrackerById(tracker.id, req.user!.userId) ?? tracker;
+  }
+  // Last: a rule starts from the price the item has after the rest.
+  if (below_usual_pct !== undefined || any_drop !== undefined) {
+    setAlertRules(tracker.id, { below_usual_pct, ...(any_drop === undefined ? {} : { any_drop: Boolean(any_drop) }) });
     tracker = getTrackerById(tracker.id, req.user!.userId) ?? tracker;
   }
   // On explicit disarm, cancel any open (armed/approved) intent so the /buy

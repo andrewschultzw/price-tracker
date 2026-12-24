@@ -72,6 +72,9 @@ const IGNORED_SERVER_FIELDS = new Set<string>([
   // Which prices count: chosen on the item's page. The popup shows what
   // comes of it, the price's label (PricedTracker).
   'count_all_conditions',
+  // The two newer alert rules: alert tuning, as low_alert_mode.
+  'below_usual_pct',
+  'any_drop',
 ]);
 
 function extractTrackerFields(source: string): string[] {
