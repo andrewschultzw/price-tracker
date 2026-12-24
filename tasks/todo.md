@@ -46,6 +46,9 @@ Small follow-ups from these reviews (Lows, not built unless marked):
   - The User filter lists current users only; a deleted user's rows show as "user N" and can't be filtered.
 - Audit log: the original debt line also asked for deletes and changes to users' own rows (trackers, sellers, purchases, push subscriptions). Andy's scope for #96 left those out; they are not recorded.
 
+- (`feature/answer-first`, Low, pre-existing, not built) The purchase form's "Estimated savings" compares with the first price in the chart range on screen, while the saved purchase uses the first price ever read, so the two can differ. Send the first price with the tracker's stats and use that.
+- (`feature/answer-first`, Low, pre-existing, not built) Readings from a store since removed are kept but have no line on the item's chart, so "All" can start later than "Tracked for N days" says, and the lowest price may be one the chart doesn't show. Draw them as their own grey line.
+
 ## Current Status
 
 Deployed and live at `prices.schultzsolutions.tech` (CT 302, `192.168.1.166:3100`). GitHub: `andrewschultzw/price-tracker` (private). DB persists through deploys with automatic backups. Proxmox snapshot taken 2026-04-09.

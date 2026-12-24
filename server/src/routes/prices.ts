@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { getPriceHistoryWithSeller, getTrackerById } from '../db/queries.js';
+import { thinHistory } from '../lib/thin-history.js';
 import { toCsv, slugify } from '../util/csv.js';
 
 const router = Router();
@@ -15,7 +16,9 @@ router.get('/:id/prices', (req: Request, res: Response) => {
   // lines. Additive to the response shape — existing callers that ignore
   // seller_url keep working unchanged.
   const prices = getPriceHistoryWithSeller(tracker.id, range);
-  res.json(prices);
+  // The chart asks for a thinned history, so years of readings stay quick to
+  // send and draw; anyone else gets every reading, as before.
+  res.json(req.query.thin === '1' ? thinHistory(prices) : prices);
 });
 
 router.get('/:id/export', (req: Request, res: Response) => {

@@ -1,6 +1,7 @@
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, ReferenceLine, Legend } from 'recharts'
 import type { PriceRecord } from '../types'
-import { buildChartData } from '../lib/chart-data'
+import { readingTime, timeAxis } from '../lib/chart-axis'
+import { buildChartData, type WideRow } from '../lib/chart-data'
 import { formatMoney, formatMoneyShort } from '../lib/money'
 
 interface Props {
@@ -12,14 +13,11 @@ interface Props {
   currencyOfSeller?: (sellerUrl: string) => string
 }
 
-function formatDate(dateStr: string): string {
-  const d = new Date(dateStr.includes('Z') ? dateStr : dateStr + 'Z')
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-}
+// With more points than this on a line, a dot on each would hide it.
+const MOST_DOTS = 60
 
-function formatTime(dateStr: string): string {
-  const d = new Date(dateStr.includes('Z') ? dateStr : dateStr + 'Z')
-  return d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+function formatTime(t: number): string {
+  return new Date(t).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
 }
 
 export default function PriceChart({ data, threshold, currency = 'USD', currencyOfSeller }: Props) {
@@ -41,27 +39,27 @@ export default function PriceChart({ data, threshold, currency = 'USD', currency
 
   // Attach display-friendly fields to each row without mutating the original.
   // recharts reads these via dataKey so they need to live on the row object.
-  const chartData = rows.map(r => ({
-    ...r,
-    date: formatDate(String(r.scraped_at)),
-    time: formatTime(String(r.scraped_at)),
-  }))
+  // Once stores are known, readings with none (from a store since removed)
+  // have no line, so they don't stretch the axes either.
+  const keys = sellers.length ? sellers.map(s => s.key) : ['price']
+  const chartData = rows
+    .filter(r => keys.some(k => typeof r[k] === 'number'))
+    .map(r => ({ ...r, t: readingTime(String(r.scraped_at)) }))
+  const axis = timeAxis(chartData[0].t, chartData[chartData.length - 1].t)
+  // Line by line: a store with one reading is only a dot.
+  const hasDots = (key: string) => chartData.filter(r => typeof (r as WideRow)[key] === 'number').length <= MOST_DOTS
 
   // Compute Y-axis bounds from all price values across every seller so
   // the chart shows the full spread, not just the first seller's range.
   const allPrices: number[] = []
-  if (isSingleSeller) {
-    for (const d of data) allPrices.push(d.price)
-  } else {
-    for (const row of rows) {
-      for (const s of sellers) {
-        const v = row[s.key]
-        if (typeof v === 'number') allPrices.push(v)
-      }
+  for (const row of chartData) {
+    for (const k of keys) {
+      const v = (row as WideRow)[k]
+      if (typeof v === 'number') allPrices.push(v)
     }
   }
-  const minPrice = Math.min(...allPrices)
-  const maxPrice = Math.max(...allPrices)
+  const minPrice = allPrices.reduce((a, b) => Math.min(a, b), Infinity)
+  const maxPrice = allPrices.reduce((a, b) => Math.max(a, b), -Infinity)
   const padding = (maxPrice - minPrice) * 0.1 || 1
   const yMin = Math.floor(minPrice - padding)
   const yMax = Math.ceil(maxPrice + padding)
@@ -75,7 +73,11 @@ export default function PriceChart({ data, threshold, currency = 'USD', currency
     <ResponsiveContainer width="100%" height={isSingleSeller ? 280 : 320}>
       <LineChart data={chartData} margin={{ top: 5, right: 20, bottom: 5, left: 10 }}>
         <XAxis
-          dataKey="date"
+          dataKey="t"
+          type="number"
+          domain={axis.domain}
+          ticks={axis.ticks}
+          tickFormatter={axis.label}
           stroke="#64748b"
           fontSize={12}
           tickLine={false}
@@ -103,8 +105,9 @@ export default function PriceChart({ data, threshold, currency = 'USD', currency
             return [formatMoney(Number(value), currencyOf(seller?.url)), label]
           }}
           labelFormatter={(_label: unknown, payload: unknown) => {
-            const items = payload as Array<{ payload: { time: string } }> | undefined
-            return items?.[0]?.payload?.time || ''
+            const items = payload as Array<{ payload: { t: number } }> | undefined
+            const t = items?.[0]?.payload?.t
+            return t === undefined ? '' : formatTime(t)
           }}
         />
         {threshold && (
@@ -116,7 +119,9 @@ export default function PriceChart({ data, threshold, currency = 'USD', currency
               value: `Target: ${formatMoneyShort(threshold, currency)}`,
               fill: '#f59e0b',
               fontSize: 12,
-              position: 'right',
+              // Inside the plot, so it can't run off the edge: above the line,
+              // or below it near the top.
+              position: threshold > yMin + (yMax - yMin) * 0.85 ? 'insideTopLeft' : 'insideBottomLeft',
             }}
           />
         )}
@@ -139,7 +144,8 @@ export default function PriceChart({ data, threshold, currency = 'USD', currency
             dataKey={singleSellerDataKey}
             stroke={singleSellerColor}
             strokeWidth={2}
-            dot={{ fill: singleSellerColor, r: 3 }}
+            dot={hasDots(singleSellerDataKey) && { fill: singleSellerColor, r: 3 }}
+            isAnimationActive={false}
             activeDot={{ r: 5, fill: '#818cf8' }}
             connectNulls
           />
@@ -152,7 +158,8 @@ export default function PriceChart({ data, threshold, currency = 'USD', currency
               name={seller.key}
               stroke={seller.color}
               strokeWidth={2}
-              dot={{ fill: seller.color, r: 3 }}
+              dot={hasDots(seller.key) && { fill: seller.color, r: 3 }}
+              isAnimationActive={false}
               activeDot={{ r: 5 }}
               connectNulls
             />

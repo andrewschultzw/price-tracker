@@ -1,18 +1,23 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { useParams, useNavigate, useLocation, Link } from 'react-router-dom'
-import { ArrowLeft, ExternalLink, RefreshCw, Trash2, Play, Pause, Pencil, Download, Plus, X, Store, Users, TrendingDown, Zap, ShoppingBag } from 'lucide-react'
+import { ArrowLeft, Bell, ExternalLink, RefreshCw, Play, Pencil, Plus, X, Store, Users, TrendingDown, Zap, ShoppingBag } from 'lucide-react'
 import {
-  getTracker, getPriceHistory, checkTracker, updateTracker, deleteTracker,
+  getTracker, getPriceHistory, checkTracker, updateTracker,
   getTrackerStats, getNotificationHistory,
   getTrackerUrls, addTrackerUrl, deleteTrackerUrl, updateTrackerUrlCondition, getOverlap,
   setTrackerWishlist,
   listPurchases, createPurchase,
-  setTrackerArm, getTrackerPublicSlug, downloadPriceHistory, SessionExpiredError,
+  getTrackerPublicSlug,
 } from '../api'
 import type { HttpError, NotificationHistoryRow } from '../api'
 import { currencyFor, formatMoney, sellerCurrency } from '../lib/money'
 import type { Tracker, TrackerUrl, TrackerUrlCondition, PriceRecord, Overlap, Purchase } from '../types'
-import { PriceContextCard } from '../components/PriceContextCard'
+import { MoreTools } from '../components/MoreTools'
+import { PriceFacts } from '../components/PriceFacts'
+import { TargetSettings } from '../components/TargetSettings'
+import { doorbusterState } from '../lib/doorbuster'
+import { usePriceStats } from '../lib/use-price-stats'
 import PurchaseModal from '../components/PurchaseModal'
 import PurchasedBanner from '../components/PurchasedBanner'
 
@@ -50,29 +55,14 @@ import { errorText } from '../lib/error-text'
 // in. The chart area shows a brief loading state during that window.
 const PriceChart = lazy(() => import('../components/PriceChart'))
 
-/**
- * Convert an ISO timestamp (UTC) to the value format an
- * <input type="datetime-local"> expects (YYYY-MM-DDTHH:mm in LOCAL time).
- * Returns '' for null/undefined/invalid.
- */
-function isoToDateTimeLocal(iso: string | null | undefined): string {
-  if (!iso) return ''
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
-}
-
-/**
- * Convert a datetime-local input value (LOCAL time, no timezone) to an
- * ISO 8601 string (UTC). Returns null for empty input.
- */
-function dateTimeLocalToIso(local: string): string | null {
-  if (!local) return null
-  const d = new Date(local)
-  if (Number.isNaN(d.getTime())) return null
-  return d.toISOString()
-}
+const CHART_RANGES = [
+  { value: '24h', label: '24h' },
+  { value: '7d', label: '7d' },
+  { value: '30d', label: '30d' },
+  { value: '90d', label: '90d' },
+  { value: '365d', label: '1 year' },
+  { value: 'all', label: 'All' },
+]
 
 export default function TrackerDetail() {
   const { id } = useParams<{ id: string }>()
@@ -81,14 +71,14 @@ export default function TrackerDetail() {
   const sharedDuplicate = !!(useLocation().state as { sharedDuplicate?: boolean } | null)?.sharedDuplicate
   const [tracker, setTracker] = useState<Tracker | null>(null)
   const [sellers, setSellers] = useState<TrackerUrl[]>([])
-  // The price-history download under way, and whether the last one failed.
-  const [exporting, setExporting] = useState<'csv' | 'json' | null>(null)
-  const [exportFailed, setExportFailed] = useState(false)
   const [newSellerUrl, setNewSellerUrl] = useState('')
   const [newSellerCondition, setNewSellerCondition] = useState<TrackerUrlCondition>('new')
   const [addingSellerBusy, setAddingSellerBusy] = useState(false)
   const [sellerError, setSellerError] = useState<string | null>(null)
-  const [prices, setPrices] = useState<PriceRecord[]>([])
+  // The chart's readings, and what they are for; its own load, so a slow or
+  // failed one never holds up or hides the rest.
+  const [chart, setChart] = useState<{ trackerId: number; range: string; prices: PriceRecord[] } | null>(null)
+  const [chartError, setChartError] = useState<string | null>(null)
   const [allTimeLow, setAllTimeLow] = useState<{ price: number; at: string } | null>(null)
   const [alerts, setAlerts] = useState<NotificationHistoryRow[]>([])
   const [range, setRange] = useState('30d')
@@ -97,24 +87,14 @@ export default function TrackerDetail() {
   const [checkFailed, setCheckFailed] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [missing, setMissing] = useState(false)
-  // A change that didn't go through, shown beside the control it came from.
-  const [actionError, setActionError] = useState<{ at: 'item' | 'arm'; text: string } | null>(null)
+  // A change in the top card that didn't go through.
+  const [actionError, setActionError] = useState<string | null>(null)
   const [editing, setEditing] = useState(false)
   const [editName, setEditName] = useState('')
-  const [editThreshold, setEditThreshold] = useState('')
   const [editInterval, setEditInterval] = useState('')
   const [overlap, setOverlap] = useState<Overlap | null>(null)
   const [publicSlug, setPublicSlug] = useState<string | null>(null)
-  // Doorbuster mode editor state. Local strings (datetime-local format);
-  // converted to ISO at save. Empty string = unset.
-  const [doorbusterStart, setDoorbusterStart] = useState('')
-  const [doorbusterEnd, setDoorbusterEnd] = useState('')
-  const [doorbusterInterval, setDoorbusterInterval] = useState('')
-  const [doorbusterError, setDoorbusterError] = useState<string | null>(null)
-  const [doorbusterSaving, setDoorbusterSaving] = useState(false)
-  // Arm-for-purchase state. Seeded from tracker.buy_quantity once the
-  // tracker loads (see useEffect below); defaults to '1' until then.
-  const [armQuantity, setArmQuantity] = useState('1')
+  const [toolsOpen, setToolsOpen] = useState(false)
   // Purchase tracking state. `purchases` is filtered client-side from the
   // user's full purchase list — keeps things simple while volume is low.
   const [showPurchaseModal, setShowPurchaseModal] = useState(false)
@@ -123,27 +103,29 @@ export default function TrackerDetail() {
 
   const trackerId = Number(id)
   useTitle(tracker?.name || 'Tracker')
+  const priceStats = usePriceStats(tracker)
   // A failure belongs to the tracker it happened on.
   useEffect(() => {
     setCheckFailed(false)
     setLoadError(null)
     setMissing(false)
     setActionError(null)
+    setChartError(null)
+    setEditing(false)
   }, [trackerId])
 
-  // Only the newest load may answer: a slow one is for another chart range or tracker.
+  // Only the newest load may answer: a slow one may be for another tracker.
   const latest = useRef(0)
   // What the page shows now. A check or a save reloads when it finishes, and
   // the range or tracker may have changed since it was started.
   const showing = useRef({ trackerId, range })
   const load = async () => {
-    const { trackerId, range } = showing.current
+    const { trackerId } = showing.current
     const mine = ++latest.current
     let boughtError: string | null = null
     try {
-      const [t, p, stats, notifs, sellerRows, overlapData, purchaseList] = await Promise.all([
+      const [t, stats, notifs, sellerRows, overlapData, purchaseList] = await Promise.all([
         getTracker(trackerId),
-        getPriceHistory(trackerId, range),
         getTrackerStats(),
         getNotificationHistory(trackerId, 10),
         getTrackerUrls(trackerId),
@@ -159,20 +141,11 @@ export default function TrackerDetail() {
       ])
       if (mine !== latest.current) return
       setTracker(t)
-      // Seed arm quantity from the latest tracker state (default 1 if unset).
-      setArmQuantity(t.buy_quantity != null ? String(t.buy_quantity) : '1')
-      setPrices(p)
       setAlerts(notifs)
       setSellers(sellerRows)
       setOverlap(overlapData)
       setPurchases(before => (purchaseList?.purchases ?? before).filter(pp => pp.tracker_id === trackerId))
       setPurchasesError(boughtError)
-      // Seed doorbuster editor inputs from the latest tracker state.
-      setDoorbusterStart(isoToDateTimeLocal(t.doorbuster_start_at))
-      setDoorbusterEnd(isoToDateTimeLocal(t.doorbuster_end_at))
-      setDoorbusterInterval(
-        t.doorbuster_interval_minutes != null ? String(t.doorbuster_interval_minutes) : ''
-      )
       const stat = stats[trackerId]
       if (stat?.min_price != null && stat?.min_price_at != null) {
         setAllTimeLow({ price: stat.min_price, at: stat.min_price_at })
@@ -194,8 +167,27 @@ export default function TrackerDetail() {
     }
   }
 
+  const latestChart = useRef(0)
+  const loadChart = async () => {
+    const { trackerId, range } = showing.current
+    const mine = ++latestChart.current
+    try {
+      const prices = await getPriceHistory(trackerId, range === 'all' ? undefined : range)
+      if (mine !== latestChart.current) return
+      setChart({ trackerId, range, prices })
+      setChartError(null)
+    } catch (err) {
+      const message = errorText(err)
+      if (message !== null) console.error('tracker detail: chart load failed', { trackerId, range, error: message })
+      if (mine === latestChart.current) setChartError(message)
+    }
+  }
+
+  /** After something changed: the whole page. */
+  const reload = async () => { await Promise.all([load(), loadChart()]) }
+
   /** Make a change; a failure is logged and shown, and answers false. */
-  const change = async (at: 'item' | 'arm', what: string, call: () => Promise<unknown>): Promise<boolean> => {
+  const change = async (what: string, call: () => Promise<unknown>): Promise<boolean> => {
     setActionError(null)
     try {
       await call()
@@ -204,7 +196,7 @@ export default function TrackerDetail() {
       const reason = errorText(err)
       if (reason !== null) {
         console.error('tracker detail: change failed', { trackerId, what, error: reason })
-        setActionError({ at, text: `Couldn't ${what}. ${reason}` })
+        setActionError(`Couldn't ${what}. ${reason}`)
       }
       return false
     }
@@ -221,7 +213,7 @@ export default function TrackerDetail() {
       setNewSellerUrl('')
       setNewSellerCondition('new')
       // Reload to pick up the freshly-scraped price on the tracker card
-      await load()
+      await reload()
     } catch (err) {
       setSellerError(errorText(err))
     } finally {
@@ -244,12 +236,12 @@ export default function TrackerDetail() {
   }
 
   const handleDeleteSeller = async (sellerId: number) => {
-    if (!confirm('Delete this seller URL? Its price history will be disassociated but not deleted.')) return
+    if (!confirm("Remove this store? Its past prices are kept, without the store's name.")) return
     setSellerError(null)
     try {
       const updated = await deleteTrackerUrl(trackerId, sellerId)
       setSellers(updated)
-      await load()
+      await reload()
     } catch (err) {
       setSellerError(errorText(err))
     }
@@ -273,6 +265,11 @@ export default function TrackerDetail() {
     showing.current = { trackerId, range }
     load()
     return () => { latest.current++ }
+  }, [trackerId])
+  useEffect(() => {
+    showing.current = { trackerId, range }
+    loadChart()
+    return () => { latestChart.current++ }
   }, [trackerId, range])
 
   // Resolve the public-page slug for this tracker (if it has one).
@@ -293,7 +290,7 @@ export default function TrackerDetail() {
     setCheckFailed(false)
     try {
       await checkTracker(trackerId)
-      await load()
+      await reload()
     } catch (err) {
       // Same as the dashboard card: a check that ran but couldn't scrape
       // still returns OK (the result shows in the tracker's state), so
@@ -309,43 +306,9 @@ export default function TrackerDetail() {
     }
   }
 
-  const handleToggleStatus = async () => {
-    if (!tracker) return
-    // Pause from any live state (an all-dormant tracker shows as 'error' and
-    // must still be pausable); Resume only from a manual pause or purchase.
-    const newStatus = tracker.status === 'paused' || tracker.status === 'purchased' ? 'active' : 'paused'
-    const what = newStatus === 'paused' ? 'pause this tracker' : 'resume this tracker'
-    if (await change('item', what, () => updateTracker(trackerId, { status: newStatus }))) await load()
-  }
-
-  const handleExport = async (format: 'csv' | 'json') => {
-    setExporting(format)
-    setExportFailed(false)
-    try {
-      await downloadPriceHistory(trackerId, format)
-    } catch (err) {
-      // On its way to the sign-in page: no failure to show meanwhile.
-      if (err instanceof SessionExpiredError) return
-      console.error('tracker detail: export failed', {
-        trackerId,
-        format,
-        error: err instanceof Error ? err.message : String(err),
-      })
-      setExportFailed(true)
-    } finally {
-      setExporting(null)
-    }
-  }
-
-  const handleDelete = async () => {
-    if (!confirm('Delete this tracker and all price history?')) return
-    if (await change('item', 'delete this tracker', () => deleteTracker(trackerId))) navigate('/')
-  }
-
   const handleSaveEdit = async () => {
-    const saved = await change('item', 'save your changes', () => updateTracker(trackerId, {
+    const saved = await change('save your changes', () => updateTracker(trackerId, {
       name: editName,
-      threshold_price: editThreshold ? parseFloat(editThreshold) : null,
       check_interval_minutes: parseInt(editInterval),
     }))
     // Not saved: stay in the form, with what was typed.
@@ -354,63 +317,9 @@ export default function TrackerDetail() {
     await load()
   }
 
-  const handleSaveDoorbuster = async () => {
-    setDoorbusterError(null)
-    const startIso = dateTimeLocalToIso(doorbusterStart)
-    const endIso = dateTimeLocalToIso(doorbusterEnd)
-    const intervalNum = doorbusterInterval ? parseInt(doorbusterInterval) : NaN
-    if (!startIso || !endIso || !Number.isFinite(intervalNum) || intervalNum < 1) {
-      setDoorbusterError('All three fields are required; interval must be at least 1 minute.')
-      return
-    }
-    if (new Date(startIso) >= new Date(endIso)) {
-      setDoorbusterError('Start must be before end.')
-      return
-    }
-    setDoorbusterSaving(true)
-    try {
-      await updateTracker(trackerId, {
-        doorbuster_start_at: startIso,
-        doorbuster_end_at: endIso,
-        doorbuster_interval_minutes: intervalNum,
-      } as Partial<Tracker>)
-      await load()
-    } catch (err) {
-      setDoorbusterError(errorText(err))
-    } finally {
-      setDoorbusterSaving(false)
-    }
-  }
-
-  const handleClearDoorbuster = async () => {
-    setDoorbusterError(null)
-    setDoorbusterSaving(true)
-    try {
-      await updateTracker(trackerId, {
-        doorbuster_start_at: null,
-        doorbuster_end_at: null,
-        doorbuster_interval_minutes: null,
-      } as Partial<Tracker>)
-      await load()
-    } catch (err) {
-      setDoorbusterError(errorText(err))
-    } finally {
-      setDoorbusterSaving(false)
-    }
-  }
-
-  const handleToggleArm = async () => {
-    if (!tracker) return
-    const next = !tracker.buy_armed
-    const armed = await change('arm', next ? 'arm this tracker' : 'disarm this tracker',
-      () => setTrackerArm(trackerId, next, Math.max(1, parseInt(armQuantity) || 1)))
-    if (armed) await load()
-  }
-
   const startEdit = () => {
     if (!tracker) return
     setEditName(tracker.name)
-    setEditThreshold(tracker.threshold_price?.toString() ?? '')
     setEditInterval(tracker.check_interval_minutes.toString())
     setActionError(null)
     setEditing(true)
@@ -455,6 +364,31 @@ export default function TrackerDetail() {
     return seller ? sellerCurrency(seller) : currency
   }
 
+  // The tracker's price is in its own currency; a seller in another store's
+  // can't be its lowest.
+  const isLowest = (s: TrackerUrl) =>
+    tracker.last_price != null && s.last_price != null &&
+    sellerCurrency(s) === currency &&
+    Math.abs(s.last_price - tracker.last_price) < 0.01
+  // The store the shown price is from, where "Go to store" leads.
+  const cheapest = sellers.find(isLowest)
+  const stopped = tracker.status === 'paused' || tracker.status === 'purchased'
+  const doorbuster = doorbusterState(tracker)
+  // Only an amazon.com page can become a purchase link (server:
+  // maybeArmPurchase). One already armed always shows, so it can be turned off.
+  const showArm = !!tracker.buy_armed
+    || (sellers.length > 0 ? sellers.map(s => s.url) : [tracker.url]).some(url => /(^|\.)amazon\.com$/i.test(getHostname(url)))
+  const prices = chart?.trackerId === trackerId ? chart.prices : null
+  // The range asked for hasn't come (yet).
+  const stale = chart?.range !== range
+  const openTools = () => {
+    // Opened first: a closed section is too short to scroll to the top.
+    flushSync(() => setToolsOpen(true))
+    const tools = document.getElementById('more-tools')
+    tools?.querySelector('summary')?.focus({ preventScroll: true })
+    tools?.scrollIntoView?.({ behavior: 'smooth' })
+  }
+
   return (
     <div>
       {backToDashboard}
@@ -477,124 +411,52 @@ export default function TrackerDetail() {
         </div>
       )}
 
+      {/* The answer: what it costs, and whether that is a good price. */}
       <div className="bg-surface border border-border rounded-xl p-4 sm:p-6 mb-6">
-        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 mb-4">
-          <div className="min-w-0 flex-1">
-            {editing ? (
-              <input
-                value={editName}
-                onChange={e => setEditName(e.target.value)}
-                className="bg-bg border border-border rounded-lg px-3 py-1.5 text-text text-xl font-bold w-full focus:outline-none focus:border-primary"
-              />
-            ) : (
-              <h1 className="text-xl sm:text-2xl font-bold break-words">{tracker.name}</h1>
-            )}
-            <SafeLink
-              href={tracker.url}
-              className="text-text-muted text-sm hover:text-primary flex items-center gap-1 mt-1 min-w-0"
-            >
-              <span className="truncate">{tracker.url}</span>
-              <ExternalLink className="w-3.5 h-3.5 flex-shrink-0" />
-            </SafeLink>
-            {publicSlug && (
-              <a
-                href={`/p/${publicSlug}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-text-muted text-xs hover:text-primary flex items-center gap-1 mt-1"
-              >
-                <span>View public page →</span>
-              </a>
-            )}
-            {/* Wishlist toggle. The PATCH at /api/wishlist/items/:id is the
-                primary mutation path; we reload the tracker after to pick up
-                the new flag value. is_wishlisted comes back from the server
-                as 0/1 — coerce to boolean for the UI state read. */}
-            <button
-              onClick={async () => {
-                const next = !tracker.is_wishlisted
-                const what = next ? 'add this to your wishlist' : 'take this off your wishlist'
-                if (await change('item', what, () => setTrackerWishlist(trackerId, next))) await load()
-              }}
-              className={`mt-2 text-xs px-2 py-1 rounded inline-flex items-center gap-1 ${
-                tracker.is_wishlisted
-                  ? 'bg-primary text-white'
-                  : 'bg-surface border border-border text-text-muted hover:border-primary'
-              }`}
-              title={tracker.is_wishlisted ? 'Remove from wishlist' : 'Add to wishlist'}
-            >
-              {tracker.is_wishlisted ? '🎁 On wishlist' : '+ Add to wishlist'}
-            </button>
-          </div>
+        <div className="flex items-start justify-between gap-3 mb-3">
+          {editing ? (
+            <div className="min-w-0 flex-1 flex flex-wrap items-end gap-3">
+              <label className="text-xs text-text-muted flex-1 min-w-48">
+                Name
+                <input
+                  value={editName}
+                  onChange={e => setEditName(e.target.value)}
+                  className="block mt-1 bg-bg border border-border rounded-lg px-3 py-1.5 text-text text-lg font-bold w-full focus:outline-none focus:border-primary"
+                />
+              </label>
+              <label className="text-xs text-text-muted">
+                Check every
+                <select
+                  value={editInterval}
+                  onChange={e => setEditInterval(e.target.value)}
+                  className="block mt-1 bg-bg border border-border rounded-lg px-2 py-2 text-text text-sm focus:outline-none focus:border-primary"
+                >
+                  <option value="30">30 min</option>
+                  <option value="60">1 hour</option>
+                  <option value="180">3 hours</option>
+                  <option value="360">6 hours</option>
+                  <option value="720">12 hours</option>
+                  <option value="1440">Day</option>
+                </select>
+              </label>
+            </div>
+          ) : (
+            <h1 className="min-w-0 text-lg sm:text-2xl font-bold break-words">{tracker.name}</h1>
+          )}
           <div className="flex-shrink-0">
             <StatusBadge status={tracker.status} />
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 mb-4">
-          <div className="bg-bg rounded-lg p-3">
-            <div className="text-xs text-text-muted mb-1">Current Price</div>
-            <div className="text-xl font-bold">
-              {tracker.last_price != null ? formatMoney(tracker.last_price, currency) : '--'}
-            </div>
-          </div>
-          <div className="bg-bg rounded-lg p-3">
-            <div className="text-xs text-text-muted mb-1">Target Price</div>
-            {editing ? (
-              <input
-                type="number"
-                value={editThreshold}
-                onChange={e => setEditThreshold(e.target.value)}
-                step="0.01"
-                className="bg-surface border border-border rounded px-2 py-1 text-text text-lg font-bold w-full focus:outline-none focus:border-primary"
-              />
-            ) : (
-              <div className="text-xl font-bold text-warning">
-                {tracker.threshold_price ? formatMoney(tracker.threshold_price, currency) : '--'}
-              </div>
-            )}
-          </div>
-          <div className="bg-bg rounded-lg p-3">
-            <div className="text-xs text-text-muted mb-1">Check Interval</div>
-            {editing ? (
-              <select
-                value={editInterval}
-                onChange={e => setEditInterval(e.target.value)}
-                className="bg-surface border border-border rounded px-2 py-1 text-text text-sm w-full focus:outline-none focus:border-primary"
-              >
-                <option value="30">30 min</option>
-                <option value="60">1 hour</option>
-                <option value="180">3 hours</option>
-                <option value="360">6 hours</option>
-                <option value="720">12 hours</option>
-                <option value="1440">Daily</option>
-              </select>
-            ) : (
-              <div className="text-xl font-bold">
-                {tracker.check_interval_minutes >= 60
-                  ? `${tracker.check_interval_minutes / 60}h`
-                  : `${tracker.check_interval_minutes}m`}
-              </div>
-            )}
-          </div>
-          <div className="bg-bg rounded-lg p-3">
-            <div className="text-xs text-text-muted mb-1">All-Time Low</div>
-            <div className="text-xl font-bold text-success">
-              {allTimeLow ? formatMoney(allTimeLow.price, currency) : '--'}
-            </div>
-            {allTimeLow && (
-              <div className="text-[10px] text-text-muted mt-0.5">
-                {new Date(allTimeLow.at.includes('Z') ? allTimeLow.at : allTimeLow.at + 'Z').toLocaleDateString()}
-              </div>
-            )}
-          </div>
-          <div className="bg-bg rounded-lg p-3">
-            <div className="text-xs text-text-muted mb-1">Data Points</div>
-            <div className="text-xl font-bold">{prices.length}</div>
-          </div>
+        <div className="text-3xl font-bold mb-2">
+          {tracker.last_price != null ? formatMoney(tracker.last_price, currency) : 'No price yet'}
+          {cheapest && sellers.length > 1 && (
+            <span className="text-sm font-normal text-text-muted ml-2">at {getHostname(cheapest.url)}</span>
+          )}
         </div>
+        <AIInsightsCard tracker={tracker} />
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 mt-4">
           {editing ? (
             <>
               <button onClick={handleSaveEdit} className="px-4 py-2 bg-primary hover:bg-primary-dark text-white rounded-lg text-sm font-medium transition-colors">
@@ -606,48 +468,169 @@ export default function TrackerDetail() {
             </>
           ) : (
             <>
-              <button onClick={handleCheck} disabled={checking} className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-primary hover:bg-primary-dark text-white rounded-lg text-sm font-medium transition-colors disabled:opacity-50">
-                <RefreshCw className={`w-4 h-4 ${checking ? 'animate-spin' : ''}`} />
-                Check Now
-              </button>
-              <button onClick={handleToggleStatus} className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-surface-hover text-text-muted hover:text-text rounded-lg text-sm font-medium transition-colors">
-                {tracker.status === 'paused' || tracker.status === 'purchased'
-                  ? <><Play className="w-4 h-4" /> Resume</>
-                  : <><Pause className="w-4 h-4" /> Pause</>}
-              </button>
-              <button onClick={startEdit} className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-surface-hover text-text-muted hover:text-text rounded-lg text-sm font-medium transition-colors">
-                <Pencil className="w-4 h-4" /> Edit
-              </button>
+              <SafeLink href={cheapest?.url ?? tracker.url} className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-primary hover:bg-primary-dark text-white rounded-lg text-sm font-medium transition-colors no-underline">
+                <ExternalLink className="w-4 h-4" /> Go to store
+              </SafeLink>
               <button
                 onClick={() => setShowPurchaseModal(true)}
                 className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-success/15 text-success hover:bg-success/25 rounded-lg text-sm font-medium transition-colors"
-                title={purchases.length > 0 ? 'Log another purchase for this tracker' : 'Mark this tracker as purchased'}
               >
                 <ShoppingBag className="w-4 h-4" />
-                {purchases.length > 0 ? 'Log Another Purchase' : 'Purchased'}
+                {purchases.length > 0 ? 'I bought another' : 'I bought this'}
               </button>
-              <button onClick={handleDelete} className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-danger/10 text-danger hover:bg-danger/20 rounded-lg text-sm font-medium transition-colors sm:ml-auto">
-                <Trash2 className="w-4 h-4" /> Delete
+              <button onClick={handleCheck} disabled={checking} className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-surface-hover text-text-muted hover:text-text rounded-lg text-sm font-medium transition-colors disabled:opacity-50">
+                <RefreshCw className={`w-4 h-4 ${checking ? 'animate-spin' : ''}`} />
+                Check now
+              </button>
+              {stopped && (
+                <button
+                  onClick={async () => {
+                    if (await change('resume this tracker', () => updateTracker(trackerId, { status: 'active' }))) await reload()
+                  }}
+                  className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-surface-hover text-text-muted hover:text-text rounded-lg text-sm font-medium transition-colors"
+                >
+                  <Play className="w-4 h-4" /> Resume
+                </button>
+              )}
+              <button onClick={startEdit} className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-surface-hover text-text-muted hover:text-text rounded-lg text-sm font-medium transition-colors">
+                <Pencil className="w-4 h-4" /> Edit
               </button>
             </>
           )}
         </div>
-        {actionError?.at === 'item' && (
-          <p role="alert" className="mt-3 text-sm rounded-lg px-3 py-2 text-danger bg-danger/10">{actionError.text}</p>
+        {actionError && (
+          <p role="alert" className="mt-3 text-sm rounded-lg px-3 py-2 text-danger bg-danger/10">{actionError}</p>
         )}
         {checkFailed && (
           <div role="alert" className="mt-3 text-xs rounded-lg px-3 py-2 text-danger bg-danger/10">
             Couldn't check this tracker. Try again.
           </div>
         )}
+
+        {/* Switched on, so said here and not only in the closed part. */}
+        {(doorbuster?.state === 'active' || doorbuster?.state === 'scheduled' || !!tracker.buy_armed) && (
+          <div className="flex flex-wrap gap-2 mt-3">
+            {doorbuster && doorbuster.state !== 'ended' && (
+              <button onClick={openTools} className="inline-flex items-center gap-1.5 text-xs font-medium bg-warning/15 text-warning rounded-full px-2.5 py-1 text-left">
+                <Zap className="w-3.5 h-3.5 flex-shrink-0" />
+                {doorbuster.state === 'active'
+                  ? `Doorbuster on until ${doorbuster.end.toLocaleString()}`
+                  : `Doorbuster starts ${doorbuster.start.toLocaleString()}`}
+              </button>
+            )}
+            {!!tracker.buy_armed && (
+              <button onClick={openTools} className="inline-flex items-center gap-1.5 text-xs font-medium bg-warning/15 text-warning rounded-full px-2.5 py-1">
+                <ShoppingBag className="w-3.5 h-3.5 flex-shrink-0" /> Armed for purchase
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-3 text-xs text-text-muted">
+          <span>
+            Checked {timeAgo(tracker.last_checked_at).toLowerCase()}
+            {!stopped && `, every ${tracker.check_interval_minutes >= 60
+              ? `${tracker.check_interval_minutes / 60}h`
+              : `${tracker.check_interval_minutes}m`}`}
+          </span>
+          <button
+            onClick={async () => {
+              const next = !tracker.is_wishlisted
+              const what = next ? 'add this to your wishlist' : 'take this off your wishlist'
+              if (await change(what, () => setTrackerWishlist(trackerId, next))) await load()
+            }}
+            className={`px-2 py-1 rounded inline-flex items-center gap-1 ${
+              tracker.is_wishlisted
+                ? 'bg-primary text-white'
+                : 'bg-surface border border-border text-text-muted hover:border-primary'
+            }`}
+            title={tracker.is_wishlisted ? 'Remove from wishlist' : 'Add to wishlist'}
+          >
+            {tracker.is_wishlisted ? '🎁 On wishlist' : '+ Add to wishlist'}
+          </button>
+          {publicSlug && (
+            <a href={`/p/${publicSlug}`} target="_blank" rel="noopener noreferrer" className="text-text-muted hover:text-primary">
+              View public page →
+            </a>
+          )}
+        </div>
+      </div>
+
+      {tracker.status === 'purchased' && purchases[0] && (
+        <PurchasedBanner
+          purchase={purchases[0]}
+          totalPurchases={purchases.length}
+          currency={sellerCurrencyById(purchases[0].tracker_url_id)}
+          onViewAll={() => navigate(`/purchased?tracker=${tracker.id}`)}
+        />
+      )}
+
+      <div className="bg-surface border border-border rounded-xl p-4 sm:p-6 mb-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <h2 className="text-lg font-semibold">Price history</h2>
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            {CHART_RANGES.map(r => (
+              <button
+                key={r.value}
+                onClick={() => setRange(r.value)}
+                aria-pressed={range === r.value}
+                className={`px-2.5 sm:px-3 py-1 rounded-lg text-xs font-medium transition-colors
+                  ${range === r.value ? 'bg-primary text-white' : 'bg-surface-hover text-text-muted hover:text-text'}`}
+              >
+                {r.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        {chartError && (
+          <LoadFailed compact what="the price history" reason={chartError} onRetry={loadChart} />
+        )}
+        {prices && !(chartError && stale) ? (
+          // Dimmed while another range is on its way.
+          <div className={stale ? 'opacity-40' : ''} aria-busy={stale}>
+            <Suspense fallback={<div className="flex items-center justify-center h-64 text-text-muted text-sm">Loading chart...</div>}>
+              <PriceChart data={prices} threshold={tracker.threshold_price} currency={currency} currencyOfSeller={currencyOfSeller} />
+            </Suspense>
+          </div>
+        ) : !chartError && (
+          <div className="flex items-center justify-center h-64 text-text-muted text-sm">Loading chart...</div>
+        )}
+
+        <PriceFacts {...priceStats} currency={currency} allTimeLow={allTimeLow} />
+
+        {prices && prices.length > 0 && !(chartError && stale) && (
+          <details className={`mt-4 ${stale ? 'opacity-40' : ''}`}>
+            <summary className="text-sm text-text-muted hover:text-text cursor-pointer">Latest prices, one by one</summary>
+            <div className="mt-2 overflow-auto max-h-64">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-text-muted text-xs border-b border-border">
+                    <th className="text-left py-2 font-medium">Date</th>
+                    <th className="text-right py-2 font-medium">Price</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[...prices].reverse().slice(0, 50).map(p => (
+                    <tr key={p.id} className="border-b border-border/50">
+                      <td className="py-2 text-text-muted">
+                        {new Date(p.scraped_at.includes('Z') ? p.scraped_at : p.scraped_at + 'Z').toLocaleString()}
+                      </td>
+                      <td className="py-2 text-right font-medium">{formatMoney(p.price, p.seller_url ? currencyOfSeller(p.seller_url) : currency)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        )}
       </div>
 
       <div className="bg-surface border border-border rounded-xl p-4 sm:p-6 mb-6">
         <div className="flex items-center gap-2 mb-4">
           <Store className="w-5 h-5 text-primary flex-shrink-0" />
-          <h2 className="text-lg font-semibold">Sellers</h2>
+          <h2 className="text-lg font-semibold">Stores</h2>
           <span className="text-xs text-text-muted">
-            {sellers.length} {sellers.length === 1 ? 'URL' : 'URLs'} tracked
+            {sellers.length} tracked
           </span>
         </div>
 
@@ -655,7 +638,7 @@ export default function TrackerDetail() {
           <table className="w-full text-sm">
             <thead>
               <tr className="text-text-muted text-xs border-b border-border">
-                <th className="text-left py-2 font-medium">Seller</th>
+                <th className="text-left py-2 font-medium">Store</th>
                 <th className="text-left py-2 font-medium pl-4">Condition</th>
                 <th className="text-right py-2 font-medium">Price</th>
                 <th className="text-left py-2 font-medium pl-4">Last checked</th>
@@ -666,12 +649,6 @@ export default function TrackerDetail() {
             <tbody>
               {sellers.map(s => {
                 const host = getHostname(s.url)
-                // The tracker's price is in its own currency; a seller in
-                // another store's can't be its lowest.
-                const isLowest =
-                  tracker.last_price != null && s.last_price != null &&
-                  sellerCurrency(s) === currency &&
-                  Math.abs(s.last_price - tracker.last_price) < 0.01
                 return (
                   <tr key={s.id} className="border-b border-border/50">
                     <td className="py-2 pr-2 min-w-0">
@@ -683,13 +660,13 @@ export default function TrackerDetail() {
                         {s.position === 0 && (
                           <span className="text-[10px] text-text-muted bg-surface-hover rounded px-1.5 py-0.5 flex-shrink-0">primary</span>
                         )}
-                        {isLowest && sellers.length > 1 && (
+                        {isLowest(s) && sellers.length > 1 && (
                           <span className="text-[10px] text-success bg-success/10 rounded px-1.5 py-0.5 flex-shrink-0">lowest</span>
                         )}
                         {s.availability === 'out_of_stock' && (
                           <span
                             className="text-[10px] text-warning bg-warning/10 rounded px-1.5 py-0.5 flex-shrink-0"
-                            title="This seller reports the product out of stock — you'll get an alert when it returns"
+                            title="This store says it is out of stock — you'll get an alert when it returns"
                           >
                             out of stock
                           </span>
@@ -746,7 +723,7 @@ export default function TrackerDetail() {
                       <button
                         onClick={() => handleDeleteSeller(s.id)}
                         disabled={sellers.length <= 1}
-                        title={sellers.length <= 1 ? 'Cannot delete the last seller' : 'Remove seller'}
+                        title={sellers.length <= 1 ? 'An item needs at least one store' : 'Remove store'}
                         className="p-1 rounded text-text-muted hover:text-danger hover:bg-danger/10 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
                       >
                         <X className="w-4 h-4" />
@@ -772,7 +749,7 @@ export default function TrackerDetail() {
             value={newSellerCondition}
             onChange={e => setNewSellerCondition(e.target.value as TrackerUrlCondition)}
             className="bg-bg border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary"
-            title="Listing condition for the new seller URL"
+            title="Listing condition at the new store"
           >
             {CONDITION_OPTIONS.map(opt => (
               <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -784,7 +761,7 @@ export default function TrackerDetail() {
             className="flex items-center justify-center gap-2 px-4 py-2 bg-primary hover:bg-primary-dark text-white rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
           >
             <Plus className="w-4 h-4" />
-            {addingSellerBusy ? 'Adding & scraping...' : 'Add Seller'}
+            {addingSellerBusy ? 'Adding...' : 'Add store'}
           </button>
         </div>
         {sellerError && (
@@ -793,164 +770,6 @@ export default function TrackerDetail() {
           </div>
         )}
       </div>
-
-      <div className="bg-surface border border-border rounded-xl p-4 sm:p-6 mb-6">
-        <div className="flex items-center gap-2 mb-3">
-          <Zap className="w-5 h-5 text-warning" />
-          <h2 className="text-lg font-semibold">Doorbuster mode</h2>
-          {(() => {
-            // Inline status banner (matches the card-badge logic on TrackerCard).
-            const start = tracker.doorbuster_start_at ? new Date(tracker.doorbuster_start_at) : null
-            const end = tracker.doorbuster_end_at ? new Date(tracker.doorbuster_end_at) : null
-            const interval = tracker.doorbuster_interval_minutes
-            if (start && end && interval) {
-              const now = new Date()
-              if (now >= start && now <= end) {
-                return (
-                  <span className="inline-flex items-center gap-1 text-xs font-medium bg-warning/15 text-warning rounded-full px-2 py-0.5 ml-1">
-                    <Zap className="w-3 h-3" /> Active until {end.toLocaleString()}
-                  </span>
-                )
-              }
-              if (now < start) {
-                return (
-                  <span className="text-xs text-text-muted ml-1">
-                    Scheduled to start {start.toLocaleString()}
-                  </span>
-                )
-              }
-              return (
-                <span className="text-xs text-text-muted ml-1">
-                  Ended {end.toLocaleString()}
-                </span>
-              )
-            }
-            return null
-          })()}
-        </div>
-        <p className="text-text-muted text-xs mb-3">
-          During the window, this tracker is checked at the accelerated cadence below
-          (e.g., every 3 min) instead of its usual {tracker.check_interval_minutes >= 60
-            ? `${tracker.check_interval_minutes / 60}h`
-            : `${tracker.check_interval_minutes}m`} interval. Outside the window, normal scheduling applies.
-        </p>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
-          <label className="text-xs text-text-muted">
-            Start
-            <input
-              type="datetime-local"
-              value={doorbusterStart}
-              onChange={e => setDoorbusterStart(e.target.value)}
-              className="block w-full mt-1 bg-bg border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary"
-            />
-          </label>
-          <label className="text-xs text-text-muted">
-            End
-            <input
-              type="datetime-local"
-              value={doorbusterEnd}
-              onChange={e => setDoorbusterEnd(e.target.value)}
-              className="block w-full mt-1 bg-bg border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary"
-            />
-          </label>
-          <label className="text-xs text-text-muted">
-            Interval (minutes)
-            <input
-              type="number"
-              min={1}
-              step={1}
-              placeholder="3"
-              value={doorbusterInterval}
-              onChange={e => setDoorbusterInterval(e.target.value)}
-              className="block w-full mt-1 bg-bg border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary"
-            />
-          </label>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={handleSaveDoorbuster}
-            disabled={doorbusterSaving}
-            className="px-4 py-2 bg-primary hover:bg-primary-dark text-white rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
-          >
-            {doorbusterSaving ? 'Saving...' : 'Save doorbuster'}
-          </button>
-          {(tracker.doorbuster_start_at || tracker.doorbuster_end_at || tracker.doorbuster_interval_minutes) && (
-            <button
-              onClick={handleClearDoorbuster}
-              disabled={doorbusterSaving}
-              className="px-4 py-2 bg-surface-hover text-text-muted hover:text-text rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
-            >
-              Clear doorbuster
-            </button>
-          )}
-        </div>
-        {doorbusterError && (
-          <div className="mt-2 text-xs text-danger bg-danger/10 rounded-lg px-3 py-2">
-            {doorbusterError}
-          </div>
-        )}
-      </div>
-
-      {(() => {
-        // Determine whether the primary seller is Amazon. The primary seller
-        // is the one with position === 0 in the sellers list (same convention
-        // used by the seller table badge). We use the getHostname helper
-        // already defined in this file so the stripping of "www." is consistent.
-        const primarySeller = sellers.find(s => s.position === 0) ?? sellers[0]
-        const primaryHost = primarySeller ? getHostname(primarySeller.url) : getHostname(tracker.url)
-        const isAmazonSeller = /(?:^|\.)amazon\./i.test(primaryHost) || primaryHost === 'a.co' || primaryHost === 'amzn.to'
-        return (
-          <div className="bg-surface border border-border rounded-xl p-4 sm:p-6 mb-6">
-            <div className="flex items-center gap-2 mb-3">
-              <ShoppingBag className="w-5 h-5 text-amber-500" />
-              <h2 className="text-lg font-semibold">Arm for purchase</h2>
-              {!!tracker.buy_armed && (
-                <span className="inline-flex items-center gap-1 text-xs font-medium bg-amber-500/15 text-amber-600 rounded-full px-2 py-0.5 ml-1">
-                  Armed
-                </span>
-              )}
-            </div>
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-              <p className="text-text-muted text-xs max-w-prose">
-                When this tracker hits your target price, you'll receive a one-tap approval
-                link to buy on Amazon. Nothing is purchased without your tap.
-              </p>
-              <button
-                onClick={handleToggleArm}
-                disabled={!isAmazonSeller}
-                title={isAmazonSeller ? undefined : 'Amazon only in v1'}
-                className={`flex-shrink-0 rounded-lg px-4 py-2 text-sm font-medium transition-colors disabled:opacity-50 ${
-                  tracker.buy_armed
-                    ? 'bg-amber-500 text-white hover:bg-amber-600'
-                    : 'bg-surface-hover text-text-muted hover:text-text border border-border'
-                }`}
-              >
-                {tracker.buy_armed ? '🛒 Armed — tap to disarm' : 'Arm'}
-              </button>
-            </div>
-            {actionError?.at === 'arm' && (
-              <p role="alert" className="mt-3 text-sm rounded-lg px-3 py-2 text-danger bg-danger/10">{actionError.text}</p>
-            )}
-            {!tracker.buy_armed && (
-              <label className="mt-3 text-sm flex items-center gap-2 text-text-muted">
-                Quantity
-                <input
-                  type="number"
-                  min={1}
-                  value={armQuantity}
-                  onChange={e => setArmQuantity(e.target.value)}
-                  className="w-20 bg-bg border border-border rounded-lg px-2 py-1 text-sm text-text focus:outline-none focus:border-primary"
-                />
-              </label>
-            )}
-            {!isAmazonSeller && (
-              <div className="mt-2 text-xs text-text-muted bg-bg rounded-lg px-3 py-2">
-                Arming is Amazon-only in v1. Add an Amazon seller URL above to enable this feature.
-              </div>
-            )}
-          </div>
-        )
-      })()}
 
       {overlap && overlap.count > 0 && (
         <div className="bg-surface border border-border rounded-xl p-4 sm:p-6 mb-6">
@@ -977,87 +796,66 @@ export default function TrackerDetail() {
         </div>
       )}
 
-      <AIInsightsCard tracker={tracker} />
-
-      <PriceContextCard tracker={tracker} onTrackerUpdated={setTracker} />
-
-      {tracker.status === 'purchased' && purchases[0] && (
-        <PurchasedBanner
-          purchase={purchases[0]}
-          totalPurchases={purchases.length}
-          currency={sellerCurrencyById(purchases[0].tracker_url_id)}
-          onViewAll={() => navigate(`/purchased?tracker=${tracker.id}`)}
-        />
-      )}
-
-      <div className="bg-surface border border-border rounded-xl p-4 sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-          <h2 className="text-lg font-semibold">Price History</h2>
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Fetched, not plain links: an expired session renews first. */}
-            {(['csv', 'json'] as const).map(format => (
-              <button
-                key={format}
-                type="button"
-                onClick={() => handleExport(format)}
-                disabled={exporting !== null}
-                className="flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium bg-surface-hover text-text-muted hover:text-text transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-wait"
-                title={`Download full price history as ${format.toUpperCase()}`}
-              >
-                <Download className="w-3.5 h-3.5" />
-                {format.toUpperCase()}
-              </button>
-            ))}
-            <div className="w-px h-5 bg-border mx-1" />
-            {['24h', '7d', '30d', '90d'].map(r => (
-              <button
-                key={r}
-                onClick={() => setRange(r)}
-                className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors
-                  ${range === r ? 'bg-primary text-white' : 'bg-surface-hover text-text-muted hover:text-text'}`}
-              >
-                {r}
-              </button>
-            ))}
-          </div>
+      <div className="bg-surface border border-border rounded-xl p-4 sm:p-6 mb-6">
+        <div className="flex items-center gap-2 mb-4">
+          <Bell className="w-5 h-5 text-primary flex-shrink-0" />
+          <h2 className="text-lg font-semibold">Alerts and target</h2>
         </div>
-        {exportFailed && (
-          <p role="alert" className="text-danger text-xs mb-3">
-            Couldn't download the price history. Please try again.
-          </p>
-        )}
-        <Suspense fallback={<div className="flex items-center justify-center h-64 text-text-muted text-sm">Loading chart...</div>}>
-          <PriceChart data={prices} threshold={tracker.threshold_price} currency={currency} currencyOfSeller={currencyOfSeller} />
-        </Suspense>
-
-        {prices.length > 0 && (
-          <div className="mt-4 overflow-auto max-h-64">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-text-muted text-xs border-b border-border">
-                  <th className="text-left py-2 font-medium">Date</th>
-                  <th className="text-right py-2 font-medium">Price</th>
-                </tr>
-              </thead>
-              <tbody>
-                {[...prices].reverse().slice(0, 50).map(p => (
-                  <tr key={p.id} className="border-b border-border/50">
-                    <td className="py-2 text-text-muted">
-                      {new Date(p.scraped_at.includes('Z') ? p.scraped_at : p.scraped_at + 'Z').toLocaleString()}
-                    </td>
-                    <td className="py-2 text-right font-medium">{formatMoney(p.price, p.seller_url ? currencyOfSeller(p.seller_url) : currency)}</td>
+        <TargetSettings key={tracker.id} tracker={tracker} stats={priceStats.stats} onTrackerUpdated={setTracker} />
+        {alerts.length > 0 && (
+          <div className="mt-6">
+            <h3 className="font-semibold mb-2">Past alerts</h3>
+            <div className="overflow-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-text-muted text-xs border-b border-border">
+                    <th className="text-left py-2 font-medium">Sent</th>
+                    <th className="text-left py-2 font-medium pl-4">Store</th>
+                    <th className="text-left py-2 font-medium pl-4">Channel</th>
+                    <th className="text-right py-2 font-medium">Price</th>
+                    <th className="text-right py-2 font-medium">Savings</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {alerts.map(a => {
+                    let sellerHost = '—'
+                    if (a.seller_url) {
+                      try { sellerHost = new URL(a.seller_url).hostname.replace(/^www\./, '') } catch { /* keep dash */ }
+                    }
+                    return (
+                      <tr key={a.id} className="border-b border-border/50">
+                        <td className="py-2 text-text-muted whitespace-nowrap">
+                          {new Date(a.sent_at.includes('Z') ? a.sent_at : a.sent_at + 'Z').toLocaleString()}
+                        </td>
+                        <td className="py-2 pl-4 text-text-muted">
+                          <SafeLink href={a.seller_url} className="hover:text-primary hover:underline">{sellerHost}</SafeLink>
+                        </td>
+                        <td className="py-2 pl-4 text-text-muted capitalize">{a.channel || 'unknown'}</td>
+                        <td className="py-2 text-right font-medium">{formatMoney(a.price, a.currency ?? (a.seller_url ? currencyOfSeller(a.seller_url) : currency))}</td>
+                        <td className="py-2 text-right text-success">{formatMoney(a.threshold_price - a.price, a.currency ?? (a.seller_url ? currencyOfSeller(a.seller_url) : currency))}</td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
       </div>
 
+      <MoreTools
+        tracker={tracker}
+        showArm={showArm}
+        open={toolsOpen}
+        onOpenChange={setToolsOpen}
+        onChanged={load}
+        onDeleted={() => navigate('/')}
+      />
+
       {showPurchaseModal && (
         <PurchaseModal
           tracker={tracker}
-          firstPrice={prices.length > 0 ? prices[0].price : (tracker.last_price ?? 0)}
+          firstPrice={prices && prices.length > 0 ? prices[0].price : (tracker.last_price ?? 0)}
           sellers={sellers.map(s => ({ id: s.id, label: s.url, currency: sellerCurrency(s) }))}
           currency={currency}
           onClose={() => setShowPurchaseModal(false)}
@@ -1067,50 +865,11 @@ export default function TrackerDetail() {
             setTracker(updated)
             // No toast lib in this app — the banner + updated status badge
             // serve as the confirmation. Reload to refresh stats / sparkline.
-            await load()
+            await reload()
           }}
         />
       )}
 
-      {alerts.length > 0 && (
-        <div className="bg-surface border border-border rounded-xl p-4 sm:p-6 mt-6">
-          <h2 className="text-lg font-semibold mb-4">Recent Alerts</h2>
-          <div className="overflow-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-text-muted text-xs border-b border-border">
-                  <th className="text-left py-2 font-medium">Sent</th>
-                  <th className="text-left py-2 font-medium pl-4">Seller</th>
-                  <th className="text-left py-2 font-medium pl-4">Channel</th>
-                  <th className="text-right py-2 font-medium">Price</th>
-                  <th className="text-right py-2 font-medium">Savings</th>
-                </tr>
-              </thead>
-              <tbody>
-                {alerts.map(a => {
-                  let sellerHost = '—'
-                  if (a.seller_url) {
-                    try { sellerHost = new URL(a.seller_url).hostname.replace(/^www\./, '') } catch { /* keep dash */ }
-                  }
-                  return (
-                    <tr key={a.id} className="border-b border-border/50">
-                      <td className="py-2 text-text-muted whitespace-nowrap">
-                        {new Date(a.sent_at.includes('Z') ? a.sent_at : a.sent_at + 'Z').toLocaleString()}
-                      </td>
-                      <td className="py-2 pl-4 text-text-muted">
-                        <SafeLink href={a.seller_url} className="hover:text-primary hover:underline">{sellerHost}</SafeLink>
-                      </td>
-                      <td className="py-2 pl-4 text-text-muted capitalize">{a.channel || 'unknown'}</td>
-                      <td className="py-2 text-right font-medium">{formatMoney(a.price, a.currency ?? (a.seller_url ? currencyOfSeller(a.seller_url) : currency))}</td>
-                      <td className="py-2 text-right text-success">{formatMoney(a.threshold_price - a.price, a.currency ?? (a.seller_url ? currencyOfSeller(a.seller_url) : currency))}</td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
     </div>
   )
 }

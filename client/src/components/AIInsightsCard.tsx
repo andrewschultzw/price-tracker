@@ -13,7 +13,7 @@ export function AIInsightsCard({ tracker }: Props) {
   const note = targetNote(tracker);
 
   return (
-    <div className="bg-surface border border-border rounded-xl p-4 sm:p-6 mb-6">
+    <div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <VerdictPill tier={tracker.ai_verdict_tier} reasonKey={tracker.ai_verdict_reason_key} size="md" />
         <p className="text-sm font-medium text-text break-words">
@@ -23,7 +23,7 @@ export function AIInsightsCard({ tracker }: Props) {
       </div>
 
       {tracker.ai_summary && (
-        <p className="text-sm italic text-text-muted break-words mt-3">
+        <p className="text-sm italic text-text-muted break-words mt-2">
           <LinkedText text={tracker.ai_summary} />
         </p>
       )}

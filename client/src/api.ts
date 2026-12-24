@@ -373,8 +373,9 @@ export const getOverlapCounts = () =>
   request<Record<number, number>>('/trackers/overlap-counts');
 
 // Price history
+/** For the chart: all of it without a range, and thinned by the server when there is a lot. */
 export const getPriceHistory = (id: number, range?: string) =>
-  request<PriceRecord[]>(`/trackers/${id}/prices${range ? `?range=${range}` : ''}`);
+  request<PriceRecord[]>(`/trackers/${id}/prices?thin=1${range ? `&range=${range}` : ''}`);
 export const getSparklines = () =>
   request<Record<string, number[]>>('/trackers/sparklines');
 export interface TrackerStat {
