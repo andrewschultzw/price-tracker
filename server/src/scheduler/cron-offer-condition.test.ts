@@ -17,7 +17,8 @@ vi.mock('../notifications/discord.js', () => ({
 import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
-import { createTracker, setSetting, getTrackerUrlById, addPriceRecord, updateTrackerUrl, updateTrackerUrlCondition, createProject, addProjectTracker, type TrackerUrlCondition } from '../db/queries.js';
+import { createTracker, setSetting, getTrackerUrlById, addPriceRecord, updateTrackerUrl, createProject, addProjectTracker, type TrackerUrlCondition } from '../db/queries.js';
+import { relabelStore } from '../db/condition-changes.js';
 import { assignOrphanedSettingsToUser } from '../db/user-queries.js';
 import { fetchPageContent } from '../scraper/browser.js';
 import { sendDiscordPriceAlert, sendDiscordBasketAlert } from '../notifications/discord.js';
@@ -155,7 +156,7 @@ describe('back in stock', () => {
     storeAt(249);
     pageWith({ price: 249, condition: 'New', stock: 'OutOfStock' }, { price: 216, condition: 'Refurbished' });
     const checking = checkTrackerUrl(sellerId);
-    updateTrackerUrlCondition(sellerId, trackerId, userId, 'refurb');
+    relabelStore(sellerId, trackerId, userId, 'refurb');
     await checking;
     expect(getTrackerUrlById(sellerId)!.availability).toBe('unknown');
     await checkTrackerUrl(sellerId);
@@ -166,9 +167,9 @@ describe('back in stock', () => {
   it('a store relabelled while its old offer was sold out sends nothing on the next check', async () => {
     storeAt(249, { availability: 'out_of_stock' });
     pageWith({ price: 249, condition: 'New', stock: 'OutOfStock' }, { price: 216, condition: 'Refurbished' });
-    updateTrackerUrlCondition(sellerId, trackerId, userId, 'new'); // the label it had: nothing changes
+    relabelStore(sellerId, trackerId, userId, 'new'); // the label it had: nothing changes
     expect(getTrackerUrlById(sellerId)!.availability).toBe('out_of_stock');
-    updateTrackerUrlCondition(sellerId, trackerId, userId, 'refurb');
+    relabelStore(sellerId, trackerId, userId, 'refurb');
     expect(getTrackerUrlById(sellerId)!.availability).toBe('unknown');
     await checkTrackerUrl(sellerId);
     expect(getTrackerUrlById(sellerId)).toMatchObject({ availability: 'in_stock', last_price: 216 });

@@ -301,7 +301,7 @@ curl -sS -G "{{env.PRICE_TRACKER_URL}}/api/trackers/search" \
   -H "X-API-Key: {{env.PRICE_TRACKER_API_KEY}}"
 ```
 
-Single hit `{ id: 42, name: "JetKVM", last_price: 35.99, ai_verdict_tier: "BUY" }`. Then:
+Single hit `{ id: 42, name: "JetKVM", last_price: 35.99, price_condition: "new", price_gap: null, ai_verdict_tier: "BUY" }`. If `price_gap` is set, reply `No new price for [name] at the moment` and give no price. If `price_condition` is `refurb`, `open_box` or `warehouse`, name it beside the price. Then:
 
 ```bash
 curl -sS "{{env.PRICE_TRACKER_URL}}/api/trackers/42" \

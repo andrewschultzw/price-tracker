@@ -21,3 +21,10 @@ export interface Tracker {
   // Tells "usual price" from "not enough history yet" (both HOLD).
   ai_verdict_reason_key?: string | null;
 }
+
+/** With where the price comes from (server/src/db/counting.ts PriceSource; absent from older servers). */
+export interface PricedTracker extends Tracker {
+  price_condition?: 'new' | 'warehouse' | 'refurb' | 'open_box' | null;
+  /** Set when there is no new price to buy at now: last_price is at most the last one read. */
+  price_gap?: 'no_new_store' | 'no_new_price' | null;
+}

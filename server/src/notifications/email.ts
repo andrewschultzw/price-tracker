@@ -3,7 +3,7 @@ import { config, isEmailConfigured } from '../config.js';
 import { logger } from '../logger.js';
 import type { Tracker, TrackerUrlCondition } from '../db/queries.js';
 import type { Confidence } from '../ai/confidence.js';
-import { conditionLabel, formatPriceWithCondition } from './condition-label.js';
+import { conditionLabel, formatPriceWithCondition, memberPrice } from './condition-label.js';
 import { formatMoney } from '../lib/currency.js';
 import { HELD_READ_EMAIL_ROW, HELD_READ_LABEL, HELD_READ_TAG } from './held-read.js';
 
@@ -440,7 +440,7 @@ import type { Project as ProjectType2, BasketState as BasketStateType2, BasketMe
 function basketEmailText(project: ProjectType2, basket: BasketStateType2, members: BasketMemberType2[], aiCommentary?: string | null): string {
   if (basket.total === null) return '';
   const c = basket.currency ?? 'USD';
-  const memberLines = members.map(m => `  • ${m.tracker_name} — ${money(m.last_price ?? 0, c)}`).join('\n');
+  const memberLines = members.map(m => `  • ${m.tracker_name} — ${memberPrice(m, c)}`).join('\n');
   const base = `Bundle ready: ${project.name}\n\n` +
     `Total: ${money(basket.total, c)} (target ${money(project.target_total, c)}, savings ${money(project.target_total - basket.total, c)})\n\n` +
     `Items:\n${memberLines}\n`;
@@ -451,7 +451,7 @@ function basketEmailHtml(project: ProjectType2, basket: BasketStateType2, member
   if (basket.total === null) return '';
   const c = basket.currency ?? 'USD';
   const memberRows = members.map(m =>
-    `<li>${escapeHtml(m.tracker_name)} — <strong>${money(m.last_price ?? 0, c)}</strong></li>`
+    `<li>${escapeHtml(m.tracker_name)} — <strong>${memberPrice(m, c)}</strong></li>`
   ).join('');
   const aiBlock = aiCommentary ? `<p><em>${escapeHtml(aiCommentary)}</em></p>` : '';
   return `<h2>Bundle ready: ${escapeHtml(project.name)}</h2>` +

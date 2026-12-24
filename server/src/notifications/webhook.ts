@@ -167,6 +167,8 @@ export async function sendGenericBasketAlert(
         tracker_id: m.tracker_id,
         tracker_name: m.tracker_name,
         last_price: m.last_price,
+        // Additive: the label of the store that price is from.
+        condition: m.price_condition,
         per_item_ceiling: m.per_item_ceiling,
         ai_verdict_tier: m.ai_verdict_tier,
       })),

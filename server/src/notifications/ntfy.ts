@@ -2,7 +2,7 @@ import type { Tracker, TrackerUrlCondition } from '../db/queries.js';
 import type { Confidence } from '../ai/confidence.js';
 import { logger } from '../logger.js';
 import { notifyFetch, sendFailureMessage } from '../net/egress.js';
-import { formatPriceWithCondition } from './condition-label.js';
+import { formatPriceWithCondition, memberPrice } from './condition-label.js';
 import { formatMoney } from '../lib/currency.js';
 import { HELD_READ_LINE, HELD_READ_NTFY_PREFIX } from './held-read.js';
 
@@ -256,7 +256,7 @@ export async function sendNtfyBasketAlert(
   // Every amount in the basket's currency (one per basket; projects/basket.ts).
   const c = basket.currency ?? 'USD';
   const memberLines = members
-    .map(m => `• ${m.tracker_name} — ${formatMoney(m.last_price ?? 0, c)}`)
+    .map(m => `• ${m.tracker_name} — ${memberPrice(m, c)}`)
     .join('\n');
   const baseBody = `Total: ${formatMoney(basket.total, c)} (target ${formatMoney(project.target_total, c)}, savings ${formatMoney(project.target_total - basket.total, c)})\n\n${memberLines}`;
   const message = aiCommentary ? `${baseBody}\n\n${aiCommentary}` : baseBody;

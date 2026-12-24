@@ -6,6 +6,7 @@
 
 import type { TrackerUrlCondition } from '../db/queries.js';
 import { formatMoney } from '../lib/currency.js';
+import type { BasketMember } from '../projects/types.js';
 
 const CONDITION_LABEL: Record<TrackerUrlCondition, string> = {
   new: '',
@@ -32,4 +33,9 @@ export function formatPriceWithCondition(
   const label = conditionLabel(condition);
   const base = formatMoney(price, currency);
   return label ? `${base} (${label})` : base;
+}
+
+/** A project item's price for an alert's list, with its label; "no price" rather than a zero. */
+export function memberPrice(m: Pick<BasketMember, 'last_price' | 'price_condition'>, currency: string): string {
+  return m.last_price === null ? 'no price' : formatPriceWithCondition(m.last_price, m.price_condition, currency);
 }

@@ -7,6 +7,8 @@ import type { Tracker } from '../types'
 
 interface Props extends Pick<PriceStats, 'stats'> {
   tracker: Tracker
+  /** Whether some of its stores' prices aren't counted, so "ever seen" means new ones. */
+  newOnly?: boolean
   /** Called with the server's updated tracker after a save. */
   onTrackerUpdated: (t: Tracker) => void
 }
@@ -19,7 +21,7 @@ const MODE_LABELS: Record<LowAlertMode, string> = {
 }
 
 /** What the user is told about: the target price, and record lows. */
-export function TargetSettings({ tracker, stats, onTrackerUpdated }: Props) {
+export function TargetSettings({ tracker, stats, newOnly = false, onTrackerUpdated }: Props) {
   const saved = tracker.threshold_price ? String(tracker.threshold_price) : ''
   // What was typed over the saved target, or null to show the saved one.
   const [typed, setTyped] = useState<string | null>(null)
@@ -75,7 +77,7 @@ export function TargetSettings({ tracker, stats, onTrackerUpdated }: Props) {
 
       {stats?.threshold_staleness === 'stale_low' && (
         <p className="text-warning">
-          Your target of {money(tracker.threshold_price)} is below anything seen in {days} days of tracking, so it may
+          Your target of {money(tracker.threshold_price)} is below {newOnly ? 'any new price' : 'anything'} seen in {days} days of tracking, so it may
           never be reached.
         </p>
       )}

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import type { Tracker } from '../types';
+import type { Tracker, TrackerUrlCondition } from '../types';
+import { priceLabel } from '../lib/condition';
 import { formatMoney } from '../lib/money';
 import { errorText } from '../lib/error-text';
 import { dayToSave, today } from '../lib/purchase-date';
@@ -19,19 +20,19 @@ function toSellerDisplay(raw: string | null | undefined): string {
 }
 
 // currency: the seller's store's (lib/money.ts sellerCurrency).
-type SellerOption = { id: number; label: string; currency?: string };
+type SellerOption = { id: number; label: string; currency?: string; condition?: TrackerUrlCondition };
 
 interface Props {
   tracker: Tracker;
   /**
    * The "first observed" price for this tracker — used to compute the
    * live estimated savings preview. Caller derives from price_history's
-   * earliest row, falling back to tracker.last_price when no history
-   * exists. The server applies the same fallback logic when stamping
+   * earliest row that counts, falling back to tracker.last_price when there
+   * is none; null when neither is known. The server applies the same fallback logic when stamping
    * `first_price` on the persisted purchase row, so the preview and the
    * server-side computation stay aligned.
    */
-  firstPrice: number;
+  firstPrice: number | null;
   sellers?: SellerOption[];
   /** The tracker's currency; a chosen seller's own wins. US dollars if left out. */
   currency?: string;
@@ -46,7 +47,7 @@ interface Props {
 }
 
 export default function PurchaseModal({ tracker, firstPrice, sellers, currency = 'USD', onClose, onSubmit }: Props) {
-  const [price, setPrice] = useState<number>(tracker.last_price ?? 0);
+  const [price, setPrice] = useState<number | null>(tracker.last_price);
   const [qty, setQty] = useState<number>(1);
   // A calendar day (YYYY-MM-DD), offered as today in the user's time zone;
   // lib/purchase-date.ts turns it into the instant the server stores.
@@ -57,14 +58,15 @@ export default function PurchaseModal({ tracker, firstPrice, sellers, currency =
   const [error, setError] = useState<string | null>(null);
 
   const estimated = useMemo(
-    () => Math.max(0, (firstPrice - price) * qty),
+    () => (firstPrice === null || price === null ? 0 : Math.max(0, (firstPrice - price) * qty)),
     [firstPrice, price, qty],
   );
   const shownCurrency = sellers?.find(s => s.id === sellerId)?.currency ?? currency;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (submitting) return;
+    // The field is required, so the browser stops an empty price first.
+    if (submitting || price === null) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -100,8 +102,8 @@ export default function PurchaseModal({ tracker, firstPrice, sellers, currency =
             step="0.01"
             min="0"
             required
-            value={price}
-            onChange={e => setPrice(Number(e.target.value))}
+            value={price ?? ''}
+            onChange={e => setPrice(e.target.value === '' ? null : Number(e.target.value))}
             aria-label="price paid"
             className="block w-full mt-1 bg-bg border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary"
           />
@@ -142,7 +144,7 @@ export default function PurchaseModal({ tracker, firstPrice, sellers, currency =
               className="block w-full mt-1 bg-bg border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary"
             >
               {sellers.map(s => (
-                <option key={s.id} value={s.id}>{toSellerDisplay(s.label)}</option>
+                <option key={s.id} value={s.id}>{[toSellerDisplay(s.label), priceLabel(s.condition)].filter(Boolean).join(', ')}</option>
               ))}
             </select>
           </label>

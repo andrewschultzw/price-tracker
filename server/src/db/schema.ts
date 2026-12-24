@@ -42,6 +42,11 @@ export function initializeSchema(): void {
       buy_quantity INTEGER NOT NULL DEFAULT 1 CHECK(buy_quantity >= 1),
       -- Record-low alert mode (migration v20, deal-intelligence phase 1).
       low_alert_mode TEXT NOT NULL DEFAULT 'all' CHECK(low_alert_mode IN ('all','record_only','off')),
+      -- Which stores' prices count (migration v48; db/counting.ts): 0 = only
+      -- those labelled new, 1 = refurbished, open-box and warehouse too. No
+      -- DEFAULT: an older build's INSERTs leave it NULL, and the next start
+      -- of this one fills it in.
+      count_all_conditions INTEGER CHECK(count_all_conditions IN (0,1)),
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
@@ -86,6 +91,9 @@ export function initializeSchema(): void {
       availability_changed_at TEXT,
       condition TEXT NOT NULL DEFAULT 'new'
         CHECK(condition IN ('new', 'warehouse', 'refurb', 'open_box')),
+      -- The price the user had already seen when this store started to count
+      -- (migration v48; db/condition-changes.ts). NULL = alert as usual.
+      quiet_price REAL,
       -- Which path checks this seller (migration v26): the server's own
       -- Chromium, or the patient browser box (scheduler/browser-box.ts).
       fetch_via TEXT NOT NULL DEFAULT 'server' CHECK(fetch_via IN ('server','browser_box')),
@@ -128,7 +136,10 @@ export function initializeSchema(): void {
       -- older build's row the start-up pass has checked, NULL = an older
       -- build's row not checked yet. No DEFAULT: an older build's INSERTs
       -- don't name the column and must leave it NULL.
-      key_rule INTEGER
+      key_rule INTEGER,
+      -- The label of a store that was removed, written when it is removed
+      -- (migration v48). NULL while the store exists: its own label counts.
+      condition TEXT
     );
 
     CREATE INDEX IF NOT EXISTS idx_price_history_tracker_id ON price_history(tracker_id);
@@ -160,7 +171,10 @@ export function initializeSchema(): void {
       -- (lib/public-sources.ts).
       source TEXT,
       -- As price_history.key_rule (migration v39).
-      key_rule INTEGER
+      key_rule INTEGER,
+      -- The store's label when the alert was sent (migration v48). NULL on an
+      -- older alert: the store's label now is shown, if it still exists.
+      condition TEXT
     );
 
     CREATE INDEX IF NOT EXISTS idx_notifications_tracker_id ON notifications(tracker_id);

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import type { NotificationHistoryRow } from '../api'
 import { SafeLink } from './SafeLink'
 import { STORE_REMOVED, alertSavings, alertSentAt, alertStore, alertTarget, alertWhy, channelName } from '../lib/alert-history'
+import { priceLabel } from '../lib/condition'
 import { formatMoney } from '../lib/money'
 
 interface Props {
@@ -52,7 +53,9 @@ export function AlertList({ alerts, currencyOf, showItem = false }: Props) {
               </div>
             ),
             !showItem && <div key="why" className="min-w-0 xl:order-3">{alertWhy(a)}</div>,
-            <div key="price" className="text-right font-semibold xl:order-6"><Label>Price</Label><span>{formatMoney(a.price, currency)}</span></div>,
+            <div key="price" className="text-right font-semibold xl:order-6"><Label>Price</Label><span>{formatMoney(a.price, currency)}</span>
+              {priceLabel(a.condition) && <div className="text-xs font-normal text-text-muted">{priceLabel(a.condition)}</div>}
+            </div>,
             showItem && <div key="why" className="min-w-0 xl:order-3">{alertWhy(a)}</div>,
             !showItem && <StoreCell key="store" url={a.seller_url} store={store} />,
             <div key="target" className="text-right text-text-muted xl:order-7">

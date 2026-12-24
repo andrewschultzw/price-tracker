@@ -1,5 +1,5 @@
 import { getStoredToken } from '../lib/api.js';
-import { adviceLabel } from '../lib/advice.js';
+import { adviceLabel, priceText } from '../lib/advice.js';
 import { unsupportedReason, blockedRetailerReason } from '../lib/url-guard.js';
 import type {
   ExtensionResponse,
@@ -177,8 +177,7 @@ function renderDup(tracker: Tracker) {
   const host = root.querySelector('.host')!;
   host.textContent = formatHost(tracker.url);
   (root.querySelector('[data-name]') as HTMLElement).textContent = tracker.name;
-  (root.querySelector('[data-price]') as HTMLElement).textContent =
-    tracker.last_price !== null ? `$${tracker.last_price.toFixed(2)}` : '—';
+  (root.querySelector('[data-price]') as HTMLElement).textContent = priceText(tracker);
   if (tracker.ai_verdict_tier) {
     const pill = root.querySelector('[data-verdict]') as HTMLElement;
     pill.textContent = adviceLabel(tracker.ai_verdict_tier, tracker.ai_verdict_reason_key);

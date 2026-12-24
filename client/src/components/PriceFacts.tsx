@@ -7,10 +7,12 @@ interface Props extends PriceStats {
   currency: string
   /** The lowest price ever read, and when. */
   allTimeLow: { price: number; at: string } | null
+  /** Whether some of its stores' prices aren't counted here. */
+  newOnly?: boolean
 }
 
 /** Under the chart: the lowest and the usual price, and how today's compares. */
-export function PriceFacts({ stats, error, reload, currency, allTimeLow }: Props) {
+export function PriceFacts({ stats, error, reload, currency, allTimeLow, newOnly = false }: Props) {
   const problem = error && (
     <div className="mt-4">
       <LoadFailed compact what={stats ? 'the latest lowest and usual prices, so these may be out of date' : 'the lowest and usual prices'} reason={error} onRetry={reload} />
@@ -24,7 +26,7 @@ export function PriceFacts({ stats, error, reload, currency, allTimeLow }: Props
         {problem}
         {allTimeLow && (
           <p className="mt-4 text-sm text-text-muted">
-            Lowest so far: <span className="font-semibold text-text">{formatMoney(allTimeLow.price, currency)}</span>,{' '}
+            Lowest {newOnly && 'new price '}so far: <span className="font-semibold text-text">{formatMoney(allTimeLow.price, currency)}</span>,{' '}
             {new Date(readingTime(allTimeLow.at)).toLocaleDateString()}
           </p>
         )}
@@ -56,7 +58,7 @@ export function PriceFacts({ stats, error, reload, currency, allTimeLow }: Props
       </div>
       <p className="text-text-muted mt-3">
         {/* Counting today, as "6 days so far" in the advice does. */}
-        Tracked for {stats.span_days + 1} days.
+        {newOnly && 'New prices only. '}Tracked for {stats.span_days + 1} days.
         {compared && compared.days > 1 && <>
           {' '}Of the last {compared.days} days with a price, it cost more than today on {compared.higher}, about the
           same on {compared.same} and less on {compared.lower}.

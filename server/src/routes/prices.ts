@@ -61,8 +61,8 @@ router.get('/:id/export', (req: Request, res: Response) => {
   }
 
   const csv = toCsv(
-    ['scraped_at', 'seller_url', 'price', 'currency'],
-    prices.map(p => [p.scraped_at, p.seller_url, p.price, p.currency]),
+    ['scraped_at', 'seller_url', 'price', 'currency', 'condition'],
+    prices.map(p => [p.scraped_at, p.seller_url, p.price, p.currency, p.condition]),
   );
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader(

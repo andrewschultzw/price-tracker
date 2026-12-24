@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { BarChart3, Gift, ExternalLink, Check, X } from 'lucide-react';
 import { SafeLink } from '../components/SafeLink';
 import { VerdictPill } from '../components/VerdictPill';
+import { noPriceTitle, priceLabel } from '../lib/condition';
 import { currencyFor, formatMoney } from '../lib/money';
 import {
   getPublicWishlist,
@@ -32,7 +33,7 @@ function setMeta(name: string, content: string): void {
 
 // The server says the item's currency (from where its link led, so a share
 // link counts as its store); an older server doesn't, so go by the link.
-function formatPrice(value: number | null, item: { url: string; currency?: string }): string {
+function formatPrice(value: number | null, item: { url: string | null; currency?: string }): string {
   if (value === null) return '—';
   return formatMoney(value, item.currency ?? currencyFor(item.url));
 }
@@ -282,9 +283,16 @@ function WishlistView({
                   {item.name}
                 </h2>
                 <div className="flex items-baseline gap-3">
-                  <span className="text-xl font-bold text-text">
-                    {formatPrice(item.last_price, item)}
-                  </span>
+                  {item.no_new_price ? (
+                    <span className="text-base font-bold text-text">{noPriceTitle('no_new_price')}</span>
+                  ) : (
+                    <span className="text-xl font-bold text-text">
+                      {formatPrice(item.last_price, item)}
+                    </span>
+                  )}
+                  {priceLabel(item.price_condition) && (
+                    <span className="text-sm text-text-muted">{priceLabel(item.price_condition)}</span>
+                  )}
                   {item.ai_verdict_tier && (
                     <VerdictPill tier={item.ai_verdict_tier} />
                   )}
@@ -292,13 +300,15 @@ function WishlistView({
                 {item.ai_verdict_reason && (
                   <p className="text-xs text-text-muted break-words">{item.ai_verdict_reason}</p>
                 )}
-                <SafeLink
-                  href={item.url}
-                  className="text-xs text-text-muted hover:text-primary flex items-center gap-1 truncate"
-                >
-                  <span className="truncate">{item.url}</span>
-                  <ExternalLink className="w-3 h-3 flex-shrink-0" />
-                </SafeLink>
+                {item.url && (
+                  <SafeLink
+                    href={item.url}
+                    className="text-xs text-text-muted hover:text-primary flex items-center gap-1 truncate"
+                  >
+                    <span className="truncate">{item.url}</span>
+                    <ExternalLink className="w-3 h-3 flex-shrink-0" />
+                  </SafeLink>
+                )}
 
                 <div className="mt-2">
                   {minePending ? (

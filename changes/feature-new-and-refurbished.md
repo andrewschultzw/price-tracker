@@ -1,0 +1,1 @@
+Each item now goes by new prices only, unless you choose to count refurbished, open-box and warehouse ones: its page shows what isn't counted, with a switch. Items with no new store start switched on, and can now send record-low alerts too.

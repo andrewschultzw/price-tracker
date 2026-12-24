@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Tracker } from '../types';
 import { addProjectTracker, getTrackers } from '../api';
+import { noPriceTitle, priceLabel } from '../lib/condition';
 import { currencyFor, formatMoney } from '../lib/money';
 import { errorText } from '../lib/error-text';
 import { LoadFailed } from './LoadFailed';
@@ -75,7 +76,9 @@ export function AddTrackerModal({ projectId, excludeIds, onClose, onAdded }: Pro
               >
                 <div className="font-medium">{t.name}</div>
                 <div className="text-xs text-text-muted">
-                  {t.last_price !== null ? formatMoney(t.last_price, currencyFor(t.normalized_url ?? t.url)) : '—'}
+                  {t.price_gap ? noPriceTitle(t.price_gap)
+                    : t.last_price === null ? '—'
+                      : [formatMoney(t.last_price, currencyFor(t.normalized_url ?? t.url)), priceLabel(t.price_condition)].filter(Boolean).join(' ')}
                 </div>
               </button>
             ))

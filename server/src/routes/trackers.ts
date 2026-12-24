@@ -3,8 +3,7 @@ import { z } from 'zod';
 import {
   getAllTrackers, getTrackerById, createTracker, updateTracker, deleteTracker,
   getRecentPricesForAllTrackers, getTrackerStats,
-  getTrackerUrlsForTracker, addTrackerUrl, deleteTrackerUrl, refreshTrackerAggregates,
-  updateTrackerUrlCondition,
+  getTrackerUrlsForTracker, addTrackerUrl, refreshTrackerAggregates,
   getOverlapForTracker, getOverlapCountsForUser,
   getSlugForTracker,
   searchTrackersByName,
@@ -18,6 +17,8 @@ import { logger } from '../logger.js';
 import { asyncRoute } from '../lib/http-errors.js';
 import { adviceWindowStart, compareDays, usualPriceOf } from '../ai/verdict.js';
 import { getAdvice, getDailyLows, withAdvice } from '../db/advice.js';
+import { relabelStore, removeStore, setCountAllConditions } from '../db/condition-changes.js';
+import { withPriceSource } from '../db/counting.js';
 import { getRecentLowTiers, getTrackerIdByNormalizedUrl } from '../db/queries.js';
 import { canonicalSellerUrl, normalizeTrackerUrl } from '../lib/normalize-url.js';
 import {
@@ -79,6 +80,9 @@ const updateSchema = z
     buy_quantity: z.number().int().min(1).optional(),
     // Record-low alert mode (migration v20, deal-intelligence phase 1).
     low_alert_mode: z.enum(['all', 'record_only', 'off']).optional(),
+    // Do refurbished, open-box and warehouse prices count (migration v48).
+    // The row's 0/1 too: a client may send a tracker back as it came.
+    count_all_conditions: z.union([z.boolean(), z.literal(0), z.literal(1)]).optional(),
   })
   .refine(
     data => {
@@ -121,7 +125,7 @@ async function urlRefused(req: Request, res: Response, url: string | undefined):
 
 /** One tracker as its owner sees it: today's advice, and affiliate links. */
 function ownerView<T extends { id: number; url: string }>(tracker: T): T {
-  return affiliateTracker(withAdvice([tracker])[0]);
+  return affiliateTracker(withPriceSource(withAdvice([tracker]))[0]);
 }
 
 router.get('/', (req: Request, res: Response) => {
@@ -130,7 +134,7 @@ router.get('/', (req: Request, res: Response) => {
   // of the Tracker row shape (extension parity unaffected).
   const lowTiers = getRecentLowTiers(req.user!.userId);
   res.json(
-    affiliateTrackers(withAdvice(trackers)).map(t => ({
+    affiliateTrackers(withPriceSource(withAdvice(trackers))).map(t => ({
       ...t,
       recent_low_tier: lowTiers.get(t.id) ?? null,
     })),
@@ -326,8 +330,8 @@ router.get('/:id', (req: Request, res: Response) => {
  * Price-context stats for the tracker detail page (deal-intelligence phase 1):
  * windowed min/median/max over daily lows, a suggested threshold, threshold
  * staleness, and how the current price compares with the last 90 days. All
- * of it, like the advice, counts every present seller, new and refurbished
- * (db/advice.ts): so does the price shown, and so does the target.
+ * of it, like the advice, counts the present sellers that count for the item
+ * (db/counting.ts): so does the price shown, and so does the target.
  * Computed on demand — a tracker's history is a few
  * hundred daily rows at most.
  */
@@ -404,14 +408,20 @@ router.put('/:id', asyncRoute(async (req: Request, res: Response) => {
   // stored as 0/1 in SQLite; coerce at the boundary so the rest of the data
   // shape passes through to updateTracker unchanged.
   // buy_quantity is a plain number (min 1 enforced by zod) — no coercion needed.
-  const { is_wishlisted, buy_armed, ...rest } = parsed.data;
+  const { is_wishlisted, buy_armed, count_all_conditions, ...rest } = parsed.data;
   const data: Record<string, unknown> = { ...rest };
   if (is_wishlisted !== undefined) data.is_wishlisted = is_wishlisted ? 1 : 0;
   if (buy_armed !== undefined) data.buy_armed = buy_armed ? 1 : 0;
-  const tracker = updateTracker(Number(req.params.id), data, req.user!.userId);
+  let tracker = updateTracker(Number(req.params.id), data, req.user!.userId);
   if (!tracker) {
     res.status(404).json({ error: 'Tracker not found' });
     return;
+  }
+  // After the rest: a target changed in the same request clears what was
+  // already seen, and this then sets it.
+  if (count_all_conditions !== undefined) {
+    setCountAllConditions(tracker.id, Boolean(count_all_conditions));
+    tracker = getTrackerById(tracker.id, req.user!.userId) ?? tracker;
   }
   // On explicit disarm, cancel any open (armed/approved) intent so the /buy
   // link stops working immediately — don't wait for the 24-h expiry sweep.
@@ -524,7 +534,7 @@ router.patch('/:id/urls/:urlId', (req: Request, res: Response) => {
     res.status(400).json({ error: parsed.error.flatten() });
     return;
   }
-  const ok = updateTrackerUrlCondition(
+  const ok = relabelStore(
     Number(req.params.urlId),
     Number(req.params.id),
     req.user!.userId,
@@ -548,7 +558,7 @@ router.delete('/:id/urls/:urlId', (req: Request, res: Response) => {
     res.status(404).json({ error: 'Tracker not found' });
     return;
   }
-  const result = deleteTrackerUrl(Number(req.params.urlId), tracker.id);
+  const result = removeStore(Number(req.params.urlId), tracker.id);
   if (result.notFound) {
     // Not a seller of this tracker: 404, as for a seller that doesn't
     // exist, so another user's seller ids aren't revealed.
@@ -559,9 +569,6 @@ router.delete('/:id/urls/:urlId', (req: Request, res: Response) => {
     res.status(400).json({ error: result.error || 'Could not delete seller' });
     return;
   }
-  // Re-aggregate — if we just deleted the seller that had the lowest
-  // price, the tracker's displayed price needs to update.
-  refreshTrackerAggregates(tracker.id);
   res.json(affiliateUrlOnObjects(getTrackerUrlsForTracker(tracker.id)));
 });
 

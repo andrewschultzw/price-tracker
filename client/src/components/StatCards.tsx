@@ -4,6 +4,7 @@ import type { Tracker } from '../types'
 import { getTier, pickSaying, type SavingsTier } from '../lib/savings-tiers'
 import type { DashboardFilter } from '../lib/dashboard-filter'
 import CountUp from './bits/CountUp'
+import { priceNow } from '../lib/condition'
 import { currencyFor, formatMoney, formatTotals, totalsByCurrency } from '../lib/money'
 
 // SavingsCelebration pulls in canvas-confetti (~4 KB gzipped but bigger
@@ -28,9 +29,10 @@ export default function StatCards({ trackers, counts, onSelectFilter }: Props) {
   const active = counts.active
   const errors = counts.errors
   const belowThreshold = counts['below-target']
-  const trackersWithSavings = trackers.filter(
-    t => t.threshold_price && t.last_price && t.last_price < t.threshold_price
-  )
+  const trackersWithSavings = trackers.filter(t => {
+    const price = priceNow(t)
+    return t.threshold_price && price && price < t.threshold_price
+  })
   // Each tracker's savings are in its store's currency; pounds and dollars
   // aren't added, so trackers in several currencies show one figure each.
   const savingsTotals = totalsByCurrency(

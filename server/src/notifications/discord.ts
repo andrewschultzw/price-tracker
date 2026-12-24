@@ -2,7 +2,7 @@ import type { Tracker, TrackerUrlCondition } from '../db/queries.js';
 import type { Confidence } from '../ai/confidence.js';
 import { logger } from '../logger.js';
 import { notifyFetch, sendFailureMessage } from '../net/egress.js';
-import { conditionLabel, formatPriceWithCondition } from './condition-label.js';
+import { conditionLabel, formatPriceWithCondition, memberPrice } from './condition-label.js';
 import { formatMoney } from '../lib/currency.js';
 import { HELD_READ_DISCORD_PREFIX, HELD_READ_LABEL, HELD_READ_LINE } from './held-read.js';
 
@@ -172,7 +172,7 @@ export async function sendDiscordBasketAlert(
   // Every amount in the basket's currency (one per basket; projects/basket.ts).
   const c = basket.currency ?? 'USD';
   const memberLines = members
-    .map(m => `• ${m.tracker_name} — ${formatMoney(m.last_price ?? 0, c)}`)
+    .map(m => `• ${m.tracker_name} — ${memberPrice(m, c)}`)
     .join('\n');
   const baseDescription = `${memberLines}`;
   const description = aiCommentary

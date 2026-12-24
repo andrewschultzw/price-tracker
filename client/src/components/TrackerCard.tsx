@@ -5,6 +5,7 @@ import StatusBadge from './StatusBadge'
 import Sparkline from './Sparkline'
 import { VerdictPill } from './VerdictPill'
 import { targetNote } from '../lib/advice'
+import { CONDITION_LABELS, noNewPriceReason, noPriceTitle, priceLabel, priceNow } from '../lib/condition'
 import { checkTracker } from '../api'
 import { useEffect, useState } from 'react'
 import { localizeTimes } from '../lib/local-time'
@@ -103,13 +104,14 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
     }
   }
 
-  const belowThreshold = tracker.threshold_price && tracker.last_price && tracker.last_price <= tracker.threshold_price
+  const price = priceNow(tracker)
+  const belowThreshold = tracker.threshold_price && price && price <= tracker.threshold_price
   // A tracker is "at its low" when the current price equals the historical
   // minimum (within a cent to avoid float nonsense). This is the signal that
   // the current price is an actual historical deal, not just below threshold.
   // Only at a good price: one that never moved is always "at its low".
   const atHistoricalLow =
-    tracker.ai_verdict_tier === 'BUY' && minPrice != null && tracker.last_price != null && Math.abs(tracker.last_price - minPrice) < 0.01
+    tracker.ai_verdict_tier === 'BUY' && minPrice != null && price != null && Math.abs(price - minPrice) < 0.01
   const note = targetNote(tracker)
   const sellerCount = tracker.seller_count ?? 1
   const bestSellerHost = (() => {
@@ -189,9 +191,16 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
       <div className="flex items-end justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-baseline gap-2 flex-wrap">
-            <div className={`text-3xl font-bold tracking-tight ${belowThreshold ? 'text-success' : 'text-text'}`}>
-              {tracker.last_price != null ? formatMoney(tracker.last_price, currency) : '--'}
-            </div>
+            {tracker.price_gap ? (
+              <div className="text-base font-bold text-text">{noPriceTitle(tracker.price_gap)}</div>
+            ) : (
+              <div className={`text-3xl font-bold tracking-tight ${belowThreshold ? 'text-success' : 'text-text'}`}>
+                {price != null ? formatMoney(price, currency) : '--'}
+              </div>
+            )}
+            {price != null && priceLabel(tracker.price_condition) && (
+              <span className="text-xs font-medium text-text-muted">{priceLabel(tracker.price_condition)}</span>
+            )}
             <VerdictPill tier={tracker.ai_verdict_tier ?? null} reasonKey={tracker.ai_verdict_reason_key} />
           </div>
           {tracker.ai_verdict_tier && (
@@ -200,7 +209,13 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
               {note && <span className="text-success"> {note}</span>}
             </p>
           )}
-          {sellerCount > 1 && bestSellerHost && (
+          {tracker.price_gap && <p className="text-xs text-text-muted mt-0.5">{noNewPriceReason(tracker)}</p>}
+          {tracker.uncounted && (
+            <p className="text-xs text-text-muted mt-0.5">
+              {CONDITION_LABELS[tracker.uncounted.condition]}: {formatMoney(tracker.uncounted.price, currency)}, not counted
+            </p>
+          )}
+          {sellerCount > 1 && bestSellerHost && !tracker.price_gap && (
             <div className="text-[11px] text-text-muted mt-0.5 truncate" title={`Lowest price across ${sellerCount} sellers`}>
               lowest @ <SafeLink href={tracker.best_seller_url} className="text-text hover:text-primary hover:underline">{bestSellerHost}</SafeLink>
             </div>

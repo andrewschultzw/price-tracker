@@ -12,14 +12,15 @@ import type { DailyMin } from '../stats/price-stats.js';
 import { currencyFor } from '../lib/currency.js';
 import { logger } from '../logger.js';
 import { getDb } from './connection.js';
+import { readingCountsSql, storeCountsSql } from './counting.js';
 
 const DAY_MS = 86_400_000;
 /** A price last read longer ago than this isn't today's price: no advice. */
 const STALE_PRICE_DAYS = 7;
 
 /**
- * The readings that say what an item costs: all its present sellers, new and
- * refurbished alike, in its own currency. That is what trackers.last_price is
+ * The readings that say what an item costs: its present sellers that count
+ * (db/counting.ts), in its own currency. That is what trackers.last_price is
  * the lowest of (refreshTrackerAggregates), so the price and what it is
  * compared with always match. Rows of a removed seller (no seller id) don't
  * count, unless the tracker has no seller rows at all. Nor do held readings:
@@ -27,7 +28,7 @@ const STALE_PRICE_DAYS = 7;
  * `p` is price_history; `tc` has the tracker's `id` and its currency, `cur`.
  */
 export const COUNTED_READING = `p.price > 0 AND p.currency = tc.cur
-  AND COALESCE(p.source, '') NOT LIKE '%-held'
+  AND COALESCE(p.source, '') NOT LIKE '%-held' AND ${readingCountsSql('p')}
   AND (p.tracker_url_id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM tracker_urls s WHERE s.tracker_id = tc.id))`;
 
 /** Lowest counted price per UTC day for each tracker, oldest day first. */
@@ -105,9 +106,10 @@ export function getAdvice(trackerIds: number[], nowMs: number = Date.now()): Map
     FROM trackers WHERE id IN (SELECT value FROM json_each(?))
   `).all(ids) as StateRow[];
   const sellerRows = db.prepare(`
-    SELECT id, tracker_id, url, page_key, last_price, status, consecutive_failures, availability,
-           last_source, pending_confirmation_at
-    FROM tracker_urls WHERE tracker_id IN (SELECT value FROM json_each(?))
+    SELECT s.id, s.tracker_id, s.url, s.page_key, s.last_price, s.status, s.consecutive_failures, s.availability,
+           s.last_source, s.pending_confirmation_at
+    FROM tracker_urls s JOIN trackers t ON t.id = s.tracker_id
+    WHERE s.tracker_id IN (SELECT value FROM json_each(?)) AND ${storeCountsSql('s', 't')}
   `).all(ids) as SellerRow[];
   const sellers = new Map<number, SellerRow[]>(trackerIds.map(id => [id, []]));
   for (const s of sellerRows) sellers.get(s.tracker_id)!.push(s);

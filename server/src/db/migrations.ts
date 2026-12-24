@@ -7,6 +7,7 @@ import { buildSlug } from '../lib/build-slug.js';
 import { untitledSlug } from '../lib/public-name.js';
 import { createSlugForUrl, KEY_RULE, movePagesToKey } from './queries.js';
 import { fillSessionIds } from './user-queries.js';
+import { settleConditionCounting } from './counting.js';
 
 interface Migration {
   version: number;
@@ -1688,6 +1689,28 @@ const migrations: Migration[] = [
       db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_pause_token_hash ON users(pause_token_hash) WHERE pause_token_hash IS NOT NULL`);
     },
   },
+  {
+    version: 48,
+    description: 'Which conditions count for an item, and what the user had already seen',
+    up: () => {
+      // Columns only, all empty: count_all_conditions is filled by the pass
+      // that runs on every start (settleConditionCounting), and an older
+      // build leaves it empty on the items it adds. No CHECK on
+      // price_history's: adding one makes SQLite read every row.
+      // Idempotent: some migration tests re-run later migrations, and some
+      // have only part of the schema.
+      const db = getDb();
+      const add = (table: string, column: string, type: string): void => {
+        const cols = (db.pragma(`table_info(${table})`) as { name: string }[]).map(c => c.name);
+        if (cols.length > 0 && !cols.includes(column)) db.prepare(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`).run();
+      };
+      add('trackers', 'count_all_conditions', 'INTEGER CHECK(count_all_conditions IN (0,1))');
+      add('tracker_urls', 'quiet_price', 'REAL');
+      add('projects', 'quiet_total', 'REAL');
+      add('notifications', 'condition', 'TEXT');
+      add('price_history', 'condition', 'TEXT');
+    },
+  },
 ];
 
 /**
@@ -2044,6 +2067,14 @@ export function runMigrations(): void {
   const sourced = db.transaction(healPriceSources)();
   if (sourced.sellers + sourced.alerts > 0) {
     logger.warn(sourced, 'Gave price sources to sellers and alerts an older build left without one');
+  }
+
+  // A build without v48 adds items with no setting, and takes every item's
+  // price from all its stores whatever their condition. Reads only items with
+  // no setting or with a store that doesn't count.
+  const counting = db.transaction(settleConditionCounting)();
+  if (counting.settings + counting.prices > 0) {
+    logger.warn(counting, 'Set which conditions count on items without a setting, and worked their prices out again');
   }
 
   // A build without v40 (after a rollback) stores refresh tokens with no

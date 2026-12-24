@@ -1,5 +1,6 @@
 import type { EmailContent } from '../notifications/email.js';
 import { formatMoney } from '../lib/currency.js';
+import { formatPriceWithCondition } from '../notifications/condition-label.js';
 import { storeCurrency } from '../db/queries.js';
 import { config } from '../config.js';
 import type { ReminderTracker } from '../db/inactivity.js';
@@ -27,9 +28,10 @@ const plural = (n: number, one: string, many: string): string => `${n} ${n === 1
 
 /** One tracker's line: its price in its store's currency, and how that compares with its target. */
 export function trackerLine(t: ReminderTracker): string {
+  if (t.price_gap) return `${t.name}: no new price at the moment`;
   if (t.last_price === null) return `${t.name}: no price yet`;
   const cur = storeCurrency(t.normalized_url, t.url);
-  const price = formatMoney(t.last_price, cur);
+  const price = formatPriceWithCondition(t.last_price, t.price_condition, cur);
   if (t.threshold_price === null) return `${t.name}: ${price}`;
   const target = formatMoney(t.threshold_price, cur);
   return t.last_price <= t.threshold_price

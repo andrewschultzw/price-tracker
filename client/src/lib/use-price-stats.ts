@@ -10,7 +10,7 @@ export interface PriceStats {
   reload: () => Promise<void>
 }
 
-/** A tracker's price statistics, read again when its price, target or alert setting changes. */
+/** A tracker's price statistics, read again when its price, target, alert setting or what counts changes. */
 export function usePriceStats(tracker: Tracker | null): PriceStats {
   const [loaded, setLoaded] = useState<{ id: number; stats: TrackerPriceStats | null; error: string | null } | null>(null)
   // Only the newest load may answer: a slow one is for an older price or tracker.
@@ -34,7 +34,7 @@ export function usePriceStats(tracker: Tracker | null): PriceStats {
   useEffect(() => {
     reload()
     return () => { latest.current++ }
-  }, [reload, tracker?.last_price, tracker?.threshold_price, tracker?.low_alert_mode])
+  }, [reload, tracker?.last_price, tracker?.threshold_price, tracker?.low_alert_mode, tracker?.count_all_conditions])
 
   const mine = loaded && loaded.id === id ? loaded : null
   return { stats: mine?.stats ?? null, error: mine?.error ?? null, reload }
