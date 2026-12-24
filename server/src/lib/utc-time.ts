@@ -7,9 +7,8 @@ import { z } from 'zod';
  * SQL quota count (`datetime(expires_at)`) in agreement; free-form strings
  * could count as live invites in one and not the other.
  *
- * zod's format check alone is not enough: "+99:99" passes it but is not a
- * date (the transform would throw), and "9999-12-31T23:59:59-14:00" is in
- * the year 10000 in UTC, which SQLite's datetime() reads as NULL.
+ * zod's format check alone is not enough: "9999-12-31T23:59:59-14:00" passes
+ * it but is in the year 10000 in UTC, which SQLite's datetime() reads as NULL.
  */
 const LAST_STORABLE = Date.parse('9999-12-31T23:59:59.999Z');
 

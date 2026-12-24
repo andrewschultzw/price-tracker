@@ -5,11 +5,12 @@ import {
 } from '../db/queries.js';
 import { logger } from '../logger.js';
 import { audit } from '../audit/log.js';
+import { textOf } from '../lib/text-length.js';
 
 const router = Router();
 
 const createSchema = z.object({
-  name: z.string().min(1).max(100),
+  name: textOf(1, 100),
 });
 
 router.post('/', (req: Request, res: Response) => {

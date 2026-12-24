@@ -26,13 +26,14 @@ import { getSetting } from '../db/queries.js';
 import { config } from '../config.js';
 import { logger } from '../logger.js';
 import { audit } from '../audit/log.js';
+import { textOf } from '../lib/text-length.js';
 
 const router = Router();
 
 const registerSchema = z.object({
   email: z.string().email().refine(isBareEmail, 'Invalid email'),
-  password: z.string().min(8),
-  display_name: z.string().min(1).max(100),
+  password: textOf(8),
+  display_name: textOf(1, 100),
   invite_code: z.string().optional(),
   setup_token: z.string().optional(),
 });
@@ -394,8 +395,8 @@ router.post('/refresh', (req: Request, res: Response) => {
 });
 
 const changePasswordSchema = z.object({
-  current_password: z.string().min(1).max(200),
-  new_password: z.string().min(8).max(200),
+  current_password: textOf(1, 200),
+  new_password: textOf(8, 200),
   revoke_api_tokens: z.boolean().optional(),
 });
 

@@ -6,15 +6,16 @@ import {
   getBasketMembersForProject, getRecentProjectNotifications,
   getTrackerById,
 } from '../db/queries.js';
+import { textOf } from '../lib/text-length.js';
 
 const router = Router();
 
 const CreateProjectSchema = z.object({
-  name: z.string().min(1).max(200),
+  name: textOf(1, 200),
   target_total: z.number().positive(),
 });
 const UpdateProjectSchema = z.object({
-  name: z.string().min(1).max(200).optional(),
+  name: textOf(1, 200).optional(),
   target_total: z.number().positive().optional(),
   status: z.enum(['active', 'archived']).optional(),
 });

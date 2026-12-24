@@ -224,6 +224,17 @@ describe('POST /api/trackers/:id/urls — condition handling', () => {
     expect(newSeller!.condition).toBe('warehouse');
   });
 
+  it('saves the link without the spaces copied around it', async () => {
+    const u = seedUser('a@x.com');
+    const t = seedTracker(u);
+    const res = await request(await makeApp())
+      .post(`/api/trackers/${t}/urls`)
+      .set('Cookie', authCookie(u))
+      .send({ url: ' \u00a0https://shop.example/p/Y\n' });
+    expect(res.status).toBe(201);
+    expect((res.body as Array<{ url: string }>).map(s => s.url)).toContain('https://shop.example/p/Y');
+  });
+
   it('checks the new seller through the scrape queue (dedupe with ticks), ahead of them, and as its first check', async () => {
     const { enqueueSellerCheck } = await import('../scheduler/cron.js');
     vi.mocked(enqueueSellerCheck).mockClear();

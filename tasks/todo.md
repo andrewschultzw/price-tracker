@@ -74,6 +74,12 @@ Deployed and live at `prices.schultzsolutions.tech` (CT 302, `192.168.1.166:3100
 - [ ] Option B, not decided: fix the score itself. Anyone with a channel's minimum strength set would get fewer alerts (none at a usual price), and the webhook's `confidence.level` would change. `cron-alert-strength.test.ts` pins today's send decisions and would change with it.
 - [ ] Debt: `GET /api/trackers/:id/stats` still sends `current_percentile_90d: null` for pages opened before `days_compared_90d` replaced it. Drop it in a later release.
 
+### Email addresses (from `chore/update-nodemailer`, 2026-12-24, all Low)
+
+- [ ] The address rule (`server/src/lib/bare-email.ts`): make its test for numeric domains cover the last odd spellings, with tests.
+- [ ] Tests: the connection's own error code in the email queue's `last_error` (`email-outbox.ts`) has none; the one in the log does.
+- [ ] An account address that always fails is tried once a night by `tellOwnersOfRefusedAddress`, with one error line in the log each time.
+
 ### Placeholder product names (2026-12-17)
 
 A made-up name ("Amazon Product B0...") from an API client was frozen as a public page's display name. Fixed: a priced primary-seller scrape replaces a placeholder tracker name and page name with the page's own title, and public pages show "<Store> product (name not available)" for any placeholder left.

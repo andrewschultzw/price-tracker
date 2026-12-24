@@ -44,13 +44,14 @@ import {
 import { boxReadsUrl, hostOf } from '../scheduler/browser-box.js';
 import { assertAllowedUrl, EgressBlockedError, NOT_ALLOWED, policyForRole } from '../net/egress.js';
 import { currencyFor } from '../lib/currency.js';
+import { textOf } from '../lib/text-length.js';
 
 const router = Router();
 
 const CONDITION_VALUES = ['new', 'warehouse', 'refurb', 'open_box'] as const;
 
 const createSchema = z.object({
-  name: z.string().min(1).max(200),
+  name: textOf(1, 200),
   // Trimmed so the stored URL is the page the tracker checks (and the page
   // its preview read; see takePreview below).
   url: z.string().trim().url(),
@@ -64,7 +65,7 @@ const createSchema = z.object({
 
 const updateSchema = z
   .object({
-    name: z.string().min(1).max(200).optional(),
+    name: textOf(1, 200).optional(),
     // No url: the route refuses it (PUT_URL_REFUSED).
     threshold_price: z.number().positive().nullable().optional(),
     check_interval_minutes: z.number().int().min(5).optional(),

@@ -15,6 +15,7 @@ import { pausedBrowserBoxHosts, resumeBrowserBoxHost } from '../scheduler/browse
 import { logger } from '../logger.js';
 import { audit, listAudit, AUDIT_EVENTS } from '../audit/log.js';
 import { inviteExpiryInput } from '../lib/utc-time.js';
+import { textOf } from '../lib/text-length.js';
 
 const router = Router();
 
@@ -101,7 +102,7 @@ router.delete('/users/:id', (req: Request, res: Response) => {
 
 // POST /api/admin/users/:id/reset-password
 const resetPasswordSchema = z.object({
-  new_password: z.string().min(8),
+  new_password: textOf(8),
 });
 
 // Cookie-only (see mountResetPassword): a leaked admin API key must not be able

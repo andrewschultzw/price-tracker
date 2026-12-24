@@ -37,7 +37,7 @@ export function loadDeployConfig(env: NodeJS.ProcessEnv | Record<string, string 
     };
   } catch (err) {
     if (err instanceof ZodError) {
-      const detail = err.errors.map((e) => `${e.path.join('.') || '(root)'}: ${e.message}`).join('; ');
+      const detail = err.issues.map((e) => `${e.path.join('.') || '(root)'}: ${e.message}`).join('; ');
       throw new Error(`Invalid deploy config: ${detail}`);
     }
     throw err;

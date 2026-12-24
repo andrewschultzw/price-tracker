@@ -123,7 +123,7 @@ describe('POST /api/invites', () => {
   // invites in the JS expiry check but NULL (not counted) in the SQL quota.
   it.each([
     'Dec 31 2099', '2099/01/01', '2099-1-1', '2099-12-31', 'next week',
-    '2099-01-01T00:00:00+99:99', // passes zod's format check, but is not a date
+    '2099-01-01T00:00:00+99:99', // an offset that doesn't exist
     '9999-12-31T23:59:59-14:00', // the year 10000 in UTC: SQLite reads it as NULL
   ])(
     'refuses an expires_at that is not an ISO date-time: %j',
