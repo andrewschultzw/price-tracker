@@ -320,6 +320,18 @@ describe('results', () => {
     expect(row).toEqual({ price: 42.97, source: 'json-ld' });
   });
 
+  it.each([['new', 249], ['refurb', 216]] as const)('a page that sells it in two conditions: a store labelled %s gets $%d', async (label, price) => {
+    enable();
+    const sellerId = seedSeller(seedUser('admin', 'a@example.com'));
+    getDb().prepare('UPDATE tracker_urls SET condition = ? WHERE id = ?').run(label, sellerId);
+    const claimed = claimNow();
+    const offer = (p: number, c: string) => ({ '@type': 'Offer', price: p, itemCondition: `https://schema.org/${c}Condition` });
+    const ld = { '@type': 'Product', name: 'Bit set', offers: [offer(216, 'Refurbished'), offer(249, 'New')] };
+    const html = `<html><script type="application/ld+json">${JSON.stringify(ld)}</script></html>`;
+    await submitBrowserResult(claimed.job_id, { html, finalUrl: HD_URL, httpStatus: 200 }, T10 + MIN);
+    expect(getTrackerUrlById(sellerId)!.last_price).toBe(price);
+  });
+
   it('a 404 page counts as the listing being gone, as on the server path', async () => {
     enable();
     const sellerId = seedSeller(seedUser('admin', 'a@example.com'));

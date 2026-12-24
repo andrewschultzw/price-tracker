@@ -1,3 +1,4 @@
+import type { TrackerUrlCondition } from '../db/queries.js';
 import { fetchPageContent } from './browser.js';
 import { tryShopifyProduct } from './shopify.js';
 import { extractFromJsonLd, jsonLdHasOnlyOtherProducts } from './strategies/jsonld.js';
@@ -38,6 +39,14 @@ export interface ExtractionResult {
    * price only on this page. Absent (the patient browser, Shopify): finalUrl.
    */
   readOnUrl?: string | null;
+  /**
+   * Set when the page sells the product in several conditions and the store's
+   * label picked another offer than the one listed first (or the lowest of a
+   * price range): that offer's price. Older builds read it whatever the
+   * label, so a store whose last price is this one hasn't dropped to
+   * `price`; a different offer is being read (scheduler/cron.ts).
+   */
+  otherOfferPrice?: number;
   /**
    * Product name from the page's structured data (JSON-LD name → og:title →
    * <title>), boilerplate-stripped. Null when nothing trustworthy was found
@@ -150,6 +159,9 @@ export interface ExtractOptions {
   /** The seller being checked. Enables the AI fallback (capped per seller);
    *  omitted by the share-flow test-scrape, which never calls the model. */
   sellerId?: number;
+  /** The store's condition label: which offer to read on a page that sells
+   *  the product in several (strategies/offer-condition.ts). New when absent. */
+  condition?: TrackerUrlCondition;
   /** Where the requests may go: the tracker owner's (net/egress.ts).
    *  Defaults to public addresses only. */
   policy?: EgressPolicy;
@@ -188,6 +200,7 @@ export async function extractPrice(
   // falls through to the page pipeline below; ShopifyThrottledError (the
   // shared Shopify pool is backing off) defers the whole check.
   const shopify = await tryShopifyProduct(url, {
+    condition: opts.condition,
     // Shopify's call passes only plain-object headers, a signal and redirect.
     fetchFn: (u, init) => egressFetch(String(u), (init ?? {}) as EgressFetchInit, policy),
   });
@@ -255,9 +268,10 @@ export async function extractFromHtml(
   // the error, not a product.
   const pageUrls = [finalUrl, url];
   const noOwnProduct = jsonLdHasOnlyOtherProducts(html, pageUrls);
+  const condition = opts.condition ?? 'new';
   const titleOf = noOwnProduct ? extractProductMarkupTitle : extractProductTitle;
 
-  if (isAmazonCurrentlyUnavailable(html) || extractAvailability(html, pageUrls) === 'out_of_stock') {
+  if (isAmazonCurrentlyUnavailable(html) || extractAvailability(html, pageUrls, condition) === 'out_of_stock') {
     logger.info({ url }, 'Product is out of stock (affirmative page signal)');
     return { outOfStock: true, finalUrl, title: titleOf(html) };
   }
@@ -268,7 +282,7 @@ export async function extractFromHtml(
   const onAmazonHost = isAmazonHost(safeHostname(finalUrl)) || isAmazonHost(safeHostname(url));
 
   const strategies: { name: string; fn: () => number | null }[] = [
-    { name: 'json-ld', fn: () => extractFromJsonLd(html) },
+    { name: 'json-ld', fn: () => extractFromJsonLd(html, condition) },
     // TODO(debt): on a noOwnProduct page microdata still runs, and it reads
     // the first itemprop="price" anywhere, a recommendation card's too
     // (tasks/todo.md).
@@ -300,7 +314,9 @@ export async function extractFromHtml(
         logger.warn({ url, strategy: name, price }, 'Price outside sanity range, skipping');
         continue;
       }
-      return { price, currency: 'USD', strategy: name, finalUrl, ...readOn, title: titleOf(html) };
+      const listed = name === 'json-ld' ? extractFromJsonLd(html) : null;
+      const other = listed !== null && listed !== price ? { otherOfferPrice: listed } : {};
+      return { price, currency: 'USD', strategy: name, finalUrl, ...readOn, ...other, title: titleOf(html) };
     }
   }
 

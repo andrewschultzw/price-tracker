@@ -129,6 +129,12 @@ describe('migration v14 - condition column on tracker_urls', () => {
         created_at TEXT NOT NULL DEFAULT (datetime('now')),
         updated_at TEXT NOT NULL DEFAULT (datetime('now'))
       );
+      CREATE TABLE settings (
+        user_id INTEGER,
+        key TEXT NOT NULL,
+        value TEXT NOT NULL,
+        PRIMARY KEY (user_id, key)
+      );
     `);
     for (let v = 1; v <= 13; v++) {
       db.prepare(`INSERT INTO schema_migrations (version) VALUES (?)`).run(v);

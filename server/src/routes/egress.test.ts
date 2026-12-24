@@ -152,9 +152,9 @@ describe('saving a store URL', () => {
 describe('test-scrape', () => {
   it("scrapes with the caller's policy", async () => {
     await request(app).post('/api/trackers/test-scrape').set('Cookie', cookie(user)).send({ url: 'https://203.0.114.10/p' });
-    expect(vi.mocked(extractPrice)).toHaveBeenLastCalledWith('https://203.0.114.10/p', undefined, { policy: PUBLIC_ONLY });
+    expect(vi.mocked(extractPrice)).toHaveBeenLastCalledWith('https://203.0.114.10/p', undefined, { condition: 'new', policy: PUBLIC_ONLY });
     await request(app).post('/api/trackers/test-scrape').set('Cookie', cookie(admin)).send({ url: 'http://192.168.1.10/p' });
-    expect(vi.mocked(extractPrice)).toHaveBeenLastCalledWith('http://192.168.1.10/p', undefined, { policy: ADMIN_POLICY });
+    expect(vi.mocked(extractPrice)).toHaveBeenLastCalledWith('http://192.168.1.10/p', undefined, { condition: 'new', policy: ADMIN_POLICY });
   });
 
   it('says only "not allowed" when the scrape refuses the address', async () => {

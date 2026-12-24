@@ -455,6 +455,10 @@ export function assignOrphanedTrackersToUser(userId: number): number {
 }
 
 export function assignOrphanedSettingsToUser(userId: number): number {
-  const result = getDb().prepare('UPDATE settings SET user_id = ? WHERE user_id IS NULL').run(userId);
+  // Not the app's own date (schema.ts): it belongs to no one, and would be
+  // set again, later, at the next start.
+  const result = getDb().prepare(
+    `UPDATE settings SET user_id = ? WHERE user_id IS NULL AND key <> 'offer_condition_since'`,
+  ).run(userId);
   return result.changes;
 }

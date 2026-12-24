@@ -7,23 +7,20 @@
  * Multi-offer semantics: a product with any purchasable offer is in stock;
  * out_of_stock requires signals to exist AND all of them to be negative
  * (variants sell out independently — one live variant means buyable).
+ *
+ * With a store's condition label, only the offers matching it count
+ * (offer-condition.ts): a refurbished one in stock doesn't make a sold-out new
+ * one buyable. When a product's matching offers say nothing about stock, all of
+ * that product's offers count, as without a label. So a page that reads as
+ * out of stock without the label always does with it, and another product on
+ * the page never decides alone.
  */
 
+import type { TrackerUrlCondition } from '../../db/queries.js';
 import { OTHER_PRODUCT_KEYS, namesPage, pageRefOf, type PageRef } from './jsonld.js';
+import { classifyAvailability, withMatchingOffers, type AvailabilitySignal } from './offer-condition.js';
 
-export type AvailabilitySignal = 'in_stock' | 'out_of_stock';
-
-const IN_STOCK = new Set(['instock', 'limitedavailability', 'instoreonly', 'onlineonly']);
-const OUT_OF_STOCK = new Set(['outofstock', 'soldout', 'discontinued']);
-
-/** Normalize "https://schema.org/InStock", "http://...", or bare "InStock". */
-function classify(value: unknown): AvailabilitySignal | null {
-  if (typeof value !== 'string') return null;
-  const tail = value.trim().toLowerCase().replace(/^https?:\/\/schema\.org\//, '');
-  if (IN_STOCK.has(tail)) return 'in_stock';
-  if (OUT_OF_STOCK.has(tail)) return 'out_of_stock';
-  return null;
-}
+export type { AvailabilitySignal };
 
 /**
  * Other products on the page (recommendations, related items, add-ons, under
@@ -39,7 +36,7 @@ function collectSignals(data: unknown, out: AvailabilitySignal[], underOther: bo
   }
   const obj = data as Record<string, unknown>;
   const other = underOther && !namesPage(obj, page);
-  const sig = classify(obj.availability);
+  const sig = classifyAvailability(obj.availability);
   if (sig && !other) out.push(sig);
   for (const [key, value] of Object.entries(obj)) {
     if (value && typeof value === 'object') collectSignals(value, out, other || OTHER_PRODUCT_KEYS.has(key), page);
@@ -47,14 +44,19 @@ function collectSignals(data: unknown, out: AvailabilitySignal[], underOther: bo
 }
 
 /** pageUrls: the page's final and requested URLs, so a product naming this page counts as its own. */
-export function extractAvailability(html: string, pageUrls: ReadonlyArray<string | undefined> = []): AvailabilitySignal | null {
+export function extractAvailability(
+  html: string,
+  pageUrls: ReadonlyArray<string | undefined> = [],
+  label?: TrackerUrlCondition,
+): AvailabilitySignal | null {
   const scriptRegex = /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
   const signals: AvailabilitySignal[] = [];
   const page = pageRefOf(pageUrls);
   let match;
   while ((match = scriptRegex.exec(html)) !== null) {
     try {
-      collectSignals(JSON.parse(match[1]), signals, false, page);
+      const data: unknown = JSON.parse(match[1]);
+      collectSignals(label ? withMatchingOffers(data, label, 'stock') : data, signals, false, page);
     } catch {
       // Invalid JSON, skip — same tolerance as the other strategies.
     }

@@ -1,6 +1,8 @@
 import { getNextUserAgent } from './user-agents.js';
 import { logger } from '../logger.js';
 import type { ScrapeOutcome } from './extractor.js';
+import type { TrackerUrlCondition } from '../db/queries.js';
+import { matchingVariants } from './strategies/offer-condition.js';
 import {
   acquireShopifySlot,
   hasShopifyHeaders,
@@ -38,6 +40,9 @@ import {
  *   - 404 / HTML / wrong shape  → null; unless the host is known Shopify, it
  *                                 is skipped for a day (not Shopify)
  *   - ?variant= not in product  → null (the page reads it, as before)
+ *   - no ?variant=              → the first one in stock among those whose
+ *                                 name fits the store's condition label
+ *                                 (offer-condition.ts), if any does
  *   - network error / 5xx /
  *     body read failure         → null, not remembered (may be transient)
  *
@@ -85,7 +90,7 @@ export function shopifyProductRef(url: string): ShopifyProductRef | null {
 
 interface ShopifyVariant {
   id: number;
-  title: string;
+  title: string | null;
   price: number;
   available: boolean;
 }
@@ -142,6 +147,8 @@ function retryAfterMs(header: string | null): number {
 export interface ShopifyDeps {
   fetchFn?: typeof fetch;
   now?: number;
+  /** The store's condition label; new when absent. */
+  condition?: TrackerUrlCondition;
   /** Pool gap wait; injectable so tests don't really sleep. */
   sleep?: (ms: number) => Promise<void>;
 }
@@ -247,7 +254,10 @@ export async function tryShopifyProduct(url: string, deps: ShopifyDeps = {}): Pr
     logger.warn({ host, variantId: ref.variantId }, 'Shopify product JSON lacks the requested variant; using the page');
     return null;
   }
-  const variant = requested ?? product.variants.find(v => v.available) ?? product.variants[0];
+  const firstOf = (variants: ShopifyVariant[]) => variants.find(v => v.available) ?? variants[0];
+  const variant = requested ?? firstOf(matchingVariants(product.variants, deps.condition ?? 'new'));
+  // What was read before conditions were told apart (ExtractionResult.otherOfferPrice).
+  const listed = requested ?? firstOf(product.variants);
   const title = variant.title && variant.title !== 'Default Title'
     ? `${product.title} - ${variant.title}`
     : product.title;
@@ -261,5 +271,8 @@ export async function tryShopifyProduct(url: string, deps: ShopifyDeps = {}): Pr
     return null;
   }
   logger.info({ host, price, variantId: variant.id }, 'Price extracted from Shopify product JSON');
-  return { price, currency: 'USD', strategy: 'shopify-json', finalUrl: url, title };
+  return {
+    price, currency: 'USD', strategy: 'shopify-json', finalUrl: url, title,
+    ...(listed.price !== variant.price ? { otherOfferPrice: Math.round(listed.price) / 100 } : {}),
+  };
 }

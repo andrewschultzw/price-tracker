@@ -209,7 +209,8 @@ router.post('/', asyncRoute(async (req: Request, res: Response) => {
   // promises (the injected outcome), so a scheduler tick (a timer) cannot
   // run in between and start a second read of this new seller; after that
   // write the seller is not due.
-  const outcome = takePreview(userId, canonicalSellerUrl(parsed.data.url), parsed.data.css_selector);
+  const outcome = takePreview(
+    userId, canonicalSellerUrl(parsed.data.url), parsed.data.css_selector, undefined, parsed.data.condition);
   const primary = outcome && getTrackerUrlsForTracker(tracker.id).find(u => u.position === 0);
   if (outcome && primary && primary.status !== 'blocked') {
     await recordPreviewOnNewSeller(userId, tracker.id, primary, outcome);
@@ -575,6 +576,14 @@ router.post('/test-scrape', asyncRoute(async (req: Request, res: Response) => {
     res.status(400).json({ error: 'css_selector must be a string' });
     return;
   }
+  // Which offer to read on a page that sells the product in several
+  // conditions; new when absent (an older client).
+  const wanted = z.enum(CONDITION_VALUES).default('new').safeParse(req.body.condition);
+  if (!wanted.success) {
+    res.status(400).json({ error: 'condition is not one we know' });
+    return;
+  }
+  const condition = wanted.data;
   // Read the page the tracker will check: Amazon links are stored in their
   // canonical /dp/<ASIN> form (createTracker), and a query such as a seller
   // id can show a different offer than the tracker will see.
@@ -587,16 +596,16 @@ router.post('/test-scrape', asyncRoute(async (req: Request, res: Response) => {
     return;
   }
   try {
-    const read = await extractPrice(target, css_selector, { policy: policyForRole(req.user?.role) });
+    const read = await extractPrice(target, css_selector, { condition, policy: policyForRole(req.user?.role) });
     // The price is in its store's currency (the page read: where a CSS-selector
     // load landed, readOnUrl), as stored on a check.
     const result = 'price' in read ? { ...read, currency: currencyFor(read.readOnUrl || read.finalUrl || target) } : read;
     // Keyed on the page actually read, as is the lookup on create.
-    rememberPreview(req.user!.userId, target, css_selector, result);
+    rememberPreview(req.user!.userId, target, css_selector, result, undefined, condition);
     res.json(result);
   } catch (err) {
     // A later preview that failed replaces an earlier good one.
-    forgetPreview(req.user!.userId, target, css_selector);
+    forgetPreview(req.user!.userId, target, css_selector, condition);
     // The shared Shopify pool is backing off: not "this store blocks us",
     // just "try again after <time>". Its message is already plain; the
     // client shows the embedded instant (also sent as retry_at) in the

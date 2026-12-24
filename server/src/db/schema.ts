@@ -216,4 +216,13 @@ export function initializeSchema(): void {
   `);
 
   runMigrations();
+
+  // When this database first ran a build that reads the offer matching a
+  // store's condition. Readings from before it may be another offer's
+  // (lastReadBeforeConditions). Set once, never moved.
+  db.exec(`
+    INSERT INTO settings (user_id, key, value)
+    SELECT NULL, 'offer_condition_since', datetime('now')
+    WHERE NOT EXISTS (SELECT 1 FROM settings WHERE user_id IS NULL AND key = 'offer_condition_since')
+  `);
 }

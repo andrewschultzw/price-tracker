@@ -1,5 +1,7 @@
 import { logger } from '../../logger.js';
 import { normalizeTrackerUrl } from '../../lib/normalize-url.js';
+import type { TrackerUrlCondition } from '../../db/queries.js';
+import { withMatchingOffers } from './offer-condition.js';
 
 /**
  * JSON-LD properties that hold OTHER products: a recommendations strip or a
@@ -160,14 +162,19 @@ export function jsonLdHasOnlyOtherProducts(html: string, pageUrls: ReadonlyArray
   return found.other && !found.own;
 }
 
-export function extractFromJsonLd(html: string): number | null {
+/**
+ * The page's JSON-LD price. With a store's condition label, a product that is
+ * sold in several conditions is read at the offer matching the label
+ * (offer-condition.ts); without one, at the first offer listed.
+ */
+export function extractFromJsonLd(html: string, label?: TrackerUrlCondition): number | null {
   const scriptRegex = /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
   let match;
 
   while ((match = scriptRegex.exec(html)) !== null) {
     try {
       const data = JSON.parse(match[1]);
-      const price = findPriceInJsonLd(data);
+      const price = findPriceInJsonLd(label ? withMatchingOffers(data, label, 'price') : data);
       if (price !== null) return price;
     } catch {
       // Invalid JSON, skip

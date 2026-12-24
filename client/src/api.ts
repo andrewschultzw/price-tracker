@@ -360,9 +360,9 @@ export const deleteTracker = (id: number) =>
   request<void>(`/trackers/${id}`, { method: 'DELETE' });
 export const checkTracker = (id: number) =>
   request<Tracker>(`/trackers/${id}/check`, { method: 'POST' });
-export const testScrape = (url: string, css_selector?: string) =>
+export const testScrape = (url: string, css_selector?: string, condition?: TrackerUrlCondition) =>
   request<ScrapeResult>('/trackers/test-scrape', {
-    method: 'POST', body: JSON.stringify({ url, css_selector }),
+    method: 'POST', body: JSON.stringify({ url, css_selector, condition }),
   });
 // Share-target dedup (phase 2): server-side normalized-URL match.
 export const matchTrackerByUrl = (url: string) =>

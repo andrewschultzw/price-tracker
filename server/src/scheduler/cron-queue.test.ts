@@ -147,7 +147,7 @@ describe('scheduler queue: a seller is never queued twice', () => {
     // The scheduler passes the seller id so the extractor can cap AI calls per seller.
     // ...and the owner's egress policy (a non-admin here: public addresses only).
     expect(vi.mocked(extractPrice)).toHaveBeenCalledWith(
-      'https://example.com/item', null, { sellerId, policy: { allowPrivate: false } },
+      'https://example.com/item', null, { sellerId, condition: 'new', policy: { allowPrivate: false } },
     );
   });
 

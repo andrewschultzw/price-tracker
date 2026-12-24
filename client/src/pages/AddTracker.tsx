@@ -20,7 +20,7 @@ import {
 // instant.
 export const DETECT_DEBOUNCE_MS = 500
 
-const detectKey = (url: string, selector: string) => `${url}\n${selector}`
+const detectKey = (url: string, selector: string, condition: TrackerUrlCondition) => `${url}\n${selector}\n${condition}`
 
 const fieldClass =
   'bg-surface border border-border rounded-lg px-4 py-2.5 text-text placeholder-text-muted/50 focus:outline-none focus:border-primary'
@@ -49,9 +49,9 @@ export default function AddTracker() {
   const [advancedServerError, setAdvancedServerError] = useState(false)
 
   // Detection bookkeeping (refs: none of it should trigger a render).
-  // lastKey: the URL+selector detection last ran for — the "don't fire twice"
+  // lastKey: the URL, selector and condition detection last ran for — the "don't fire twice"
   //   guard. requestId: bumped on every invalidation so a late response for an
-  //   old URL is ignored. inflight: one scrape promise per distinct URL+selector
+  //   old URL is ignored. inflight: one scrape promise per distinct key
   //   for the life of the page, so retyping a URL never costs a second call.
   const lastKey = useRef('')
   const requestId = useRef(0)
@@ -82,8 +82,9 @@ export default function AddTracker() {
     }
   }
 
-  const detect = async (target: string, selector: string) => {
-    const key = detectKey(target, selector)
+  // `wanted`: which offer to read on a page that sells the item in several conditions.
+  const detect = async (target: string, selector: string, wanted: TrackerUrlCondition) => {
+    const key = detectKey(target, selector, wanted)
     const id = ++requestId.current
     lastKey.current = key
     setDetecting(true)
@@ -92,7 +93,7 @@ export default function AddTracker() {
     try {
       let promise = inflight.current.get(key)
       if (!promise) {
-        promise = testScrape(target, selector || undefined)
+        promise = testScrape(target, selector || undefined, wanted)
         inflight.current.set(key, promise)
         // A failed scrape isn't cached: "Try again" must really retry.
         promise.catch(() => inflight.current.delete(key))
@@ -110,17 +111,18 @@ export default function AddTracker() {
 
   // Auto-detect: once the URL has been still for DETECT_DEBOUNCE_MS and looks
   // complete. The selector override is the one from the render that changed the
-  // URL; changing it later re-detects on blur (see handleSelectorBlur), never per keystroke, because
-  // each selector scrape is a full page load on the server. `detect` is
+  // URL; changing it later re-detects on blur (see redetect), never per keystroke, because
+  // each selector scrape is a full page load on the server. A condition changed
+  // before the first detection restarts the wait with it. `detect` is
   // intentionally not a dependency: re-running on its identity would refire.
   useEffect(() => {
     const target = url.trim()
     const selector = cssSelector.trim()
-    if (!isDetectableUrl(target) || detectKey(target, selector) === lastKey.current) return
-    const timer = setTimeout(() => void detect(target, selector), DETECT_DEBOUNCE_MS)
+    if (!isDetectableUrl(target) || detectKey(target, selector, condition) === lastKey.current) return
+    const timer = setTimeout(() => void detect(target, selector, condition), DETECT_DEBOUNCE_MS)
     return () => clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url])
+  }, [url, condition])
 
   // Whatever we knew about the previous URL/selector is stale: drop the result,
   // the error, any in-flight response, and a price derived from a chip. A URL
@@ -142,19 +144,24 @@ export default function AddTracker() {
   const handleUrlChange = (value: string) => {
     setUrl(value)
     // Same URL again (e.g. an edit undone): keep the result.
-    if (detectKey(value.trim(), cssSelector.trim()) === lastKey.current) return
+    if (detectKey(value.trim(), cssSelector.trim(), condition) === lastKey.current) return
     invalidateDetection(true)
   }
 
-  // Re-run detection with the new selector once the user leaves the field,
-  // but only if a detection already ran for this URL with a different one.
-  const handleSelectorBlur = () => {
+  // Re-run detection with a new selector (once the user leaves the field) or a
+  // new condition, but only if one already ran for this URL with a different one.
+  const redetect = (wanted: TrackerUrlCondition) => {
     const target = url.trim()
     const selector = cssSelector.trim()
     if (lastKey.current === '' || !isDetectableUrl(target)) return
-    if (detectKey(target, selector) === lastKey.current) return
+    if (detectKey(target, selector, wanted) === lastKey.current) return
     invalidateDetection(false)
-    void detect(target, selector)
+    void detect(target, selector, wanted)
+  }
+
+  const handleConditionChange = (wanted: TrackerUrlCondition) => {
+    setCondition(wanted)
+    redetect(wanted)
   }
 
   const handleNameChange = (value: string) => {
@@ -267,7 +274,7 @@ export default function AddTracker() {
               <span className="break-words min-w-0"><LinkedText text={localizeTimes(detectError)} /></span>
               <button
                 type="button"
-                onClick={() => void detect(url.trim(), cssSelector.trim())}
+                onClick={() => void detect(url.trim(), cssSelector.trim(), condition)}
                 className="flex shrink-0 items-center gap-1 text-xs font-medium underline hover:no-underline"
               >
                 <RotateCw className="w-3 h-3" />
@@ -305,7 +312,7 @@ export default function AddTracker() {
           <select
             id="add-condition"
             value={condition}
-            onChange={e => setCondition(e.target.value as TrackerUrlCondition)}
+            onChange={e => handleConditionChange(e.target.value as TrackerUrlCondition)}
             className={`w-auto max-w-full ${fieldClass} text-text`}
           >
             <option value="new">New</option>
@@ -396,7 +403,7 @@ export default function AddTracker() {
                   type="text"
                   value={cssSelector}
                   onChange={e => { setError(''); setAdvancedServerError(false); setCssSelector(e.target.value) }}
-                  onBlur={handleSelectorBlur}
+                  onBlur={() => redetect(condition)}
                   placeholder=".price-current, [data-price]"
                   className={`w-full ${fieldClass}`}
                 />

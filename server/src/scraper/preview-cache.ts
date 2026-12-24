@@ -1,3 +1,4 @@
+import type { TrackerUrlCondition } from '../db/queries.js';
 import type { ScrapeOutcome } from './extractor.js';
 
 /**
@@ -7,8 +8,9 @@ import type { ScrapeOutcome } from './extractor.js';
  * show no price until the first scheduled check).
  *
  * Only the server's own reads are kept, never a price sent by the client:
- * observations feed shared stats. Keyed by user, URL and selector, so a
- * preview is only ever used for the same user's tracker on the same page.
+ * observations feed shared stats. Keyed by user, URL, selector
+ * and condition (which picks the offer read), so a preview is only ever used
+ * for the same user's tracker on the same page and offer.
  * Used at most once, dropped after PREVIEW_TTL_MS, in memory (a restart just
  * means the first scheduled check fills the price, as before) and bounded.
  */
@@ -23,10 +25,10 @@ const previews = new Map<string, { outcome: ScrapeOutcome; at: number }>();
  * spaces drop out, but a no-break space stays (encoded), so "X " never
  * matches "X". (String.trim() would strip both, and match pages that differ.)
  */
-function key(userId: number, url: string, selector: string | null | undefined): string {
+function key(userId: number, url: string, selector: string | null | undefined, condition: TrackerUrlCondition): string {
   let page = url;
   try { page = new URL(url).href; } catch { /* not a URL: keyed as given */ }
-  return JSON.stringify([userId, page, (selector ?? '').trim()]);
+  return JSON.stringify([userId, page, (selector ?? '').trim(), condition]);
 }
 
 export function rememberPreview(
@@ -35,8 +37,9 @@ export function rememberPreview(
   selector: string | null | undefined,
   outcome: ScrapeOutcome,
   now: number = Date.now(),
+  condition: TrackerUrlCondition = 'new',
 ): void {
-  const k = key(userId, url, selector);
+  const k = key(userId, url, selector, condition);
   previews.delete(k); // re-insert at the end: Map order is age order
   previews.set(k, { outcome, at: now });
   for (const [oldKey, entry] of previews) {
@@ -45,19 +48,25 @@ export function rememberPreview(
   }
 }
 
-/** Drop the preview for this user, URL and selector (a newer read failed). */
-export function forgetPreview(userId: number, url: string, selector: string | null | undefined): void {
-  previews.delete(key(userId, url, selector));
+/** Drop the preview for this user, URL, selector and condition (a newer read failed). */
+export function forgetPreview(
+  userId: number,
+  url: string,
+  selector: string | null | undefined,
+  condition: TrackerUrlCondition = 'new',
+): void {
+  previews.delete(key(userId, url, selector, condition));
 }
 
-/** The preview for this user, URL and selector, if fresh; it is used up. */
+/** The preview for this user, URL, selector and condition, if fresh; it is used up. */
 export function takePreview(
   userId: number,
   url: string,
   selector: string | null | undefined,
   now: number = Date.now(),
+  condition: TrackerUrlCondition = 'new',
 ): ScrapeOutcome | null {
-  const k = key(userId, url, selector);
+  const k = key(userId, url, selector, condition);
   const entry = previews.get(k);
   if (!entry) return null;
   previews.delete(k);
