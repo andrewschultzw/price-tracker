@@ -10,7 +10,7 @@
  * or only the time of the last pause's end.
  */
 import {
-  afterReading, afterTelling, belowLine, lineBelow, newReasons, samePrice, startingState,
+  afterComingBack, afterReading, afterRise, afterTelling, belowLine, lineBelow, newReasons, samePrice, startingState,
   SMALLEST_DROP_PCT, TOLD_DAYS, type AlertRules, type BelowState, type NewReason, type RuleState,
 } from '../alerts/rules.js';
 import { adviceWindowStart, usualPriceOf } from '../ai/verdict.js';
@@ -26,6 +26,12 @@ interface Stored extends RuleState {
   reading: number;
   /** When the item was last resumed: a store's first reading after it isn't news. */
   resumedAt?: string;
+  /**
+   * By store id: the state when a store that gave the item its price was left
+   * out (pricesOf). Kept until it was read twice again: the first price it is
+   * back with can be a wrong high one.
+   */
+  away?: Record<string, RuleState>;
 }
 
 interface Item {
@@ -161,6 +167,7 @@ export function setAlertRules(trackerId: number, change: { below_usual_pct?: num
     if (!isOn(rules)) save(trackerId, item.resumedAt ? { resumedAt: item.resumedAt } : null);
     else save(trackerId, {
       ...(item.stored ?? now), // the other rule goes on from where it was
+      away: undefined, // from before the change: a store that is back starts from its own last price
       ...(otherDrop ? { known: now.known } : {}),
       ...(otherPct ? { below: now.below, passedAt: now.passedAt } : {}),
     });
@@ -205,7 +212,7 @@ export function newsUnderRules(r: CheckedPrice): NewReason[] {
   }
   const seen: Stored = { ...stored, reading: r.readingId };
   if (!r.counts || r.held || r.price <= 0 || r.currency !== currency) {
-    save(r.trackerId, seen);
+    save(r.trackerId, r.counts && r.held ? withoutStore(seen, r, item) : seen);
     return [];
   }
   const before = getDb().prepare(`
@@ -213,14 +220,19 @@ export function newsUnderRules(r: CheckedPrice): NewReason[] {
     WHERE p.tracker_url_id = ? AND p.id < ? AND p.currency = ? AND ${GOOD_READING} ORDER BY p.id DESC LIMIT 1
   `).get(r.trackerUrlId, r.readingId, currency) as { scraped_at: string; price: number } | undefined;
   const pricesBefore = pricesOfAll(r.trackerId, 2, currency, r.readingId);
-  if (before && pricesOf(r.trackerUrlId, 2, currency, r.readingId).length === 0) {
-    // This store was left out and is back, with the price it had: only less than that is a drop.
-    seen.known = Math.min(seen.known ?? before.price, before.price);
-    pricesBefore.push(before.price);
-  }
   const usual = usualOf(r.trackerId, rules.belowUsualPct);
   const itemPrice = priceOf(r.trackerId, currency);
-  const state = afterReading(seen, {
+  const { [r.trackerUrlId]: noted, ...away } = seen.away ?? {};
+  const isBack = before !== undefined && pricesOf(r.trackerUrlId, 1, currency, r.readingId).length === 0;
+  let was: RuleState = seen;
+  if (isBack || noted) {
+    // Without a note (it wasn't the cheapest then, say), only less than its own last price is a drop.
+    const then = noted ?? { known: before!.price, below: 'ready', passedAt: null };
+    was = afterComingBack(seen, then, r.price, r.price === itemPrice && belowLine(r.price, usual, rules.belowUsualPct));
+    seen.away = isBack ? { ...away, [r.trackerUrlId]: then } : away;
+    if (isBack) pricesBefore.push(before.price);
+  }
+  const state = afterReading(was, {
     price: r.price,
     itemPrice,
     startsOver: r.startsOver || before === undefined || (stored.resumedAt !== undefined && before.scraped_at <= stored.resumedAt),
@@ -235,6 +247,27 @@ export function newsUnderRules(r: CheckedPrice): NewReason[] {
   const news = newReasons(state, r.price, rules, usual, currency, () => toldBefore(r.trackerId, r.price, currency));
   save(r.trackerId, { ...seen, ...news.state });
   return news.reasons;
+}
+
+/** What is kept after a doubted reading: a second one in a row leaves its store out (pricesOf). */
+function withoutStore(seen: Stored, r: CheckedPrice, { rules, currency }: Item): Stored {
+  const [last] = pricesOf(r.trackerUrlId, 1, currency, r.readingId);
+  if (last === undefined || pricesOf(r.trackerUrlId, 1, currency).length > 0) return seen;
+  const { [r.trackerUrlId]: _old, ...away } = seen.away ?? {};
+  if (last === lowest(pricesOfAll(r.trackerId, 1, currency, r.readingId))) {
+    away[r.trackerUrlId] = { known: seen.known, below: seen.below, passedAt: seen.passedAt };
+  }
+  return { ...seen, ...risen(seen, r.trackerId, rules, currency), away };
+}
+
+/** The state once a store no longer sets the item's price: what the others ask may be more. */
+function risen(state: RuleState, trackerId: number, rules: AlertRules, currency: string): RuleState {
+  const { known, below, passedAt } = state;
+  return afterRise({ known, below, passedAt }, {
+    itemPrice: priceOf(trackerId, currency),
+    floor: floorOf(trackerId, currency),
+    usual: usualOf(trackerId, rules.belowUsualPct),
+  }, rules.belowUsualPct);
 }
 
 /**

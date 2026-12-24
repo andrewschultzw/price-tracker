@@ -195,8 +195,8 @@ describe('any drop', () => {
     // Twice: the second one is past the wait for a possible misread.
     for (let i = 0; i < 2; i++) expect(await said(20, undefined, { strategy: 'css-patterns' })).toBeNull();
     expect(db().prepare('SELECT source FROM price_history ORDER BY id DESC LIMIT 1').pluck().get()).toBe('css-patterns-held');
-    const { reading: _a, ...was } = JSON.parse(before);
-    const { reading: _b, ...is } = JSON.parse(db().prepare('SELECT rule_state FROM trackers').pluck().get() as string);
+    const { reading: _a, away: _c, ...was } = JSON.parse(before);
+    const { reading: _b, away: _d, ...is } = JSON.parse(db().prepare('SELECT rule_state FROM trackers').pluck().get() as string);
     expect(is).toEqual(was);
     expect(await said(43)).toContain('from $45.00 to $43.00');
   });
@@ -281,6 +281,20 @@ describe('X% below its usual price', () => {
   it('a possible misread neither counts as crossing the line nor hides the next real one', async () => {
     expect([await said(4.5), await said(45)]).toEqual([null, null]);
     expect(await said(38)).toContain('16% below its usual $45.00');
+  });
+
+  it.each([
+    ['two misreads in a row', [20, 4.5, 40]],
+    ['a misread and then a few cents less', [4.5, 39.9]],
+    ['a misread, and a few cents less twice', [4.5, 39.9, 4.5, 39.8]],
+  ])('after the line has passed the price, %s are no drop', async (_, prices) => {
+    await said(40);
+    db().prepare('UPDATE price_history SET price = 50 WHERE price = 45').run();
+    expect(await said(40)).toBeNull();
+    for (const p of prices) expect(await said(p)).toBeNull();
+    expect(alertRulesView(item, 50)!.below_usual_state).toBe('passed');
+    // Small steps add up, from the price where the line passed it.
+    expect(await said(39.6)).toContain('21% below its usual $50.00');
   });
 
   it('crossed during a cooldown: sent after it', async () => {
@@ -432,7 +446,7 @@ describe('several stores', () => {
 
   it("a store's price that the app doubts does not silence the others", async () => {
     for (let i = 0; i < 2; i++) expect(await said(20, undefined, { strategy: 'css-patterns' })).toBeNull();
-    expect(await said(40, other)).toContain('Dropped from $45.00 to $40.00');
+    expect(await said(40, other)).toContain('Dropped from $50.00 to $40.00');
   });
 
   it("a store whose page the app keeps doubting is left out, and comes back with the price it had", async () => {
@@ -450,6 +464,73 @@ describe('several stores', () => {
     await doubted();
     await said(50, other);
     expect(await said(43)).toContain('Dropped from $45.00 to $43.00');
+  });
+
+  describe('a store that is left out and comes back', () => {
+    const doubted = async (store?: number) => {
+      for (let i = 0; i < 2; i++) expect(await said(150, store, { strategy: 'css-patterns' })).toBeNull();
+    };
+    beforeEach(() => rules(null, true));
+
+    it('a drop that was not sent before it is still news after it', async () => {
+      cooldown(72);
+      expect(await said(43)).toContain('from $45.00 to $43.00');
+      expect(await said(38)).toBeNull();
+      await doubted();
+      wait(4);
+      expect(await said(38)).toContain('Dropped from $43.00 to $38.00');
+    });
+
+    it('so is one that waited as a possible misread, under both rules', async () => {
+      rules(15, true);
+      expect(await said(20)).toBeNull();
+      await doubted();
+      for (let i = 0; i < 2; i++) await said(60, other); // above the line meanwhile
+      expect(await said(20)).toBeNull();
+      expect(await said(20)).toMatch(/56% below its usual \$45\.00\. Also: dropped from \$45\.00 to \$20\.00/);
+    });
+
+    it('what its owner was told before it is not news again', async () => {
+      rules(15, false);
+      expect(await said(36)).not.toBeNull();
+      wait(31);
+      await doubted();
+      for (let i = 0; i < 2; i++) await said(60, other);
+      expect(await said(35)).toBeNull();
+      expect(alertRulesView(item, 45)!.below_usual_state).toBe('told');
+    });
+
+    it("back at a higher price, it does not hide another store's drop", async () => {
+      await doubted();
+      for (let i = 0; i < 2; i++) await said(60, other);
+      expect(await said(70)).toBeNull();
+      expect(await said(50, other)).toContain('Dropped from $60.00 to $50.00');
+    });
+
+    it('back with one wrong high price, its old price is no drop', async () => {
+      for (const high of [70, 50]) {
+        await doubted();
+        for (let i = 0; i < 2; i++) await said(60, other);
+        expect([await said(high), await said(45), await said(45)]).toEqual([null, null, null]);
+      }
+    });
+
+    it("another store's first drop right after it is sent", async () => {
+      for (let i = 0; i < 2; i++) await said(60, other);
+      await doubted();
+      expect(await said(50, other)).toContain('Dropped from $60.00 to $50.00');
+    });
+
+    it('a rule switched on meanwhile says nothing about the price it comes back with', async () => {
+      rules(null, false);
+      for (let i = 0; i < 2; i++) await said(60, other);
+      await doubted();
+      rules(15, true);
+      expect([await said(45), await said(45)]).toEqual([null, null]);
+      await doubted();
+      rules(20, true);
+      expect([await said(45), await said(44)].map(m => m !== null)).toEqual([false, true]);
+    });
   });
 
   it('a store that moved to another currency no longer sets the price', async () => {
@@ -697,40 +778,59 @@ describe('against a separate model, over random readings', () => {
     let base = 45;
     let line: 'above' | 'due' | 'known' | number = 'above'; // a number: the line passed the price there
     let rose: number | null = null; // due, but at this price nothing had crossed
+    // As it was when a store was left out, until that store was read twice again.
+    const aside: Record<number, { base: number; line: typeof line; rose: number | null }> = {};
     const doubts: Record<number, number> = {}; // doubted readings in a row
     const counting = () => Object.fromEntries(Object.entries(past).filter(([s]) => (doubts[Number(s)] ?? 0) < 2));
     const low = (of: Record<number, number[]>) => Math.min(...Object.values(of).flatMap(p => p.slice(-2)));
     const step = (from: number) => Math.max(0.25, from / 100) - 1e-9;
+    const cost = () => Math.min(...Object.values(counting()).map(p => p[p.length - 1]));
+    const lineAt = () => (pct === null ? -1 : (usualPriceOf(getDailyLows([item]).get(item)!, Date.now())! * (100 - pct)) / 100 + 1e-9);
+    const goesUp = (at: number) => {
+      if (Object.keys(counting()).length === 0) return;
+      base = Math.max(base, low(counting()));
+      if (low(counting()) > at) [line, rose] = ['above', null];
+      if (line === 'due' && cost() > at) rose = cost();
+    };
 
     for (let i = 0; i < 40; i++) {
       const store = pick(stores());
       while (next() < 0.15) {
         expect(await said(16, store, { strategy: 'css-patterns' })).toBeNull();
+        const cost1 = cost();
         doubts[store] = (doubts[store] ?? 0) + 1;
+        if (doubts[store] !== 2) continue;
+        delete aside[store];
+        if (past[store][past[store].length - 1] === cost1) aside[store] = { base, line, rose };
+        goesUp(lineAt());
       }
       const price = pick([45, 45, 44.9, 44, 42, 40, 40, 38.25, 38, 36, 34, 50, 60]);
       const fails = next() < 0.15;
-      if (doubts[store] >= 2) base = Math.min(base, past[store][past[store].length - 1]);
-      const lowBefore = Math.min(low(counting()), doubts[store] >= 2 ? past[store][past[store].length - 1] : Infinity);
+      const last = past[store][past[store].length - 1];
+      const isBack = doubts[store] >= 2;
+      if (isBack) aside[store] ??= { base: last, line: 'above', rose: null };
+      const lowBefore = Math.min(low(counting()), isBack ? last : Infinity);
       doubts[store] = 0;
       past[store].push(price);
-      const lowNow = low(counting());
-      const costs = Math.min(...Object.values(counting()).map(p => p[p.length - 1]));
-      const isPrice = price === costs;
+      const isPrice = price === cost();
       down = new Set(fails ? ['ntfy'] : []);
       const got = await said(price, store);
-      const usual = usualPriceOf(getDailyLows([item]).get(item)!, Date.now())!;
-      const at = pct === null ? -1 : (usual * (100 - pct)) / 100 + 1e-9;
+      const at = lineAt();
 
-      base = Math.max(base, lowNow);
-      if (lowNow > at) [line, rose] = ['above', null];
-      if (line === 'due' && costs > at) rose = costs;
+      if (aside[store]) {
+        base = Math.min(base, Math.max(aside[store].base, price));
+        if (isPrice && price <= at && line !== 'known' && aside[store].line !== 'above') ({ line, rose } = aside[store]);
+        if (!isBack) delete aside[store];
+      }
+      goesUp(at);
       const why: string[] = [];
       if (isPrice) {
         if (price <= at) {
           if (line === 'above') line = price < lowBefore ? 'due' : price;
-          else if (typeof line === 'number' && line - price >= step(line)) [rose, line] = [line, 'due'];
-          else if (line === 'due' && rose !== null) [line, rose] = [price < rose ? 'due' : price, null];
+          else if (typeof line === 'number' || (line === 'due' && rose !== null)) {
+            const from: number = typeof line === 'number' ? line : rose!;
+            [line, rose] = from > at || from - price >= step(from) ? ['due', from] : [from, null];
+          }
           if (line === 'due') why.push('below its usual');
         }
         if (drop && base - price >= step(base)) {
