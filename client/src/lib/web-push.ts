@@ -1,5 +1,5 @@
 // client/src/lib/web-push.ts
-import { subscribeWebPush, listWebPushDevices, deleteWebPushDevice } from '../api';
+import { subscribeWebPush, listWebPushDevices, deleteWebPushDevice, testWebPushDevice } from '../api';
 import type { WebPushDevice } from '../types';
 
 export type SubscriptionState =
@@ -7,7 +7,8 @@ export type SubscriptionState =
   | 'permission-denied'
   | 'available'
   | 'enabled'
-  | 'ios-needs-pwa';
+  | 'ios-needs-pwa'
+  | 'ios-too-old';
 
 const VAPID_PUBLIC = import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined;
 
@@ -20,13 +21,16 @@ function urlBase64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
   return out;
 }
 
-function isIOSSafari(): boolean {
+/** An iPhone or iPad, in any browser. Newer iPads say they are a Mac; no Mac has a touch screen. */
+function isIOS(): boolean {
   const ua = navigator.userAgent;
-  return /iPhone|iPad/.test(ua) && /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS/.test(ua);
+  return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
 }
 
+/** Opened from its icon on the Home Screen (navigator.standalone is Safari's older name for it). */
 function isStandalone(): boolean {
-  return window.matchMedia('(display-mode: standalone)').matches;
+  return window.matchMedia('(display-mode: standalone)').matches
+    || (navigator as Navigator & { standalone?: boolean }).standalone === true;
 }
 
 export function registerSW(): void {
@@ -36,14 +40,14 @@ export function registerSW(): void {
 }
 
 export async function getSubscriptionState(): Promise<SubscriptionState> {
+  // First: an iPhone or iPad only has push in an app on the Home Screen, so
+  // in a tab the check below would say "unsupported" instead of how to get it.
+  if (isIOS() && !isStandalone()) return 'ios-needs-pwa';
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-    return 'unsupported';
+    return isIOS() ? 'ios-too-old' : 'unsupported';
   }
   if (Notification.permission === 'denied') {
     return 'permission-denied';
-  }
-  if (isIOSSafari() && !isStandalone()) {
-    return 'ios-needs-pwa';
   }
   const reg = await navigator.serviceWorker.ready;
   const sub = await reg.pushManager.getSubscription();
@@ -172,6 +176,17 @@ export async function unsubscribePush(opts: { timeoutMs?: number } = {}): Promis
     if (timer !== undefined) clearTimeout(timer);
   }
   try { localStorage.removeItem(DEVICE_ID_LS_KEY); } catch { /* localStorage unavailable — server row will be cleaned via 410 */ }
+}
+
+/** Send a test notification to this browser. Throws with what to tell the user when it can't be sent. */
+export async function testThisDevice(): Promise<void> {
+  const id = storedDeviceId();
+  const result = id === null ? null : await testWebPushDevice(id).catch(err => {
+    if ((err as { status?: number }).status === 404) return null; // removed, maybe from another device
+    throw err;
+  });
+  if (result === null) throw new Error('Notifications are no longer on for this device. Turn them on again.');
+  if (!result.success) throw new Error(result.error ?? 'The test could not be sent. Please try again later.');
 }
 
 export async function getDevices(): Promise<WebPushDevice[]> {

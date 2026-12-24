@@ -1,9 +1,10 @@
-import { Router, Request, Response } from 'express';
+import { Router, NextFunction, Request, Response } from 'express';
 import { getAllSettings, setSetting } from '../db/queries.js';
 import { testDiscordWebhook } from '../notifications/discord.js';
 import { testNtfyWebhook } from '../notifications/ntfy.js';
 import { testGenericWebhook } from '../notifications/webhook.js';
 import { testEmail } from '../notifications/email.js';
+import { testLimits } from '../notifications/test-limits.js';
 import { logger } from '../logger.js';
 import { asyncRoute } from '../lib/http-errors.js';
 import {
@@ -50,7 +51,11 @@ const RELEASE_VERSION_MAX = 20;
 // Basic email shape check. Not RFC 5322 strict — SMTP will reject
 // genuinely invalid addresses. We just want to catch obvious typos
 // client-side and stop empty-looking strings from hitting SMTP.
-const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+// A bare address only: the mail library also reads `any words<a@b.c>`, which
+// would put the user's own words in the To line of a mail sent from us.
+const EMAIL_RE = /^[^@\s<>()[\]"\\,:;]+@[^@\s<>()[\]"\\,:;]+\.[^@\s<>()[\]"\\,:;]+$/;
+const EMAIL_MAX = 254;
+const isBareEmail = (value: string): boolean => value.length <= EMAIL_MAX && EMAIL_RE.test(value);
 
 router.get('/', (req: Request, res: Response) => {
   const settings = getAllSettings(req.user!.userId);
@@ -90,7 +95,7 @@ router.put('/', asyncRoute(async (req: Request, res: Response) => {
     // Reject an obviously-malformed recipient rather than encrypting
     // garbage. Empty string is allowed — it's how the user clears the
     // setting.
-    if (key === 'email_recipient' && value !== '' && !EMAIL_RE.test(value)) {
+    if (key === 'email_recipient' && value !== '' && !isBareEmail(value)) {
       res.status(400).json({ error: 'Invalid email address' });
       return;
     }
@@ -173,17 +178,21 @@ router.post('/test-generic-webhook', asyncRoute(async (req: Request, res: Respon
   res.json({ success: result.ok, error: result.error });
 }));
 
-router.post('/test-email', asyncRoute(async (req: Request, res: Response) => {
+// The only route that sends a test email; it goes to an address the user
+// typed, so it is limited (notifications/test-limits.ts).
+router.post('/test-email', (req: Request, res: Response, next: NextFunction) => {
   const { recipient } = req.body;
   if (!recipient || typeof recipient !== 'string') {
     res.status(400).json({ error: 'Recipient email is required' });
     return;
   }
-  if (!EMAIL_RE.test(recipient)) {
+  if (!isBareEmail(recipient)) {
     res.status(400).json({ error: 'Invalid email address' });
     return;
   }
-  const result = await testEmail(recipient);
+  next();
+}, ...testLimits('email'), asyncRoute(async (req: Request, res: Response) => {
+  const result = await testEmail(req.body.recipient);
   res.json({ success: result.ok, error: result.error });
 }));
 

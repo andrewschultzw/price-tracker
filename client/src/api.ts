@@ -604,6 +604,11 @@ export function deleteWebPushDevice(id: number, signal?: AbortSignal): Promise<v
   return request<void>(`/web-push/subscriptions/${id}`, { method: 'DELETE', signal });
 }
 
+/** Send a test notification to one of the user's own devices. */
+export function testWebPushDevice(id: number): Promise<ChannelTestResult> {
+  return request<ChannelTestResult>(`/web-push/subscriptions/${id}/test`, { method: 'POST' });
+}
+
 // === API Tokens (Connected Apps) ===
 
 export interface ApiTokenSummary {
