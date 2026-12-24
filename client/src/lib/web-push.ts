@@ -22,7 +22,7 @@ function urlBase64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
 }
 
 /** An iPhone or iPad, in any browser. Newer iPads say they are a Mac; no Mac has a touch screen. */
-function isIOS(): boolean {
+export function isIOS(): boolean {
   const ua = navigator.userAgent;
   return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
 }
@@ -33,6 +33,25 @@ function isStandalone(): boolean {
     || (navigator as Navigator & { standalone?: boolean }).standalone === true;
 }
 
+/** What to call the device in a sentence. */
+export function deviceWord(): 'phone' | 'tablet' | 'computer' {
+  const ua = navigator.userAgent;
+  if (/iPhone|iPod/.test(ua) || (/Android/.test(ua) && /Mobile/.test(ua))) return 'phone';
+  return isIOS() || /Android/.test(ua) ? 'tablet' : 'computer';
+}
+
+/** Whether this browser could have push at all, before asking for permission. */
+export function pushSupport(): 'ok' | 'unsupported' | 'ios-needs-pwa' | 'ios-too-old' {
+  // First: an iPhone or iPad only has push in an app on the Home Screen, so
+  // in a tab the check below would say "unsupported" instead of how to get it.
+  if (isIOS() && !isStandalone()) return 'ios-needs-pwa';
+  if ('serviceWorker' in navigator && 'PushManager' in window) return 'ok';
+  return isIOS() ? 'ios-too-old' : 'unsupported';
+}
+
+/** Whether this build can turn push on: it needs the server's public push key. */
+export const buildHasPushKey = (): boolean => !!VAPID_PUBLIC;
+
 export function registerSW(): void {
   if (!('serviceWorker' in navigator)) return;
   navigator.serviceWorker.register('/sw.js', { scope: '/' })
@@ -40,12 +59,8 @@ export function registerSW(): void {
 }
 
 export async function getSubscriptionState(): Promise<SubscriptionState> {
-  // First: an iPhone or iPad only has push in an app on the Home Screen, so
-  // in a tab the check below would say "unsupported" instead of how to get it.
-  if (isIOS() && !isStandalone()) return 'ios-needs-pwa';
-  if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-    return isIOS() ? 'ios-too-old' : 'unsupported';
-  }
+  const support = pushSupport();
+  if (support !== 'ok') return support;
   if (Notification.permission === 'denied') {
     return 'permission-denied';
   }
@@ -59,6 +74,20 @@ export async function getSubscriptionState(): Promise<SubscriptionState> {
 // eagerly instead of waiting for natural 410 cleanup on the next alert.
 const DEVICE_ID_LS_KEY = 'price-tracker:web-push-device-id';
 
+/** How long turning push on waits for the service worker, which never gets ready if it couldn't be installed. */
+export const SERVICE_WORKER_TIMEOUT_MS = 10_000;
+
+function serviceWorkerReady(): Promise<ServiceWorkerRegistration> {
+  let timer: ReturnType<typeof setTimeout>;
+  const tooLong = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("Notifications couldn't be set up in this browser. Reload the page, then try again.")),
+      SERVICE_WORKER_TIMEOUT_MS,
+    );
+  });
+  return Promise.race([navigator.serviceWorker.ready, tooLong]).finally(() => clearTimeout(timer));
+}
+
 export async function subscribePush(): Promise<WebPushDevice> {
   if (!VAPID_PUBLIC) {
     console.error('VITE_VAPID_PUBLIC_KEY is not set: this build has no push key');
@@ -68,7 +97,7 @@ export async function subscribePush(): Promise<WebPushDevice> {
   if (permission !== 'granted') {
     throw new Error('Your browser is blocking notifications from this site. Allow them in its settings, then try again.');
   }
-  const reg = await navigator.serviceWorker.ready;
+  const reg = await serviceWorkerReady();
   const sub = await reg.pushManager.subscribe({
     userVisibleOnly: true,
     applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC),
@@ -94,7 +123,8 @@ async function browserSubscription(): Promise<PushSubscription | null> {
   return reg ? reg.pushManager.getSubscription() : null;
 }
 
-function storedDeviceId(): number | null {
+/** The id push was turned on under in this browser, or null if it wasn't. */
+export function storedDeviceId(): number | null {
   try {
     const cached = localStorage.getItem(DEVICE_ID_LS_KEY);
     const id = cached === null ? NaN : Number(cached);

@@ -457,6 +457,10 @@ export const getSettings = () => request<Record<string, string>>('/settings');
 export const updateSettings = (data: Record<string, string>) =>
   request<Record<string, string>>('/settings', { method: 'PUT', body: JSON.stringify(data) });
 
+/** Which kinds of alert the server can send, and the address its mail comes from. */
+export interface AlertChoices { email: boolean; push: boolean; email_from: string | null }
+export const getAlertChoices = () => request<AlertChoices>('/settings/alert-choices');
+
 // Release notes for the What's new card (signed in). Notes are plain text.
 export interface LatestRelease { version: string; notes: string[] }
 export const getLatestRelease = () => request<LatestRelease>('/releases/latest');

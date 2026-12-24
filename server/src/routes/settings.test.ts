@@ -1,9 +1,10 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import Database from 'better-sqlite3';
 import { randomBytes } from 'crypto';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import request from 'supertest';
+import { config } from '../config.js';
 import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
@@ -61,5 +62,40 @@ describe('PUT /api/settings last_seen_release', () => {
     await put({ last_seen_release: 'v26.12.15' });
     expect((await put({ last_seen_release: 'nope' })).status).toBe(400);
     expect(getSetting('last_seen_release', userId)).toBe('v26.12.15');
+  });
+});
+
+describe('GET /api/settings/alert-choices', () => {
+  const mail = { smtpHost: 'mail.example.test', smtpPort: 587, smtpUser: 'u', smtpPass: 'secret-p', smtpFrom: 'Price Tracker <alerts@example.test>' };
+  const push = { webPushVapidPublic: 'pub', webPushVapidPrivate: 'secret-v', webPushSubject: 'mailto:test@example.test' };
+  const before = { ...config };
+  afterEach(() => { Object.assign(config, before); });
+  const get = () => request(makeApp()).get('/api/settings/alert-choices').set('Cookie', cookie);
+
+  it('says what the server can send and the bare address mail comes from, nothing else', async () => {
+    Object.assign(config, mail, push);
+    expect((await get()).body).toEqual({ email: true, push: true, email_from: 'alerts@example.test' });
+    Object.assign(config, { smtpFrom: 'alerts@example.test' });
+    expect((await get()).body.email_from).toBe('alerts@example.test');
+  });
+
+  it('a missing setting turns that choice off, and only that one', async () => {
+    Object.assign(config, mail, push, { smtpPass: '' });
+    expect((await get()).body).toEqual({ email: false, push: true, email_from: null });
+    Object.assign(config, mail, push, { webPushVapidPrivate: '' });
+    expect((await get()).body).toEqual({ email: true, push: false, email_from: 'alerts@example.test' });
+  });
+
+  it('is only for someone signed in', async () => {
+    expect((await request(makeApp()).get('/api/settings/alert-choices')).status).toBe(401);
+  });
+});
+
+describe('PUT /api/settings alert_card_answered', () => {
+  it('is kept, for this user only, and takes nothing but true', async () => {
+    expect((await put({ alert_card_answered: 'maybe' })).status).toBe(400);
+    expect(getSetting('alert_card_answered', userId)).toBeUndefined();
+    expect((await put({ alert_card_answered: 'true' })).body.alert_card_answered).toBe('true');
+    expect(getSetting('alert_card_answered', userId + 1)).toBeUndefined();
   });
 });

@@ -8,6 +8,7 @@ import TrackerDetail from './TrackerDetail';
 // The item page: the price and the advice first, rarely used tools last and
 // closed. Made-up data only.
 vi.mock('../api');
+vi.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 1, email: 'dana@household.example' } }) }));
 vi.mock('../components/PriceChart', () => ({ default: () => <div>the chart</div> }));
 
 const KETTLE = {
@@ -60,6 +61,35 @@ async function show(tracker: Partial<Tracker> = {}) {
   await screen.findByRole('heading', { name: 'Made-up kettle' });
 }
 const tools = () => document.getElementById('more-tools') as HTMLDetailsElement;
+
+describe('alerts not set up', () => {
+  beforeEach(() => {
+    vi.mocked(api.getSettings).mockResolvedValue({});
+    vi.mocked(api.listWebPushDevices).mockResolvedValue([]);
+    vi.mocked(api.getAlertChoices).mockResolvedValue({ email: true, push: false, email_from: null });
+    vi.mocked(api.updateSettings).mockResolvedValue({});
+  });
+  const off = () => screen.queryByText(/Alerts are off\./);
+
+  it('asks once above the price; "Not now" leaves one plain line', async () => {
+    await show();
+    const question = await screen.findByRole('heading', { name: 'Want to hear when the price drops?' });
+    expect(question.compareDocumentPosition(screen.getByText('Good price')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(off()).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
+    await waitFor(() => expect(off()).toBeInTheDocument());
+    expect(question).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Turn on' })).toHaveAttribute('href', '/settings');
+  });
+
+  it('with alerts of any kind, neither', async () => {
+    vi.mocked(api.getSettings).mockResolvedValue({ ntfy_url: 'https://ntfy.example/x' });
+    await show();
+    await waitFor(() => expect(api.getSettings).toHaveBeenCalled());
+    expect(screen.queryByRole('heading', { name: 'Want to hear when the price drops?' })).toBeNull();
+    expect(off()).toBeNull();
+  });
+});
 
 describe('the order of the page', () => {
   it('price and advice, chart, stores, alerts and target, then More tools, closed', async () => {

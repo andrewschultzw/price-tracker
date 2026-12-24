@@ -1,5 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { getSubscriptionState } from './web-push'
+import { deviceWord, getSubscriptionState, SERVICE_WORKER_TIMEOUT_MS, subscribePush } from './web-push'
+
+// Read when web-push.ts loads, so set before the imports.
+vi.hoisted(() => { vi.stubEnv('VITE_VAPID_PUBLIC_KEY', 'AAAA') })
 
 // Which answer each device gets, by what its browser says it is and has.
 
@@ -35,6 +38,35 @@ const clear = () => {
 }
 beforeEach(clear)
 afterEach(clear)
+
+it.each([
+  ['phone', UA.iphoneSafari, 5],
+  ['phone', UA.androidChrome, 5],
+  ['tablet', UA.macSafari, 5],
+  ['tablet', UA.androidChrome.replace(' Mobile', ''), 5],
+  ['computer', UA.macSafari, 0],
+] as const)('calls it a %s: %s, touch points %i', (word, ua, touch) => {
+  device({ ua, touch })
+  expect(deviceWord()).toBe(word)
+})
+
+describe('subscribePush', () => {
+  it('asks for permission before anything else, and gives up on a service worker that never gets ready', async () => {
+    vi.useFakeTimers()
+    try {
+      device({ ua: UA.androidChrome, push: true })
+      const requestPermission = vi.fn(async () => 'granted')
+      Object.defineProperty(window, 'Notification', { configurable: true, value: { permission: 'default', requestPermission } })
+      Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { ready: new Promise(() => {}) } })
+      const failed = expect(subscribePush()).rejects.toThrow("Notifications couldn't be set up in this browser.")
+      expect(requestPermission).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(SERVICE_WORKER_TIMEOUT_MS)
+      await failed
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
 
 describe('getSubscriptionState', () => {
   it.each([

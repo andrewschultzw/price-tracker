@@ -5,6 +5,7 @@ import { testNtfyWebhook } from '../notifications/ntfy.js';
 import { testGenericWebhook } from '../notifications/webhook.js';
 import { testEmail } from '../notifications/email.js';
 import { testLimits } from '../notifications/test-limits.js';
+import { config, isEmailConfigured, isWebPushConfigured } from '../config.js';
 import { logger } from '../logger.js';
 import { asyncRoute } from '../lib/http-errors.js';
 import {
@@ -42,6 +43,9 @@ const ALLOWED_SETTING_KEYS = new Set([
   'digest_always',
   // The release whose "What's new" card the user has dismissed.
   'last_seen_release',
+  // 'true' once the user has answered the "Want to hear when the price
+  // drops?" card, either way: it is never shown again.
+  'alert_card_answered',
 ]);
 
 // A release version (vYY.MM.DD, plus .N for later releases that day) or "dev".
@@ -60,6 +64,17 @@ const isBareEmail = (value: string): boolean => value.length <= EMAIL_MAX && EMA
 router.get('/', (req: Request, res: Response) => {
   const settings = getAllSettings(req.user!.userId);
   res.json(settings);
+});
+
+// Which kinds of alert this server can send, for the card that offers them,
+// and the address its mail comes from (every mail shows it), to look for in spam.
+router.get('/alert-choices', (_req: Request, res: Response) => {
+  const email = isEmailConfigured();
+  res.json({
+    email,
+    push: isWebPushConfigured(),
+    email_from: email ? config.smtpFrom.replace(/^.*<([^<>]+)>\s*$/, '$1') : null,
+  });
 });
 
 // Settings that are URLs we send to.
@@ -135,6 +150,10 @@ router.put('/', asyncRoute(async (req: Request, res: Response) => {
         res.status(400).json({ error: `Invalid confidence level for ${key} — must be 'LOW', 'MEDIUM', or 'HIGH'` });
         return;
       }
+    }
+    if (key === 'alert_card_answered' && value !== '' && value !== 'true') {
+      res.status(400).json({ error: "alert_card_answered must be 'true'" });
+      return;
     }
     if (key === 'last_seen_release'
       && (value.length > RELEASE_VERSION_MAX || (value !== 'dev' && !RELEASE_VERSION_RE.test(value)))) {
