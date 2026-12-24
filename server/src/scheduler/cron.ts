@@ -30,6 +30,9 @@ import {
   type LowTier,
 } from '../stats/price-stats.js';
 import type { Tracker, TrackerUrl } from '../db/queries.js';
+import { newsUnderRules, tellingRules } from '../db/alert-rules.js';
+import type { NewReason } from '../alerts/rules.js';
+import { combineReasons, isNewerRule } from '../notifications/alert-reason.js';
 import { keepProjectsQuiet } from '../db/condition-changes.js';
 import { FAILED_BY_HAND_NOTE, storeCounts } from '../db/counting.js';
 import { extractPrice } from '../scraper/extractor.js';
@@ -347,6 +350,12 @@ export interface LowAlert {
   context: string;
 }
 
+/** What is news under the newer rules (alerts/rules.ts), and whether nothing else is: no target, record low or restock. */
+interface NewerRules {
+  news: NewReason[];
+  only: boolean;
+}
+
 /**
  * Fire price alerts for every enabled channel that isn't currently in
  * cooldown for this (tracker, seller, channel). Cooldown duration is
@@ -368,9 +377,10 @@ function firePriceAlerts(
   held: boolean,
   // The price's store's currency (lib/currency.ts): every channel's amounts.
   currency: string,
+  newer: NewerRules,
 ): Promise<string[]> {
   return withEgressPolicy(policyForUser(alertTracker.user_id), () =>
-    firePriceAlertsForOwner(alertTracker, currentPrice, channels, seller, bypassCooldown, low, held, currency));
+    firePriceAlertsForOwner(alertTracker, currentPrice, channels, seller, bypassCooldown, low, held, currency, newer));
 }
 
 async function firePriceAlertsForOwner(
@@ -382,6 +392,7 @@ async function firePriceAlertsForOwner(
   low: LowAlert | null,
   held: boolean,
   currency: string,
+  newer: NewerRules,
 ): Promise<string[]> {
   // Buy-on-trigger: an eligible armed tracker arms a purchase instead of a
   // price alert. Returning [] means the caller's addNotification loop records
@@ -440,6 +451,16 @@ async function firePriceAlertsForOwner(
     aiCommentary = null;
   }
 
+  // One line for every reason. If a newer rule leads, a target that isn't
+  // reached stays out of what a person reads (the webhook still names it).
+  const why = combineReasons(low, newer.news);
+  const target = alertTracker.threshold_price;
+  const shownTracker = { ...alertTracker };
+  if (why && isNewerRule(why.tier) && target && currentPrice > target) shownTracker.threshold_price = null;
+  // Their reasons name the price they go by. The one before this check can be
+  // another, and a message shows only one of the two.
+  if (newer.news.length > 0) shownTracker.last_price = null;
+
   // The "winning URL" for the alert is `seller` itself — checkTrackerUrl
   // operates per-seller, so each invocation of firePriceAlerts already has
   // the per-seller row whose price is being announced. Pass its condition
@@ -476,7 +497,7 @@ async function firePriceAlertsForOwner(
     if (!bypassCooldown) {
       const cooldownHours = getCooldownHoursForChannel(userId, name);
       if (cooldownHours > 0) {
-        const last = getLastNotificationForSellerChannel(alertTracker.id, seller.id, name);
+        const last = getLastNotificationForSellerChannel(alertTracker.id, seller.id, name, !newer.only);
         if (last) {
           const cooldownMs = cooldownHours * 60 * 60 * 1000;
           const elapsed = Date.now() - new Date(last.sent_at + 'Z').getTime();
@@ -502,13 +523,13 @@ async function firePriceAlertsForOwner(
     let promise: Promise<boolean>;
     switch (name) {
       case 'discord':
-        promise = sendDiscordPriceAlert(alertTracker, currentPrice, channels.discord!, aiCommentary, shownConfidence, sellerCondition, low, currency, held);
+        promise = sendDiscordPriceAlert(shownTracker, currentPrice, channels.discord!, aiCommentary, shownConfidence, sellerCondition, why, currency, held);
         break;
       case 'ntfy':
-        promise = sendNtfyPriceAlert(alertTracker, currentPrice, channels.ntfy!, channels.ntfyToken, aiCommentary, shownConfidence, sellerCondition, low, currency, held);
+        promise = sendNtfyPriceAlert(shownTracker, currentPrice, channels.ntfy!, channels.ntfyToken, aiCommentary, shownConfidence, sellerCondition, why, currency, held);
         break;
       case 'webhook':
-        promise = sendGenericPriceAlert(alertTracker, currentPrice, channels.webhook!, aiCommentary, confidence, sellerCondition, low, currency, held);
+        promise = sendGenericPriceAlert(alertTracker, currentPrice, channels.webhook!, aiCommentary, confidence, sellerCondition, low, currency, held, newer.news);
         break;
       case 'email':
         // Queued, not sent: the outbox batches a user's alerts that land
@@ -521,18 +542,18 @@ async function firePriceAlertsForOwner(
           name: alertTracker.name,
           url: alertTracker.url,
           price: currentPrice,
-          oldPrice: seller.last_price ?? null,
-          thresholdPrice: alertTracker.threshold_price ?? null,
+          oldPrice: newer.news.length > 0 ? null : seller.last_price ?? null,
+          thresholdPrice: shownTracker.threshold_price ?? null,
           aiCommentary,
           confidence: shownConfidence,
           condition: sellerCondition ?? null,
-          low,
+          low: why,
           currency,
           held,
         }));
         break;
       case 'web_push':
-        promise = sendWebPushPriceAlert(alertTracker, currentPrice, userId, aiCommentary, shownConfidence, sellerCondition, low, currency, held);
+        promise = sendWebPushPriceAlert(shownTracker, currentPrice, userId, aiCommentary, shownConfidence, sellerCondition, why, currency, held);
         break;
     }
     tasks.push({ name, promise });
@@ -777,13 +798,21 @@ export async function checkTrackerUrl(
       // the first one read under the new label takes its place.
       const quiet = nowSeller.quiet_price ?? null;
       const firstSinceRelabel = quiet !== null && !relabelledMeanwhile && nowSeller.availability === 'unknown';
+      // A possible misread is confirmed by the next low read. A newer alert
+      // rule makes far more prices wait like that, so on its items one that is
+      // far below even the price that waits confirms nothing: it waits itself.
+      const hadPending = seller.pending_confirmation_at !== null;
+      const confirms = hadPending && !(
+        (tracker.below_usual_pct !== null || tracker.any_drop === 1) && seller.pending_confirmation_price !== null
+        && isPlausibilityGuardSuspicious(result.price, [seller.pending_confirmation_price], config.plausibilityGuardDropThreshold)
+      );
       let quietNow = quiet;
       if (quiet !== null && !relabelledMeanwhile) {
         quietNow = firstSinceRelabel || otherOfferBefore ? result.price : quietAfter(quiet, result.price, {
           target: nowTracker.threshold_price,
           restocked: counts && seller.availability === 'out_of_stock',
           priorPrices: getRecentSuccessfulPricesForSeller(seller.id, PLAUSIBILITY_GUARD_MEDIAN_WINDOW - 1),
-          confirming: seller.pending_confirmation_at !== null,
+          confirming: confirms,
         });
       }
       // Below the mark isn't seen before, even while the mark is kept: the
@@ -792,7 +821,7 @@ export async function checkTrackerUrl(
       if (alreadySeen) {
         logger.info({ trackerId: tracker.id, trackerUrlId: seller.id, price: result.price, quiet: quietNow }, 'Price already seen when this store started to count; not announced');
       }
-      addPriceRecord(tracker.id, result.price, currency, seller.id, source, pageKey);
+      const reading = addPriceRecord(tracker.id, result.price, currency, seller.id, source, pageKey);
 
       // A successfully priced page is an in-stock signal (phase 4). The
       // prior state decides whether this scrape is a restock transition;
@@ -844,6 +873,21 @@ export async function checkTrackerUrl(
 
       if (firstSinceRelabel || relabelledMeanwhile) keepProjectsQuiet(tracker.id, () => refreshTrackerAggregates(tracker.id));
       else refreshTrackerAggregates(tracker.id);
+
+      // What the newer rules make of it. Before anything is awaited, so that
+      // the item's other stores' checks can't come in between.
+      const news = newsUnderRules({
+        trackerId: tracker.id,
+        trackerUrlId: seller.id,
+        readingId: reading.id,
+        price: result.price,
+        currency,
+        counts,
+        held,
+        startsOver: firstSinceRelabel || otherOfferBefore,
+        quiet: alreadySeen || otherOfferBefore,
+      });
+      const alerted = { trackerId: tracker.id, price: result.price, currency, held, news };
 
       // Project basket re-eval — fire-and-forget for every active project
       // containing this tracker. Independent of AI flag.
@@ -926,15 +970,16 @@ export async function checkTrackerUrl(
             context: `Back in stock at ${formatMoney(result.price, currency)}${targetNote}`,
           };
           await deliver(
-            () => firePriceAlerts(restockTracker, result.price, channels, seller, manual, restockInfo, held, currency),
+            () => tellingRules(alerted, () => firePriceAlerts(restockTracker, result.price, channels, seller, manual, restockInfo, held, currency, { news, only: false })),
             sentChannels => {
               for (const channel of sentChannels) {
-                addNotification(tracker.id, result.price, tracker.threshold_price ?? 0, channel, seller.id, 'back_in_stock', pageKey, source);
+                addNotification(tracker.id, result.price, tracker.threshold_price ?? 0, channel, seller.id, 'back_in_stock', pageKey, source, { news, only: false });
               }
             },
           );
         }
-      } else if (thresholdHit || low) {
+      } else if (thresholdHit || low || news.length > 0) {
+        const newer = { news, only: !thresholdHit && !low };
         if (!hasAnyChannel(channels)) {
           logger.warn(
             {
@@ -945,7 +990,7 @@ export async function checkTrackerUrl(
               currentPrice: result.price,
               thresholdPrice: tracker.threshold_price,
             },
-            'Seller price is at/below threshold but no notification channels are configured — alert skipped',
+            'Seller price is worth an alert but no notification channels are configured — alert skipped',
           );
         } else {
           // Cooldown is per-(tracker, seller, channel): "don't spam the
@@ -970,31 +1015,31 @@ export async function checkTrackerUrl(
             config.plausibilityGuardDropThreshold,
           );
 
-          const hadPending = seller.pending_confirmation_at !== null;
-
           const fireThresholdAlert = () => deliver(
-            () => firePriceAlerts(buildAlertTracker(tracker, seller, result.price), result.price, channels, seller, manual, low, held, currency),
+            () => tellingRules(alerted, () => firePriceAlerts(buildAlertTracker(tracker, seller, result.price), result.price, channels, seller, manual, low, held, currency, newer)),
             sentChannels => {
               for (const channel of sentChannels) {
                 // threshold_price 0 = "no threshold" (column is NOT NULL);
                 // alert_type records why this alert fired. A hit that is ALSO
                 // a record low stays 'threshold' — the low context rides along
-                // in the message body.
+                // in the message body. One only for the newer rules is stored
+                // as such (addNotification).
                 addNotification(
                   tracker.id,
                   result.price,
                   tracker.threshold_price ?? 0,
                   channel,
                   seller.id,
-                  thresholdHit ? 'threshold' : low!.tier,
+                  thresholdHit ? 'threshold' : low?.tier,
                   pageKey,
                   source,
+                  newer,
                 );
               }
             },
           );
 
-          if (suspicious && !hadPending) {
+          if (suspicious && !confirms) {
             // First time we've seen this — record pending state and
             // suppress alert. Confirmation comes from the next
             // successful scrape (timed re-scrape, or the next regular
@@ -1018,7 +1063,7 @@ export async function checkTrackerUrl(
               'Suspicious price detected, awaiting confirmation',
             );
             scheduleConfirmationRescrape(seller.id);
-          } else if (suspicious && hadPending) {
+          } else if (suspicious) {
             // Two suspicious-and-below-threshold reads in a row.
             // Treat as confirmed; clear pending and fire alert.
             updateTrackerUrl(seller.id, {
@@ -1035,7 +1080,7 @@ export async function checkTrackerUrl(
               'Confirmation matched, firing alert',
             );
             await fireThresholdAlert();
-          } else if (!suspicious && hadPending) {
+          } else if (hadPending) {
             // Pending was set, but the new read is plausible. Either
             // (a) the new price is back to normal (transient anomaly,
             // discard alert) or (b) the new price is also low but

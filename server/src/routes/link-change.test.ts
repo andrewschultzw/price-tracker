@@ -222,6 +222,21 @@ describe('checking a new link', () => {
     expect(all()).toEqual(before);
   });
 
+  it('so is a short link that took the place of one with prices while its page was sold out', async () => {
+    const item = lamp();
+    const short = 'https://a.co/d/madeup1';
+    PAGES.set(short, { soldOut: true });
+    const [store] = await change(item, short);
+    expect(store.last_price).toBeNull();
+    getDb().prepare('UPDATE tracker_urls SET page_key = NULL').run();
+    const de = 'https://www.amazon.de/dp/B0MADEUP01';
+    PAGES.set(de, { price: 80 });
+    PAGES.set(NEW, { price: 90 });
+    const at = { id: item.id, store: store.id };
+    expect((await look(at, de)).body.code).toBe('other_currency');
+    expect((await look(at)).status).toBe(200);
+  });
+
   it('a page that is a store of the item under another label is not a duplicate', async () => {
     const item = lamp({ stores: [[OLD, 'new'], [NEW, 'refurb']] });
     expect((await look(item)).status).toBe(200);

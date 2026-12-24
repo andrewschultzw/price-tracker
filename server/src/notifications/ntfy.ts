@@ -4,6 +4,7 @@ import { logger } from '../logger.js';
 import { notifyFetch, sendFailureMessage } from '../net/egress.js';
 import { formatPriceWithCondition, memberPrice } from './condition-label.js';
 import { formatMoney } from '../lib/currency.js';
+import { reasonHeading } from './alert-reason.js';
 import { HELD_READ_LINE, HELD_READ_NTFY_PREFIX } from './held-read.js';
 
 function ntfyTitlePrefix(level: Confidence['level']): string {
@@ -143,8 +144,11 @@ export async function sendNtfyPriceAlert(
   }
 
   // formatPriceWithCondition tags non-'new' conditions: "Now $239 (Warehouse)".
+  // A record low can be above the target: then there is nothing saved on it.
+  const saved = tracker.threshold_price && currentPrice <= tracker.threshold_price
+    ? `, save ${formatMoney(tracker.threshold_price - currentPrice, currency)}` : '';
   const baseMessage = tracker.threshold_price
-    ? `Now ${formatPriceWithCondition(currentPrice, condition, currency)} (target ${formatMoney(tracker.threshold_price, currency)}, save ${formatMoney(tracker.threshold_price - currentPrice, currency)})`
+    ? `Now ${formatPriceWithCondition(currentPrice, condition, currency)} (target ${formatMoney(tracker.threshold_price, currency)}${saved})`
     : `Now ${formatPriceWithCondition(currentPrice, condition, currency)}`;
   const messageParts: string[] = held ? [HELD_READ_LINE, baseMessage] : [baseMessage];
   if (low) messageParts.push(`${low.tier === 'back_in_stock' ? '📦' : '📉'} ${low.context}`);
@@ -158,7 +162,7 @@ export async function sendNtfyPriceAlert(
   const result = await publish(target.base, {
     topic: target.topic,
     title: low && !tracker.threshold_price
-      ? `${titlePrefix}${low.tier === 'back_in_stock' ? 'Back in Stock' : 'Record Low'}: ${tracker.name}`
+      ? `${titlePrefix}${reasonHeading(low.tier)}: ${tracker.name}`
       : `${titlePrefix}Price Drop: ${tracker.name}`,
     message,
     priority: 4,

@@ -47,6 +47,13 @@ export function initializeSchema(): void {
       -- DEFAULT: an older build's INSERTs leave it NULL, and the next start
       -- of this one fills it in.
       count_all_conditions INTEGER CHECK(count_all_conditions IN (0,1)),
+      -- Two more alert rules (migration v50; alerts/rules.ts): tell the owner
+      -- at this many percent below the usual price, and at any drop. NULL
+      -- (or 0) = off. rule_state: what they go by between two checks
+      -- (db/alert-rules.ts).
+      below_usual_pct INTEGER,
+      any_drop INTEGER CHECK(any_drop IN (0,1)),
+      rule_state TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
@@ -194,7 +201,14 @@ export function initializeSchema(): void {
       key_rule INTEGER,
       -- The store's label when the alert was sent (migration v48). NULL on an
       -- older alert: the store's label now is shown, if it still exists.
-      condition TEXT
+      condition TEXT,
+      -- The newer rules the alert was sent for (migration v50), as JSON:
+      -- {"rules": ["below_usual", "any_drop"], "reason": why in words,
+      -- "only": 1 when there was no other reason (a target, a record low, a
+      -- restock), else 0}. NULL: not for these. One column on purpose: with
+      -- three, SQLite takes the rows for so wide that it stops using
+      -- idx_notifications_key_unchecked (migration v39).
+      newer_rules TEXT
     );
 
     CREATE INDEX IF NOT EXISTS idx_notifications_tracker_id ON notifications(tracker_id);

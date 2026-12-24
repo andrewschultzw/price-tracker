@@ -65,6 +65,18 @@ export function currencyFor(urlOrKey: string | null | undefined): string {
   return 'USD';
 }
 
+/**
+ * The smallest drop worth telling someone about, by currency: about a
+ * quarter of a dollar, in a step that is round there. Two decimals or none,
+ * as the currency has.
+ */
+const SMALLEST_DROPS: Record<string, number> = {
+  JPY: 25, MXN: 5, INR: 20, BRL: 1, SEK: 2, PLN: 1, AED: 1, SAR: 1, TRY: 10,
+};
+
+/** 0.25 (dollars, euros, pounds) unless listed. */
+export const smallestDrop = (currency: string): number => SMALLEST_DROPS[currency] ?? 0.25;
+
 const formatters = new Map<string, Intl.NumberFormat>();
 
 /**

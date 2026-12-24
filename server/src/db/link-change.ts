@@ -92,6 +92,22 @@ function keysOf(link: NewLink): string[] {
 /** The patient browser's stores are added next to the old one, unless this link had its place before. */
 const addedBeside = (link: NewLink, past: LinkPast): boolean => link.read === 'box' && !past.back;
 
+/**
+ * The currency a store's prices are in. A short link names no store until it
+ * is followed: then it is that of the newest price that stands behind it (its
+ * own, or one from a link it took the place of), or null when there is none.
+ */
+function currencyOf(store: TrackerUrl): string | null {
+  const named = !isShortLinkUrl(store.url) || (store.page_key && store.page_key !== normalizeTrackerUrl(store.url));
+  if (named) return currencyFor(store.page_key || store.url);
+  const newest = getDb().prepare(`
+    SELECT currency FROM price_history
+    WHERE tracker_url_id = @id OR replaced_link IN (SELECT id FROM replaced_links WHERE store_id = @id)
+    ORDER BY id DESC LIMIT 1
+  `).pluck().get({ id: store.id }) as string | undefined;
+  return newest ?? null;
+}
+
 /** Whether the link may take this store's place, and what its owner should know first. */
 export function checkLink(tracker: Tracker, trackerUrlId: number, link: NewLink): LinkCheck | LinkRefusal {
   const stores = getTrackerUrlsForTracker(tracker.id);
@@ -111,10 +127,9 @@ export function checkLink(tracker: Tracker, trackerUrlId: number, link: NewLink)
   const reading = typeof link.read === 'string' ? null : readingOf(link.read, link.url);
   const past = linkPast(old, keys, link.condition);
   const goes_back = past.back !== null;
-  // The old store's prices go on under the new link, unless this is the way
-  // back. A short link names no store until it is followed.
-  const followed = link.read !== 'unread' && !(isShortLinkUrl(old.url) && old.last_price === null && (!old.page_key || old.page_key === normalizeTrackerUrl(old.url)));
-  if (followed && !goes_back && (reading?.currency ?? currencyFor(link.url)) !== currencyFor(old.page_key || old.url)) {
+  // The old store's prices go on under the new link, unless this is the way back.
+  const has = currencyOf(old);
+  if (link.read !== 'unread' && !goes_back && has !== null && (reading?.currency ?? currencyFor(link.url)) !== has) {
     return refuse('other_currency');
   }
 

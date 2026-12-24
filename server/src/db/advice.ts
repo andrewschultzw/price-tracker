@@ -169,11 +169,13 @@ function summaryFits(
 /**
  * Tracker rows on their way out: the stored verdict replaced by today's
  * advice (or nulls), and the AI summary left out when there is no advice or
- * it no longer fits.
+ * it no longer fits. Without rule_state, the alert rules' own note.
  */
 export function withAdvice<T extends { id: number }>(rows: T[]): T[] {
   const advice = getAdvice(rows.map(r => r.id));
-  return rows.map(row => {
+  return rows.map(full => {
+    const { rule_state: _, ...rest } = full as T & { rule_state?: string | null };
+    const row = rest as unknown as T;
     const a = advice.get(row.id) ?? null;
     const { ai_signals_json, last_price } = row as { ai_signals_json?: string | null; last_price?: number | null };
     const summaryStands = a !== null && 'ai_summary' in row && summaryFits(ai_signals_json, last_price, a.usualPrice);
