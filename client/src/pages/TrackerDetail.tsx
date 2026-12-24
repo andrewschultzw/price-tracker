@@ -13,6 +13,7 @@ import {
 import type { HttpError, NotificationHistoryRow } from '../api'
 import { currencyFor, formatMoney, sellerCurrency } from '../lib/money'
 import type { Tracker, TrackerUrl, TrackerUrlCondition, PriceRecord, Overlap, Purchase } from '../types'
+import { AlertList } from '../components/AlertList'
 import { MoreTools } from '../components/MoreTools'
 import { PriceFacts } from '../components/PriceFacts'
 import { TargetSettings } from '../components/TargetSettings'
@@ -805,39 +806,8 @@ export default function TrackerDetail() {
         {alerts.length > 0 && (
           <div className="mt-6">
             <h3 className="font-semibold mb-2">Past alerts</h3>
-            <div className="overflow-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="text-text-muted text-xs border-b border-border">
-                    <th className="text-left py-2 font-medium">Sent</th>
-                    <th className="text-left py-2 font-medium pl-4">Store</th>
-                    <th className="text-left py-2 font-medium pl-4">Channel</th>
-                    <th className="text-right py-2 font-medium">Price</th>
-                    <th className="text-right py-2 font-medium">Savings</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {alerts.map(a => {
-                    let sellerHost = '—'
-                    if (a.seller_url) {
-                      try { sellerHost = new URL(a.seller_url).hostname.replace(/^www\./, '') } catch { /* keep dash */ }
-                    }
-                    return (
-                      <tr key={a.id} className="border-b border-border/50">
-                        <td className="py-2 text-text-muted whitespace-nowrap">
-                          {new Date(a.sent_at.includes('Z') ? a.sent_at : a.sent_at + 'Z').toLocaleString()}
-                        </td>
-                        <td className="py-2 pl-4 text-text-muted">
-                          <SafeLink href={a.seller_url} className="hover:text-primary hover:underline">{sellerHost}</SafeLink>
-                        </td>
-                        <td className="py-2 pl-4 text-text-muted capitalize">{a.channel || 'unknown'}</td>
-                        <td className="py-2 text-right font-medium">{formatMoney(a.price, a.currency ?? (a.seller_url ? currencyOfSeller(a.seller_url) : currency))}</td>
-                        <td className="py-2 text-right text-success">{formatMoney(a.threshold_price - a.price, a.currency ?? (a.seller_url ? currencyOfSeller(a.seller_url) : currency))}</td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
+            <div className="-mx-4">
+              <AlertList alerts={alerts} currencyOf={a => a.currency ?? (a.seller_url ? currencyOfSeller(a.seller_url) : currency)} />
             </div>
           </div>
         )}

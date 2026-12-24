@@ -48,6 +48,9 @@ Small follow-ups from these reviews (Lows, not built unless marked):
 
 - (`feature/answer-first`, Low, pre-existing, not built) The purchase form's "Estimated savings" compares with the first price in the chart range on screen, while the saved purchase uses the first price ever read, so the two can differ. Send the first price with the tracker's stats and use that.
 - (`feature/answer-first`, Low, pre-existing, not built) Readings from a store since removed are kept but have no line on the item's chart, so "All" can start later than "Tracked for N days" says, and the lowest price may be one the chart doesn't show. Draw them as their own grey line.
+- (Low, not built) On a phone the item page's Stores table hides the price behind a sideways swipe. Show each store as a card, as the alert history does.
+- (Low, not built) On a phone the floating Feedback button covers part of the page, such as the end of the chart's price line.
+- (`feature/alert-history`, Low, not built) An alert sent with "check the page, this price may be wrong" looks like any other in the history: that warning isn't stored. Needs a migration.
 
 ## Current Status
 

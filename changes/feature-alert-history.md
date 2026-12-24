@@ -1,0 +1,1 @@
+The alert history now says why each alert was sent, such as reaching your target or a record low, and how it reached you. You can search it, and on a phone each alert is easy to read. Savings show only when the price was under your target.
