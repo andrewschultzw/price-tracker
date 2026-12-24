@@ -15,6 +15,7 @@ function emptyData(): DigestData {
   return {
     drops: [],
     recordLows: [],
+    belowUsual: [],
     restocks: [],
     attention: [],
     staleThresholds: [],
@@ -27,6 +28,7 @@ function fullData(): DigestData {
   return {
     drops: [{ tracker_id: 1, name: 'Widget', from: 100, to: 80, pct: 20 }],
     recordLows: [{ tracker_id: 2, name: 'Gadget', tier: 'low_all_time', price: 49.4 }],
+    belowUsual: [{ tracker_id: 8, name: 'Made-up <lamp>', price: 38.25, usual: 45 }],
     restocks: [{ tracker_id: 6, name: 'Whatsit', price: 199 }],
     attention: [{ tracker_id: 3, name: 'Doohickey', detail: 'This page is gone from the store.', daysSince: 4 }],
     staleThresholds: [{ tracker_id: 4, name: 'Gizmo', threshold: 10, kind: 'stale_low' }],
@@ -87,6 +89,7 @@ describe('renderDigestText', () => {
     const { body } = renderDigestText(fullData(), 'https://x.test');
     expect(body).toContain('Widget: $100.00 → $80.00 (−20.0%)');
     expect(body).toContain('Gadget: $49.40 — ALL-TIME low');
+    expect(body).toContain('Well below usual\n  • Made-up <lamp>: $38.25 — 15% below its usual $45.00');
     expect(body).toContain('Whatsit: $199.00');
     expect(body).toContain('Doohickey: This page is gone from the store. Last checked 4d ago.');
     expect(body).toContain('Gizmo: target $10.00 is below anything ever seen');
@@ -116,6 +119,17 @@ describe("digest amounts in each tracker's store's currency", () => {
     }
     expect(html).not.toContain('$100.00');
     expect(html).not.toContain('$49.40');
+  });
+});
+
+describe('well below usual', () => {
+  it('is reason enough to send the summary, and is in the email too, in its own currency', () => {
+    const data = { ...emptyData(), belowUsual: fullData().belowUsual, currencies: { 8: 'GBP' } };
+    expect(isDigestEmpty(emptyData())).toBe(true);
+    expect(isDigestEmpty(data)).toBe(false);
+    const html = renderDigestHtml(data, 'https://x.test');
+    expect(html).toContain('Made-up &lt;lamp&gt;</a>: <strong>£38.25</strong> — 15% below its usual £45.00');
+    expect(renderDigestHtml(emptyData(), 'https://x.test')).not.toContain('Well below usual');
   });
 });
 

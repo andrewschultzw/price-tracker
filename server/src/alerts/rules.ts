@@ -11,6 +11,8 @@
  * - Up slowly: one high reading can be a misread. `floor` is the lowest, over
  *   the item's stores, of each one's last two readings, so the item is only
  *   taken to cost more once that was read twice.
+ * - A sold-out store sets no price. When it is back, that is news of its own
+ *   (its restock alert), and its price is only where the rules go on from.
  * - Down only when its owner was told, or changed what the price is made of.
  *   So small drops add up, and a drop that can't be sent now (a cooldown, a
  *   send that failed) is still news at the next check.
@@ -61,7 +63,7 @@ export interface RuleReading {
   price: number;
   /** What the item costs now: this price, unless another store that counts is cheaper. */
   itemPrice: number | null;
-  /** Not the price changed but what is read: a new store or link, another label, the first check after a pause. */
+  /** Not the price changed but what is read: a new store or link, another label, the first check after a pause or a restock. */
   startsOver: boolean;
   /** `floor` (see above) without this reading, and with it. */
   floorBefore: number | null;
@@ -106,8 +108,10 @@ export function afterRise(state: RuleState, r: Pick<RuleReading, 'itemPrice' | '
     below = 'ready';
     passedAt = null;
   }
-  // Not sent yet, and the item is above the line again.
-  if (below === 'crossed' && r.usual !== null && r.itemPrice !== null && !belowLine(r.itemPrice, r.usual, pct)) passedAt = r.itemPrice;
+  // Not sent yet, and the item is above the line again. The lowest such price: one can be a wrong high reading.
+  if (below === 'crossed' && r.usual !== null && r.itemPrice !== null && !belowLine(r.itemPrice, r.usual, pct)) {
+    passedAt = Math.min(passedAt ?? r.itemPrice, r.itemPrice);
+  }
   return { known, below, passedAt };
 }
 
@@ -147,6 +151,12 @@ export function afterReading(state: RuleState, r: RuleReading, pct: number | nul
   return { known, below, passedAt };
 }
 
+/** "15% below its usual $45.00". */
+export function belowUsualText(price: number, usual: number, currency: string): string {
+  const pct = Math.round(((cents(usual) - cents(price)) / cents(usual)) * 100);
+  return `${pct}% below its usual ${formatMoney(usual, currency)}`;
+}
+
 /** A new rule that a price meets, and why, in one sentence with both prices (no full stop). */
 export interface NewReason {
   rule: NewRule;
@@ -171,8 +181,7 @@ export function newReasons(
   const reasons: NewReason[] = [];
   const under = belowLine(price, usual, rules.belowUsualPct);
   if (state.below === 'crossed' && usual !== null && under) {
-    const pct = Math.round(((cents(usual) - cents(price)) / cents(usual)) * 100);
-    reasons.push({ rule: 'below_usual', text: `${pct}% below its usual ${formatMoney(usual, currency)}`, comparedWith: usual });
+    reasons.push({ rule: 'below_usual', text: belowUsualText(price, usual, currency), comparedWith: usual });
   }
   if (rules.anyDrop && state.known !== null && isDrop(state.known, price, currency)) {
     reasons.push({

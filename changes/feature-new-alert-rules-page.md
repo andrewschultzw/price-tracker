@@ -1,0 +1,1 @@
+An item's page has two new ways to be told, both off until you switch them on: when the price is a set percentage below its usual price, and at any drop. Each alert says why it was sent, and so does your alert history. The weekly summary lists what fell well below usual.

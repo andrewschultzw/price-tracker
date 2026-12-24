@@ -11,7 +11,7 @@ import {
   type Tracker, type TrackerUrl,
 } from '../db/queries.js';
 import type { ScrapeOutcome } from '../scraper/extractor.js';
-import { checkTracker, checkTrackerUrl, enqueueSellerCheck } from '../scheduler/cron.js';
+import { checkTracker, checkTrackerUrl, enqueueSellerCheck, getStrengthLimits } from '../scheduler/cron.js';
 import {
   forgetLinkCheck, forgetPreview, rememberLinkCheck, rememberPreview, takeLinkCheck, takePreview, type LinkCheckKey,
 } from '../scraper/preview-cache.js';
@@ -394,6 +394,7 @@ router.get('/:id/stats', (req: Request, res: Response) => {
     days_compared_90d: price !== null ? compareDays(price, dailyMins, now) : null,
     low_alert_mode: tracker.low_alert_mode,
     alert_rules: alertRulesView(tracker.id, usual),
+    strength_limits: getStrengthLimits(req.user!.userId),
   });
 });
 

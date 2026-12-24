@@ -96,11 +96,20 @@ function pricesOf(storeId: number, count: number, currency: string, beforeId: nu
 
 const lowest = (prices: number[]): number | null => (prices.length > 0 ? Math.min(...prices) : null);
 
-/** The same for every store that counts, together. */
-function pricesOfAll(trackerId: number, count: number, currency: string, beforeId?: number): number[] {
+/** A store's last good reading in this currency, also while it is left out. */
+function lastGoodReading(storeId: number, currency: string, beforeId: number = NO_LIMIT): { scraped_at: string; price: number } | undefined {
+  return getDb().prepare(`
+    SELECT p.scraped_at, p.price FROM price_history p
+    WHERE p.tracker_url_id = ? AND p.id < ? AND p.currency = ? AND ${GOOD_READING} ORDER BY p.id DESC LIMIT 1
+  `).get(storeId, beforeId, currency) as { scraped_at: string; price: number } | undefined;
+}
+
+/** The same for every store that counts and isn't sold out, together. */
+function pricesOfAll(trackerId: number, count: number, currency: string, beforeId?: number, soldOutToo = false): number[] {
   const stores = getDb().prepare(`
     SELECT s.id FROM tracker_urls s JOIN trackers t ON t.id = s.tracker_id
     WHERE s.tracker_id = ? AND s.last_price IS NOT NULL AND ${storeCountsSql('s', 't')}
+      ${soldOutToo ? '' : "AND s.availability <> 'out_of_stock'"}
   `).pluck().all(trackerId) as number[];
   return stores.flatMap(id => pricesOf(id, count, currency, beforeId));
 }
@@ -108,7 +117,7 @@ function pricesOfAll(trackerId: number, count: number, currency: string, beforeI
 /** `floor` in alerts/rules.ts. */
 const floorOf = (trackerId: number, currency: string): number | null => lowest(pricesOfAll(trackerId, 2, currency));
 
-/** The item's price for the rules: trackers.last_price, but without readings the app doubts. */
+/** The item's price for the rules: trackers.last_price, but without sold-out stores and readings the app doubts. */
 const priceOf = (trackerId: number, currency: string): number | null => lowest(pricesOfAll(trackerId, 1, currency));
 
 function newestReading(trackerId: number, beforeId: number = NO_LIMIT): number {
@@ -167,12 +176,21 @@ export function setAlertRules(trackerId: number, change: { below_usual_pct?: num
     if (!isOn(rules)) save(trackerId, item.resumedAt ? { resumedAt: item.resumedAt } : null);
     else save(trackerId, {
       ...(item.stored ?? now), // the other rule goes on from where it was
-      away: undefined, // from before the change: a store that is back starts from its own last price
+      away: awayAfterChange(item, otherPct, otherDrop),
       ...(otherDrop ? { known: now.known } : {}),
       ...(otherPct ? { below: now.below, passedAt: now.passedAt } : {}),
     });
     logger.info({ trackerId, belowUsualPct: rules.belowUsualPct, anyDrop: rules.anyDrop }, 'alert_rules_set');
   })();
+}
+
+/** What is noted for stores that are left out, once a rule has changed: nothing from before that is news under it. */
+function awayAfterChange({ stored, currency }: Item, otherPct: boolean, otherDrop: boolean): Stored['away'] {
+  return Object.fromEntries(Object.entries(stored?.away ?? {}).map(([id, then]) => {
+    if (then.known === null) return [id, then]; // BACK_IN_STOCK
+    const known = otherDrop ? Math.min(then.known, lastGoodReading(Number(id), currency)?.price ?? then.known) : then.known;
+    return [id, otherPct ? { known, below: 'ready', passedAt: null } : { ...then, known }];
+  }));
 }
 
 /** A reading that was just recorded, with the item's price worked out from it. */
@@ -189,6 +207,8 @@ export interface CheckedPrice {
   held: boolean;
   /** Another link, label or offer than the reading before it. */
   startsOver: boolean;
+  /** Its store was sold out until now. */
+  restocked: boolean;
   /** Its owner has seen this price already, so nothing is sent for it (tracker_urls.quiet_price). */
   quiet: boolean;
 }
@@ -212,13 +232,11 @@ export function newsUnderRules(r: CheckedPrice): NewReason[] {
   }
   const seen: Stored = { ...stored, reading: r.readingId };
   if (!r.counts || r.held || r.price <= 0 || r.currency !== currency) {
-    save(r.trackerId, r.counts && r.held ? withoutStore(seen, r, item) : seen);
+    const next = r.counts && r.held ? withoutStore(seen, r, item) : seen;
+    save(r.trackerId, r.restocked ? { ...next, away: { ...next.away, [r.trackerUrlId]: BACK_IN_STOCK } } : next);
     return [];
   }
-  const before = getDb().prepare(`
-    SELECT p.scraped_at, p.price FROM price_history p
-    WHERE p.tracker_url_id = ? AND p.id < ? AND p.currency = ? AND ${GOOD_READING} ORDER BY p.id DESC LIMIT 1
-  `).get(r.trackerUrlId, r.readingId, currency) as { scraped_at: string; price: number } | undefined;
+  const before = lastGoodReading(r.trackerUrlId, currency, r.readingId);
   const pricesBefore = pricesOfAll(r.trackerId, 2, currency, r.readingId);
   const usual = usualOf(r.trackerId, rules.belowUsualPct);
   const itemPrice = priceOf(r.trackerId, currency);
@@ -232,10 +250,16 @@ export function newsUnderRules(r: CheckedPrice): NewReason[] {
     seen.away = isBack ? { ...away, [r.trackerUrlId]: then } : away;
     if (isBack) pricesBefore.push(before.price);
   }
+  // The first reading since it was sold out that isn't doubted: the next drop counts from this price,
+  // also when it is higher than what was known before. The one place where a single high reading does that.
+  if (r.restocked || noted?.known === null) {
+    seen.away = away;
+    if (r.price === itemPrice) was = { ...was, known: r.price };
+  }
   const state = afterReading(was, {
     price: r.price,
     itemPrice,
-    startsOver: r.startsOver || before === undefined || (stored.resumedAt !== undefined && before.scraped_at <= stored.resumedAt),
+    startsOver: r.startsOver || r.restocked || before === undefined || (stored.resumedAt !== undefined && before.scraped_at <= stored.resumedAt),
     floorBefore: lowest(pricesBefore),
     floor: floorOf(r.trackerId, currency),
     usual,
@@ -249,13 +273,26 @@ export function newsUnderRules(r: CheckedPrice): NewReason[] {
   return news.reasons;
 }
 
+/** Noted for a store that is back in stock with a price that can't be used: its next one is no drop. */
+const BACK_IN_STOCK: RuleState = { known: null, below: 'told', passedAt: null };
+
+/** A store has just sold out: from now on the item costs what the others ask. */
+export function storeSoldOut(trackerId: number): void {
+  const item = itemOf(trackerId);
+  if (!item?.stored || !isOn(item.rules) || item.stored.currency !== item.currency) return;
+  save(trackerId, { ...item.stored, ...risen(item.stored, trackerId, item.rules, item.currency) });
+}
+
 /** What is kept after a doubted reading: a second one in a row leaves its store out (pricesOf). */
 function withoutStore(seen: Stored, r: CheckedPrice, { rules, currency }: Item): Stored {
   const [last] = pricesOf(r.trackerUrlId, 1, currency, r.readingId);
   if (last === undefined || pricesOf(r.trackerUrlId, 1, currency).length > 0) return seen;
-  const { [r.trackerUrlId]: _old, ...away } = seen.away ?? {};
-  if (last === lowest(pricesOfAll(r.trackerId, 1, currency, r.readingId))) {
-    away[r.trackerUrlId] = { known: seen.known, below: seen.below, passedAt: seen.passedAt };
+  const { [r.trackerUrlId]: old, ...away } = seen.away ?? {};
+  if (old) away[r.trackerUrlId] = old; // left out again before it was read twice
+  if (old?.known !== null && last === lowest(pricesOfAll(r.trackerId, 1, currency, r.readingId))) {
+    // It gave the item its price: what has happened since then is about that price.
+    const { below, passedAt } = old && seen.below === 'ready' ? old : seen;
+    away[r.trackerUrlId] = { known: old ? Math.min(old.known!, seen.known ?? old.known!) : seen.known, below, passedAt };
   }
   return { ...seen, ...risen(seen, r.trackerId, rules, currency), away };
 }
@@ -313,6 +350,8 @@ export interface AlertRulesView {
   /** The smallest drop "any drop" sends: this amount in the item's currency, and this percent of the price. */
   smallest_drop: { amount: number; pct: number };
   usual_price: number | null;
+  /** The percentage that the next two are for; null: off. */
+  below_usual_pct: number | null;
   /** "X% below usual" is met at this price or less; null when it is off or there are too few prices. */
   below_usual_at: number | null;
   /**
@@ -321,6 +360,11 @@ export interface AlertRulesView {
    * (the usual price moved; a further drop is sent), 'crossed' (not sent yet).
    */
   below_usual_state: 'waiting' | 'above' | Exclude<BelowState, 'ready'> | null;
+  /**
+   * The price on the item's page is a sold-out store's. 'some': the two rules
+   * go by the others'. 'all': there is no other, so they wait.
+   */
+  sold_out: 'some' | 'all' | null;
 }
 
 export function alertRulesView(trackerId: number, usual: number | null): AlertRulesView | null {
@@ -329,6 +373,7 @@ export function alertRulesView(trackerId: number, usual: number | null): AlertRu
   const pct = item.rules.belowUsualPct;
   const below = item.stored?.below ?? 'told';
   const price = priceOf(trackerId, item.currency);
+  const differs = lowest(pricesOfAll(trackerId, 1, item.currency, undefined, true)) !== price;
   let state: AlertRulesView['below_usual_state'] = null;
   if (pct !== null) {
     if (usual === null) state = 'waiting';
@@ -338,7 +383,9 @@ export function alertRulesView(trackerId: number, usual: number | null): AlertRu
   return {
     smallest_drop: { amount: smallestDrop(item.currency), pct: SMALLEST_DROP_PCT },
     usual_price: usual,
+    below_usual_pct: pct,
     below_usual_at: usual !== null && pct !== null ? lineBelow(usual, pct) : null,
     below_usual_state: state,
+    sold_out: !differs ? null : price === null ? 'all' : 'some',
   };
 }

@@ -91,6 +91,10 @@ export interface Tracker {
   buy_quantity?: number;
   // Record-low alert mode (server migration v20, deal-intelligence phase 1).
   low_alert_mode?: 'all' | 'record_only' | 'off';
+  // Told at this many percent below the usual price; null: off. And of any
+  // drop (0/1 as is_wishlisted). Server migration v50.
+  below_usual_pct?: number | null;
+  any_drop?: boolean | number | null;
   // Computed by the list endpoint only: the record-low tier of an alert that
   // fired within the last 48h, for the dashboard chip. Null/absent otherwise.
   recent_low_tier?: 'low_30d' | 'low_90d' | 'low_all_time' | null;
@@ -113,6 +117,17 @@ export interface TrackerPriceStats {
   // null when there is no advice on today's price.
   days_compared_90d: { days: number; higher: number; same: number; lower: number } | null;
   low_alert_mode: 'all' | 'record_only' | 'off';
+  // The two rules above, as they stand (AlertRulesView, server/src/db/alert-rules.ts).
+  alert_rules?: {
+    smallest_drop: { amount: number; pct: number };
+    usual_price: number | null;
+    below_usual_pct: number | null;
+    below_usual_at: number | null;
+    below_usual_state: 'waiting' | 'above' | 'told' | 'passed' | 'crossed' | null;
+    sold_out: 'some' | 'all' | null;
+  } | null;
+  // Channels alerts go to that leave out the weaker ones.
+  strength_limits?: { channel: string; level: 'MEDIUM' | 'HIGH' }[];
 }
 
 // Listing condition for a per-seller URL. Mirrors the server enum.

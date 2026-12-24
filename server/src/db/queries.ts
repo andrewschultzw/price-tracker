@@ -1394,7 +1394,10 @@ export function addNotification(
     pageKey === undefined ? null : KEY_RULE.regional, // as addPriceRecord
     trackerUrlId,
     news.length === 0 ? null
-      : JSON.stringify({ rules: news.map(n => n.rule), reason: news.map(n => n.text).join('. '), only: only ? 1 : 0 }));
+      : JSON.stringify({
+        rules: news.map(n => n.rule), reason: news.map(n => n.text).join('. '), only: only ? 1 : 0,
+        usual: news.find(n => n.rule === 'below_usual')?.comparedWith, // for the weekly summary
+      }));
   return getDb().prepare('SELECT * FROM notifications WHERE id = ?').get(Number(result.lastInsertRowid)) as NotificationRecord;
 }
 

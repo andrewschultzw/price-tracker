@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import type { NotificationHistoryRow } from '../api'
 import { SafeLink } from './SafeLink'
-import { STORE_REMOVED, alertSavings, alertSentAt, alertStore, alertTarget, alertWhy, channelName } from '../lib/alert-history'
+import { STORE_REMOVED, alertAlso, alertSavings, alertSentAt, alertStore, alertTarget, alertWhy, channelName } from '../lib/alert-history'
 import { priceLabel } from '../lib/condition'
 import { formatMoney } from '../lib/money'
 
@@ -52,11 +52,11 @@ export function AlertList({ alerts, currencyOf, showItem = false }: Props) {
                 <Link to={`/tracker/${a.tracker_id}`} className="text-text hover:text-primary no-underline font-medium">{a.tracker_name}</Link>
               </div>
             ),
-            !showItem && <div key="why" className="min-w-0 xl:order-3">{alertWhy(a)}</div>,
+            !showItem && <WhyCell key="why" alert={a} />,
             <div key="price" className="text-right font-semibold xl:order-6"><Label>Price</Label><span>{formatMoney(a.price, currency)}</span>
               {priceLabel(a.condition) && <div className="text-xs font-normal text-text-muted">{priceLabel(a.condition)}</div>}
             </div>,
-            showItem && <div key="why" className="min-w-0 xl:order-3">{alertWhy(a)}</div>,
+            showItem && <WhyCell key="why" alert={a} />,
             !showItem && <StoreCell key="store" url={a.seller_url} store={store} />,
             <div key="target" className="text-right text-text-muted xl:order-7">
               {target !== null && <><Label>Target</Label><span>{formatMoney(target, currency)}</span></>}
@@ -79,6 +79,16 @@ export function AlertList({ alerts, currencyOf, showItem = false }: Props) {
           )
         })}
       </ul>
+    </div>
+  )
+}
+
+function WhyCell({ alert }: { alert: NotificationHistoryRow }) {
+  const also = alertAlso(alert)
+  return (
+    <div className="min-w-0 xl:order-3">
+      {alertWhy(alert)}
+      {also && <div className="text-xs text-text-muted">{also}</div>}
     </div>
   )
 }

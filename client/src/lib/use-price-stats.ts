@@ -34,7 +34,8 @@ export function usePriceStats(tracker: Tracker | null): PriceStats {
   useEffect(() => {
     reload()
     return () => { latest.current++ }
-  }, [reload, tracker?.last_price, tracker?.threshold_price, tracker?.low_alert_mode, tracker?.count_all_conditions])
+  }, [reload, tracker?.last_price, tracker?.threshold_price, tracker?.low_alert_mode, tracker?.count_all_conditions,
+    tracker?.below_usual_pct, tracker?.any_drop])
 
   const mine = loaded && loaded.id === id ? loaded : null
   return { stats: mine?.stats ?? null, error: mine?.error ?? null, reload }

@@ -30,7 +30,7 @@ import {
   type LowTier,
 } from '../stats/price-stats.js';
 import type { Tracker, TrackerUrl } from '../db/queries.js';
-import { newsUnderRules, tellingRules } from '../db/alert-rules.js';
+import { newsUnderRules, storeSoldOut, tellingRules } from '../db/alert-rules.js';
 import type { NewReason } from '../alerts/rules.js';
 import { combineReasons, isNewerRule } from '../notifications/alert-reason.js';
 import { keepProjectsQuiet } from '../db/condition-changes.js';
@@ -167,6 +167,15 @@ export function getChannelMinConfidenceRank(userId: number, channel: ChannelName
   if (raw === 'MEDIUM') return MIN_CONF_RANK.MEDIUM;
   if (raw === 'HIGH') return MIN_CONF_RANK.HIGH;
   return MIN_CONF_RANK.LOW;
+}
+
+/** The channels alerts go to that leave out the weaker ones, by the owner's own setting. */
+export function getStrengthLimits(userId: number): { channel: ChannelName; level: 'MEDIUM' | 'HIGH' }[] {
+  const channels = getEnabledChannels(userId);
+  return CHANNEL_NAMES.flatMap(channel => {
+    const rank = channels[channel] ? getChannelMinConfidenceRank(userId, channel) : MIN_CONF_RANK.LOW;
+    return rank === MIN_CONF_RANK.LOW ? [] : [{ channel, level: rank === MIN_CONF_RANK.HIGH ? 'HIGH' as const : 'MEDIUM' as const }];
+  });
 }
 
 export function getEnabledChannels(userId: number | null | undefined): EnabledChannels {
@@ -698,6 +707,7 @@ export async function checkTrackerUrl(
             : {}),
         });
         refreshTrackerAggregates(tracker.id);
+        if (wentOos && !relabelled) storeSoldOut(tracker.id);
         logger.info(
           { trackerId: tracker.id, trackerUrlId: seller.id, transition: wentOos },
           'Seller is out of stock (no alert; badge only)',
@@ -885,6 +895,7 @@ export async function checkTrackerUrl(
         counts,
         held,
         startsOver: firstSinceRelabel || otherOfferBefore,
+        restocked: priorAvailability === 'out_of_stock',
         quiet: alreadySeen || otherOfferBefore,
       });
       const alerted = { trackerId: tracker.id, price: result.price, currency, held, news };

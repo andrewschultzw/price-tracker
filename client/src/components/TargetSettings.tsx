@@ -4,6 +4,7 @@ import { errorText } from '../lib/error-text'
 import { currencyFor, formatMoney } from '../lib/money'
 import type { PriceStats } from '../lib/use-price-stats'
 import type { Tracker } from '../types'
+import { AlertRules } from './AlertRules'
 
 interface Props extends Pick<PriceStats, 'stats'> {
   tracker: Tracker
@@ -20,7 +21,7 @@ const MODE_LABELS: Record<LowAlertMode, string> = {
   off: 'Off',
 }
 
-/** What the user is told about: the target price, and record lows. */
+/** What the user is told about: the target price, a price well below usual, any drop, and record lows. */
 export function TargetSettings({ tracker, stats, newOnly = false, onTrackerUpdated }: Props) {
   const saved = tracker.threshold_price ? String(tracker.threshold_price) : ''
   // What was typed over the saved target, or null to show the saved one.
@@ -47,15 +48,16 @@ export function TargetSettings({ tracker, stats, newOnly = false, onTrackerUpdat
 
   const days = stats ? stats.span_days + 1 : 0
   return (
-    <div className="space-y-4 text-sm">
+    <div role="group" aria-labelledby="tell-me-when" className="space-y-4 text-sm">
+      <p id="tell-me-when" className="font-medium">Tell me when the price is</p>
       <form
         onSubmit={e => { e.preventDefault(); save({ threshold_price: target.trim() ? parseFloat(target) : null }) }}
         className="flex flex-wrap items-center gap-2"
       >
-        <label htmlFor="target-price" className="text-text-muted">Tell me at or below</label>
         <input
           id="target-price"
           type="number"
+          aria-label="Target price, or less"
           step="0.01"
           min="0.01"
           value={target}
@@ -63,6 +65,7 @@ export function TargetSettings({ tracker, stats, newOnly = false, onTrackerUpdat
           onChange={e => setTyped(e.target.value)}
           className="w-28 bg-bg border border-border rounded-lg px-3 py-1.5 font-semibold text-text focus:outline-none focus:border-primary"
         />
+        <label htmlFor="target-price">or less</label>
         <button
           type="submit"
           disabled={busy || !changed}
@@ -105,8 +108,10 @@ export function TargetSettings({ tracker, stats, newOnly = false, onTrackerUpdat
         </div>
       )}
 
+      <AlertRules tracker={tracker} stats={stats} currency={currency} busy={busy} save={save} />
+
       <div className="flex flex-wrap items-center gap-2">
-        <label htmlFor="low-alert-mode" className="text-text-muted">Also tell me about record lows</label>
+        <label htmlFor="low-alert-mode">Record lows</label>
         <select
           id="low-alert-mode"
           value={tracker.low_alert_mode ?? stats?.low_alert_mode ?? 'all'}
