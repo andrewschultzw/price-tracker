@@ -8,12 +8,14 @@ import TrackerCard from '../components/TrackerCard'
 import CategoryCard from '../components/CategoryCard'
 import StatCards from '../components/StatCards'
 import WelcomeModal from '../components/WelcomeModal'
+import { AlertSetupCard } from '../components/AlertSetupCard'
 import DashboardToolbar from '../components/DashboardToolbar'
 import useTitle from '../useTitle'
 import { buildDashboardLayout, isErrored, isBelowTarget } from '../lib/dashboard-sort'
 import { parseFilter, parseSort, filterTrackers, filterCounts, sortTrackers, FILTER_LABELS } from '../lib/dashboard-filter'
 import { countByFailureKind } from '../lib/failure-kind'
 import { alertsConfigured } from '../lib/alert-channels'
+import { useAlertSetup } from '../lib/use-alert-setup'
 import { errorText } from '../lib/error-text'
 import { LoadFailed } from '../components/LoadFailed'
 
@@ -30,6 +32,7 @@ export default function Dashboard() {
   const [query, setQuery] = useState('')
   const [checkingAll, setCheckingAll] = useState(false)
   const [checkAllError, setCheckAllError] = useState<string | null>(null)
+  const alertSetup = useAlertSetup(trackers.length > 0)
 
   // Filter/sort mode are URL-driven so a filtered view is shareable/
   // bookmarkable and survives a page refresh. Search text stays local
@@ -144,6 +147,10 @@ export default function Dashboard() {
 
   return (
     <div>
+      {alertSetup.offer && (
+        <AlertSetupCard offer={alertSetup.offer} onClose={() => { alertSetup.close(); load() }} />
+      )}
+
       {loadError && (
         <div className="mb-4">
           <LoadFailed compact what="the latest prices, so these may be out of date" reason={loadError} onRetry={load} />

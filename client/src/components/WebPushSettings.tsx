@@ -102,12 +102,16 @@ export function WebPushSettings() {
   }
 
   async function handleRemoveDevice(id: number) {
+    setBusy(true);
     setError(null);
+    setTest(null);
     try {
       await removeDevice(id);
       await refresh();
     } catch (e) {
       setError(errorText(e));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -245,7 +249,7 @@ export function WebPushSettings() {
                 </span>
                 <button
                   onClick={() => handleRemoveDevice(d.id)}
-                  disabled={test === 'sending'}
+                  disabled={test === 'sending' || busy}
                   className="text-text-muted hover:text-danger text-xs disabled:opacity-50"
                 >
                   Remove

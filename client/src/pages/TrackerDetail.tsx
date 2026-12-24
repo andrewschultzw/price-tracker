@@ -14,12 +14,14 @@ import type { HttpError, NotificationHistoryRow } from '../api'
 import { currencyFor, formatMoney, sellerCurrency } from '../lib/money'
 import type { Tracker, TrackerUrl, TrackerUrlCondition, PriceRecord, Overlap, Purchase } from '../types'
 import { AlertList } from '../components/AlertList'
+import { AlertSetupCard } from '../components/AlertSetupCard'
 import { MoreTools } from '../components/MoreTools'
 import { PriceFacts } from '../components/PriceFacts'
 import { TargetSettings } from '../components/TargetSettings'
 import { WhatCounts } from '../components/WhatCounts'
 import { CONDITION_LABELS, conditionCounts, noNewPriceReason, noPriceTitle, priceLabel } from '../lib/condition'
 import { doorbusterState } from '../lib/doorbuster'
+import { useAlertSetup } from '../lib/use-alert-setup'
 import { usePriceStats } from '../lib/use-price-stats'
 import PurchaseModal from '../components/PurchaseModal'
 import PurchasedBanner from '../components/PurchasedBanner'
@@ -99,6 +101,7 @@ export default function TrackerDetail() {
   const trackerId = Number(id)
   useTitle(tracker?.name || 'Tracker')
   const priceStats = usePriceStats(tracker)
+  const alertSetup = useAlertSetup(tracker !== null)
   // A failure belongs to the tracker it happened on.
   useEffect(() => {
     setCheckFailed(false)
@@ -423,6 +426,8 @@ export default function TrackerDetail() {
           You&apos;re already tracking this product — the shared link matched this tracker.
         </div>
       )}
+
+      {alertSetup.offer && <AlertSetupCard offer={alertSetup.offer} onClose={alertSetup.close} />}
 
       {/* The answer: what it costs, and whether that is a good price. */}
       <div className="bg-surface border border-border rounded-xl p-4 sm:p-6 mb-6">
@@ -833,6 +838,11 @@ export default function TrackerDetail() {
           <Bell className="w-5 h-5 text-primary flex-shrink-0" />
           <h2 className="text-lg font-semibold">Alerts and target</h2>
         </div>
+        {alertSetup.off && (
+          <p className="text-sm text-text-muted mb-4">
+            Alerts are off. <Link to="/settings" className="text-primary">Turn on</Link>
+          </p>
+        )}
         <TargetSettings key={tracker.id} tracker={tracker} stats={priceStats.stats} newOnly={newOnly} onTrackerUpdated={setTracker} />
         {alerts.length > 0 && (
           <div className="mt-6">

@@ -23,6 +23,7 @@ Decided by Andy 2026-12-19, built (one PR each):
 - an audit log ("no audit log"): PR #166, merged.
 
 Small follow-ups from these reviews (Lows, not built unless marked):
+- [ ] Settings, browser notifications: `getSubscriptionState` waits on `serviceWorker.ready` without a limit. If the service worker couldn't be installed, the card stays on "Checking notification status..." and "Enable" can't be pressed. `subscribePush` already gives up after 10 seconds (`serviceWorkerReady`); use the same there and show the message.
 - [x] (`fix/audit-followups`) #165: a refused shared-key request logged a warn and wrote an audit row on every request. Now one of each per user per 5 minutes, with how many were refused since.
 - [x] (`fix/audit-followups`) #165: a full-app test of the shared-key refusal on `/api/trackers` (mounted three times): once per request.
 - [x] (`fix/audit-followups`) #165: a test for a user both flagged and deactivated (the deactivated 401, no refusal logged).

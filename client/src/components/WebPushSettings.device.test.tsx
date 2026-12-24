@@ -106,6 +106,19 @@ describe('Send a test', () => {
     expect(screen.queryByText(/^Test sent/)).toBeNull()
   })
 
+  it("a test can't be sent while a device is being removed", async () => {
+    let removed: () => void = () => {}
+    vi.mocked(api.deleteWebPushDevice).mockReturnValue(new Promise(r => { removed = () => r(undefined) }))
+    const button = await testButton()
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove' }))
+    expect(button).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Remove' })).toBeDisabled()
+    vi.mocked(api.listWebPushDevices).mockResolvedValue([])
+    removed()
+    expect(await screen.findByRole('button', { name: 'Enable' })).toBeEnabled()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('no connection: one message about the test, which a later test replaces', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     const button = await testButton()

@@ -6,6 +6,7 @@ import * as api from '../api';
 import type { Tracker } from '../types';
 
 vi.mock('../api');
+vi.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 1, email: 'dana@household.example' } }) }));
 
 const baseTracker: Tracker = {
   id: 1,
@@ -117,6 +118,32 @@ describe('Dashboard', () => {
     render(<MemoryRouter><Dashboard /></MemoryRouter>);
     await waitFor(() => screen.getByRole('heading', { name: /dashboard/i }));
     expect(screen.getByText('Widget')).toBeInTheDocument();
+  });
+
+  it('asks someone with items and no alerts; once email is on, the cards stop saying "notify off"', async () => {
+    mockHappyPath([belowTargetTracker]);
+    vi.mocked(api.getSettings).mockResolvedValue({});
+    vi.mocked(api.listWebPushDevices).mockResolvedValue([]);
+    vi.mocked(api.getAlertChoices).mockResolvedValue({ email: true, push: false, email_from: null });
+    vi.mocked(api.testEmail).mockResolvedValue({ success: true });
+    vi.mocked(api.updateSettings).mockResolvedValue({});
+    render(<MemoryRouter><Dashboard /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Email me' }));
+    expect(await screen.findByText('notify off')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Turn on and send a test' }));
+    const arrived = await screen.findByRole('button', { name: 'Yes' });
+    vi.mocked(api.getSettings).mockResolvedValue({ email_recipient: 'dana@household.example' });
+    fireEvent.click(arrived);
+    await waitFor(() => expect(screen.queryByText('notify off')).toBeNull());
+    expect(screen.queryByRole('heading', { name: /price drops/ })).toBeNull();
+  });
+
+  it('with no items, does not ask', async () => {
+    mockHappyPath([]);
+    vi.mocked(api.getAlertChoices).mockClear();
+    render(<MemoryRouter><Dashboard /></MemoryRouter>);
+    await screen.findByText('No trackers yet');
+    expect(api.getAlertChoices).not.toHaveBeenCalled();
   });
 
   describe('toolbar', () => {
