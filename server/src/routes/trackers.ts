@@ -31,8 +31,7 @@ import { cancelOpenIntentsForTracker } from '../db/purchase-intents.js';
 import { extractPrice } from '../scraper/extractor.js';
 import { AI_FALLBACK_SOURCE } from '../scraper/ai-fallback.js';
 import { classifyFailure, plainFailureMessage } from '../scraper/failure-kind.js';
-import { usesShopifyPool } from '../scraper/shopify.js';
-import { ShopifyThrottledError, shopifyBackoffUntil } from '../scraper/shopify-pool.js';
+import { ShopifyThrottledError } from '../scraper/shopify-pool.js';
 import {
   affiliateTracker,
   affiliateTrackers,
@@ -457,27 +456,19 @@ router.post('/:id/check', asyncRoute(async (req: Request, res: Response) => {
     return;
   }
   try {
-    const before = new Map(getTrackerUrlsForTracker(tracker.id).map(s => [s.id, s.last_checked_at]));
-    await checkTracker(tracker.id);
+    // How it went at each store: a check can fail, be put off (Shopify's
+    // limit) or only be asked for (the patient browser), and the page must
+    // not say more.
+    const store_checks = await checkTracker(tracker.id);
     const updated = getTrackerById(tracker.id, req.user!.userId);
     if (!updated) {
       res.status(404).json({ error: 'Tracker not found' });
       return;
     }
-    // How it went at each store: a check can be put off (Shopify's limit) or
-    // only asked for (the patient browser), and the page must not say more.
-    // A store it isn't known for is left out.
-    const store_checks: Record<number, 'read' | 'put_off' | 'asked'> = {};
-    for (const s of getTrackerUrlsForTracker(tracker.id)) {
-      if (!before.has(s.id)) continue;
-      if (s.last_checked_at !== before.get(s.id)) store_checks[s.id] = 'read';
-      else if (s.fetch_via === 'browser_box') store_checks[s.id] = 'asked';
-      else if (shopifyBackoffUntil() !== null && usesShopifyPool(s.url)) store_checks[s.id] = 'put_off';
-    }
     res.json({ ...ownerView(updated), store_checks });
   } catch (err) {
-    // A scrape that fails is not an error here (it's recorded on the tracker
-    // and the 200 shows it); this is the check itself breaking. The detail
+    // A scrape that fails is not an error here (store_checks says so); this
+    // is the check itself breaking. The detail
     // goes to the log, never to the client.
     logger.error({ err, trackerId: tracker.id, userId: req.user!.userId }, 'Manual check failed');
     res.status(500).json({ error: 'Something went wrong running the check. Please try again.' });
@@ -530,14 +521,13 @@ router.post('/:id/urls', asyncRoute(async (req: Request, res: Response) => {
   const newSeller = addTrackerUrl(tracker.id, parsed.data.url, parsed.data.condition);
 
   // Scrape immediately so the user sees a price right away instead of
-  // waiting for the next cron tick. bypassCooldown=true because this is
-  // a manual action and suppressing a below-threshold alert for a seller
-  // the user just added would be surprising. Through the scrape queue, like
-  // every other check, so a tick during this request can't start a second
-  // scrape of the same seller. Its alerts go out after the reply: a slow
-  // receiver must not hold the request.
+  // waiting for the next cron tick. manual=true puts it ahead of the
+  // scheduled ones; as the store's first check it counts if it fails.
+  // Through the scrape queue, like every other check, so a tick during this
+  // request can't start a second scrape of the same seller. Its alerts go
+  // out after the reply: a slow receiver must not hold the request.
   try {
-    await enqueueSellerCheck(newSeller.id, true, { alertsInBackground: true });
+    await enqueueSellerCheck(newSeller.id, true, { alertsInBackground: true, counts: true });
   } catch (err) {
     // Don't fail the request — the seller is created, just unpopulated.
     // The scheduler will pick it up.

@@ -47,6 +47,9 @@ export const readingCountsSql = (p: string): string => `(CASE
 export const alertCountsSql = (n: string, tracker: string): string => `(${tracker}.count_all_conditions IS 1
     OR COALESCE(${n}.condition, (SELECT ns.condition FROM tracker_urls ns WHERE ns.id = ${n}.tracker_url_id), 'new') = 'new')`;
 
+/** A healthy store's note after a failed check by hand, which isn't counted (scheduler/cron.ts). */
+export const FAILED_BY_HAND_NOTE = "The last check you asked for didn't work.";
+
 export type TrackerAggregates = Pick<Tracker, 'last_price' | 'last_checked_at' | 'status' | 'last_error' | 'consecutive_failures'>;
 
 /**
@@ -97,8 +100,10 @@ export function trackerAggregates(
 
   // The tracker shows one store's message: a real failure first, then a
   // block, then a note (e.g. a Shopify deferral on a healthy store), so a
-  // note never hides another store's error. Ties go to store order.
-  const withMessage = states.filter(s => s.last_error != null).sort((a, b) => a.position - b.position);
+  // note never hides another store's error. Ties go to store order. That a
+  // check by hand failed is the item's only if it did at every store.
+  const failedByHand = (s: TrackerUrl) => s.last_error === FAILED_BY_HAND_NOTE;
+  const withMessage = states.filter(s => s.last_error != null && (!failedByHand(s) || states.every(failedByHand))).sort((a, b) => a.position - b.position);
   const isFailing = (s: TrackerUrl) =>
     s.status === 'error' || s.status === 'dormant' || s.consecutive_failures > 0;
   const message = withMessage.find(isFailing) ?? withMessage.find(s => s.status === 'blocked') ?? withMessage[0];

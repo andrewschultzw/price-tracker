@@ -75,30 +75,32 @@ interface Props {
 
 export default function TrackerCard({ tracker, sparklineData, minPrice = null, onUpdate, notificationsConfigured = true, overlapCount, isPurchased = false, glow = false }: Props) {
   const [checking, setChecking] = useState(false)
-  const [checkFailed, setCheckFailed] = useState(false)
+  // The check asked for here: 'failed' couldn't be run, 'no_luck' read none of the stores.
+  const [checkResult, setCheckResult] = useState<'failed' | 'no_luck' | null>(null)
   const navigate = useNavigate()
   // Fresh results from elsewhere (Check All, the scheduler) retire a stale
-  // "couldn't check" message.
-  useEffect(() => setCheckFailed(false), [tracker.last_checked_at])
+  // message.
+  useEffect(() => setCheckResult(null), [tracker.last_checked_at])
 
   const handleCheck = async (e: React.MouseEvent) => {
     e.preventDefault()
     e.stopPropagation()
     setChecking(true)
-    setCheckFailed(false)
+    setCheckResult(null)
     try {
-      await checkTracker(tracker.id)
+      const results = Object.values((await checkTracker(tracker.id)).store_checks)
+      if (results.includes('failed') && !results.includes('read')) setCheckResult('no_luck')
       onUpdate()
     } catch (err) {
-      // A check that ran but failed to scrape still returns OK (the result
-      // shows in the tracker's state). Reaching here means the request
+      // A check that ran but failed to scrape still returns OK
+      // (store_checks says so). Reaching here means the request
       // itself failed (server error, tracker gone, session expired,
       // network), so say so.
       console.error('tracker card: check failed', {
         trackerId: tracker.id,
         error: err instanceof Error ? err.message : String(err),
       })
-      setCheckFailed(true)
+      setCheckResult('failed')
     } finally {
       setChecking(false)
     }
@@ -328,7 +330,7 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
         <div className="mt-3 text-xs rounded-lg px-3 py-2 text-text-muted bg-surface-hover">
           {failingStores} of {sellerCount} stores couldn't be checked. We'll try again.
         </div>
-      ) : !tracker.problem && checkNote !== null && (
+      ) : !tracker.problem && checkNote !== null && checkResult !== 'no_luck' && (
         // Not a failure (e.g. Shopify's limit put a check off). Two lines, so
         // the time at its end isn't cut off.
         <div title={checkNote} className="mt-3 text-xs rounded-lg px-3 py-2 text-text-muted bg-surface-hover line-clamp-2">
@@ -336,7 +338,12 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
         </div>
       )}
 
-      {checkFailed && (
+      {checkResult === 'no_luck' && (
+        <div role="status" className="mt-3 text-xs rounded-lg px-3 py-2 text-text-muted bg-surface-hover">
+          We tried just now, and it {tracker.problem ? 'still ' : ''}didn't work.
+        </div>
+      )}
+      {checkResult === 'failed' && (
         <div role="alert" className="mt-3 text-xs rounded-lg px-3 py-2 text-danger bg-danger/10">
           Couldn't check this tracker. Try again.
         </div>

@@ -224,7 +224,7 @@ describe('POST /api/trackers/:id/urls — condition handling', () => {
     expect(newSeller!.condition).toBe('warehouse');
   });
 
-  it('checks the new seller through the scrape queue (dedupe with ticks), as a manual check', async () => {
+  it('checks the new seller through the scrape queue (dedupe with ticks), ahead of them, and as its first check', async () => {
     const { enqueueSellerCheck } = await import('../scheduler/cron.js');
     vi.mocked(enqueueSellerCheck).mockClear();
     const u = seedUser('a@x.com');
@@ -237,7 +237,7 @@ describe('POST /api/trackers/:id/urls — condition handling', () => {
     expect(res.status).toBe(201);
     const added = (res.body as Array<{ id: number; url: string }>).find(s => s.url === 'https://newegg.com/p/Q')!;
     // Its alerts go out after the reply (a slow receiver can't hold the add).
-    expect(enqueueSellerCheck).toHaveBeenCalledWith(added.id, true, { alertsInBackground: true });
+    expect(enqueueSellerCheck).toHaveBeenCalledWith(added.id, true, { alertsInBackground: true, counts: true });
   });
 
   it('still answers 201 when the immediate check fails', async () => {

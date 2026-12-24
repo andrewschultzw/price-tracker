@@ -27,6 +27,7 @@ import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
 import {
+  addTrackerUrl,
   createTracker,
   setSetting,
   getTrackerUrlById,
@@ -36,10 +37,10 @@ import {
   updateTrackerUrl,
 } from '../db/queries.js';
 import { config } from '../config.js';
-import { checkTrackerUrl, nextDormantState } from './cron.js';
+import { checkTrackerUrl, enqueueSellerCheck, nextDormantState } from './cron.js';
 import { extractPrice } from '../scraper/extractor.js';
 import { ScrapeError } from '../scraper/retry.js';
-import { sendDiscordErrorAlert } from '../notifications/discord.js';
+import { sendDiscordErrorAlert, sendDiscordPriceAlert } from '../notifications/discord.js';
 
 const DAY_MS = 86_400_000;
 
@@ -164,11 +165,111 @@ describe('dormant backoff on repeated scrape failures', () => {
     await checkTrackerUrl(sellerId, true);
     await checkTrackerUrl(sellerId, true);
 
-    const after = getTrackerUrlById(sellerId)!;
-    expect(after.status).toBe('dormant');
-    expect(after.dormant_step).toBe(before.dormant_step);
-    expect(after.next_retry_at).toBe(before.next_retry_at);
+    expect(getTrackerUrlById(sellerId)).toEqual(before);
     expect(vi.mocked(sendDiscordErrorAlert)).toHaveBeenCalledTimes(1);
+  });
+
+  const gone = () => new ScrapeError('HTTP 404 from u', false, 404, false, 'listing_gone');
+  const refused = () => new ScrapeError('HTTP 403 from u', false, 403, true, 'blocked');
+
+  it.each([['no price', noPrice], ['a page that is gone', gone], ['a store that turns us away', refused]])(
+    'failed checks by hand on a working store count for nothing: %s', async (_, failure) => {
+      const { sellerId, trackerId } = seedFlakySeller();
+      updateTrackerUrl(sellerId, { last_checked_at: '2026-01-02 14:00:00' });
+      vi.mocked(extractPrice).mockImplementation(async () => { throw failure(); });
+      for (let i = 0; i < config.maxConsecutiveFailures + 1; i++) {
+        expect(await checkTrackerUrl(sellerId, true)).toBe('failed');
+      }
+      expect(getTrackerUrlById(sellerId)).toMatchObject({
+        status: 'active', consecutive_failures: 0, failure_kind: null, next_retry_at: null,
+        last_checked_at: '2026-01-02 14:00:00', last_error: "The last check you asked for didn't work.",
+      });
+      expect(getTrackerById(trackerId)!.status).toBe('active');
+      expect(vi.mocked(sendDiscordErrorAlert)).not.toHaveBeenCalled();
+    });
+
+  it('failed checks by hand leave a store that already failed as it was, and the scheduled ones still count', async () => {
+    const { sellerId } = seedFlakySeller();
+    for (let i = 0; i < config.maxConsecutiveFailures - 1; i++) await checkTrackerUrl(sellerId);
+    const before = getTrackerUrlById(sellerId);
+    vi.mocked(extractPrice).mockRejectedValueOnce(gone()).mockRejectedValueOnce(refused());
+    await checkTrackerUrl(sellerId, true);
+    await checkTrackerUrl(sellerId, true);
+    expect(getTrackerUrlById(sellerId)).toEqual(before);
+    expect(vi.mocked(sendDiscordErrorAlert)).not.toHaveBeenCalled();
+
+    expect(await checkTrackerUrl(sellerId)).toBe('failed');
+    expect(getTrackerUrlById(sellerId)!.status).toBe('dormant');
+    expect(vi.mocked(sendDiscordErrorAlert)).toHaveBeenCalledTimes(1);
+  });
+
+  it('a check by hand that works clears the problem', async () => {
+    const { sellerId, trackerId } = seedFlakySeller();
+    await failUntilDormant(sellerId);
+    vi.mocked(extractPrice).mockResolvedValue({
+      price: 120, currency: 'USD', strategy: 'json-ld', finalUrl: 'https://example.com/item', title: null,
+    });
+    expect(await checkTrackerUrl(sellerId, true)).toBe('read');
+    expect(getTrackerUrlById(sellerId)).toMatchObject({
+      status: 'active', consecutive_failures: 0, dormant_step: 0, next_retry_at: null, failure_kind: null, last_error: null,
+    });
+    expect(getTrackerById(trackerId)!.status).toBe('active');
+  });
+
+  it('a check by hand that reads the price has worked, even if recording its alert fails', async () => {
+    const { sellerId } = seedFlakySeller();
+    getDb().exec("CREATE TRIGGER no_alerts BEFORE INSERT ON notifications BEGIN SELECT RAISE(ABORT, 'made-up failure'); END");
+    vi.mocked(extractPrice).mockResolvedValue({
+      price: 90, currency: 'USD', strategy: 'json-ld', finalUrl: 'https://example.com/item', title: null,
+    });
+    expect(await checkTrackerUrl(sellerId, true)).toBe('read');
+    expect(vi.mocked(sendDiscordPriceAlert)).toHaveBeenCalledTimes(1);
+    expect(getTrackerUrlById(sellerId)).toMatchObject({ last_price: 90, last_error: null, consecutive_failures: 0 });
+  });
+
+  it('the item says a check by hand failed only if it did at every store, until the next good read', async () => {
+    const { sellerId, trackerId } = seedFlakySeller();
+    const other = addTrackerUrl(trackerId, 'https://shop.example/item').id;
+    const note = "The last check you asked for didn't work.";
+    await checkTrackerUrl(sellerId, true);
+    expect(getTrackerUrlById(sellerId)!.last_error).toBe(note);
+    expect(getTrackerById(trackerId)!.last_error).toBeNull();
+    await checkTrackerUrl(other, true);
+    expect(getTrackerById(trackerId)!.last_error).toBe(note);
+    vi.mocked(extractPrice).mockResolvedValue({
+      price: 120, currency: 'USD', strategy: 'json-ld', finalUrl: 'https://example.com/item', title: null,
+    });
+    await checkTrackerUrl(sellerId);
+    expect(getTrackerUrlById(sellerId)!.last_error).toBeNull();
+    expect(getTrackerById(trackerId)!.last_error).toBeNull();
+  });
+
+  it("the check that comes with adding a store counts, as the store's first", async () => {
+    const { sellerId } = seedFlakySeller();
+    await enqueueSellerCheck(sellerId, true, { counts: true });
+    expect(getTrackerUrlById(sellerId)).toMatchObject({ consecutive_failures: 1, failure_kind: 'no_price' });
+  });
+
+  it('a check by hand that joins a scheduled one already running is that scheduled one', async () => {
+    const { sellerId } = seedFlakySeller();
+    const scheduled = enqueueSellerCheck(sellerId);
+    expect(await enqueueSellerCheck(sellerId, true)).toBe('failed');
+    await scheduled;
+    expect(vi.mocked(extractPrice)).toHaveBeenCalledTimes(1);
+    expect(getTrackerUrlById(sellerId)!.consecutive_failures).toBe(1);
+  });
+
+  it('a scheduled check that joins one by hand is not counted, and the store stays due', async () => {
+    const { sellerId } = seedFlakySeller();
+    const byHand = enqueueSellerCheck(sellerId, true);
+    await enqueueSellerCheck(sellerId);
+    await byHand;
+    expect(vi.mocked(extractPrice)).toHaveBeenCalledTimes(1);
+    expect(getTrackerUrlById(sellerId)!.consecutive_failures).toBe(0);
+    expect(getDueTrackerUrls().map(s => s.id)).toContain(sellerId);
+    // So the next tick's check is a scheduled one, and counts.
+    await enqueueSellerCheck(sellerId);
+    expect(getTrackerUrlById(sellerId)!.consecutive_failures).toBe(1);
   });
 
   it('a success returns a dormant seller to active and resets the backoff', async () => {
@@ -350,26 +451,25 @@ describe('nextDormantState', () => {
     new Date(now + days * DAY_MS).toISOString().replace('T', ' ').slice(0, 19);
 
   it('enters at step 1 on the failure limit or on listing_gone', () => {
-    expect(nextDormantState({ status: 'active', dormant_step: 0 }, 'network', config.maxConsecutiveFailures, false, now))
+    expect(nextDormantState({ status: 'active', dormant_step: 0 }, 'network', config.maxConsecutiveFailures, now))
       .toEqual({ step: 1, nextRetryAt: at(1), entered: true });
-    expect(nextDormantState({ status: 'active', dormant_step: 0 }, 'listing_gone', 1, false, now))
+    expect(nextDormantState({ status: 'active', dormant_step: 0 }, 'listing_gone', 1, now))
       .toEqual({ step: 1, nextRetryAt: at(1), entered: true });
-    expect(nextDormantState({ status: 'active', dormant_step: 0 }, 'network', 1, false, now)).toBeNull();
+    expect(nextDormantState({ status: 'active', dormant_step: 0 }, 'network', 1, now)).toBeNull();
   });
 
   it('enters at once for an address the owner may not reach (retrying soon cannot help)', () => {
-    expect(nextDormantState({ status: 'active', dormant_step: 0 }, 'not_allowed', 1, false, now))
+    expect(nextDormantState({ status: 'active', dormant_step: 0 }, 'not_allowed', 1, now))
       .toEqual({ step: 1, nextRetryAt: at(1), entered: true });
-    expect(nextDormantState({ status: 'active', dormant_step: 0 }, 'internal', 1, false, now)).toBeNull();
+    expect(nextDormantState({ status: 'active', dormant_step: 0 }, 'internal', 1, now)).toBeNull();
   });
 
-  it('steps 1 → 2 → 3 → 3 on scheduled retries and ignores manual ones', () => {
-    expect(nextDormantState({ status: 'dormant', dormant_step: 1 }, 'network', 4, false, now))
+  it('steps 1 → 2 → 3 → 3 on scheduled retries', () => {
+    expect(nextDormantState({ status: 'dormant', dormant_step: 1 }, 'network', 4, now))
       .toEqual({ step: 2, nextRetryAt: at(3), entered: false });
-    expect(nextDormantState({ status: 'dormant', dormant_step: 2 }, 'network', 5, false, now))
+    expect(nextDormantState({ status: 'dormant', dormant_step: 2 }, 'network', 5, now))
       .toEqual({ step: 3, nextRetryAt: at(7), entered: false });
-    expect(nextDormantState({ status: 'dormant', dormant_step: 3 }, 'network', 6, false, now))
+    expect(nextDormantState({ status: 'dormant', dormant_step: 3 }, 'network', 6, now))
       .toEqual({ step: 3, nextRetryAt: at(7), entered: false });
-    expect(nextDormantState({ status: 'dormant', dormant_step: 2 }, 'network', 6, true, now)).toBeNull();
   });
 });

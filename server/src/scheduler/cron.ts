@@ -31,7 +31,7 @@ import {
 } from '../stats/price-stats.js';
 import type { Tracker, TrackerUrl } from '../db/queries.js';
 import { keepProjectsQuiet } from '../db/condition-changes.js';
-import { storeCounts } from '../db/counting.js';
+import { FAILED_BY_HAND_NOTE, storeCounts } from '../db/counting.js';
 import { extractPrice } from '../scraper/extractor.js';
 import { adoptScrapedTitle } from '../db/tracker-title.js';
 import type { ScrapeOutcome } from '../scraper/extractor.js';
@@ -98,10 +98,8 @@ export interface DormantBackoff {
 /**
  * Where a failed check leaves the seller's dormant backoff, or null to stay
  * on the normal schedule.
- *   - Already dormant, scheduled retry: one step on (1d → 3d → 7d, then
- *     7d for good).
- *   - Already dormant, manual Check Now: no change, so mashing the button
- *     can't push a seller to the weekly step (null keeps the schedule).
+ * Scheduled checks only: a failed check by hand never gets here.
+ *   - Already dormant: one step on (1d → 3d → 7d, then 7d for good).
  *   - Not dormant: enter at step 1 when the listing is gone (no point in
  *     fast retries) or the failure limit is reached.
  */
@@ -109,13 +107,11 @@ export function nextDormantState(
   seller: Pick<TrackerUrl, 'status' | 'dormant_step'>,
   failureKind: FailureKind,
   failures: number,
-  manual: boolean,
   nowMs: number = Date.now(),
 ): DormantBackoff | null {
   const days = config.dormantBackoffDays;
   const at = (step: number): string => sqlTimestamp(nowMs + days[step - 1] * 86_400_000);
   if (seller.status === 'dormant') {
-    if (manual) return null;
     const step = Math.min(Math.max(seller.dormant_step, 1) + 1, days.length);
     return { step, nextRetryAt: at(step), entered: false };
   }
@@ -302,7 +298,16 @@ export interface CheckOptions {
    * adding a seller). A failed send is logged, not a failed check.
    */
   alertsInBackground?: boolean;
+  /**
+   * Asked for by hand, but a failure counts like a scheduled check's: the
+   * check that comes with adding a store (its first regular one), and one
+   * the patient browser had already started when someone asked.
+   */
+  counts?: boolean;
 }
+
+/** How a check went: the page was read (sold out counts), it failed, or a store's limit put it off. */
+export type CheckOutcome = 'read' | 'failed' | 'put_off';
 
 /** Alert sends still running after their check ended (alertsInBackground). */
 const backgroundAlerts = new Set<Promise<void>>();
@@ -559,21 +564,25 @@ async function fireErrorAlerts(
  * re-aggregate the parent tracker's denormalized fields so the dashboard
  * keeps showing the lowest-across-sellers price.
  *
- * `bypassCooldown` is true for manual actions ("Check Now" button, adding
- * a new seller URL) — the user is explicitly asking for a fresh result
- * and silently suppressing a ready-to-send alert because of an arbitrary
- * 6-hour timer is surprising. The scheduler's automatic tick always passes
- * false so spam protection still works for unattended scraping.
+ * `manual` is true for a check someone asked for ("Check Now", adding a
+ * store). Two things differ from a scheduled one:
+ *   - Its price alerts skip the cooldown: silently suppressing one because
+ *     of an arbitrary 6-hour timer would be surprising.
+ *   - If it fails, it doesn't count (except opts.counts): the store's
+ *     failures, wait and next check stay as they were, and no problem alert
+ *     is sent. If it works, it clears the problem like any other.
+ *
+ * Returns how it went, or undefined when nothing was checked.
  */
 export async function checkTrackerUrl(
   trackerUrlId: number,
-  bypassCooldown: boolean = false,
+  manual: boolean = false,
   // Where the outcome comes from. Default: the server loads the page
   // (extractPrice). The patient browser passes the page it loaded instead
   // (scheduler/browser-box.ts), and everything after the fetch is shared.
   getOutcome?: (seller: TrackerUrl, tracker: Tracker) => Promise<ScrapeOutcome>,
   opts: CheckOptions = {},
-): Promise<void> {
+): Promise<CheckOutcome | undefined> {
   try {
     const seller = getTrackerUrlById(trackerUrlId);
     if (!seller) return;
@@ -629,6 +638,7 @@ export async function checkTrackerUrl(
       'Checking seller',
     );
 
+    let priceSaved = false;
     try {
       const outcome = getOutcome
         ? await getOutcome(seller, tracker)
@@ -670,7 +680,7 @@ export async function checkTrackerUrl(
           { trackerId: tracker.id, trackerUrlId: seller.id, transition: wentOos },
           'Seller is out of stock (no alert; badge only)',
         );
-        return;
+        return 'read';
       }
       const result = outcome;
 
@@ -698,7 +708,7 @@ export async function checkTrackerUrl(
           { trackerId: tracker.id, trackerUrlId: seller.id, price: result.price, currency: result.currency },
           'ai_fallback_gated: no deterministic price for this seller yet; reading not stored or acted on',
         );
-        return;
+        return 'read';
       }
 
       // The key of the page this price was read on: the final URL of the page
@@ -800,6 +810,7 @@ export async function checkTrackerUrl(
           ? { availability_changed_at: new Date().toISOString().replace('T', ' ').slice(0, 19) }
           : {}),
       });
+      priceSaved = true;
 
       // If this was the primary seller (position=0), re-normalize using
       // the finalUrl Playwright resolved. Short links (a.co/d/xyz) now
@@ -914,7 +925,7 @@ export async function checkTrackerUrl(
             context: `Back in stock at ${formatMoney(result.price, currency)}${targetNote}`,
           };
           await deliver(
-            () => firePriceAlerts(restockTracker, result.price, channels, seller, bypassCooldown, restockInfo, held, currency),
+            () => firePriceAlerts(restockTracker, result.price, channels, seller, manual, restockInfo, held, currency),
             sentChannels => {
               for (const channel of sentChannels) {
                 addNotification(tracker.id, result.price, tracker.threshold_price ?? 0, channel, seller.id, 'back_in_stock', pageKey, source);
@@ -942,7 +953,7 @@ export async function checkTrackerUrl(
           // firing doesn't silence ntfy on the same seller. The
           // per-channel gate runs inside firePriceAlerts. Manual
           // actions (Check Now button, adding a new seller) pass
-          // bypassCooldown=true to ignore the gate entirely.
+          // manual=true to ignore the gate entirely.
           const recentPrices = getRecentSuccessfulPricesForSeller(
             seller.id,
             PLAUSIBILITY_GUARD_MEDIAN_WINDOW,
@@ -961,7 +972,7 @@ export async function checkTrackerUrl(
           const hadPending = seller.pending_confirmation_at !== null;
 
           const fireThresholdAlert = () => deliver(
-            () => firePriceAlerts(buildAlertTracker(tracker, seller, result.price), result.price, channels, seller, bypassCooldown, low, held, currency),
+            () => firePriceAlerts(buildAlertTracker(tracker, seller, result.price), result.price, channels, seller, manual, low, held, currency),
             sentChannels => {
               for (const channel of sentChannels) {
                 // threshold_price 0 = "no threshold" (column is NOT NULL);
@@ -1060,6 +1071,7 @@ export async function checkTrackerUrl(
           'Confirmation diverged, alert suppressed',
         );
       }
+      return 'read';
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : String(err);
 
@@ -1077,7 +1089,37 @@ export async function checkTrackerUrl(
           { trackerId: tracker.id, trackerUrlId: seller.id, until: new Date(err.until).toISOString() },
           'Seller check deferred: Shopify pool backing off',
         );
-        return;
+        return 'put_off';
+      }
+
+      // A failed check by hand changes nothing about how the store is doing
+      // or when it's checked next, last_checked_at included. A healthy store
+      // gets a note; one already failing keeps its own message.
+      if (manual && !opts.counts) {
+        const now = getTrackerUrlById(seller.id);
+        // The page was read; something after it broke, such as recording an alert.
+        if (priceSaved) {
+          logger.error({ trackerId: tracker.id, trackerUrlId: seller.id, err }, 'Seller check by hand read the price, but failed after it');
+          return 'read';
+        }
+        if (now && now.status === 'active' && now.consecutive_failures === 0) {
+          updateTrackerUrl(seller.id, { last_error: FAILED_BY_HAND_NOTE });
+          refreshTrackerAggregates(tracker.id);
+        }
+        const failureKind = classifyFailure(err);
+        logger.error(
+          {
+            trackerId: tracker.id,
+            trackerUrlId: seller.id,
+            failureKind,
+            status: now?.status,
+            err: errorMsg,
+            ...(failureKind === 'internal' && err instanceof Error ? { stack: err.stack } : {}),
+            ...(err instanceof EgressBlockedError ? { reason: err.reason } : {}),
+          },
+          'Seller price check by hand failed; not counted',
+        );
+        return 'failed';
       }
 
       // Retailer WAF blanket-blocking our IP is a distinct state from
@@ -1110,19 +1152,19 @@ export async function checkTrackerUrl(
           },
           'Seller marked blocked — retailer WAF rejected request',
         );
-        return;
+        return 'failed';
       }
 
       const failures = seller.consecutive_failures + 1;
       const failureKind = classifyFailure(err);
-      // Read again now: an item paused or bought while the page loaded, or
-      // checked by hand while paused, is one nobody is waiting on (nor is an
-      // item or a store deleted meanwhile).
+      // Read again now: an item paused or bought while the page loaded is
+      // one nobody is waiting on (nor is an item or a store deleted
+      // meanwhile).
       // It gets no problem alert, and its store keeps its place, so that a
       // failure after the item is resumed is still told once.
       const statusNow = getTrackerById(tracker.id)?.status;
       const stopped = statusNow === undefined || statusNow === 'paused' || statusNow === 'purchased' || !getTrackerUrlById(seller.id);
-      const backoff = stopped ? null : nextDormantState(seller, failureKind, failures, bypassCooldown);
+      const backoff = stopped ? null : nextDormantState(seller, failureKind, failures);
       const newStatus = backoff ? 'dormant' : seller.status;
       // What the user sees: a plain message for blocked / challenge / gone /
       // not allowed / our own faults; our scrape errors' detail otherwise.
@@ -1168,32 +1210,36 @@ export async function checkTrackerUrl(
           await fireErrorAlerts(alertTracker, problemAlertText(failureKind), channels);
         }
       }
+      return 'failed';
     }
   } catch (err) {
     const errorMsg = err instanceof Error ? err.message : String(err);
     if (errorMsg.includes('FOREIGN KEY constraint failed')) {
       logger.warn({ trackerUrlId }, 'Seller was deleted during scrape, skipping');
-      return;
+      return undefined;
     }
     throw err;
   }
 }
 
+/** As CheckOutcome, or 'asked': the patient browser will check it later. */
+export type CheckResult = CheckOutcome | 'asked';
+
 /**
  * Entry point for the manual "Check Now" button on TrackerDetail and the
  * "Check All Now" button on the /errors page. Fans the request out to
- * every seller for the tracker. Manual invocations bypass the per-seller
- * cooldown by default since the user is explicitly asking for a fresh
- * result — callers can pass bypassCooldown=false to opt into cooldown
- * behavior (the scheduler tick does that via checkTrackerUrl directly).
+ * every seller for the tracker, and says how it went at each, by id. One
+ * that nothing is known of is left out.
  */
-export async function checkTracker(
-  trackerId: number,
-  bypassCooldown: boolean = true,
-): Promise<void> {
+export async function checkTracker(trackerId: number): Promise<Record<number, CheckResult>> {
   const { getTrackerUrlsForTracker } = await import('../db/queries.js');
   const sellers = getTrackerUrlsForTracker(trackerId);
-  await Promise.all(sellers.map(s => enqueueSellerCheck(s.id, bypassCooldown)));
+  const results: Record<number, CheckResult> = {};
+  await Promise.all(sellers.map(async s => {
+    const result = await enqueueSellerCheck(s.id, true);
+    if (result) results[s.id] = result;
+  }));
+  return results;
 }
 
 /**
@@ -1203,17 +1249,20 @@ export async function checkTracker(
  * minute tick re-queued a slow seller on every pass, so one bad page ran
  * 2-3 times back to back and hit the failure limit within minutes.
  */
-const inFlight = new Map<number, Promise<void>>();
+const inFlight = new Map<number, Promise<CheckOutcome | undefined>>();
 
 /**
  * Queue a check of one seller on the shared p-queue unless it is already
  * queued or running, in which case the caller gets the existing check's
  * promise (so Check Now waits for the tick's run instead of starting a
- * second one; that run keeps the tick's cooldown setting and its options).
+ * second one). The check that started first decides: a scheduled one that
+ * Check Now joins keeps its cooldown and counts if it fails; one by hand
+ * that the tick joins doesn't, and the store, still due, is checked again on
+ * the next tick.
  * Manual checks jump the queue (priority 1) so the button doesn't wait
  * behind a tick.
  */
-export function enqueueSellerCheck(sellerId: number, manual: boolean = false, opts: CheckOptions = {}): Promise<void> {
+export function enqueueSellerCheck(sellerId: number, manual: boolean = false, opts: CheckOptions = {}): Promise<CheckResult | undefined> {
   const existing = inFlight.get(sellerId);
   if (existing) return existing;
   // A patient-browser seller is never loaded by the server (the store turns
@@ -1223,15 +1272,15 @@ export function enqueueSellerCheck(sellerId: number, manual: boolean = false, op
   // other check failure, never a throw out of a tick's loop.
   try {
     if (routesToBrowserBox(sellerId)) {
-      requestBoxCheck(sellerId, Date.now(), manual);
-      return Promise.resolve();
+      requestBoxCheck(sellerId, Date.now(), manual && !opts.counts);
+      return Promise.resolve('asked');
     }
   } catch (err) {
     return Promise.reject(err);
   }
   const run = queue
     .add(() => checkTrackerUrl(sellerId, manual, undefined, opts), { priority: manual ? 1 : 0 })
-    .then(() => undefined)
+    .then(outcome => outcome || undefined)
     .finally(() => {
       inFlight.delete(sellerId);
     });

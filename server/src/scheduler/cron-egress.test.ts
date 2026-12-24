@@ -75,7 +75,7 @@ describe("scheduled checks use the owner's egress policy", () => {
   it('a refused address is stored as not_allowed, with only the generic message', async () => {
     vi.mocked(extractPrice).mockRejectedValue(new EgressBlockedError('10.0.0.8', '10.0.0.8', 'private'));
     const { sellerId } = seedSeller('user');
-    await enqueueSellerCheck(sellerId, true);
+    await enqueueSellerCheck(sellerId);
     const s = getTrackerUrlById(sellerId)!;
     expect(s.failure_kind).toBe('not_allowed');
     expect(s.last_error).toBe("That address isn't allowed.");
@@ -84,7 +84,7 @@ describe("scheduled checks use the owner's egress policy", () => {
   it('an internal error is stored as internal, generic, not as a network problem', async () => {
     vi.mocked(extractPrice).mockRejectedValue(new TypeError("Cannot read properties of undefined (reading 'price')"));
     const { sellerId } = seedSeller('user');
-    await enqueueSellerCheck(sellerId, true);
+    await enqueueSellerCheck(sellerId);
     const s = getTrackerUrlById(sellerId)!;
     expect(s.failure_kind).toBe('internal');
     expect(s.last_error).toBe('Something went wrong checking this page. Try again later.');

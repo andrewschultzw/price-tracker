@@ -84,8 +84,9 @@ export default function TrackerDetail() {
   const [alerts, setAlerts] = useState<NotificationHistoryRow[]>([])
   const [range, setRange] = useState('30d')
   const [loading, setLoading] = useState(true)
-  // The last check asked for here: of which item, and how it went at each store.
-  const [lastCheck, setLastCheck] = useState<{ trackerId: number; state: 'running' | 'failed' | 'done'; stores: StoreChecks } | null>(null)
+  // The last check asked for here: of which item, which stores were failing
+  // before it, and how it went at each.
+  const [lastCheck, setLastCheck] = useState<{ trackerId: number; state: 'running' | 'failed' | 'done'; stores: StoreChecks; failing: number[] } | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [missing, setMissing] = useState(false)
   // A change in the top card that didn't go through.
@@ -306,18 +307,19 @@ export default function TrackerDetail() {
   }, [trackerId])
 
   const handleCheck = async () => {
-    const mine = { trackerId, state: 'running' as const, stores: {} }
+    const failing = sellers.filter(s => !!s.problem || s.status !== 'active' || s.consecutive_failures > 0).map(s => s.id)
+    const mine = { trackerId, state: 'running' as const, stores: {}, failing }
     setLastCheck(mine)
     // Unless another item's check has been started since.
     const finish = (state: 'failed' | 'done', stores: StoreChecks = {}) =>
-      setLastCheck(c => c === mine ? { trackerId, state, stores } : c)
+      setLastCheck(c => c === mine ? { trackerId, state, stores, failing } : c)
     try {
       const { store_checks } = await checkTracker(trackerId)
       await reload()
       finish('done', store_checks)
     } catch (err) {
       // Same as the dashboard card: a check that ran but couldn't scrape
-      // still returns OK (the result shows in the tracker's state), so
+      // still returns OK (store_checks says so), so
       // reaching here means the request itself failed (server error,
       // tracker gone, session expired, network). Say so.
       console.error('tracker detail: check failed', {
@@ -425,23 +427,22 @@ export default function TrackerDetail() {
   }
   // Done, and loaded since: else what the page shows is from before the check.
   const checkedNow = check?.state === 'done' && !loadError ? check.stores : null
-  // A stopped item's stores carry no problem, but one checked by hand may still fail.
-  const fails = (s: TrackerUrl) => !!s.problem || (stopped && (s.status !== 'active' || s.consecutive_failures > 0))
   /** How the check went at a store. */
   const storeResult = (s: TrackerUrl): string | null =>
     checkFailed ? "Couldn't run the check. Please try again."
       : !checkedNow ? null
-        : checkedNow[s.id] === 'read' ? (fails(s) ? "We tried just now, and it still didn't work." : 'We tried just now, and it worked.')
-          : checkedNow[s.id] === 'asked' ? "We've asked for a check. The result will show here later."
-            : checkedNow[s.id] === 'put_off' ? 'This store asked us to slow down, so the check has to wait.'
-              : null // not known, or added since
+        : checkedNow[s.id] === 'read' ? 'We tried just now, and it worked.'
+          : checkedNow[s.id] === 'failed' ? `We tried just now, and it ${check?.failing.includes(s.id) ? 'still ' : ''}didn't work.`
+            : checkedNow[s.id] === 'asked' ? "We've asked for a check. The result will show here later."
+              : checkedNow[s.id] === 'put_off' ? 'This store asked us to slow down, so the check has to wait.'
+                : null // not known, or added since
   /** And for the item. */
   const itemResult = (): string | null =>
     sellers.length === 1 ? storeResult(sellers[0])
       : !checkedNow || sellers.length === 0 ? (checkFailed ? "Couldn't run the check. Please try again." : null)
-        : sellers.every(s => checkedNow[s.id] === 'read' && !fails(s)) ? 'We tried just now, and it worked.'
+        : sellers.every(s => checkedNow[s.id] === 'read') ? 'We tried just now, and it worked.'
           : !sellers.some(s => checkedNow[s.id]) ? null // nothing below says how it went
-            : `${sellers.some(s => checkedNow[s.id] === 'read') ? 'We tried just now. ' : ''}How it went is next to each store, below.`
+            : `${sellers.some(s => checkedNow[s.id] === 'read' || checkedNow[s.id] === 'failed') ? 'We tried just now. ' : ''}How it went is next to each store, below.`
   const itemActions = (kinds: ProblemAction[]) => kinds.map(kind => ({
     add: { kind, label: 'Add a store', run: addAnotherStore },
     try: { kind, label: 'Try now', run: handleCheck },
