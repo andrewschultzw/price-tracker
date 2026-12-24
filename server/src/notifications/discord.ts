@@ -133,14 +133,15 @@ export async function sendDiscordErrorAlert(
   tracker: Tracker,
   error: string,
   webhookUrl: string,
+  itemUrl: string,
 ): Promise<boolean> {
   const embed = {
-    title: `Tracker Error: ${tracker.name}`,
+    title: `Can't check the price: ${tracker.name}`,
     color: 0xff1744,
-    description: `Failed to check price after ${tracker.consecutive_failures} consecutive attempts.`,
+    description: error.slice(0, 1024),
     fields: [
-      { name: 'Error', value: error.slice(0, 1024) },
-      { name: 'URL', value: tracker.url },
+      { name: 'In Price Tracker', value: itemUrl },
+      { name: "The store's page", value: tracker.url },
     ],
     timestamp: new Date().toISOString(),
     footer: { text: 'Price Tracker' },

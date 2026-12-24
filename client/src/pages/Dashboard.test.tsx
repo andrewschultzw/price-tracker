@@ -81,7 +81,7 @@ function mockHappyPath(trackers: Tracker[]) {
   vi.mocked(api.listWebPushDevices).mockResolvedValue([]);
   // checkTracker's response body isn't asserted on by any test — only that
   // it was called and that the promise resolves.
-  vi.mocked(api.checkTracker).mockResolvedValue(baseTracker);
+  vi.mocked(api.checkTracker).mockResolvedValue({ ...baseTracker, store_checks: {} });
 }
 
 // Exposes the router's current location as text so URL-sync assertions can
@@ -376,8 +376,8 @@ describe('Dashboard', () => {
       ]);
       await waitFor(() => screen.getByRole('heading', { name: /dashboard/i }));
 
-      expect(screen.getByTestId('failure-kind-listing_gone')).toHaveTextContent('Listing gone2');
-      expect(screen.getByTestId('failure-kind-captcha')).toHaveTextContent('Captcha1');
+      expect(screen.getByTestId('failure-kind-listing_gone')).toHaveTextContent('Page gone2');
+      expect(screen.getByTestId('failure-kind-captcha')).toHaveTextContent('Robot check1');
       expect(screen.queryByTestId('failure-kind-no_price')).not.toBeInTheDocument();
     });
 

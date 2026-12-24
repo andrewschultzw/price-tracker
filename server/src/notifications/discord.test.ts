@@ -235,24 +235,23 @@ describe('sendDiscordErrorAlert', () => {
     const fetchMock = mockFetch();
     const tracker = makeTracker({ consecutive_failures: 3, name: 'Broken Link' });
 
-    const ok = await sendDiscordErrorAlert(tracker, 'ECONNRESET', 'https://discord.com/api/webhooks/abc');
+    const ok = await sendDiscordErrorAlert(tracker, 'ECONNRESET', 'https://discord.com/api/webhooks/abc', 'https://app.example/tracker/1');
 
     expect(ok).toBe(true);
     const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
     const embed = body.embeds[0];
-    expect(embed.title).toBe('Tracker Error: Broken Link');
-    expect(embed.description).toContain('3 consecutive');
-    const errorField = (embed.fields as { name: string; value: string }[]).find(f => f.name === 'Error');
-    expect(errorField?.value).toBe('ECONNRESET');
+    expect(embed.title).toBe("Can't check the price: Broken Link");
+    expect(embed.description).toBe('ECONNRESET');
+    // The item, where something can be done about it, before the store's page.
+    expect((embed.fields as { value: string }[]).map(f => f.value)).toEqual(['https://app.example/tracker/1', tracker.url]);
   });
 
   it('truncates long error messages at 1024 chars', async () => {
     const fetchMock = mockFetch();
     const longError = 'x'.repeat(2000);
-    await sendDiscordErrorAlert(makeTracker(), longError, 'https://discord.com/api/webhooks/abc');
+    await sendDiscordErrorAlert(makeTracker(), longError, 'https://discord.com/api/webhooks/abc', 'https://app.example/tracker/1');
     const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
-    const errorField = (body.embeds[0].fields as { name: string; value: string }[]).find(f => f.name === 'Error');
-    expect(errorField!.value.length).toBe(1024);
+    expect(body.embeds[0].description.length).toBe(1024);
   });
 });
 

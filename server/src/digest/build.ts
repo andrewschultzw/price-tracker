@@ -44,7 +44,7 @@ export interface DigestRecordLow {
 export interface DigestAttention {
   tracker_id: number;
   name: string;
-  status: string; // error | blocked | auto-paused
+  status: string; // error | blocked
   detail: string; // last error text or block reason, trimmed
   daysSince: number | null; // days since last successful check
 }

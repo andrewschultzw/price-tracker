@@ -119,7 +119,8 @@ describe('dormant backoff on repeated scrape failures', () => {
     // 'paused', which is reserved for Andy's manual pause).
     expect(getTrackerById(trackerId)!.status).toBe('error');
     expect(vi.mocked(sendDiscordErrorAlert)).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(sendDiscordErrorAlert).mock.calls[0][1]).toContain('dormant');
+    expect(vi.mocked(sendDiscordErrorAlert).mock.calls[0][1]).toBe(
+      "We can't find a price on this page. Check that the link opens the product. We'll look again in a day. Open the item in Price Tracker to see more.");
   });
 
   it('stays on the normal schedule and does not alert before the threshold', async () => {
@@ -208,7 +209,39 @@ describe('dormant backoff on repeated scrape failures', () => {
     expect(s.consecutive_failures).toBe(1);
     expectAboutDays(s.next_retry_at, 1);
     expect(vi.mocked(sendDiscordErrorAlert)).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(sendDiscordErrorAlert).mock.calls[0][1]).toContain('listing looks gone');
+    expect(vi.mocked(sendDiscordErrorAlert).mock.calls[0][1]).toContain('This page is gone from the store.');
+    expect(vi.mocked(sendDiscordErrorAlert).mock.calls[0][3]).toMatch(/^https:.+\/tracker\/\d+$/);
+  });
+
+  it('a paused item checked by hand: no alert, and one once it is resumed and still fails', async () => {
+    const { sellerId, trackerId } = seedFlakySeller();
+    updateTracker(trackerId, { status: 'paused' });
+    for (let i = 0; i < 4; i++) await checkTrackerUrl(sellerId, true);
+    expect(vi.mocked(sendDiscordErrorAlert)).not.toHaveBeenCalled();
+    updateTracker(trackerId, { status: 'active' });
+    for (let i = 0; i < 3; i++) await checkTrackerUrl(sellerId);
+    expect(vi.mocked(sendDiscordErrorAlert)).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['trackers', 'tracker_urls'])('sends no problem alert for what was deleted from %s while its page loads', async table => {
+    const { sellerId, trackerId } = seedFlakySeller();
+    vi.mocked(extractPrice).mockImplementation(async () => {
+      getDb().prepare(`DELETE FROM ${table} WHERE id = ?`).run(table === 'trackers' ? trackerId : sellerId);
+      throw new ScrapeError('HTTP 404 from u', false, 404, false, 'listing_gone');
+    });
+    await checkTrackerUrl(sellerId);
+    expect(vi.mocked(sendDiscordErrorAlert)).not.toHaveBeenCalled();
+  });
+
+  it.each(['paused', 'purchased'])('sends no problem alert for an item that is %s by the time the check fails', async status => {
+    const { sellerId, trackerId } = seedFlakySeller();
+    vi.mocked(extractPrice).mockImplementation(async () => {
+      updateTracker(trackerId, { status }); // while the page loads
+      throw new ScrapeError('HTTP 404 from u', false, 404, false, 'listing_gone');
+    });
+    await checkTrackerUrl(sellerId);
+    expect(getTrackerUrlById(sellerId)!).toMatchObject({ status: 'active', consecutive_failures: 1 });
+    expect(vi.mocked(sendDiscordErrorAlert)).not.toHaveBeenCalled();
   });
 
   it.each([

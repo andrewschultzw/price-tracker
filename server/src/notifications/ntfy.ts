@@ -209,6 +209,7 @@ export async function sendNtfyErrorAlert(
   tracker: Tracker,
   error: string,
   ntfyUrl: string,
+  itemUrl: string,
   ntfyToken?: string,
 ): Promise<boolean> {
   let target: NtfyTarget;
@@ -221,11 +222,11 @@ export async function sendNtfyErrorAlert(
 
   const result = await publish(target.base, {
     topic: target.topic,
-    title: `Tracker Error: ${tracker.name}`,
-    message: `Scrape failed ${tracker.consecutive_failures}x: ${error.slice(0, 300)}`,
+    title: `Can't check the price: ${tracker.name}`,
+    message: error.slice(0, 300),
     priority: 3,
     tags: ['warning'],
-    click: tracker.url,
+    click: itemUrl,
   }, ntfyToken);
 
   if (!result.ok) {

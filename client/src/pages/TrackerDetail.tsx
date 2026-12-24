@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { Fragment, lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useParams, useNavigate, useLocation, Link } from 'react-router-dom'
 import { ArrowLeft, Bell, ExternalLink, RefreshCw, Play, Pencil, Plus, X, Store, Users, TrendingDown, Zap, ShoppingBag } from 'lucide-react'
@@ -12,7 +12,7 @@ import {
 } from '../api'
 import type { HttpError, NotificationHistoryRow } from '../api'
 import { currencyFor, formatMoney, sellerCurrency } from '../lib/money'
-import type { Tracker, TrackerUrl, TrackerUrlCondition, PriceRecord, Overlap, Purchase } from '../types'
+import type { StoreChecks, Tracker, TrackerUrl, TrackerUrlCondition, PriceRecord, Overlap, Purchase } from '../types'
 import { AlertList } from '../components/AlertList'
 import { AlertSetupCard } from '../components/AlertSetupCard'
 import { MoreTools } from '../components/MoreTools'
@@ -40,7 +40,10 @@ import StatusBadge from '../components/StatusBadge'
 import { AIInsightsCard } from '../components/AIInsightsCard'
 import useTitle from '../useTitle'
 import { FAILURE_KIND_LABELS } from '../lib/failure-kind'
-import { formatSqliteUtcLocal, localizeTimes } from '../lib/local-time'
+import { problemActions, problemText, storesProblemText } from '../lib/problem'
+import type { ProblemAction } from '../lib/problem'
+import { ProblemNotice } from '../components/ProblemNotice'
+import { localizeTimes } from '../lib/local-time'
 import { SafeLink, LinkedText } from '../components/SafeLink'
 import { LoadFailed } from '../components/LoadFailed'
 import { errorText } from '../lib/error-text'
@@ -69,6 +72,7 @@ export default function TrackerDetail() {
   const [newSellerUrl, setNewSellerUrl] = useState('')
   const [newSellerCondition, setNewSellerCondition] = useState<TrackerUrlCondition>('new')
   const [addingSellerBusy, setAddingSellerBusy] = useState(false)
+  const newStore = useRef<HTMLInputElement>(null)
   const [sellerError, setSellerError] = useState<string | null>(null)
   // Relabelling the last new store turned "count every condition" on.
   const [turnedOn, setTurnedOn] = useState(false)
@@ -80,8 +84,8 @@ export default function TrackerDetail() {
   const [alerts, setAlerts] = useState<NotificationHistoryRow[]>([])
   const [range, setRange] = useState('30d')
   const [loading, setLoading] = useState(true)
-  const [checking, setChecking] = useState(false)
-  const [checkFailed, setCheckFailed] = useState(false)
+  // The last check asked for here: of which item, and how it went at each store.
+  const [lastCheck, setLastCheck] = useState<{ trackerId: number; state: 'running' | 'failed' | 'done'; stores: StoreChecks } | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [missing, setMissing] = useState(false)
   // A change in the top card that didn't go through.
@@ -99,12 +103,14 @@ export default function TrackerDetail() {
   const [purchasesError, setPurchasesError] = useState<string | null>(null)
 
   const trackerId = Number(id)
+  const check = lastCheck?.trackerId === trackerId ? lastCheck : null
+  const checking = check?.state === 'running'
+  const checkFailed = check?.state === 'failed'
   useTitle(tracker?.name || 'Tracker')
   const priceStats = usePriceStats(tracker)
   const alertSetup = useAlertSetup(tracker !== null)
   // A failure belongs to the tracker it happened on.
   useEffect(() => {
-    setCheckFailed(false)
     setLoadError(null)
     setMissing(false)
     setActionError(null)
@@ -112,6 +118,9 @@ export default function TrackerDetail() {
     setEditing(false)
     setTurnedOn(false)
   }, [trackerId])
+  // How a check went is news until the item is left, paused or resumed.
+  const paused = tracker?.status === 'paused'
+  useEffect(() => setLastCheck(c => c?.state === 'running' ? c : null), [trackerId, paused])
 
   // Only the newest load may answer: a slow one may be for another tracker.
   const latest = useRef(0)
@@ -297,11 +306,15 @@ export default function TrackerDetail() {
   }, [trackerId])
 
   const handleCheck = async () => {
-    setChecking(true)
-    setCheckFailed(false)
+    const mine = { trackerId, state: 'running' as const, stores: {} }
+    setLastCheck(mine)
+    // Unless another item's check has been started since.
+    const finish = (state: 'failed' | 'done', stores: StoreChecks = {}) =>
+      setLastCheck(c => c === mine ? { trackerId, state, stores } : c)
     try {
-      await checkTracker(trackerId)
+      const { store_checks } = await checkTracker(trackerId)
       await reload()
+      finish('done', store_checks)
     } catch (err) {
       // Same as the dashboard card: a check that ran but couldn't scrape
       // still returns OK (the result shows in the tracker's state), so
@@ -311,9 +324,7 @@ export default function TrackerDetail() {
         trackerId,
         error: err instanceof Error ? err.message : String(err),
       })
-      setCheckFailed(true)
-    } finally {
-      setChecking(false)
+      finish('failed')
     }
   }
 
@@ -405,6 +416,45 @@ export default function TrackerDetail() {
     tools?.scrollIntoView?.({ behavior: 'smooth' })
   }
 
+  const stopTracking = async () => {
+    if (await change('stop tracking this item', () => updateTracker(trackerId, { status: 'paused' }))) await reload()
+  }
+  const addAnotherStore = () => {
+    newStore.current?.focus({ preventScroll: true })
+    newStore.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+  }
+  // Done, and loaded since: else what the page shows is from before the check.
+  const checkedNow = check?.state === 'done' && !loadError ? check.stores : null
+  // A stopped item's stores carry no problem, but one checked by hand may still fail.
+  const fails = (s: TrackerUrl) => !!s.problem || (stopped && (s.status !== 'active' || s.consecutive_failures > 0))
+  /** How the check went at a store. */
+  const storeResult = (s: TrackerUrl): string | null =>
+    checkFailed ? "Couldn't run the check. Please try again."
+      : !checkedNow ? null
+        : checkedNow[s.id] === 'read' ? (fails(s) ? "We tried just now, and it still didn't work." : 'We tried just now, and it worked.')
+          : checkedNow[s.id] === 'asked' ? "We've asked for a check. The result will show here later."
+            : checkedNow[s.id] === 'put_off' ? 'This store asked us to slow down, so the check has to wait.'
+              : null // not known, or added since
+  /** And for the item. */
+  const itemResult = (): string | null =>
+    sellers.length === 1 ? storeResult(sellers[0])
+      : !checkedNow || sellers.length === 0 ? (checkFailed ? "Couldn't run the check. Please try again." : null)
+        : sellers.every(s => checkedNow[s.id] === 'read' && !fails(s)) ? 'We tried just now, and it worked.'
+          : !sellers.some(s => checkedNow[s.id]) ? null // nothing below says how it went
+            : `${sellers.some(s => checkedNow[s.id] === 'read') ? 'We tried just now. ' : ''}How it went is next to each store, below.`
+  const itemActions = (kinds: ProblemAction[]) => kinds.map(kind => ({
+    add: { kind, label: 'Add a store', run: addAnotherStore },
+    try: { kind, label: 'Try now', run: handleCheck },
+    stop: { kind, label: 'Stop tracking', run: stopTracking },
+  }[kind]))
+  // With other stores listed, "stop" is taking this one off.
+  const storeActions = (s: TrackerUrl, kinds: ProblemAction[]) => kinds.filter(k => k !== 'add').map(kind =>
+    kind === 'try' ? { kind, label: 'Try now', run: handleCheck }
+      : { kind, label: 'Remove this store', run: () => handleDeleteSeller(s.id) })
+  const problem = tracker.problem
+  // Also when only a store that doesn't count asks for something.
+  const needsYou = !!problem?.needs_you || (!!problem && sellers.some(s => s.problem?.needs_you))
+
   return (
     <div>
       {backToDashboard}
@@ -425,6 +475,18 @@ export default function TrackerDetail() {
         <div className="bg-primary/10 border border-primary/30 text-primary rounded-lg px-4 py-2 mb-4 text-sm">
           You&apos;re already tracking this product — the shared link matched this tracker.
         </div>
+      )}
+
+      {problem && (
+        <section aria-label="Why this item can't be checked" className="bg-surface border border-border rounded-xl p-4 mb-6">
+          <ProblemNotice
+            text={sellers.length <= 1 ? problemText(problem) : storesProblemText(problem, sellers.every(s => s.problem), needsYou)}
+            needsYou={needsYou}
+            actions={itemActions(sellers.length <= 1 ? problemActions(problem) : needsYou ? ['add', 'stop', 'try'] : ['try'])}
+            checking={checking}
+            tried={itemResult()}
+          />
+        </section>
       )}
 
       {alertSetup.offer && <AlertSetupCard offer={alertSetup.offer} onClose={alertSetup.close} />}
@@ -531,11 +593,15 @@ export default function TrackerDetail() {
         {actionError && (
           <p role="alert" className="mt-3 text-sm rounded-lg px-3 py-2 text-danger bg-danger/10">{actionError}</p>
         )}
-        {checkFailed && (
+        {checkFailed && !problem && (
           <div role="alert" className="mt-3 text-xs rounded-lg px-3 py-2 text-danger bg-danger/10">
             Couldn't check this tracker. Try again.
           </div>
         )}
+        {/* Always here, so that a screen reader hears it change. */}
+        <p role="status" aria-label="Last check" className={!problem && checkedNow ? 'mt-3 text-sm text-text-muted' : 'sr-only'}>
+          {!problem && checkedNow ? itemResult() : null}
+        </p>
 
         {(!!tracker.count_all_conditions || sellers.some(s => s.condition !== 'new')) && (
           <WhatCounts key={tracker.id} tracker={tracker} turnedOn={turnedOn && !sellers.some(s => s.condition === 'new')} onChanged={() => reloadCounted(false)} />
@@ -686,8 +752,11 @@ export default function TrackerDetail() {
             <tbody>
               {sellers.map(s => {
                 const host = getHostname(s.url)
+                // One store: the notice at the top says it.
+                const explain = sellers.length > 1 ? s.problem : null
                 return (
-                  <tr key={s.id} className="border-b border-border/50">
+                  <Fragment key={s.id}>
+                  <tr className={explain ? '' : 'border-b border-border/50'}>
                     <td className="py-2 pr-2 min-w-0">
                       <SafeLink
                         href={s.url}
@@ -738,22 +807,19 @@ export default function TrackerDetail() {
                       {timeAgo(s.last_checked_at)}
                     </td>
                     <td className="py-2 pl-4">
-                      {s.status === 'dormant' ? (
-                        <span
-                          className="text-danger text-xs"
-                          title={`${localizeTimes(s.last_error ?? '')}${s.next_retry_at ? ` · next retry ${formatSqliteUtcLocal(s.next_retry_at)}` : ''}`}
-                        >
-                          dormant{s.failure_kind ? ` · ${FAILURE_KIND_LABELS[s.failure_kind]}` : ''}
+                      {s.problem ? (
+                        <span className={`text-xs ${s.problem.needs_you ? 'text-danger' : 'text-text-muted'}`}>
+                          {s.problem.kind === 'unknown' ? 'Not working' : FAILURE_KIND_LABELS[s.problem.kind]}
                         </span>
-                      ) : s.last_error && s.consecutive_failures === 0 && s.status !== 'blocked' ? (
-                        // A note, not a failure (e.g. Shopify's limit deferred this check).
-                        <span className="text-text-muted text-xs break-words"><LinkedText text={localizeTimes(s.last_error)} /></span>
+                      ) : sellers.length > 1 && checkedNow?.[s.id] ? (
+                        <span className="text-text-muted text-xs">{storeResult(s)}</span>
+                      ) : stopped ? (
+                        <span className="text-text-muted text-xs">Not checked</span>
                       ) : s.last_error ? (
-                        <span className="text-danger text-xs" title={localizeTimes(s.last_error)}>
-                          {s.failure_kind ? FAILURE_KIND_LABELS[s.failure_kind] : 'error'}
-                        </span>
+                        // A note, not a failure (e.g. Shopify's limit put this check off).
+                        <span className="text-text-muted text-xs break-words"><LinkedText text={localizeTimes(s.last_error)} /></span>
                       ) : (
-                        <span className="text-text-muted text-xs capitalize">{s.status}</span>
+                        <span className="text-text-muted text-xs">Active</span>
                       )}
                     </td>
                     <td className="py-2 text-right">
@@ -767,6 +833,23 @@ export default function TrackerDetail() {
                       </button>
                     </td>
                   </tr>
+                  {explain && (
+                    <tr className="border-b border-border/50">
+                      <td colSpan={6} className="pb-3">
+                        {/* The table scrolls sideways on a phone; this stays in view, no wider than the screen. */}
+                        <div className="sticky left-0 max-w-[calc(100vw-4.5rem)]">
+                          <ProblemNotice
+                            text={problemText(explain)}
+                            needsYou={explain.needs_you}
+                            actions={storeActions(s, problemActions(explain))}
+                            checking={checking}
+                            tried={storeResult(s)}
+                          />
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
                 )
               })}
             </tbody>
@@ -775,7 +858,9 @@ export default function TrackerDetail() {
 
         <div className="mt-4 flex flex-col sm:flex-row gap-2">
           <input
+            ref={newStore}
             type="url"
+            aria-label="Link to another store's page"
             value={newSellerUrl}
             onChange={e => setNewSellerUrl(e.target.value)}
             placeholder="https://www.retailer.com/product/..."

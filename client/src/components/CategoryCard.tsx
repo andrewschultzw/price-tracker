@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import { Folder, AlertCircle, TrendingDown } from 'lucide-react'
 import type { Tracker } from '../types'
-import { isBelowTarget } from '../lib/dashboard-sort'
+import { isBelowTarget, isErrored } from '../lib/dashboard-sort'
 
 function getFaviconUrl(hostname: string): string {
   // Local proxy so we don't leak the user's retailer list to a third party
@@ -15,9 +15,7 @@ interface Props {
 }
 
 export default function CategoryCard({ hostname, trackers }: Props) {
-  const erroredCount = trackers.filter(
-    t => t.status === 'error' || (t.last_error != null && t.consecutive_failures > 0),
-  ).length
+  const erroredCount = trackers.filter(isErrored).length
   const belowTargetCount = trackers.filter(isBelowTarget).length
   const pausedCount = trackers.filter(t => t.status === 'paused').length
 

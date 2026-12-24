@@ -44,7 +44,7 @@ import {
   shopifyPoolSettings,
   ShopifyThrottledError,
 } from '../scraper/shopify-pool.js';
-import { classifyFailure, storedFailureMessage, type FailureKind } from '../scraper/failure-kind.js';
+import { classifyFailure, storedFailureMessage, problemAlertText, type FailureKind } from '../scraper/failure-kind.js';
 import { RETAILER_BLOCKED_ERROR_MESSAGE } from '../scraper/blocked-retailers.js';
 import {
   isPlausibilityGuardSuspicious,
@@ -541,12 +541,14 @@ async function fireErrorAlerts(
   error: string,
   channels: EnabledChannels,
 ): Promise<void> {
+  // Where the owner can do something about it; the store's page is often the dead one.
+  const itemUrl = `${PUBLIC_ORIGIN}/tracker/${alertTracker.id}`;
   await withEgressPolicy(policyForUser(alertTracker.user_id), () => {
     const senders: Promise<boolean>[] = [];
-    if (channels.discord) senders.push(sendDiscordErrorAlert(alertTracker, error, channels.discord));
-    if (channels.ntfy) senders.push(sendNtfyErrorAlert(alertTracker, error, channels.ntfy, channels.ntfyToken));
+    if (channels.discord) senders.push(sendDiscordErrorAlert(alertTracker, error, channels.discord, itemUrl));
+    if (channels.ntfy) senders.push(sendNtfyErrorAlert(alertTracker, error, channels.ntfy, itemUrl, channels.ntfyToken));
     if (channels.webhook) senders.push(sendGenericErrorAlert(alertTracker, error, channels.webhook));
-    if (channels.email) senders.push(sendEmailErrorAlert(alertTracker, error, channels.email));
+    if (channels.email) senders.push(sendEmailErrorAlert(alertTracker, error, channels.email, itemUrl));
     return Promise.all(senders);
   });
 }
@@ -1113,7 +1115,14 @@ export async function checkTrackerUrl(
 
       const failures = seller.consecutive_failures + 1;
       const failureKind = classifyFailure(err);
-      const backoff = nextDormantState(seller, failureKind, failures, bypassCooldown);
+      // Read again now: an item paused or bought while the page loaded, or
+      // checked by hand while paused, is one nobody is waiting on (nor is an
+      // item or a store deleted meanwhile).
+      // It gets no problem alert, and its store keeps its place, so that a
+      // failure after the item is resumed is still told once.
+      const statusNow = getTrackerById(tracker.id)?.status;
+      const stopped = statusNow === undefined || statusNow === 'paused' || statusNow === 'purchased' || !getTrackerUrlById(seller.id);
+      const backoff = stopped ? null : nextDormantState(seller, failureKind, failures, bypassCooldown);
       const newStatus = backoff ? 'dormant' : seller.status;
       // What the user sees: a plain message for blocked / challenge / gone /
       // not allowed / our own faults; our scrape errors' detail otherwise.
@@ -1155,15 +1164,8 @@ export async function checkTrackerUrl(
             'Seller went dormant but no notification channels are configured — alert skipped',
           );
         } else {
-          const why = failureKind === 'listing_gone'
-            ? 'the listing looks gone'
-            : failureKind === 'not_allowed'
-              ? 'its address is not allowed'
-              : `${failures} failed checks`;
-          const days = config.dormantBackoffDays.join('/');
-          const noticeMsg = `${shownError.replace(/\.$/, '')} — dormant after ${why}; retrying on a ${days}-day backoff. Check Now retries immediately.`;
           const alertTracker = buildAlertTracker(tracker, { ...seller, last_error: shownError, consecutive_failures: failures }, null);
-          await fireErrorAlerts(alertTracker, noticeMsg, channels);
+          await fireErrorAlerts(alertTracker, problemAlertText(failureKind), channels);
         }
       }
     }

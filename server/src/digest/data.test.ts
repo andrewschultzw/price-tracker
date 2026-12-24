@@ -33,6 +33,16 @@ describe('gatherDigestData: needs-attention detail', () => {
     expect(data.attention[0].detail).toBe("Shopify is limiting our checks right now; we'll retry after 15:42 UTC.");
   });
 
+  it('an item its owner paused is not listed, however often it had failed', () => {
+    const userId = Number(getDb().prepare(
+      `INSERT INTO users (email, password_hash, display_name, role, is_active)
+       VALUES ('q@example.com', 'h', 'Q', 'user', 1)`,
+    ).run().lastInsertRowid);
+    const tracker = createTracker({ name: 'Made-up lamp', url: 'https://shop.example/lamp', user_id: userId });
+    getDb().prepare("UPDATE trackers SET status = 'paused', consecutive_failures = 5, last_error = 'x' WHERE id = ?").run(tracker.id);
+    expect(gatherDigestData(userId, Date.now()).attention).toEqual([]);
+  });
+
   it("gives each tracker its store's currency; a share link goes by its resolved key", () => {
     const userId = Number(getDb().prepare(
       `INSERT INTO users (email, password_hash, display_name, role, is_active)

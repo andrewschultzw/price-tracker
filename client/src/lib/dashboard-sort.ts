@@ -12,6 +12,8 @@ export function isErrored(t: Tracker): boolean {
   //   - legacy: last_error set with consecutive_failures > 0 (pre-multi-
   //     seller rows, still the fallback for single-seller trackers where
   //     the aggregate hasn't flipped yet).
+  // Never one its owner paused or bought: nothing is being checked.
+  if (t.status === 'paused' || t.status === 'purchased') return false
   if (t.status === 'error') return true
   if ((t.errored_seller_count ?? 0) > 0) return true
   return t.last_error != null && t.consecutive_failures > 0

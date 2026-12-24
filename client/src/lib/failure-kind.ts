@@ -2,14 +2,14 @@ import type { FailureKind, Tracker } from '../types'
 
 // Mirrors server/src/scraper/failure-kind.ts. Order = display order.
 export const FAILURE_KIND_LABELS: Record<FailureKind, string> = {
-  listing_gone: 'Listing gone',
+  listing_gone: 'Page gone',
   no_price: 'No price found',
-  captcha: 'Captcha',
-  blocked: 'Blocked',
-  timeout: 'Timed out',
-  network: 'Network',
+  captcha: 'Robot check',
+  blocked: 'Store blocks us',
+  timeout: 'Page too slow',
+  network: "Couldn't load",
   not_allowed: 'Address not allowed',
-  internal: 'Server problem',
+  internal: 'Problem on our side',
 }
 
 const ORDER = Object.keys(FAILURE_KIND_LABELS) as FailureKind[]
@@ -31,6 +31,6 @@ export function countByFailureKind(trackers: Tracker[]): Array<{ kind: FailureKi
     if (n) out.push({ kind: k, label: FAILURE_KIND_LABELS[k], count: n })
   }
   const unknown = counts.get('unknown')
-  if (unknown) out.push({ kind: 'unknown', label: 'Unknown', count: unknown })
+  if (unknown) out.push({ kind: 'unknown', label: 'Other', count: unknown })
   return out
 }

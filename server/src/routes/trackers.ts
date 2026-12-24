@@ -8,7 +8,7 @@ import {
   getSlugForTracker,
   searchTrackersByName,
   getTrackerUrlById, updateTrackerUrl, deletePriceHistoryForTrackerUrl,
-  type TrackerUrl,
+  type Tracker, type TrackerUrl,
 } from '../db/queries.js';
 import type { ScrapeOutcome } from '../scraper/extractor.js';
 import { checkTracker, checkTrackerUrl, enqueueSellerCheck } from '../scheduler/cron.js';
@@ -19,6 +19,7 @@ import { adviceWindowStart, compareDays, usualPriceOf } from '../ai/verdict.js';
 import { getAdvice, getDailyLows, withAdvice } from '../db/advice.js';
 import { relabelStore, removeStore, setCountAllConditions } from '../db/condition-changes.js';
 import { withPriceSource } from '../db/counting.js';
+import { storeProblem, withProblems } from '../db/problems.js';
 import { getRecentLowTiers, getTrackerIdByNormalizedUrl } from '../db/queries.js';
 import { canonicalSellerUrl, normalizeTrackerUrl } from '../lib/normalize-url.js';
 import {
@@ -30,7 +31,8 @@ import { cancelOpenIntentsForTracker } from '../db/purchase-intents.js';
 import { extractPrice } from '../scraper/extractor.js';
 import { AI_FALLBACK_SOURCE } from '../scraper/ai-fallback.js';
 import { classifyFailure, plainFailureMessage } from '../scraper/failure-kind.js';
-import { ShopifyThrottledError } from '../scraper/shopify-pool.js';
+import { usesShopifyPool } from '../scraper/shopify.js';
+import { ShopifyThrottledError, shopifyBackoffUntil } from '../scraper/shopify-pool.js';
 import {
   affiliateTracker,
   affiliateTrackers,
@@ -123,9 +125,16 @@ async function urlRefused(req: Request, res: Response, url: string | undefined):
   }
 }
 
-/** One tracker as its owner sees it: today's advice, and affiliate links. */
-function ownerView<T extends { id: number; url: string }>(tracker: T): T {
-  return affiliateTracker(withPriceSource(withAdvice([tracker]))[0]);
+/** An item's stores as its owner sees them: what is wrong with each, and affiliate links. */
+function ownerStores(trackerId: number) {
+  const tracker = getTrackerById(trackerId);
+  if (!tracker) return []; // deleted meanwhile, and its stores with it
+  return affiliateUrlOnObjects(getTrackerUrlsForTracker(trackerId).map(s => ({ ...s, problem: storeProblem(s, tracker) })));
+}
+
+/** One tracker as its owner sees it: today's advice, what is wrong with it, and affiliate links. */
+function ownerView(tracker: Tracker): Tracker {
+  return affiliateTracker(withProblems(withPriceSource(withAdvice([tracker])))[0]);
 }
 
 router.get('/', (req: Request, res: Response) => {
@@ -134,7 +143,7 @@ router.get('/', (req: Request, res: Response) => {
   // of the Tracker row shape (extension parity unaffected).
   const lowTiers = getRecentLowTiers(req.user!.userId);
   res.json(
-    affiliateTrackers(withPriceSource(withAdvice(trackers))).map(t => ({
+    affiliateTrackers(withProblems(withPriceSource(withAdvice(trackers)))).map(t => ({
       ...t,
       recent_low_tier: lowTiers.get(t.id) ?? null,
     })),
@@ -448,9 +457,24 @@ router.post('/:id/check', asyncRoute(async (req: Request, res: Response) => {
     return;
   }
   try {
+    const before = new Map(getTrackerUrlsForTracker(tracker.id).map(s => [s.id, s.last_checked_at]));
     await checkTracker(tracker.id);
     const updated = getTrackerById(tracker.id, req.user!.userId);
-    res.json(updated ? ownerView(updated) : updated);
+    if (!updated) {
+      res.status(404).json({ error: 'Tracker not found' });
+      return;
+    }
+    // How it went at each store: a check can be put off (Shopify's limit) or
+    // only asked for (the patient browser), and the page must not say more.
+    // A store it isn't known for is left out.
+    const store_checks: Record<number, 'read' | 'put_off' | 'asked'> = {};
+    for (const s of getTrackerUrlsForTracker(tracker.id)) {
+      if (!before.has(s.id)) continue;
+      if (s.last_checked_at !== before.get(s.id)) store_checks[s.id] = 'read';
+      else if (s.fetch_via === 'browser_box') store_checks[s.id] = 'asked';
+      else if (shopifyBackoffUntil() !== null && usesShopifyPool(s.url)) store_checks[s.id] = 'put_off';
+    }
+    res.json({ ...ownerView(updated), store_checks });
   } catch (err) {
     // A scrape that fails is not an error here (it's recorded on the tracker
     // and the 200 shows it); this is the check itself breaking. The detail
@@ -487,7 +511,7 @@ router.get('/:id/urls', (req: Request, res: Response) => {
     res.status(404).json({ error: 'Tracker not found' });
     return;
   }
-  res.json(affiliateUrlOnObjects(getTrackerUrlsForTracker(tracker.id)));
+  res.json(ownerStores(tracker.id));
 });
 
 // Add a seller URL to a tracker
@@ -523,8 +547,7 @@ router.post('/:id/urls', asyncRoute(async (req: Request, res: Response) => {
     );
   }
 
-  const updated = getTrackerUrlsForTracker(tracker.id);
-  res.status(201).json(affiliateUrlOnObjects(updated));
+  res.status(201).json(ownerStores(tracker.id));
 }));
 
 // Update a seller URL's condition (new/warehouse/refurb/open_box)
@@ -569,7 +592,7 @@ router.delete('/:id/urls/:urlId', (req: Request, res: Response) => {
     res.status(400).json({ error: result.error || 'Could not delete seller' });
     return;
   }
-  res.json(affiliateUrlOnObjects(getTrackerUrlsForTracker(tracker.id)));
+  res.json(ownerStores(tracker.id));
 });
 
 // Test scrape without saving

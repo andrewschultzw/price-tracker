@@ -48,19 +48,39 @@ describe('TrackerCard: the seller message', () => {
     expect(screen.queryByText(/2026-01-02T15:42/)).toBeNull()
   })
 
-  it('a real error still shows as an error', () => {
-    renderCard(tracker({ last_error: 'Could not extract price', consecutive_failures: 2, status: 'error' }))
-    expect(screen.getByText('Could not extract price').className).toMatch(/text-danger/)
+  const GONE = { kind: 'listing_gone', needs_you: true, retries: true, next_check_at: null } as const
+
+  it('a failing item says why in plain words, and leads to what can be done', () => {
+    renderCard(tracker({ last_error: 'raw detail', consecutive_failures: 3, status: 'error', problem: GONE, stores_needing_you: 1 }))
+    expect(screen.getByText('This page is gone from the store.').parentElement!.className).toMatch(/text-danger/)
+    expect(screen.getByRole('link', { name: 'Fix this' })).toHaveAttribute('href', '/tracker/1')
+    expect(screen.queryByText(/raw detail/)).toBeNull()
   })
 
-  it('an active tracker whose message comes from a blocked seller shows it as an error', () => {
-    renderCard(tracker({ last_error: 'This store blocks automated requests.', blocked_seller_count: 1 }))
-    expect(screen.getByText('This store blocks automated requests.').className).toMatch(/text-danger/)
+  it('one that may fix itself asks for nothing', () => {
+    renderCard(tracker({ last_error: 'raw detail', consecutive_failures: 1, problem: { ...GONE, kind: 'timeout', needs_you: false } }))
+    expect(screen.getByText("We couldn't load this page. We'll try again.").parentElement!.className).not.toMatch(/text-danger/)
+    expect(screen.queryByRole('link', { name: 'Fix this' })).toBeNull()
   })
 
-  it('a blocked tracker still shows its message as an error', () => {
-    renderCard(tracker({ last_error: 'This store blocks automated requests.', status: 'blocked' }))
-    expect(screen.getByText('This store blocks automated requests.').className).toMatch(/text-danger/)
+  it('one bad store among several is a small note, only when it needs a person', () => {
+    const many = { last_error: 'raw detail', consecutive_failures: 3, seller_count: 3, problem: null }
+    const { unmount } = renderCard(tracker({ ...many, stores_needing_you: 1 }))
+    expect(screen.getByText('1 of 3 stores needs a look').className).not.toMatch(/text-danger/)
+    unmount()
+    renderCard(tracker({ ...many, stores_needing_you: 0, errored_seller_count: 1 }))
+    expect(screen.getByText("1 of 3 stores couldn't be checked. We'll try again.").className).not.toMatch(/text-danger/)
+    expect(screen.queryByText(/raw detail|needs a look/)).toBeNull()
+  })
+
+  it('an item that may fix itself still says that another store needs a look', () => {
+    renderCard(tracker({ seller_count: 2, stores_needing_you: 1, problem: { ...GONE, kind: 'timeout', needs_you: false } }))
+    expect(screen.getByText('1 of 2 stores needs a look')).toBeInTheDocument()
+  })
+
+  it('a paused item shows no old failure', () => {
+    renderCard(tracker({ last_error: 'raw detail', status: 'paused', problem: null }))
+    expect(screen.queryByText(/raw detail/)).toBeNull()
   })
 })
 

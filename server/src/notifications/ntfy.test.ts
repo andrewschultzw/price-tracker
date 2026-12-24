@@ -6,7 +6,7 @@ vi.mock('../net/egress.js', async importOriginal => ({
   ...(await importOriginal<typeof import('../net/egress.js')>()),
   notifyFetch: (url: string, init: RequestInit) => globalThis.fetch(url, init),
 }));
-import { sendNtfyPriceAlert } from './ntfy.js';
+import { sendNtfyErrorAlert, sendNtfyPriceAlert } from './ntfy.js';
 import type { Tracker } from '../db/queries.js';
 
 function makeTracker(overrides: Partial<Tracker> = {}): Tracker {
@@ -119,5 +119,15 @@ describe('sendNtfyPriceAlert', () => {
     expect(body.message).toContain('Now $30.00 ');
     expect(body.message).not.toContain('(New)');
     expect(body.message).not.toContain('(Warehouse)');
+  });
+});
+
+describe('sendNtfyErrorAlert', () => {
+  it('says what happened, in those words only', async () => {
+    const fetchMock = mockFetch();
+    await sendNtfyErrorAlert(makeTracker({ consecutive_failures: 3 }), 'This page is gone from the store.', 'https://ntfy.example/made-up', 'https://app.example/tracker/1');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({
+      title: "Can't check the price: Test", message: 'This page is gone from the store.', click: 'https://app.example/tracker/1',
+    });
   });
 });
