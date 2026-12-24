@@ -157,6 +157,28 @@ describe('POST /api/feedback', () => {
     expect(getDb().prepare('SELECT COUNT(*) AS n FROM feedback').get()).toEqual({ n: 0 });
   });
 
+  // Entries that would fail the schema show the length is checked before it.
+  it.each([
+    ['links', 5, 'At most 5 links, please.'],
+    ['screenshots', 3, 'At most 3 screenshots, please.'],
+  ])('checks how many %s there are before looking at them', async (field, max, message) => {
+    const over = await submit(alice, { message: 'hi', [field]: Array(max + 1).fill(0) });
+    expect(over.status).toBe(400);
+    expect(over.body.error).toBe(message);
+
+    const atLimit = await submit(alice, { message: 'hi', [field]: Array(max).fill(0) });
+    expect(atLimit.status).toBe(400);
+    expect(atLimit.body.error).toBe('That feedback could not be read. Please try again.');
+    expect(getDb().prepare('SELECT COUNT(*) AS n FROM feedback').get()).toEqual({ n: 0 });
+  });
+
+  it('accepts five links and three screenshots', async () => {
+    const shot = b64(await png());
+    const links = Array.from({ length: 5 }, (_, i) => `https://example.test/${i}`);
+    const res = await submit(alice, { message: 'hi', links, screenshots: [shot, shot, shot] });
+    expect(res.status).toBe(201);
+  });
+
   it('accepts exactly 4000 characters, counted as characters not UTF-16 units', async () => {
     const res = await submit(alice, { message: '\u{1F600}'.repeat(4000) });
     expect(res.status).toBe(201);
