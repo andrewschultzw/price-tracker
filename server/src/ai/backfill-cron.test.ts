@@ -12,6 +12,7 @@ import {
 import { createIntent } from '../db/purchase-intents.js';
 import type { ClaudeResponse } from './client.js';
 import { runInactivitySweep } from '../inactivity/sweep.js';
+import { tellOwnersOfRefusedAddress } from '../notifications/alert-address.js';
 import { logger } from '../logger.js';
 import { config } from '../config.js';
 
@@ -20,6 +21,7 @@ import { config } from '../config.js';
 vi.mock('../inactivity/sweep.js', () => ({
   runInactivitySweep: vi.fn(async () => ({ reminded: 0, paused: 0, failed: 0 })),
 }));
+vi.mock('../notifications/alert-address.js', () => ({ tellOwnersOfRefusedAddress: vi.fn(async () => undefined) }));
 
 const mockClient = vi.fn<[unknown], Promise<ClaudeResponse>>();
 
@@ -179,6 +181,19 @@ describe('runBackfillSweep: AI calls', () => {
     process.env.AI_ENABLED = 'false';
     expect(await runBackfillSweep()).toEqual({ attempted: 0 });
     expect(mockClient).not.toHaveBeenCalled();
+  });
+});
+
+describe('runBackfillSweep — refused alert addresses', () => {
+  it('looks for them each night, and a failure in it is logged and the sweep still finishes', async () => {
+    const error = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    vi.mocked(tellOwnersOfRefusedAddress).mockClear();
+    vi.mocked(tellOwnersOfRefusedAddress).mockRejectedValueOnce(new Error('made-up failure'));
+    process.env.AI_ENABLED = 'false';
+    await expect(runBackfillSweep()).resolves.toEqual({ attempted: 0 });
+    expect(tellOwnersOfRefusedAddress).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledWith(expect.objectContaining({ err: expect.any(Error) }), 'nightly_refused_address_check_failed');
+    error.mockRestore();
   });
 });
 

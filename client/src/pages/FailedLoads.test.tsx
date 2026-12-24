@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { ReactElement } from 'react';
 import * as api from '../api';
@@ -363,6 +363,21 @@ describe('a failed save is shown', () => {
     expect(screen.queryByText('Saved!')).toBeNull();
   });
 
+  it('in Settings, an alert address the server does not send to is said beside it, until a good one is saved', async () => {
+    const said = () => screen.queryByText(/Alert emails are off: we can't send to the address saved here/);
+    vi.mocked(api.getSettings).mockResolvedValue({ email_recipient: 'Dana<dana@household.example>', email_recipient_refused: 'true' });
+    vi.mocked(api.updateSettings).mockRejectedValueOnce(new Error('Invalid email address')).mockResolvedValue({});
+    show(<Settings />);
+    const field = await screen.findByDisplayValue('Dana<dana@household.example>');
+    const save = within(field.closest('.rounded-xl') as HTMLElement).getByRole('button', { name: 'Save' });
+    expect(said()).toBeInTheDocument();
+    fireEvent.click(save);
+    expect(await screen.findByText(/Couldn't save\. Invalid email address/)).toBeInTheDocument();
+    expect(said()).toBeInTheDocument();
+    fireEvent.change(field, { target: { value: 'dana@household.example' } });
+    fireEvent.click(save);
+    await waitFor(() => expect(said()).toBeNull());
+  });
   it('in Settings, a cooldown that is not a whole number is refused before anything is sent', async () => {
     vi.mocked(api.getSettings).mockResolvedValue({ discord_cooldown_hours: '1.5' });
     show(<Settings />);
@@ -458,6 +473,9 @@ describe('"notify off"', () => {
   });
   it.each(['discord_webhook_url', 'ntfy_url', 'generic_webhook_url', 'email_recipient'])('not with %s set', async key => {
     expect(await shown({ [key]: 'made-up' })).toBe(false);
+  });
+  it("with an email address the server doesn't send to", async () => {
+    expect(await shown({ email_recipient: 'made-up', email_recipient_refused: 'true' })).toBe(true);
   });
   it('not with push turned on in a browser', async () => {
     vi.mocked(api.listWebPushDevices).mockResolvedValue([{ id: 1, device_label: null, created_at: '2026-01-01 00:00:00', last_used_at: null }]);

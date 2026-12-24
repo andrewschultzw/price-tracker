@@ -97,6 +97,13 @@ describe('email', () => {
     await waitFor(() => expect(api.updateSettings).toHaveBeenLastCalledWith({ email_recipient: '', digest_enabled: '', digest_channel: 'ntfy' }))
   })
 
+  it('unticked, with a saved address that got nothing until now: the summary is off', async () => {
+    vi.mocked(api.getSettings).mockResolvedValue({ email_recipient: 'Dana<dana@household.example>', email_recipient_refused: 'true' })
+    card()
+    await emailOn()
+    expect(api.updateSettings).toHaveBeenCalledWith(expect.objectContaining({ email_recipient: 'dana@household.example', digest_enabled: 'false' }))
+  })
+
   it('the box is not ticked, even for someone who had the summary once', () => {
     vi.mocked(api.getSettings).mockResolvedValue({ digest_enabled: 'true' })
     card()

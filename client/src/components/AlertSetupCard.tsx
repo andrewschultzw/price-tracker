@@ -2,6 +2,7 @@ import { useRef, useState, type ReactNode } from 'react'
 import { Bell } from 'lucide-react'
 import { getSettings, testEmail, updateSettings } from '../api'
 import { useAuth } from '../context/AuthContext'
+import { hasSavedChannel } from '../lib/alert-channels'
 import { errorText } from '../lib/error-text'
 import type { AlertOffer } from '../lib/use-alert-setup'
 import { deviceWord, isIOS, removeDevice, storedDeviceId, subscribePush, testThisDevice, unsubscribePush } from '../lib/web-push'
@@ -119,7 +120,7 @@ export function AlertSetupCard({ offer, onClose }: { offer: AlertOffer; onClose:
         // address. They get it only if they ticked the box. Someone who gets
         // it already (set up elsewhere since this card came up) keeps it.
         const was = before.current ??= await getSettings()
-        const getsIt = !!(was.discord_webhook_url || was.ntfy_url || was.generic_webhook_url || was.email_recipient)
+        const getsIt = hasSavedChannel(was)
         if (summary || !getsIt) {
           change.digest_enabled = summary ? 'true' : 'false'
           putBack.current.digest_enabled = was.digest_enabled ?? ''

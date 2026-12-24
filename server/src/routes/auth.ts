@@ -12,6 +12,7 @@ import { authAllowingPasswordChange } from '../auth/middleware.js';
 import { CHANGE_PASSWORD_LIMIT } from '../auth/rate-limits.js';
 import { cookieOnly } from './admin-feedback.js';
 import { asyncRoute } from '../lib/http-errors.js';
+import { isBareEmail } from '../lib/bare-email.js';
 import { utcTimePassed } from '../lib/utc-time.js';
 import {
   getUserByEmail, getUserById, createUser, getUserCount,
@@ -29,7 +30,7 @@ import { audit } from '../audit/log.js';
 const router = Router();
 
 const registerSchema = z.object({
-  email: z.string().email(),
+  email: z.string().email().refine(isBareEmail, 'Invalid email'),
   password: z.string().min(8),
   display_name: z.string().min(1).max(100),
   invite_code: z.string().optional(),

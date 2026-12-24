@@ -53,6 +53,7 @@ import {
 import { sendDiscordPriceAlert, sendDiscordErrorAlert } from '../notifications/discord.js';
 import { sendNtfyPriceAlert, sendNtfyErrorAlert } from '../notifications/ntfy.js';
 import { sendGenericPriceAlert, sendGenericErrorAlert } from '../notifications/webhook.js';
+import { alertEmailFor } from '../notifications/alert-address.js';
 import { sendEmailErrorAlert } from '../notifications/email.js';
 import { enqueueEmailAlert, flushEmailOutbox, recoverEmailOutbox } from '../notifications/email-outbox.js';
 import { sendWebPushPriceAlert } from '../notifications/web-push.js';
@@ -172,7 +173,7 @@ export function getEnabledChannels(userId: number | null | undefined): EnabledCh
     ntfy: getSetting('ntfy_url', userId) || undefined,
     ntfyToken: getSetting('ntfy_token', userId) || undefined,
     webhook: getSetting('generic_webhook_url', userId) || undefined,
-    email: getSetting('email_recipient', userId) || undefined,
+    email: alertEmailFor(userId),
   };
   const subs = getActiveWebPushSubscriptionsForUser(userId);
   if (subs.length > 0) result.web_push = true;

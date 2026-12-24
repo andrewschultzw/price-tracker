@@ -5,6 +5,7 @@ import { generateSummaryForTracker } from './generators.js';
 import { expireStaleIntents } from '../db/purchase-intents.js';
 import { pruneAudit, AUDIT_RETENTION_DAYS } from '../audit/log.js';
 import { runInactivitySweep } from '../inactivity/sweep.js';
+import { tellOwnersOfRefusedAddress } from '../notifications/alert-address.js';
 import { config } from '../config.js';
 import { logger } from '../logger.js';
 
@@ -26,8 +27,9 @@ export async function runSummaryBackfillSweep(): Promise<{ attempted: number }> 
 }
 
 /**
- * The nightly job: inactive accounts, AI summaries (up to PER_SWEEP_LIMIT),
- * expired purchase intents, old audit entries. Returns the summaries tried.
+ * The nightly job: inactive accounts, refused alert addresses, AI summaries
+ * (up to PER_SWEEP_LIMIT), expired purchase intents, old audit entries.
+ * Returns the summaries tried.
  */
 export async function runBackfillSweep(): Promise<{ attempted: number }> {
   // Inactive accounts first (the 60-day reminder and the 90-day pause), so a
@@ -37,6 +39,12 @@ export async function runBackfillSweep(): Promise<{ attempted: number }> {
     await runInactivitySweep();
   } catch (err) {
     logger.error({ err }, 'nightly_inactivity_sweep_failed');
+  }
+
+  try {
+    await tellOwnersOfRefusedAddress();
+  } catch (err) {
+    logger.error({ err }, 'nightly_refused_address_check_failed');
   }
 
   const summary = await runSummaryBackfillSweep();

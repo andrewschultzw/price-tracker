@@ -4,6 +4,7 @@ import { logger } from '../logger.js';
 import type { Tracker, TrackerUrlCondition } from '../db/queries.js';
 import type { Confidence } from '../ai/confidence.js';
 import { conditionLabel, formatPriceWithCondition, memberPrice } from './condition-label.js';
+import { isBareEmail } from '../lib/bare-email.js';
 import { formatMoney } from '../lib/currency.js';
 import { HELD_READ_EMAIL_ROW, HELD_READ_LABEL, HELD_READ_TAG } from './held-read.js';
 
@@ -41,6 +42,16 @@ function getTransport(): Transporter {
     auth: { user: config.smtpUser, pass: config.smtpPass },
   });
   return transport;
+}
+
+/**
+ * The one place mail leaves from. Every address is checked here again,
+ * whichever way it came in, so the mail library never has to read an odd one.
+ * The error doesn't hold the address.
+ */
+async function deliver(mail: EmailContent & { to: string; messageId?: string }): Promise<void> {
+  if (!isBareEmail(mail.to)) throw Object.assign(new Error('Recipient address refused'), { code: 'EADDRESSREFUSED' });
+  await getTransport().sendMail({ from: config.smtpFrom, ...mail });
 }
 
 /**
@@ -377,13 +388,25 @@ export function buildCombinedPriceAlertEmail(items: CombinedAlertItem[]): EmailC
 }
 
 /**
+ * What to log (or store) of a failed send. A mail error's message, and other
+ * fields of it, can carry the recipient's address, so only its codes
+ * (originalCode: the system's own, as ECONNREFUSED under ESOCKET). One
+ * without a code isn't from the mail server: it names no recipient, and its
+ * message and stack are the only detail there is.
+ */
+export function mailErrorForLog(err: unknown): Record<string, unknown> {
+  const e = (err ?? {}) as { name?: string; message?: string; stack?: string; code?: string; originalCode?: string; responseCode?: number; command?: string };
+  if (e.code === undefined) return { name: e.name, message: e.message ?? String(err), stack: e.stack };
+  return { name: e.name, code: e.code, originalCode: e.originalCode, responseCode: e.responseCode, command: e.command };
+}
+
+/**
  * Send one rendered email. Throws on failure: callers that retry (the
  * outbox) decide what a failure means. A stable messageId lets a re-sent
  * batch carry the same Message-ID header as its first attempt.
  */
 export async function sendEmail(recipient: string, content: EmailContent, messageId?: string): Promise<void> {
-  await getTransport().sendMail({
-    from: config.smtpFrom,
+  await deliver({
     to: recipient,
     subject: content.subject,
     text: content.text,
@@ -409,7 +432,7 @@ export async function sendEmailPriceAlert(
     logger.info({ trackerId: tracker.id, price: currentPrice }, 'Email price alert sent');
     return true;
   } catch (err) {
-    logger.error({ err, trackerId: tracker.id }, 'Email price alert failed');
+    logger.error({ err: mailErrorForLog(err), trackerId: tracker.id }, 'Email price alert failed');
     return false;
   }
 }
@@ -421,8 +444,7 @@ export async function sendEmailErrorAlert(
   itemUrl: string,
 ): Promise<boolean> {
   try {
-    await getTransport().sendMail({
-      from: config.smtpFrom,
+    await deliver({
       to: recipient,
       subject: `Can't check the price: ${tracker.name}`,
       text: errorAlertText(tracker, errorMsg, itemUrl),
@@ -431,7 +453,7 @@ export async function sendEmailErrorAlert(
     logger.info({ trackerId: tracker.id }, 'Email error alert sent');
     return true;
   } catch (err) {
-    logger.error({ err, trackerId: tracker.id }, 'Email error alert failed');
+    logger.error({ err: mailErrorForLog(err), trackerId: tracker.id }, 'Email error alert failed');
     return false;
   }
 }
@@ -470,8 +492,7 @@ export async function sendEmailBasketAlert(
 ): Promise<boolean> {
   if (basket.total === null) return false;
   try {
-    await getTransport().sendMail({
-      from: config.smtpFrom,
+    await deliver({
       to: recipient,
       subject: `Bundle ready: ${project.name} hit ${money(basket.total, basket.currency ?? 'USD')}`,
       text: basketEmailText(project, basket, members, aiCommentary ?? null),
@@ -480,7 +501,7 @@ export async function sendEmailBasketAlert(
     logger.info({ projectId: project.id, total: basket.total }, 'Email basket alert sent');
     return true;
   } catch (err) {
-    logger.error({ err, projectId: project.id }, 'Email basket alert failed');
+    logger.error({ err: mailErrorForLog(err), projectId: project.id }, 'Email basket alert failed');
     return false;
   }
 }
@@ -508,8 +529,7 @@ export async function sendEmailPurchaseArm(
 </body></html>`;
 
   try {
-    await getTransport().sendMail({
-      from: config.smtpFrom,
+    await deliver({
       to: recipient,
       subject: title,
       text: plainText,
@@ -519,7 +539,7 @@ export async function sendEmailPurchaseArm(
     logger.info({ trackerId, price: currentPrice }, 'Email purchase arm sent');
     return true;
   } catch (err) {
-    logger.error({ err, trackerId }, 'Email purchase arm failed');
+    logger.error({ err: mailErrorForLog(err), trackerId }, 'Email purchase arm failed');
     return false;
   }
 }
@@ -537,11 +557,11 @@ export async function sendEmailDigest(
   html: string,
 ): Promise<boolean> {
   try {
-    await getTransport().sendMail({ from: config.smtpFrom, to: recipient, subject, text, html });
+    await deliver({ to: recipient, subject, text, html });
     logger.info('Email digest sent');
     return true;
   } catch (err) {
-    logger.error({ err }, 'Email digest failed');
+    logger.error({ err: mailErrorForLog(err) }, 'Email digest failed');
     return false;
   }
 }
@@ -551,8 +571,7 @@ export async function testEmail(recipient: string): Promise<{ ok: boolean; error
     return { ok: false, error: 'Email channel is not configured on the server' };
   }
   try {
-    await getTransport().sendMail({
-      from: config.smtpFrom,
+    await deliver({
       to: recipient,
       subject: 'Price Tracker — Test email',
       text: 'This is a test email from Price Tracker. If you got this, your notifications are wired up correctly.',
@@ -561,18 +580,9 @@ export async function testEmail(recipient: string): Promise<{ ok: boolean; error
     return { ok: true };
   } catch (err) {
     // Provider replies can name the server's mail setup (auth, host), so
-    // they stay out of the response. Only the codes go in the log: the whole
-    // error can carry the recipient's address.
-    const e = (err ?? {}) as { name?: string; message?: string; code?: string; responseCode?: number; command?: string };
-    logger.error({
-      name: e.name,
-      code: e.code,
-      responseCode: e.responseCode,
-      command: e.command,
-      // Not an SMTP error (no code): its message carries no recipient, and
-      // it's the only detail there is.
-      ...(e.code === undefined ? { message: e.message } : {}),
-    }, 'Test email failed');
+    // they stay out of the response.
+    const e = (err ?? {}) as { code?: string; responseCode?: number; command?: string };
+    logger.error(mailErrorForLog(err), 'Test email failed');
     // A permanent "no such mailbox / bad address" reply (550-553) to the
     // recipient. Relay-denied and greylisting replies are the server's side.
     const recipientRefused = (e.command === 'RCPT TO' || e.code === 'EENVELOPE')

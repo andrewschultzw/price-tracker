@@ -3,9 +3,11 @@ import { getAllSettings, setSetting } from '../db/queries.js';
 import { testDiscordWebhook } from '../notifications/discord.js';
 import { testNtfyWebhook } from '../notifications/ntfy.js';
 import { testGenericWebhook } from '../notifications/webhook.js';
+import { alertEmailRefused } from '../notifications/alert-address.js';
 import { testEmail } from '../notifications/email.js';
 import { testLimits } from '../notifications/test-limits.js';
 import { config, isEmailConfigured, isWebPushConfigured } from '../config.js';
+import { isBareEmail } from '../lib/bare-email.js';
 import { logger } from '../logger.js';
 import { asyncRoute } from '../lib/http-errors.js';
 import {
@@ -52,18 +54,14 @@ const ALLOWED_SETTING_KEYS = new Set([
 const RELEASE_VERSION_RE = /^v\d{2}\.\d{2}\.\d{2}(\.\d+)?$/;
 const RELEASE_VERSION_MAX = 20;
 
-// Basic email shape check. Not RFC 5322 strict — SMTP will reject
-// genuinely invalid addresses. We just want to catch obvious typos
-// client-side and stop empty-looking strings from hitting SMTP.
-// A bare address only: the mail library also reads `any words<a@b.c>`, which
-// would put the user's own words in the To line of a mail sent from us.
-const EMAIL_RE = /^[^@\s<>()[\]"\\,:;]+@[^@\s<>()[\]"\\,:;]+\.[^@\s<>()[\]"\\,:;]+$/;
-const EMAIL_MAX = 254;
-const isBareEmail = (value: string): boolean => value.length <= EMAIL_MAX && EMAIL_RE.test(value);
+/** A user's settings, and whether their saved alert address is one we don't send to. */
+function settingsReply(userId: number): Record<string, string> {
+  const settings = getAllSettings(userId);
+  return alertEmailRefused(settings) ? { ...settings, email_recipient_refused: 'true' } : settings;
+}
 
 router.get('/', (req: Request, res: Response) => {
-  const settings = getAllSettings(req.user!.userId);
-  res.json(settings);
+  res.json(settingsReply(req.user!.userId));
 });
 
 // Which kinds of alert this server can send, for the card that offers them,
@@ -162,8 +160,7 @@ router.put('/', asyncRoute(async (req: Request, res: Response) => {
     }
     setSetting(key, value, req.user!.userId);
   }
-  const settings = getAllSettings(req.user!.userId);
-  res.json(settings);
+  res.json(settingsReply(req.user!.userId));
 }));
 
 router.post('/test-webhook', asyncRoute(async (req: Request, res: Response) => {
