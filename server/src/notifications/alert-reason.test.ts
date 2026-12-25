@@ -38,7 +38,7 @@ const DROP = { rule: 'any_drop' as const, text: 'Dropped from $45.00 to $38.25',
 describe('a price above the target', () => {
   it('has a target and nothing saved, in every message a person reads', async () => {
     const fields = await discord(40, 42, LOW);
-    expect(fields).toMatchObject({ Threshold: '$40.00', Record: LOW.context });
+    expect(fields).toMatchObject({ Target: '$40.00', Record: LOW.context });
     expect(fields).not.toHaveProperty('Savings');
     expect((await ntfy(40, 42, LOW)).message).toContain('Now $42.00 (target $40.00)');
     const { text, html } = email(40, 42, LOW);

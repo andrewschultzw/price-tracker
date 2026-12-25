@@ -8,6 +8,7 @@ import { currencyFor, currencySymbol, formatMoney } from '../lib/money'
 import type { ScrapeResult, TrackerUrlCondition } from '../types'
 import useTitle from '../useTitle'
 import { errorText } from '../lib/error-text'
+import { CONDITION_CHOICES } from '../lib/condition'
 import {
   DISCOUNT_OPTIONS,
   discountedPrice,
@@ -26,7 +27,7 @@ const fieldClass =
   'bg-surface border border-border rounded-lg px-4 py-2.5 text-text placeholder-text-muted/50 focus:outline-none focus:border-primary'
 
 export default function AddTracker() {
-  useTitle('Add Tracker')
+  useTitle('Add an item')
   const navigate = useNavigate()
   // Prefill from the share-target flow (phase 2): /add?url=...&name=...
   // Lazy initializers only — the params seed the form, they don't own it.
@@ -208,7 +209,7 @@ export default function AddTracker() {
       const message = errorText(err) ?? ''
       // A server-side complaint about a field that lives under Advanced must
       // not stay hidden behind the collapsed section.
-      if (/selector|interval/i.test(message)) {
+      if (/selector|how often/i.test(message)) {
         setAdvancedServerError(true)
         // Stay open after the flag clears (e.g. once the user edits the field).
         setAdvancedToggled(true)
@@ -221,11 +222,11 @@ export default function AddTracker() {
 
   return (
     <div className="max-w-2xl mx-auto">
-      <h1 className="text-2xl font-bold mb-6">Add Tracker</h1>
+      <h1 className="text-2xl font-bold mb-6">Add an item</h1>
       <form onSubmit={handleSubmit} className="space-y-5">
         <div>
           <label htmlFor="add-url" className="block text-sm font-medium text-text-muted mb-1.5">
-            Product URL
+            Link to the product
           </label>
           <input
             id="add-url"
@@ -248,9 +249,8 @@ export default function AddTracker() {
               <div className="mt-2 flex items-start gap-2 text-sm text-text-muted bg-surface-hover rounded-lg px-3 py-2">
                 <Info className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
                 <span>
-                  This store is read by the patient browser, so there's no preview here. Save the
-                  tracker: its first check runs later during the patient browser's daytime hours
-                  (tomorrow, if it's late). For a price sooner, use Check Now on the tracker.
+                  We read this store slowly, so there's no preview. Save it, and the first price comes
+                  later, during the day.
                 </span>
               </div>
             )}
@@ -263,7 +263,7 @@ export default function AddTracker() {
           ) : (
             <div className="mt-2 flex items-center gap-2 text-sm text-success bg-success/10 rounded-lg px-3 py-2">
               <CheckCircle className="w-4 h-4" />
-              Found: {formatMoney(detectResult.price!, currency)} (via {detectResult.strategy})
+              Found: {formatMoney(detectResult.price!, currency)}
             </div>
           ))}
           {detectError && (
@@ -307,7 +307,7 @@ export default function AddTracker() {
 
         <div>
           <label htmlFor="add-condition" className="block text-sm font-medium text-text-muted mb-1.5">
-            Condition <span className="text-text-muted/50">(of this listing)</span>
+            Condition
           </label>
           <select
             id="add-condition"
@@ -315,10 +315,7 @@ export default function AddTracker() {
             onChange={e => handleConditionChange(e.target.value as TrackerUrlCondition)}
             className={`w-auto max-w-full ${fieldClass} text-text`}
           >
-            <option value="new">New</option>
-            <option value="warehouse">Warehouse (Amazon Warehouse / used-like-new)</option>
-            <option value="refurb">Refurbished</option>
-            <option value="open_box">Open Box</option>
+            {CONDITION_CHOICES.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
           </select>
         </div>
 
@@ -376,7 +373,7 @@ export default function AddTracker() {
             <div id="add-advanced" className="mt-3 space-y-5">
               <div>
                 <label htmlFor="add-interval" className="block text-sm font-medium text-text-muted mb-1.5">
-                  Check Interval
+                  How often to check
                 </label>
                 <select
                   id="add-interval"
@@ -396,7 +393,7 @@ export default function AddTracker() {
               </div>
               <div>
                 <label htmlFor="add-selector" className="block text-sm font-medium text-text-muted mb-1.5">
-                  CSS Selector <span className="text-text-muted/50">(optional override)</span>
+                  Where the price is on the page <span className="text-text-muted/50">(advanced, optional)</span>
                 </label>
                 <input
                   id="add-selector"
@@ -405,8 +402,10 @@ export default function AddTracker() {
                   onChange={e => { setError(''); setAdvancedServerError(false); setCssSelector(e.target.value) }}
                   onBlur={() => redetect(condition)}
                   placeholder=".price-current, [data-price]"
+                  aria-describedby="add-selector-help"
                   className={`w-full ${fieldClass}`}
                 />
+                <p id="add-selector-help" className="mt-1 text-xs text-text-muted">A CSS selector, for when we read the wrong price or none.</p>
               </div>
             </div>
           )}
@@ -421,7 +420,7 @@ export default function AddTracker() {
           disabled={saving || !url || !name}
           className="w-full py-3 bg-primary hover:bg-primary-dark text-white rounded-lg font-medium transition-colors disabled:opacity-50"
         >
-          {saving ? 'Creating...' : 'Create Tracker'}
+          {saving ? 'Adding...' : 'Add item'}
         </button>
       </form>
     </div>

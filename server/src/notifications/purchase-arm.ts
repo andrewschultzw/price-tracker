@@ -15,7 +15,7 @@ export function purchaseArmContent(
 ): { title: string; body: string } {
   return {
     title: `🛒 Ready to buy: ${trackerName}`,
-    body: `${trackerName} hit $${currentPrice.toFixed(2)} (your buy limit $${threshold.toFixed(2)}). Approve → ${buyUrl}`,
+    body: `${trackerName} hit $${currentPrice.toFixed(2)} (your target $${threshold.toFixed(2)}). Buy it yourself on Amazon: ${buyUrl}`,
   };
 }
 

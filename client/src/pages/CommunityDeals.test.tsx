@@ -97,11 +97,11 @@ describe('CommunityDeals', () => {
       generated_at: '2026-05-06T12:00:00.000Z',
     });
     renderAt('/deals');
-    expect(await screen.findByText(/20% below threshold/)).toBeInTheDocument();
+    expect(await screen.findByText(/20% below target/)).toBeInTheDocument();
     expect(screen.getByText(/3h ago/)).toBeInTheDocument();
   });
 
-  it('never lists a price above its threshold (no negative "below"), and says "At threshold" at it', async () => {
+  it('never lists a price above its threshold (no negative "below"), and says "At target" at it', async () => {
     vi.spyOn(api, 'getCommunityDeals').mockResolvedValue({
       entries: [
         {
@@ -127,12 +127,12 @@ describe('CommunityDeals', () => {
     });
     renderAt('/deals');
     expect(await screen.findByRole('heading', { name: 'Made-up Reel' })).toBeInTheDocument();
-    expect(screen.getByText('At threshold')).toBeInTheDocument();
+    expect(screen.getByText('At target')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Made-up Rod' })).toBeNull();
     expect(screen.queryByText(/-\d+% below/)).toBeNull();
   });
 
-  it('says "<1% below threshold" for a drop that rounds to 0%, however small, and "At threshold" only at it', async () => {
+  it('says "<1% below target" for a drop that rounds to 0%, however small, and "At target" only at it', async () => {
     const entry = (slug: string, name: string, current_price: number, drop_pct: number) => ({
       slug, display_name: name, current_price, threshold_price: 100, drop_pct, hours_ago: 1,
       normalized_url: `shop.example/products/${slug}`,
@@ -149,9 +149,9 @@ describe('CommunityDeals', () => {
     });
     renderAt('/deals');
     expect(await screen.findByRole('heading', { name: 'Made-up Rod' })).toBeInTheDocument();
-    expect(screen.getAllByText('<1% below threshold')).toHaveLength(3);
-    expect(screen.getAllByText('At threshold')).toHaveLength(1);
-    expect(screen.getByText('1% below threshold')).toBeInTheDocument();
+    expect(screen.getAllByText('<1% below target')).toHaveLength(3);
+    expect(screen.getAllByText('At target')).toHaveLength(1);
+    expect(screen.getByText('1% below target')).toBeInTheDocument();
   });
 
   it('leaves out an entry whose drop is missing or not a number', async () => {
@@ -167,7 +167,7 @@ describe('CommunityDeals', () => {
     });
     renderAt('/deals');
     expect(await screen.findByRole('heading', { name: 'Made-up Good' })).toBeInTheDocument();
-    expect(screen.getByText('10% below threshold')).toBeInTheDocument();
+    expect(screen.getByText('10% below target')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Made-up Null' })).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Made-up NaN' })).toBeNull();
     expect(screen.queryByText(/NaN/)).toBeNull();

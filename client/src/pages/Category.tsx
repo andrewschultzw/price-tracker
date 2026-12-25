@@ -22,7 +22,7 @@ export default function Category() {
   // Whether trackers have ever arrived: until then, no list isn't an empty list.
   const [loaded, setLoaded] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
-  useTitle(domain || 'Category')
+  useTitle(domain || 'Store')
 
   const load = async () => {
     try {
@@ -49,7 +49,7 @@ export default function Category() {
     return <div className="flex items-center justify-center h-64 text-text-muted">Loading...</div>
   }
 
-  if (!loaded) return <LoadFailed what="your trackers" reason={loadError} onRetry={load} />
+  if (!loaded) return <LoadFailed what="your items" reason={loadError} onRetry={load} />
 
   // Same grouping/sort as Dashboard so users see familiar order
   const errored = trackers.filter(isErrored)
@@ -79,14 +79,14 @@ export default function Category() {
         <div className="min-w-0">
           <h1 className="text-2xl font-bold truncate">{domain}</h1>
           <p className="text-text-muted text-sm mt-0.5">
-            {trackers.length} tracker{trackers.length !== 1 ? 's' : ''}
+            {trackers.length} item{trackers.length !== 1 ? 's' : ''}
             {errored.length > 0 && <span className="text-danger"> &middot; {errored.length} error{errored.length !== 1 ? 's' : ''}</span>}
           </p>
         </div>
       </div>
 
       {sorted.length === 0 ? (
-        <div className="text-text-muted text-center py-12">No trackers for this domain.</div>
+        <div className="text-text-muted text-center py-12">No items from this store.</div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {sorted.map(tracker => (

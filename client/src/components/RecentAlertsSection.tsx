@@ -29,7 +29,7 @@ export function RecentAlertsSection({ notifications, currency }: Props) {
           <span>•</span>
           <span>{formatRelative(n.sent_at)}</span>
           <span className="text-text">{channelName(n.channel)}</span>
-          <span>{formatBasketMoney(n.basket_total, currency === undefined ? 'USD' : currency)} → fired</span>
+          <span>{formatBasketMoney(n.basket_total, currency === undefined ? 'USD' : currency)}, alert sent</span>
           {n.ai_commentary && <span className="italic break-words min-w-0">"<LinkedText text={n.ai_commentary} />"</span>}
         </li>
       ))}

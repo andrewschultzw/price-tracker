@@ -41,7 +41,7 @@ describe('sendDiscordBasketAlert', () => {
     expect(ok).toBe(true);
     const body = JSON.parse(fetchSpy.mock.calls[0][1].body as string);
     const embed = body.embeds[0];
-    expect(embed.title).toBe('Bundle Ready: NAS Build');
+    expect(embed.title).toBe('Project ready: NAS Build');
     expect(embed.description).toContain('SSD');
     expect(embed.description).toContain('CPU');
     const fieldByName = (n: string) => embed.fields.find((f: { name: string }) => f.name === n)?.value;

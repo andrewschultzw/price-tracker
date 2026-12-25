@@ -22,7 +22,7 @@ export function BasketMembersTable({ projectId, members, onChange }: Props) {
     try {
       const value = ceilingInput.trim() === '' ? null : Number(ceilingInput);
       if (value !== null && (!Number.isFinite(value) || value <= 0)) {
-        setError('Ceiling must be a positive number');
+        setError("The most you'd pay must be more than 0.");
         return;
       }
       await updateProjectTracker(projectId, trackerId, { per_item_ceiling: value });
@@ -34,7 +34,7 @@ export function BasketMembersTable({ projectId, members, onChange }: Props) {
   }
 
   async function handleRemove(trackerId: number) {
-    if (!confirm('Remove this tracker from the project?')) return;
+    if (!confirm('Take this item out of the project?')) return;
     setError(null);
     try {
       await removeProjectTracker(projectId, trackerId);
@@ -45,7 +45,7 @@ export function BasketMembersTable({ projectId, members, onChange }: Props) {
   }
 
   if (members.length === 0) {
-    return <div className="text-text-muted text-sm py-4">No items yet. Click "Add Tracker" to start.</div>;
+    return <div className="text-text-muted text-sm py-4">No items yet. Click "Add item" to start.</div>;
   }
 
   return (
@@ -86,8 +86,8 @@ export function BasketMembersTable({ projectId, members, onChange }: Props) {
                 onChange={e => setCeilingInput(e.target.value)}
                 onBlur={() => saveCeiling(m.tracker_id)}
                 onKeyDown={e => { if (e.key === 'Enter') saveCeiling(m.tracker_id); }}
-                className="w-24 bg-bg border border-border rounded px-2 py-1 text-sm"
-                placeholder="ceiling"
+                className="w-36 bg-bg border border-border rounded px-2 py-1 text-sm"
+                placeholder="Most you'd pay"
               />
             ) : (
               <button
@@ -97,7 +97,7 @@ export function BasketMembersTable({ projectId, members, onChange }: Props) {
                 }}
                 className="text-xs px-2 py-0.5 rounded border border-border text-text-muted hover:border-primary"
               >
-                {m.per_item_ceiling !== null ? `ceiling ${formatMoney(m.per_item_ceiling, m.currency ?? 'USD')}` : '+ ceiling'}
+                {m.per_item_ceiling !== null ? `most you'd pay: ${formatMoney(m.per_item_ceiling, m.currency ?? 'USD')}` : "+ most you'd pay"}
               </button>
             )}
             <button

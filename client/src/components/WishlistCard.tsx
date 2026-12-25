@@ -45,7 +45,7 @@ export function WishlistCard() {
   }, []);
 
   async function handleRotate() {
-    if (!confirm('Generate a new share link? The current link will stop working.')) return;
+    if (!confirm('Make a new link? The old link stops working.')) return;
     setBusy(true);
     setError(null);
     try {
@@ -106,15 +106,17 @@ export function WishlistCard() {
             <p className="text-text-muted text-sm">
               {count} {count === 1 ? 'item' : 'items'} on your wishlist
             </p>
-            <button
-              onClick={handleRotate}
-              disabled={busy}
-              className="flex items-center gap-1 text-sm text-text-muted hover:text-danger disabled:opacity-50"
-              title="Generate a new link and invalidate the current one"
-            >
-              <RefreshCw className={`w-4 h-4 ${busy ? 'animate-spin' : ''}`} />
-              Rotate link
-            </button>
+            <div className="flex items-center flex-wrap gap-x-3 gap-y-1 text-sm">
+              <button
+                onClick={handleRotate}
+                disabled={busy}
+                className="flex items-center gap-1 font-medium text-text hover:text-danger disabled:opacity-50"
+              >
+                <RefreshCw className={`w-4 h-4 ${busy ? 'animate-spin' : ''}`} />
+                Make a new link
+              </button>
+              <span className="text-text-muted">The old link stops working.</span>
+            </div>
           </div>
         </>
       )}

@@ -174,7 +174,7 @@ export async function sendWebPushPurchaseArm(
 ): Promise<boolean> {
   return dispatchToAllSubs(userId, {
     title: `🛒 Ready to buy: ${trackerName}`,
-    body: `Hit ${formatMoney(currentPrice)} (limit ${formatMoney(threshold)}). Tap to review & buy.`,
+    body: `Hit ${formatMoney(currentPrice)} (your target ${formatMoney(threshold)}). Tap to buy it yourself on Amazon.`,
     url: buyUrl,
     tag: `purchase-arm-${userId}`,
   });
@@ -189,7 +189,7 @@ export async function sendWebPushBasketAlert(
 ): Promise<boolean> {
   if (basket.total === null) return false;
 
-  const title = `Bundle Ready: ${project.name}`;
+  const title = `Project ready: ${project.name}`;
   const c = basket.currency ?? 'USD';
   const baseBody = `${formatMoney(basket.total, c)} / ${formatMoney(project.target_total, c)} target (${basket.item_count} items)`;
   const body = aiCommentary ? `${baseBody} — ${aiCommentary}` : baseBody;

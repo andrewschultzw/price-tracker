@@ -8,6 +8,14 @@ export const CONDITION_LABELS: Record<TrackerUrlCondition, string> = {
   open_box: 'Open Box',
 }
 
+/** The same, as choices to pick from: each says what it means. */
+export const CONDITION_CHOICES: { value: TrackerUrlCondition; label: string }[] = [
+  { value: 'new', label: 'New' },
+  { value: 'open_box', label: 'Open box: opened or returned, hardly used' },
+  { value: 'refurb', label: 'Refurbished: used, then checked and repaired' },
+  { value: 'warehouse', label: 'Warehouse: returned or used, sold by Amazon' },
+]
+
 /** The label a price is shown with: none for a new one, or when it isn't known. */
 export function priceLabel(condition: TrackerUrlCondition | null | undefined): string | null {
   return condition && condition !== 'new' ? CONDITION_LABELS[condition] : null

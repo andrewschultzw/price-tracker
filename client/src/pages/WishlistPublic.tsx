@@ -254,7 +254,7 @@ export default function WishlistPublic() {
               This wishlist link isn't valid
             </h1>
             <p className="text-text-muted text-sm">
-              It may have been rotated. Ask the owner for a fresh link.
+              The owner may have made a new one. Ask them for it.
             </p>
           </div>
         )}

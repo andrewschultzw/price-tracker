@@ -42,7 +42,7 @@ export function ConnectedAppsCard() {
   }
 
   async function handleRevoke(id: number) {
-    if (!confirm('Revoke this token? Anything using it will stop working.')) return;
+    if (!confirm("Remove this key? Anything using it stops working, and it can't be turned on again.")) return;
     setError(null);
     try {
       await revokeApiToken(id);
@@ -81,16 +81,16 @@ export function ConnectedAppsCard() {
           onClick={() => setShowDialog(true)}
           className="text-sm bg-primary hover:bg-primary-dark text-white px-3 py-1.5 rounded"
         >
-          Generate new token
+          New key
         </button>
       </header>
 
       {error && !showDialog && <div role="alert" className="text-danger text-sm mb-2">{error}</div>}
-      {loadError && <LoadFailed compact what="your tokens" reason={loadError} onRetry={refresh} />}
+      {loadError && <LoadFailed compact what="your keys" reason={loadError} onRetry={refresh} />}
 
       {tokens === null ? (!loadError && <p className="text-text-muted text-sm">Loading...</p>) : tokens.length === 0 ? (
         <p className="text-text-muted text-sm">
-          No tokens yet. Generate one to connect the browser extension or other API clients.
+          No keys yet. Make one to connect the browser extension or another app.
         </p>
       ) : (
         <ul className="divide-y divide-border">
@@ -100,14 +100,14 @@ export function ConnectedAppsCard() {
               <code className="text-text-muted text-xs">{t.prefix}…</code>
               <span className="text-text-muted text-xs">created {fmtDate(t.created_at)}</span>
               <span className="text-text-muted text-xs">last used {fmtLastUsed(t.last_used_at)}</span>
-              {t.revoked_at && <span className="text-danger text-xs">revoked</span>}
+              {t.revoked_at && <span className="text-danger text-xs">removed</span>}
               <span className="flex-1" />
               {!t.revoked_at && (
                 <button
                   onClick={() => handleRevoke(t.id)}
                   className="text-text-muted hover:text-danger text-sm"
                 >
-                  Revoke
+                  Remove
                 </button>
               )}
             </li>
@@ -119,7 +119,7 @@ export function ConnectedAppsCard() {
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50">
           <div className="bg-surface border border-border rounded-lg p-6 max-w-md w-full">
             <header className="flex items-center justify-between mb-3">
-              <h3 className="text-lg font-semibold">{created ? 'Token created' : 'Generate token'}</h3>
+              <h3 className="text-lg font-semibold">{created ? 'Your new key' : 'New key'}</h3>
               <button onClick={closeDialog} className="text-text-muted hover:text-text"><X className="w-4 h-4" /></button>
             </header>
 
@@ -141,7 +141,7 @@ export function ConnectedAppsCard() {
                     disabled={busy || !name.trim()}
                     className="text-sm bg-primary text-white px-3 py-1.5 rounded disabled:opacity-50"
                   >
-                    Generate
+                    Make key
                   </button>
                 </div>
               </>

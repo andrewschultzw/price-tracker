@@ -246,7 +246,7 @@ describe('TrackerCard: Check now', () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     const onUpdate = renderCheck()
     fireEvent.click(screen.getByRole('button', { name: /check now/i }))
-    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't check this tracker. Try again.")
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't check this item. Try again.")
     expect(onUpdate).not.toHaveBeenCalled()
     expect(logged).toHaveBeenCalledWith('tracker card: check failed', expect.objectContaining({ trackerId: 1, error: 'HTTP 500: boom' }))
     // The button is usable again, and a retry that works clears the message.

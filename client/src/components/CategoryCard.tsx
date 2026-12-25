@@ -37,12 +37,12 @@ export default function CategoryCard({ hostname, trackers }: Props) {
               className="w-3.5 h-3.5 rounded-sm flex-shrink-0"
               onError={e => { (e.target as HTMLImageElement).style.display = 'none' }}
             />
-            Category
+            Store
           </div>
         </div>
         <div className="text-right flex-shrink-0">
           <div className="text-3xl font-bold tracking-tight text-text">{trackers.length}</div>
-          <div className="text-xs text-text-muted">trackers</div>
+          <div className="text-xs text-text-muted">{trackers.length === 1 ? 'item' : 'items'}</div>
         </div>
       </div>
 

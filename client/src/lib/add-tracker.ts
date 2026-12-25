@@ -40,5 +40,5 @@ export function isDetectableUrl(raw: string): boolean {
 /** Error text for the check interval (minutes, as the select's string value). */
 export function intervalError(interval: string): string {
   const n = Number(interval)
-  return Number.isInteger(n) && n >= 1 ? '' : 'Choose a check interval'
+  return Number.isInteger(n) && n >= 1 ? '' : 'Choose how often to check'
 }

@@ -36,7 +36,7 @@ export function BasketTotalCard({ project, members }: Props) {
           </div>
         )}
         {mixed !== null && (
-          <div className="text-sm text-text-muted">Items in different currencies: no single total, and no bundle alert.</div>
+          <div className="text-sm text-text-muted">Items in different currencies: no single total, and no alert for it.</div>
         )}
       </div>
       <div className="w-full h-2 bg-bg rounded overflow-hidden">

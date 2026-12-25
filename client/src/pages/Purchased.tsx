@@ -48,7 +48,7 @@ export default function Purchased() {
     return (
       <div className="flex flex-col items-center justify-center h-80 gap-3 text-text-muted">
         <h1 className="text-2xl font-bold text-text">Purchased</h1>
-        <p>No purchases yet — log one from any tracker detail page.</p>
+        <p>No purchases yet. Record one on an item's page.</p>
       </div>
     );
   }
@@ -59,7 +59,7 @@ export default function Purchased() {
   const avg = new Map([...totalSaved].map(([c, total]) => [c, total / counts.get(c)!]));
 
   async function onDelete(id: number) {
-    if (!confirm('Delete this purchase? If it was the only one for its tracker, the tracker will be re-activated.')) return;
+    if (!confirm("Delete this purchase? If it's the only one for its item, we start checking that item again.")) return;
     setDeleteError(null);
     try {
       await apiDeletePurchase(id);
@@ -91,7 +91,7 @@ export default function Purchased() {
             <thead>
               <tr className="text-text-muted text-xs border-b border-border bg-bg/50">
                 <th className="text-left py-2 px-3 font-medium">Product</th>
-                <th className="text-left py-2 px-3 font-medium">Seller</th>
+                <th className="text-left py-2 px-3 font-medium">Store</th>
                 <th className="text-right py-2 px-3 font-medium">Paid</th>
                 <th className="text-right py-2 px-3 font-medium">First seen</th>
                 <th className="text-right py-2 px-3 font-medium">Saved</th>

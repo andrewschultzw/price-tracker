@@ -25,7 +25,7 @@ describe('replyText', () => {
   it('a code becomes a sentence, with the refused fields when the reply has them', () => {
     expect(replyText({ error: 'invalid_body' }, 400)).toMatch(/isn't valid/);
     expect(replyText({ error: 'invalid_body', details: refused('target_total').error }, 400)).toBe('The target must be more than 0.');
-    expect(replyText({ error: 'already_member' }, 409)).toBe('That tracker is already in this project.');
+    expect(replyText({ error: 'already_member' }, 409)).toBe('That item is already in this project.');
   });
 
   it("reads the purchase routes' shape too (zod's format())", () => {
@@ -40,7 +40,19 @@ describe('replyText', () => {
     expect(replyText({ error: 'purchase not found' }, 404)).toMatch(/isn't here any more/);
     expect(replyText({ error: 'intent state changed; please reload' }, 409)).toMatch(/changed in the meantime/);
     expect(logged).toHaveBeenCalledTimes(3);
-    expect(replyText({ error: 'seller not found' }, 404)).toMatch(/store isn't on this tracker/);
+    expect(replyText({ error: 'seller not found' }, 404)).toMatch(/store isn't on this item/);
+  });
+
+  it.each([
+    ['Tracker not found', /^That item isn't here any more/],
+    ['Tracker URL not found', /^That store isn't on this item any more/],
+    ['Cannot delete the last remaining seller for a tracker', /^An item needs at least one store\.$/],
+    ['Could not delete seller', /^Couldn't remove that store\. Try again\.$/],
+    ['Token not found', /^That key isn't here any more\.$/],
+    ['Recipient email is required', /^Enter an email address first\.$/],
+  ])("the server's %j is said in the page's words", (error, said) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(replyText({ error }, 400)).toMatch(said);
   });
 
   it("keeps the server's own sentence, and goes by the status when there is none", () => {

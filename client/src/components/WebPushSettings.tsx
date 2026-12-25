@@ -210,7 +210,7 @@ export function WebPushSettings() {
       {error && <div role="alert" className="text-danger text-sm mb-2">{error}</div>}
 
       {minConfidence !== null && <div className="border-t border-border pt-3 mt-3">
-        <div className="text-sm font-medium text-text mb-3">Minimum confidence</div>
+        <div className="text-sm font-medium text-text mb-3">Which deals to alert on</div>
         <div className="flex items-end gap-3">
           <div className="flex-1">
             <select
@@ -244,7 +244,7 @@ export function WebPushSettings() {
                   {d.device_label ?? `Device ${d.id}`}
                   <span className="text-text-muted ml-2">
                     · added {formatRelative(d.created_at)}
-                    {d.last_used_at && ` · last fired ${formatRelative(d.last_used_at)}`}
+                    {d.last_used_at && ` · last notification ${formatRelative(d.last_used_at)}`}
                   </span>
                 </span>
                 <button

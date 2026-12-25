@@ -46,7 +46,7 @@ describe('WishlistCard', () => {
     expect(await screen.findByText(/^1 item on your wishlist$/i)).toBeInTheDocument();
   });
 
-  it('Rotate button asks for confirmation before action', async () => {
+  it('"Make a new link" says the old one stops working, and asks for confirmation before action', async () => {
     vi.spyOn(api, 'getWishlistShareToken').mockResolvedValue({
       token: 'wl_old',
       share_url: 'https://x/wishlist/wl_old',
@@ -59,7 +59,8 @@ describe('WishlistCard', () => {
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
 
     render(<WishlistCard />);
-    const btn = await screen.findByRole('button', { name: /Rotate link/i });
+    const btn = await screen.findByRole('button', { name: 'Make a new link' });
+    expect(screen.getByText('The old link stops working.')).toBeInTheDocument();
     fireEvent.click(btn);
 
     await waitFor(() => expect(rotateSpy).toHaveBeenCalled());
@@ -69,7 +70,7 @@ describe('WishlistCard', () => {
     ).toBeInTheDocument();
   });
 
-  it('Rotate button does NOT call API when confirmation is declined', async () => {
+  it('"Make a new link" does NOT call API when confirmation is declined', async () => {
     vi.spyOn(api, 'getWishlistShareToken').mockResolvedValue({
       token: 'wl_old',
       share_url: 'https://x/wishlist/wl_old',
@@ -82,7 +83,7 @@ describe('WishlistCard', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(false);
 
     render(<WishlistCard />);
-    const btn = await screen.findByRole('button', { name: /Rotate link/i });
+    const btn = await screen.findByRole('button', { name: 'Make a new link' });
     fireEvent.click(btn);
     // Give the click handler a tick so any awaits would have fired
     await new Promise(r => setTimeout(r, 10));

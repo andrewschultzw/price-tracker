@@ -86,7 +86,7 @@ export default function PauseAccount() {
           )}
           {phase === 'done' && (
             <p role="status" className="text-sm text-center">
-              Your account is paused, and we've stopped checking prices. Your trackers are saved:
+              Your account is paused, and we've stopped checking prices. Your items are saved:
               {' '}<Link to="/login" className="text-primary hover:underline">signing in</Link> any time turns everything back on.
             </p>
           )}
@@ -96,7 +96,7 @@ export default function PauseAccount() {
                 <div role="alert" className="bg-danger/10 border border-danger/30 text-danger rounded-lg px-4 py-2 text-sm">{error}</div>
               )}
               <p className="text-sm text-text-muted">
-                We'll stop checking prices and sign you out everywhere. Your trackers stay saved, and signing in any
+                We'll stop checking prices and sign you out everywhere. Your items stay saved, and signing in any
                 time turns everything back on.
               </p>
               <button

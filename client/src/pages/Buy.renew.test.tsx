@@ -50,7 +50,7 @@ describe('Buy page with an expired access token', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByRole('button', { name: /approve/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /next: open it on amazon/i })).toBeInTheDocument();
     expect(screen.queryByText(/error/i)).toBeNull();
     expect(paths).toEqual(['/api/buy/made-up-token', '/api/auth/refresh', '/api/buy/made-up-token']);
   });

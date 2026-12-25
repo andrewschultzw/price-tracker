@@ -179,7 +179,7 @@ export default function ProjectDetailPage() {
             onClick={() => setShowAddModal(true)}
             className="px-3 py-1.5 rounded bg-primary text-white text-sm font-medium"
           >
-            + Add Tracker
+            + Add item
           </button>
         </div>
         <BasketMembersTable projectId={id} members={data.members} onChange={reload} />

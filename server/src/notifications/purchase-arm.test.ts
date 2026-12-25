@@ -7,6 +7,8 @@ vi.mock('../net/egress.js', async importOriginal => ({
   notifyFetch: (url: string, init: RequestInit) => globalThis.fetch(url, init),
 }));
 import { purchaseArmContent } from './purchase-arm.js';
+import { sendDiscordPurchaseArm } from './discord.js';
+import { sendNtfyPurchaseArm } from './ntfy.js';
 import { sendGenericPurchaseArm } from './webhook.js';
 
 describe('purchaseArmContent', () => {
@@ -16,6 +18,21 @@ describe('purchaseArmContent', () => {
     expect(body).toContain('$219.99');
     expect(body).toContain('$250.00');
     expect(body).toContain('https://prices.example/buy/tok');
+    expect(body).toContain('Buy it yourself on Amazon');
+  });
+});
+
+describe('the buying alert says who buys: the user, on Amazon', () => {
+  it('in Discord and ntfy', async () => {
+    const fetchSpy = vi.fn().mockResolvedValue({ ok: true, status: 200, text: async () => '' });
+    // @ts-expect-error overriding global for tests
+    globalThis.fetch = fetchSpy;
+    const buyUrl = 'https://prices.example/buy/abc123';
+    await sendDiscordPurchaseArm('Gaming Chair', 179.99, 200, buyUrl, 'https://hooks.example/d', 1);
+    await sendNtfyPurchaseArm('Gaming Chair', 179.99, 200, buyUrl, 'https://ntfy.example/topic', undefined, 1);
+    const [discord, ntfy] = fetchSpy.mock.calls.map(c => JSON.parse(c[1].body as string));
+    expect(discord.embeds[0].fields).toEqual([{ name: 'Next', value: `[Buy it yourself on Amazon →](${buyUrl})` }]);
+    expect(ntfy.message).toMatch(/your target \$200\.00\)\. Tap to buy it yourself on Amazon\.$/);
   });
 });
 

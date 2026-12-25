@@ -150,7 +150,7 @@ describe('no new price at the moment', () => {
 
 describe('relabelling a store', () => {
   const relabel = (row: number, to: TrackerUrlCondition) =>
-    fireEvent.change(screen.getAllByTitle('Change listing condition')[row], { target: { value: to } })
+    fireEvent.change(screen.getAllByTitle('Change condition')[row], { target: { value: to } })
 
   it('the last new one: the page says the switch was turned on, and shows the price with its label', async () => {
     await show({ uncounted: null }, [STORES[0]])
@@ -182,7 +182,7 @@ describe('relabelling a store', () => {
 
     serve({ count_all_conditions: 1, uncounted: null }, [store(1, NEW_URL, 'new', 249)])
     relabel(0, 'new')
-    await waitFor(() => expect(screen.getAllByTitle('Change listing condition')).toHaveLength(1))
+    await waitFor(() => expect(screen.getAllByTitle('Change condition')).toHaveLength(1))
     expect(theSwitch()).toBeChecked()
   })
 

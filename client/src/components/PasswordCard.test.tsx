@@ -40,8 +40,16 @@ describe('PasswordCard', () => {
     fill('old-pass-123', 'new-pass-456');
     fireEvent.click(screen.getByRole('checkbox'));
     submit();
-    expect(await screen.findByRole('status')).toHaveTextContent('your 2 API keys no longer work');
+    expect(await screen.findByRole('status')).toHaveTextContent('your 2 connected apps need new keys');
     expect(api.changePassword).toHaveBeenCalledWith('old-pass-123', 'new-pass-456', true);
+  });
+
+  it('says it for one connected app too', async () => {
+    vi.mocked(api.changePassword).mockResolvedValue({ success: true, revoked_api_tokens: 1 });
+    render(<PasswordCard />);
+    fill('old-pass-123', 'new-pass-456');
+    submit();
+    expect(await screen.findByRole('status')).toHaveTextContent(/, and your connected app needs a new key\.$/);
   });
 
   it("doesn't send mismatched or short new passwords", () => {

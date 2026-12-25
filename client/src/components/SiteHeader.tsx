@@ -21,7 +21,7 @@ function isActivePath(pathname: string, to: string): boolean {
 
 // The active nav item is a location marker, not a button: bolder, brighter
 // text and an accent underline (a left rule in the stacked mobile drawer).
-// Filled backgrounds are reserved for action buttons such as "Add Tracker".
+// Filled backgrounds are reserved for action buttons such as "Add item".
 const BAR_BASE = 'flex items-center gap-2 px-3 py-2 border-b-2 text-sm no-underline transition-colors'
 const BAR_ACTIVE = 'border-primary text-text font-semibold'
 const BAR_IDLE = 'border-transparent text-text-muted font-medium hover:text-text hover:bg-surface-hover rounded-t-lg'
@@ -137,7 +137,7 @@ export default function SiteHeader() {
             className="flex items-center gap-2 px-4 py-2 ml-2 bg-primary hover:bg-primary-dark text-white rounded-lg text-sm font-medium transition-colors no-underline"
           >
             <Plus className="w-4 h-4" />
-            Add Tracker
+            Add item
           </Link>
           <NotificationBell />
           <UserMenu />
@@ -166,7 +166,7 @@ export default function SiteHeader() {
               className="flex items-center justify-center gap-2 px-4 py-2 my-1 bg-primary hover:bg-primary-dark text-white rounded-lg text-sm font-medium transition-colors no-underline"
             >
               <Plus className="w-4 h-4" />
-              Add Tracker
+              Add item
             </Link>
 
             <div className="my-2 border-t border-border" />

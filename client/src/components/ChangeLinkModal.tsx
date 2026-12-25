@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { changeLink, checkNewLink } from '../api'
 import type { HttpError } from '../api'
-import { CONDITION_LABELS, priceLabel } from '../lib/condition'
+import { CONDITION_CHOICES, priceLabel } from '../lib/condition'
 import { errorText } from '../lib/error-text'
 import { localizeTimes } from '../lib/local-time'
 import { formatMoney, sellerCurrency } from '../lib/money'
@@ -164,9 +164,7 @@ export function ChangeLinkModal({ tracker, store, back: before, onClose, onChang
             <label className="block text-xs text-text-muted mb-4">
               Condition
               <select value={condition} onChange={e => setCondition(e.target.value as TrackerUrlCondition)} className={field}>
-                {(Object.keys(CONDITION_LABELS) as TrackerUrlCondition[]).map(c => (
-                  <option key={c} value={c}>{CONDITION_LABELS[c]}</option>
-                ))}
+                {CONDITION_CHOICES.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
               </select>
             </label>
           </form>

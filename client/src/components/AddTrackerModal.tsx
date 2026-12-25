@@ -38,7 +38,7 @@ export function AddTrackerModal({ projectId, excludeIds, onClose, onAdded }: Pro
     try {
       const ceiling = ceilingInput.trim() === '' ? null : Number(ceilingInput);
       if (ceiling !== null && (!Number.isFinite(ceiling) || ceiling <= 0)) {
-        setError('Ceiling must be a positive number');
+        setError("The most you'd pay must be more than 0.");
         return;
       }
       await addProjectTracker(projectId, { tracker_id: selectedId, per_item_ceiling: ceiling });
@@ -52,10 +52,10 @@ export function AddTrackerModal({ projectId, excludeIds, onClose, onAdded }: Pro
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
       <div className="bg-surface border border-border rounded-lg p-4 w-full max-w-md max-h-[80vh] overflow-y-auto">
-        <h3 className="font-bold mb-3">Add tracker to project</h3>
+        <h3 className="font-bold mb-3">Add an item to the project</h3>
         <input
           autoFocus
-          placeholder="Search trackers..."
+          placeholder="Search items..."
           value={search}
           onChange={e => setSearch(e.target.value)}
           className="w-full bg-bg border border-border rounded px-3 py-2 mb-3"
@@ -63,10 +63,10 @@ export function AddTrackerModal({ projectId, excludeIds, onClose, onAdded }: Pro
         <div className="max-h-64 overflow-y-auto border border-border rounded mb-3">
           {trackers === null ? (
             loadError
-              ? <LoadFailed compact what="your trackers" reason={loadError} onRetry={load} />
+              ? <LoadFailed compact what="your items" reason={loadError} onRetry={load} />
               : <div className="p-3 text-text-muted text-sm">Loading...</div>
           ) : filtered.length === 0 ? (
-            <div className="p-3 text-text-muted text-sm">No trackers match.</div>
+            <div className="p-3 text-text-muted text-sm">No items match.</div>
           ) : (
             filtered.map(t => (
               <button
@@ -86,7 +86,7 @@ export function AddTrackerModal({ projectId, excludeIds, onClose, onAdded }: Pro
         </div>
         <input
           type="number" step="0.01" min="0.01"
-          placeholder="Per-item ceiling (optional)"
+          placeholder="Most you'd pay for this item (optional)"
           value={ceilingInput}
           onChange={e => setCeilingInput(e.target.value)}
           className="w-full bg-bg border border-border rounded px-3 py-2 mb-3"

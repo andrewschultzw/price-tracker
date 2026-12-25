@@ -96,7 +96,7 @@ function priceAlertText(
     if (price <= tracker.threshold_price) lines.push(`Savings: ${money(tracker.threshold_price - price, currency)}`);
   }
   if (low) lines.push(`${reasonLabel(low.tier)}: ${low.context}`);
-  lines.push(`Seller: ${hostOf(tracker.url)}`);
+  lines.push(`Store: ${hostOf(tracker.url)}`);
   const condLabel = conditionLabel(condition);
   if (condLabel) lines.push(`Condition: ${condLabel}`);
   lines.push('', `Buy now: ${tracker.url}`);
@@ -139,7 +139,7 @@ function priceAlertHtml(
     ${heldRow}
     ${targetRows}
     ${recordRow}
-    <tr><td style="color: #6b7280;">Seller</td><td>${escapeHtml(host)}</td></tr>
+    <tr><td style="color: #6b7280;">Store</td><td>${escapeHtml(host)}</td></tr>
     ${conditionRow}
   </table>
   <a href="${escapeAttr(tracker.url)}" style="display: inline-block; background: #2563eb; color: #fff; text-decoration: none; padding: 10px 20px; border-radius: 8px; font-weight: 500;">Buy now</a>
@@ -461,7 +461,7 @@ function basketEmailText(project: ProjectType2, basket: BasketStateType2, member
   if (basket.total === null) return '';
   const c = basket.currency ?? 'USD';
   const memberLines = members.map(m => `  • ${m.tracker_name} — ${memberPrice(m, c)}`).join('\n');
-  const base = `Bundle ready: ${project.name}\n\n` +
+  const base = `Project ready: ${project.name}\n\n` +
     `Total: ${money(basket.total, c)} (target ${money(project.target_total, c)}, savings ${money(project.target_total - basket.total, c)})\n\n` +
     `Items:\n${memberLines}\n`;
   return aiCommentary ? `${base}\n${aiCommentary}\n` : base;
@@ -474,7 +474,7 @@ function basketEmailHtml(project: ProjectType2, basket: BasketStateType2, member
     `<li>${escapeHtml(m.tracker_name)} — <strong>${memberPrice(m, c)}</strong></li>`
   ).join('');
   const aiBlock = aiCommentary ? `<p><em>${escapeHtml(aiCommentary)}</em></p>` : '';
-  return `<h2>Bundle ready: ${escapeHtml(project.name)}</h2>` +
+  return `<h2>Project ready: ${escapeHtml(project.name)}</h2>` +
     `<p>Total: <strong>${money(basket.total, c)}</strong> ` +
     `(target ${money(project.target_total, c)}, savings ${money(project.target_total - basket.total, c)})</p>` +
     `<ul>${memberRows}</ul>${aiBlock}`;
@@ -491,7 +491,7 @@ export async function sendEmailBasketAlert(
   try {
     await deliver({
       to: recipient,
-      subject: `Bundle ready: ${project.name} hit ${money(basket.total, basket.currency ?? 'USD')}`,
+      subject: `Project ready: ${project.name} hit ${money(basket.total, basket.currency ?? 'USD')}`,
       text: basketEmailText(project, basket, members, aiCommentary ?? null),
       html: basketEmailHtml(project, basket, members, aiCommentary ?? null),
     });
@@ -522,7 +522,7 @@ export async function sendEmailPurchaseArm(
   <h2 style="margin: 0 0 8px 0; font-size: 18px;">${escapeHtml(title)}</h2>
   <div style="font-size: 28px; font-weight: 700; color: #16a34a; margin: 8px 0 16px 0;">${money(currentPrice)}</div>
   <p style="color: #374151;">${escapeHtml(plainText)}</p>
-  <a href="${escapeAttr(buyUrl)}" style="display: inline-block; background: #16a34a; color: #fff; text-decoration: none; padding: 10px 20px; border-radius: 8px; font-weight: 500;">Review &amp; buy</a>
+  <a href="${escapeAttr(buyUrl)}" style="display: inline-block; background: #16a34a; color: #fff; text-decoration: none; padding: 10px 20px; border-radius: 8px; font-weight: 500;">Buy it yourself on Amazon</a>
 </body></html>`;
 
   try {

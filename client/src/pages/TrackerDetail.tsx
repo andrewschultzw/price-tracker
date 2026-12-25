@@ -20,7 +20,7 @@ import { PriceFacts } from '../components/PriceFacts'
 import { TargetSettings } from '../components/TargetSettings'
 import { ChangeLinkModal } from '../components/ChangeLinkModal'
 import { WhatCounts } from '../components/WhatCounts'
-import { CONDITION_LABELS, conditionCounts, noNewPriceReason, noPriceTitle, priceLabel } from '../lib/condition'
+import { CONDITION_CHOICES, CONDITION_LABELS, conditionCounts, noNewPriceReason, noPriceTitle, priceLabel } from '../lib/condition'
 import { doorbusterState } from '../lib/doorbuster'
 import { useAlertSetup } from '../lib/use-alert-setup'
 import { usePriceStats } from '../lib/use-price-stats'
@@ -113,7 +113,7 @@ export default function TrackerDetail() {
   const check = lastCheck?.trackerId === trackerId ? lastCheck : null
   const checking = check?.state === 'running'
   const checkFailed = check?.state === 'failed'
-  useTitle(tracker?.name || 'Tracker')
+  useTitle(tracker?.name || 'Item')
   const priceStats = usePriceStats(tracker)
   const alertSetup = useAlertSetup(tracker !== null)
   // A failure belongs to the tracker it happened on.
@@ -376,7 +376,7 @@ export default function TrackerDetail() {
     return (
       <div>
         {backToDashboard}
-        <p className="text-center text-text-muted py-12">This tracker isn't here any more. It may have been deleted.</p>
+        <p className="text-center text-text-muted py-12">This item isn't here any more. It may have been deleted.</p>
       </div>
     )
   }
@@ -385,7 +385,7 @@ export default function TrackerDetail() {
     return (
       <div>
         {backToDashboard}
-        <LoadFailed what="this tracker" reason={loadError} onRetry={load} />
+        <LoadFailed what="this item" reason={loadError} onRetry={load} />
       </div>
     )
   }
@@ -494,7 +494,7 @@ export default function TrackerDetail() {
 
       {sharedDuplicate && (
         <div className="bg-primary/10 border border-primary/30 text-primary rounded-lg px-4 py-2 mb-4 text-sm">
-          You&apos;re already tracking this product — the shared link matched this tracker.
+          You&apos;re already watching this one: the link you shared is for this item.
         </div>
       )}
 
@@ -629,7 +629,7 @@ export default function TrackerDetail() {
               {stopped && (
                 <button
                   onClick={async () => {
-                    if (await change('resume this tracker', () => updateTracker(trackerId, { status: 'active' }))) await reload()
+                    if (await change('resume this item', () => updateTracker(trackerId, { status: 'active' }))) await reload()
                   }}
                   className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-surface-hover text-text-muted hover:text-text rounded-lg text-sm font-medium transition-colors"
                 >
@@ -647,7 +647,7 @@ export default function TrackerDetail() {
         )}
         {checkFailed && !problem && (
           <div role="alert" className="mt-3 text-xs rounded-lg px-3 py-2 text-danger bg-danger/10">
-            Couldn't check this tracker. Try again.
+            Couldn't check this item. Try again.
           </div>
         )}
         {/* Always here, so that a screen reader hears it change. */}
@@ -672,7 +672,7 @@ export default function TrackerDetail() {
             )}
             {!!tracker.buy_armed && (
               <button onClick={openTools} className="inline-flex items-center gap-1.5 text-xs font-medium bg-warning/15 text-warning rounded-full px-2.5 py-1">
-                <ShoppingBag className="w-3.5 h-3.5 flex-shrink-0" /> Armed for purchase
+                <ShoppingBag className="w-3.5 h-3.5 flex-shrink-0" /> Buying help is on
               </button>
             )}
           </div>
@@ -785,7 +785,7 @@ export default function TrackerDetail() {
           <Store className="w-5 h-5 text-primary flex-shrink-0" />
           <h2 className="text-lg font-semibold">Stores</h2>
           <span className="text-xs text-text-muted">
-            {sellers.length} tracked
+            {sellers.length} watched
           </span>
         </div>
 
@@ -817,7 +817,7 @@ export default function TrackerDetail() {
                       >
                         <span className="truncate">{host}</span>
                         {s.position === 0 && (
-                          <span className="text-[10px] text-text-muted bg-surface-hover rounded px-1.5 py-0.5 flex-shrink-0">primary</span>
+                          <span className="text-[10px] text-text-muted bg-surface-hover rounded px-1.5 py-0.5 flex-shrink-0">main</span>
                         )}
                         {isLowest(s) && sellers.length > 1 && (
                           <span className="text-[10px] text-success bg-success/10 rounded px-1.5 py-0.5 flex-shrink-0">lowest</span>
@@ -833,7 +833,7 @@ export default function TrackerDetail() {
                         {s.condition !== 'new' && (
                           <span
                             className={`text-[10px] rounded px-1.5 py-0.5 flex-shrink-0 ${conditionBadgeClass(s.condition)}`}
-                            title={`Listing condition: ${CONDITION_LABELS[s.condition]}`}
+                            title={`Condition: ${CONDITION_LABELS[s.condition]}`}
                           >
                             {CONDITION_LABELS[s.condition]}
                           </span>
@@ -846,7 +846,7 @@ export default function TrackerDetail() {
                         value={s.condition}
                         onChange={e => handleChangeSellerCondition(s.id, e.target.value as TrackerUrlCondition)}
                         className="bg-bg border border-border rounded px-2 py-0.5 text-xs text-text focus:outline-none focus:border-primary"
-                        title="Change listing condition"
+                        title="Change condition"
                       >
                         {CONDITION_OPTIONS.map(opt => (
                           <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -942,10 +942,10 @@ export default function TrackerDetail() {
           <select
             value={newSellerCondition}
             onChange={e => setNewSellerCondition(e.target.value as TrackerUrlCondition)}
-            className="bg-bg border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary"
-            title="Listing condition at the new store"
+            className="sm:max-w-44 bg-bg border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary"
+            title="Condition at the new store"
           >
-            {CONDITION_OPTIONS.map(opt => (
+            {CONDITION_CHOICES.map(opt => (
               <option key={opt.value} value={opt.value}>{opt.label}</option>
             ))}
           </select>

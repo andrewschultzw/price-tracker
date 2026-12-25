@@ -6,7 +6,7 @@ import { LoadFailed } from './LoadFailed'
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const CHANNELS = [
-  { value: '', label: 'First configured (ntfy → Discord → email → webhook)' },
+  { value: '', label: 'The first one set up (ntfy → Discord → email → webhook)' },
   { value: 'ntfy', label: 'ntfy' },
   { value: 'discord', label: 'Discord' },
   { value: 'email', label: 'Email' },
@@ -77,7 +77,7 @@ export function DigestCard() {
         <h2 className="text-lg font-semibold">Weekly Digest</h2>
       </div>
       <p className="text-text-muted text-sm mb-4">
-        One summary per week: biggest drops, record lows, prices well below usual, trackers that need attention,
+        One summary per week: biggest drops, record lows, prices well below usual, items that need attention,
         targets worth revisiting, and deals you hit but never bought. Quiet weeks send
         nothing.
       </p>
@@ -90,7 +90,7 @@ export function DigestCard() {
       {enabled && (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
           <div>
-            <label className="block text-xs text-text-muted mb-1">Channel</label>
+            <label className="block text-xs text-text-muted mb-1">Send it by</label>
             <select
               value={channel}
               onChange={e => setChannel(e.target.value)}

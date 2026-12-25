@@ -5,6 +5,7 @@ import AddTracker, { DETECT_DEBOUNCE_MS } from './AddTracker'
 import * as api from '../api'
 import type { ScrapeResult } from '../types'
 import { formatLocalTime } from '../lib/local-time'
+import { replyText } from '../lib/error-text'
 
 const URL_A = 'https://shop.example.com/item/a'
 const URL_B = 'https://shop.example.com/item/b'
@@ -17,7 +18,7 @@ function renderPage(initial = '/add') {
   )
 }
 
-const urlInput = () => screen.getByLabelText('Product URL')
+const urlInput = () => screen.getByLabelText('Link to the product')
 const targetInput = () => screen.getByLabelText(/Target Price/) as HTMLInputElement
 const type = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } })
 const settle = (ms = DETECT_DEBOUNCE_MS) => act(() => vi.advanceTimersByTimeAsync(ms))
@@ -206,7 +207,7 @@ describe('AddTracker: auto-detect', () => {
     await settle()
     expect(spy).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByRole('button', { name: 'Advanced' }))
-    const selector = screen.getByLabelText(/CSS Selector/)
+    const selector = screen.getByLabelText(/Where the price is/)
     for (const sel of ['.p', '.pr', '.price']) {
       type(selector, sel)
       await settle(DETECT_DEBOUNCE_MS * 2) // pauses longer than the URL debounce
@@ -228,7 +229,7 @@ describe('AddTracker: auto-detect', () => {
     const spy = vi.spyOn(api, 'testScrape').mockResolvedValue(found(10))
     renderPage()
     fireEvent.click(screen.getByRole('button', { name: 'Advanced' }))
-    const selector = screen.getByLabelText(/CSS Selector/)
+    const selector = screen.getByLabelText(/Where the price is/)
     type(selector, '.price')
     fireEvent.blur(selector)
     await settle()
@@ -258,7 +259,7 @@ describe('AddTracker: condition', () => {
     fireEvent.change(screen.getByLabelText(/^Condition/), { target: { value: 'open_box' } })
     await settle(0)
     type(screen.getByLabelText('Name'), 'Thing')
-    fireEvent.click(screen.getByRole('button', { name: 'Create Tracker' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add item' }))
     await settle(0)
     expect(create).toHaveBeenCalledWith(expect.objectContaining({ url: URL_A, condition: 'open_box' }))
     expect(listSellers).not.toHaveBeenCalled()
@@ -309,7 +310,7 @@ describe('AddTracker: the condition picks the offer previewed', () => {
   })
 })
 
-describe('AddTracker: a store the patient browser reads', () => {
+describe('AddTracker: a store read slowly', () => {
   it('shows loading, then a neutral note instead of an error or a price, and still saves', async () => {
     const d = deferred<ScrapeResult>()
     vi.spyOn(api, 'testScrape').mockReturnValue(d.promise)
@@ -321,14 +322,14 @@ describe('AddTracker: a store the patient browser reads', () => {
     await act(async () => d.resolve({ browserBox: true }))
     expect(screen.queryByText('Checking the price…')).toBeNull()
     // Announced: the note sits in the live region that said "Checking the price…".
-    expect(screen.getByRole('status')).toHaveTextContent(/read by the patient browser/)
-    expect(screen.getByRole('status')).toHaveTextContent(/Check Now/)
+    expect(screen.getByRole('status')).toHaveTextContent(/We read this store slowly/)
+    expect(screen.getByRole('status')).toHaveTextContent(/the first price comes later/)
     expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.queryByText(/Found/)).toBeNull()
     expect(screen.getByRole('button', { name: '10% off' })).toBeDisabled()
 
     type(screen.getByLabelText('Name'), 'Thing')
-    fireEvent.click(screen.getByRole('button', { name: 'Create Tracker' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add item' }))
     await settle(0)
     expect(create).toHaveBeenCalledWith(expect.objectContaining({ url: URL_A, name: 'Thing' }))
   })
@@ -338,9 +339,9 @@ describe('AddTracker: a store the patient browser reads', () => {
     renderPage()
     type(urlInput(), URL_A)
     await settle()
-    screen.getByText(/read by the patient browser/)
+    screen.getByText(/We read this store slowly/)
     type(urlInput(), URL_B)
-    expect(screen.queryByText(/read by the patient browser/)).toBeNull()
+    expect(screen.queryByText(/We read this store slowly/)).toBeNull()
     await settle()
     screen.getByText(/Found: \$10\.00/)
   })
@@ -424,21 +425,21 @@ describe('AddTracker: quick discounts', () => {
 describe('AddTracker: Advanced section', () => {
   const toggle = () => screen.getByRole('button', { name: 'Advanced' })
 
-  it('is collapsed by default, hiding Check Interval and CSS Selector', () => {
+  it('is collapsed by default, hiding how often to check and where the price is', () => {
     renderPage()
     expect(toggle()).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByLabelText('Check Interval')).toBeNull()
-    expect(screen.queryByLabelText(/CSS Selector/)).toBeNull()
+    expect(screen.queryByLabelText('How often to check')).toBeNull()
+    expect(screen.queryByLabelText(/Where the price is/)).toBeNull()
   })
 
   it('opens and closes on click', () => {
     renderPage()
     fireEvent.click(toggle())
     expect(toggle()).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByLabelText('Check Interval')).toBeInTheDocument()
-    expect(screen.getByLabelText(/CSS Selector/)).toBeInTheDocument()
+    expect(screen.getByLabelText('How often to check')).toBeInTheDocument()
+    expect(screen.getByLabelText(/Where the price is/)).toBeInTheDocument()
     fireEvent.click(toggle())
-    expect(screen.queryByLabelText('Check Interval')).toBeNull()
+    expect(screen.queryByLabelText('How often to check')).toBeNull()
   })
 
   it('opens when the server rejects a field that lives under Advanced', async () => {
@@ -447,29 +448,43 @@ describe('AddTracker: Advanced section', () => {
     renderPage()
     type(urlInput(), URL_A)
     type(screen.getByLabelText('Name'), 'Thing')
-    fireEvent.click(screen.getByRole('button', { name: 'Create Tracker' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add item' }))
     await settle(0)
     expect(screen.getByText('Invalid css_selector')).toBeInTheDocument()
     expect(toggle()).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByLabelText(/CSS Selector/)).toBeInTheDocument()
+    expect(screen.getByLabelText(/Where the price is/)).toBeInTheDocument()
     // Editing the field clears the error but must not collapse the section
     // under the user's cursor, and the stale message goes away.
-    type(screen.getByLabelText(/CSS Selector/), '.price')
+    type(screen.getByLabelText(/Where the price is/), '.price')
     expect(toggle()).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByLabelText(/CSS Selector/)).toBeInTheDocument()
+    expect(screen.getByLabelText(/Where the price is/)).toBeInTheDocument()
     expect(screen.queryByText('Invalid css_selector')).toBeNull()
+  })
+
+  // The sentences the page really gets for the two fields (lib/error-text).
+  it.each(['check_interval_minutes', 'css_selector'])('opens for the sentence about %s', async field => {
+    const said = replyText({ error: { formErrors: [], fieldErrors: { [field]: ['Invalid input'] } } }, 400)
+    vi.spyOn(api, 'testScrape').mockResolvedValue(found(10))
+    vi.spyOn(api, 'createTracker').mockRejectedValue(new Error(said))
+    renderPage()
+    type(urlInput(), URL_A)
+    type(screen.getByLabelText('Name'), 'Thing')
+    fireEvent.click(screen.getByRole('button', { name: 'Add item' }))
+    await settle(0)
+    expect(screen.getByText(said)).toBeInTheDocument()
+    expect(toggle()).toHaveAttribute('aria-expanded', 'true')
   })
 
   it('still submits the values chosen in Advanced', async () => {
     const create = vi.spyOn(api, 'createTracker').mockResolvedValue({ id: 7 } as never)
     renderPage()
     fireEvent.click(toggle())
-    type(screen.getByLabelText('Check Interval'), '60')
-    type(screen.getByLabelText(/CSS Selector/), '.price')
+    type(screen.getByLabelText('How often to check'), '60')
+    type(screen.getByLabelText(/Where the price is/), '.price')
     fireEvent.click(toggle()) // collapse again; values must persist
     type(urlInput(), URL_A)
     type(screen.getByLabelText('Name'), 'Thing')
-    fireEvent.click(screen.getByRole('button', { name: 'Create Tracker' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add item' }))
     await settle(0)
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({ check_interval_minutes: 60, css_selector: '.price' }),

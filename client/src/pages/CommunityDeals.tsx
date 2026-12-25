@@ -56,13 +56,13 @@ export default function CommunityDealsPage() {
     document.title = title;
     setMeta(
       'description',
-      'Biggest threshold-beating price drops across the Price Tracker community in the last 7 days.',
+      'Biggest drops below target across the Price Tracker community in the last 7 days.',
     );
     setMeta('og:title', title);
     setMeta('og:type', 'website');
     setMeta(
       'og:description',
-      'Biggest threshold-beating price drops across the Price Tracker community in the last 7 days.',
+      'Biggest drops below target across the Price Tracker community in the last 7 days.',
     );
   }, []);
 
@@ -86,7 +86,7 @@ export default function CommunityDealsPage() {
           <div className="bg-surface border border-border rounded-xl p-8 text-center">
             <h2 className="text-lg font-semibold text-text mb-2">No deals yet — check back soon</h2>
             <p className="text-text-muted text-sm">
-              When tracked products hit their thresholds, they'll show up here.
+              When an item of someone who shares their deals reaches its target, it can show up here.
             </p>
           </div>
         )}
@@ -101,14 +101,14 @@ export default function CommunityDealsPage() {
   );
 }
 
-/** "18% below threshold"; below it by less than half a percent, "<1% below
- *  threshold"; exactly at it, "At threshold". Null for a price above it (or a
+/** "18% below target"; below it by less than half a percent, "<1% below
+ *  target"; exactly at it, "At target". Null for a price above it (or a
  *  bad number): a negative "below" is never shown. */
 function dropPctLabel(dropPct: number): string | null {
   if (!Number.isFinite(dropPct) || dropPct < 0) return null;
-  if (dropPct === 0) return 'At threshold';
+  if (dropPct === 0) return 'At target';
   const pct = Math.round(dropPct * 100);
-  return pct === 0 ? '<1% below threshold' : `${pct}% below threshold`;
+  return pct === 0 ? '<1% below target' : `${pct}% below target`;
 }
 
 function DealCard({ entry }: { entry: DealFeedEntry }) {

@@ -11,7 +11,7 @@ import type { BasketMember, Tracker } from '../types'
 import { targetNote } from './advice'
 import { searchAlerts } from './alert-history'
 import { buildChartData } from './chart-data'
-import { conditionCounts, noNewPriceReason, priceNow } from './condition'
+import { CONDITION_CHOICES, CONDITION_LABELS, conditionCounts, noNewPriceReason, priceNow } from './condition'
 import { filterCounts, sortTrackers } from './dashboard-filter'
 import { isBelowTarget } from './dashboard-sort'
 
@@ -30,6 +30,17 @@ const SOLD_OUT = item({
 })
 const NO_NEW_STORE = item({ ...SOLD_OUT, last_price: null, price_condition: null, price_gap: 'no_new_store', price_gap_reason: null })
 const card = (tracker: Tracker) => render(<MemoryRouter><TrackerCard tracker={tracker} sparklineData={[]} minPrice={90} onUpdate={() => {}} /></MemoryRouter>)
+
+describe('the choices', () => {
+  it('has every condition once, New first, each starting with its short name; all but New say what they mean', () => {
+    expect(CONDITION_CHOICES.map(c => c.value).sort()).toEqual(Object.keys(CONDITION_LABELS).sort())
+    expect(CONDITION_CHOICES[0].value).toBe('new')
+    for (const { value, label } of CONDITION_CHOICES) {
+      expect(label.toLowerCase().startsWith(CONDITION_LABELS[value].toLowerCase())).toBe(true)
+      if (value !== 'new') expect(label).toMatch(/: \w+/)
+    }
+  })
+})
 
 describe('the rule', () => {
   it('new always counts, and so does a reading with no label; the rest only when switched on', () => {

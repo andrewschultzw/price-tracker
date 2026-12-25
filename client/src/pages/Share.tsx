@@ -60,7 +60,7 @@ export default function Share() {
           to="/add"
           className="inline-block px-4 py-2 rounded-lg bg-primary text-white text-sm font-medium"
         >
-          Add a tracker manually
+          Add an item by hand
         </Link>
       </div>
     )

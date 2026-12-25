@@ -25,7 +25,7 @@ export function PasswordCard() {
         showRevokeOption
         onChanged={revoked => setDone(
           revoked > 0
-            ? `Password changed. You're signed out everywhere else, and ${revoked === 1 ? 'your API key no longer works' : `your ${revoked} API keys no longer work`}.`
+            ? `Password changed. You're signed out everywhere else, and ${revoked === 1 ? 'your connected app needs a new key' : `your ${revoked} connected apps need new keys`}.`
             : "Password changed. You're signed out everywhere else.",
         )}
       />

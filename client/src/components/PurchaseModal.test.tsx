@@ -35,7 +35,7 @@ describe('PurchaseModal', () => {
       />,
     );
     expect(screen.getByText(/estimated savings/i).textContent).toMatch(/£32\.00/);
-    fireEvent.change(screen.getByLabelText(/seller/i), { target: { value: '2' } });
+    fireEvent.change(screen.getByLabelText('store'), { target: { value: '2' } });
     expect(screen.getByText(/estimated savings/i).textContent).toMatch(/€32\.00/);
   });
 
@@ -74,7 +74,7 @@ describe('PurchaseModal', () => {
     render(<PurchaseModal tracker={tracker} firstPrice={79.99} sellers={sellers} onClose={() => {}} onSubmit={() => Promise.resolve()} />);
     // Hostname-derived options should be visible. Don't depend on a specific
     // raw URL appearing — we strip www. and friendly-format it.
-    expect(screen.getByLabelText(/seller/i)).toBeInTheDocument();
+    expect(screen.getByLabelText('store')).toBeInTheDocument();
     expect(screen.getByText('amazon.com')).toBeInTheDocument();
     expect(screen.getByText('bestbuy.com')).toBeInTheDocument();
   });

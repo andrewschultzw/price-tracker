@@ -156,7 +156,7 @@ export default function ProjectsPage() {
       ) : projects.length === 0 && failed ? null : projects.length === 0 ? (
         <div className="text-center py-12 text-text-muted">
           No {statusFilter} projects.{' '}
-          <Link to="/" className="text-primary underline">Browse trackers</Link> to add to a project.
+          <Link to="/" className="text-primary underline">Browse your items</Link> to add to a project.
         </div>
       ) : (
         <div className="space-y-3">

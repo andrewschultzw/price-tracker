@@ -32,8 +32,8 @@ export default function WelcomeModal({ hasNoTrackers }: Props) {
           >
             <Plus className="w-5 h-5 text-primary flex-shrink-0" />
             <div>
-              <div className="font-medium text-text">Add your first tracker</div>
-              <div className="text-xs text-text-muted">Track a product URL</div>
+              <div className="font-medium text-text">Add your first item</div>
+              <div className="text-xs text-text-muted">Paste a link to a product</div>
             </div>
           </Link>
 
