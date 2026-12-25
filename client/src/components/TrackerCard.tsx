@@ -1,6 +1,7 @@
 import { Link, useNavigate } from 'react-router-dom'
 import { ExternalLink, Clock, RefreshCw, BellOff, TrendingDown, Store, Users, Zap } from 'lucide-react'
 import type { Tracker } from '../types'
+import ProductPicture from './ProductPicture'
 import StatusBadge from './StatusBadge'
 import Sparkline from './Sparkline'
 import { VerdictPill } from './VerdictPill'
@@ -156,15 +157,17 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
       onAuxClick={e => { if (e.button === 1) openCard(e, true) }}
       className={`group cursor-pointer bg-surface border border-border rounded-xl p-5 hover:border-primary/50 hover:shadow-[0_0_20px_rgba(99,102,241,0.08)] has-[h3_a:focus-visible]:outline-2 has-[h3_a:focus-visible]:outline-offset-2 has-[h3_a:focus-visible]:outline-primary transition-all ${isPurchased ? 'opacity-60' : ''}${glow ? ' bit-border-glow' : ''}`}
     >
-      <div className="flex items-start justify-between mb-3">
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <h3 className="text-text font-semibold text-base truncate">
-              <Link to={trackerPath} className="text-inherit no-underline focus-visible:outline-none">
-                {tracker.name}
-              </Link>
-            </h3>
-            {isDoorbusterActiveClient(tracker) && (
+      {/* The name keeps at least basis-28: a status too long to stand beside it goes below. */}
+      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2 mb-3">
+        <ProductPicture id={tracker.picture_id} />
+        <div className="grow basis-28 min-w-0">
+          <h3 className="text-text font-semibold text-base leading-snug line-clamp-2 break-words">
+            <Link to={trackerPath} className="text-inherit no-underline focus-visible:outline-none">
+              {tracker.name}
+            </Link>
+          </h3>
+          {isDoorbusterActiveClient(tracker) && (
+            <div className="mt-1 flex">
               <span
                 className="inline-flex items-center gap-0.5 text-[10px] font-medium bg-warning/15 text-warning rounded px-1.5 py-0.5 flex-shrink-0"
                 title={`Doorbuster mode active until ${new Date(tracker.doorbuster_end_at!).toLocaleString()} — checking every ${tracker.doorbuster_interval_minutes} min`}
@@ -172,8 +175,8 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
                 <Zap className="w-3 h-3" />
                 Doorbuster
               </span>
-            )}
-          </div>
+            </div>
+          )}
           {overlapCount !== undefined && overlapCount > 0 && (
             <div className="inline-flex items-center gap-1 text-xs text-text-muted bg-surface-hover rounded-full px-2 py-0.5 mt-1">
               <Users className="w-3 h-3" />
@@ -190,7 +193,7 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
               className="w-3.5 h-3.5 rounded-sm flex-shrink-0"
               onError={e => { (e.target as HTMLImageElement).style.display = 'none' }}
             />
-            {getHostname(tracker.url)}
+            <span className="truncate">{getHostname(tracker.url)}</span>
             <ExternalLink className="w-3 h-3 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity" />
           </SafeLink>
         </div>

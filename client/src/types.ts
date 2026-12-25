@@ -63,6 +63,8 @@ export interface Tracker {
   problem?: StoreProblem | null;
   // How many stores need their owner, whether or not others work.
   stores_needing_you?: number;
+  // Its picture, for GET /api/pictures/:id; null without one.
+  picture_id?: string | null;
   // Today's advice, worked out by the server when asked (server/src/db/advice.ts),
   // null when there is none to give; and the AI summary (migration v8).
   ai_verdict_tier?: 'BUY' | 'WAIT' | 'HOLD' | null;

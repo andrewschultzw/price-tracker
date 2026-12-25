@@ -1,0 +1,1 @@
+Your items now show a picture of the product, on the dashboard and on the item's own page. It comes from the store's page and appears soon after the item's next check. An item whose store gives no picture shows a plain tile.
