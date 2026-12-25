@@ -35,6 +35,7 @@ import {
 import { cancelOpenIntentsForTracker } from '../db/purchase-intents.js';
 import { extractPrice } from '../scraper/extractor.js';
 import { AI_FALLBACK_SOURCE } from '../scraper/ai-fallback.js';
+import { noteLoad, previewTurn, TooManyPreviewsError } from '../scraper/store-gap.js';
 import { classifyFailure, plainFailureMessage } from '../scraper/failure-kind.js';
 import { isBlockedRetailerHost } from '../scraper/blocked-retailers.js';
 import { ShopifyThrottledError } from '../scraper/shopify-pool.js';
@@ -666,6 +667,13 @@ router.post('/test-scrape', asyncRoute(async (req: Request, res: Response) => {
     return;
   }
   try {
+    await previewTurn(target, req.user!.userId);
+  } catch (err) {
+    if (!(err instanceof TooManyPreviewsError)) throw err;
+    res.status(429).json({ error: 'You already have a few links waiting to be read. Try again in a few seconds.' });
+    return;
+  }
+  try {
     const read = await extractPrice(target, css_selector, { condition, policy: policyForRole(req.user?.role) });
     // The price is in its store's currency (the page read: where a CSS-selector
     // load landed, readOnUrl), as stored on a check.
@@ -764,6 +772,7 @@ async function linkRequest(req: Request, res: Response, link: z.infer<typeof lin
 
 /** Read the new link's page, as the checks of it will. Null once the failure has been answered. */
 async function readNewLink(req: Request, res: Response, link: LinkRequest): Promise<ScrapeOutcome | null> {
+  noteLoad(link.url);
   try {
     return await extractPrice(link.url, link.selector, { condition: link.condition, policy: policyForRole(req.user?.role) });
   } catch (err) {

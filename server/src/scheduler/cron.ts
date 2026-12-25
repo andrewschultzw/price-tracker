@@ -36,6 +36,7 @@ import { combineReasons, isNewerRule } from '../notifications/alert-reason.js';
 import { keepProjectsQuiet } from '../db/condition-changes.js';
 import { FAILED_BY_HAND_NOTE, storeCounts } from '../db/counting.js';
 import { extractPrice } from '../scraper/extractor.js';
+import { noteLoad } from '../scraper/store-gap.js';
 import { adoptScrapedTitle } from '../db/tracker-title.js';
 import { isStoresPage } from '../db/pictures.js';
 import { offerPicture } from '../pictures/queue.js';
@@ -693,6 +694,7 @@ export async function checkTrackerUrl(
 
     let priceSaved = false;
     try {
+      if (!getOutcome) noteLoad(seller.url);
       const outcome = getOutcome
         ? await getOutcome(seller, tracker)
         : await extractPrice(seller.url, tracker.css_selector, {

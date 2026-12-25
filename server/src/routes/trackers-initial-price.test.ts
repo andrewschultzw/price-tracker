@@ -38,6 +38,7 @@ import { REQUEST_DEADLINE_MS } from '../net/egress.js';
 import { extractPrice } from '../scraper/extractor.js';
 import { sendDiscordPriceAlert } from '../notifications/discord.js';
 import { PREVIEW_TTL_MS, _resetPreviewsForTests } from '../scraper/preview-cache.js';
+import { _resetStoreGapForTests } from '../scraper/store-gap.js';
 import trackerRoutes from './trackers.js';
 
 // Made-up users and stores only: this repo is public.
@@ -64,8 +65,10 @@ const cookieFor = (id: number) => `access_token=${sessionToken({ userId: id, ema
 
 const priced = (price: number) => ({ price, currency: 'USD', strategy: 'json-ld', finalUrl: URL, title: 'Widget' });
 
-const preview = (body: object, who = cookie) =>
-  request(app).post('/api/trackers/test-scrape').set('Cookie', who).send(body);
+const preview = (body: object, who = cookie) => {
+  _resetStoreGapForTests(); // these tests read one store again and again
+  return request(app).post('/api/trackers/test-scrape').set('Cookie', who).send(body);
+};
 const create = (body: object, who = cookie) =>
   request(app).post('/api/trackers').set('Cookie', who).send({ name: 'Widget', ...body });
 const priceRows = (trackerId: number) =>
