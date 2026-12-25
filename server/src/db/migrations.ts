@@ -1774,6 +1774,26 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 52,
+    description: "item_tags: the owner's own labels on their items",
+    up: () => {
+      // One new, empty table; no existing row is written. An older build
+      // ignores it, and the items and accounts it deletes still take their
+      // tags along (foreign keys).
+      getDb().exec(`
+        CREATE TABLE IF NOT EXISTS item_tags (
+          tracker_id INTEGER NOT NULL REFERENCES trackers(id) ON DELETE CASCADE,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          tag TEXT NOT NULL,
+          -- What makes two tags the same (db/tags.ts keyOf).
+          tag_key TEXT NOT NULL,
+          PRIMARY KEY (tracker_id, tag_key)
+        ) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS idx_item_tags_user ON item_tags(user_id, tag_key);
+      `);
+    },
+  },
 ];
 
 /**

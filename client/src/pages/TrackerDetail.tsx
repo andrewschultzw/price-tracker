@@ -15,6 +15,7 @@ import { currencyFor, formatMoney, sellerCurrency } from '../lib/money'
 import type { NewLink, StoreChecks, Tracker, TrackerUrl, TrackerUrlCondition, PriceRecord, Overlap, Purchase } from '../types'
 import { AlertList } from '../components/AlertList'
 import { AlertSetupCard } from '../components/AlertSetupCard'
+import { ItemTags } from '../components/ItemTags'
 import { MoreTools } from '../components/MoreTools'
 import { PriceFacts } from '../components/PriceFacts'
 import { TargetSettings } from '../components/TargetSettings'
@@ -137,9 +138,12 @@ export default function TrackerDetail() {
   // What the page shows now. A check or a save reloads when it finishes, and
   // the range or tracker may have changed since it was started.
   const showing = useRef({ trackerId, range })
+  // Counts the tag changes made here: a load that began before one has older tags.
+  const tagChanges = useRef(0)
   const load = async () => {
     const { trackerId } = showing.current
     const mine = ++latest.current
+    const tagsThen = tagChanges.current
     let boughtError: string | null = null
     try {
       const [t, stats, notifs, sellerRows, overlapData, purchaseList] = await Promise.all([
@@ -158,7 +162,8 @@ export default function TrackerDetail() {
         }),
       ])
       if (mine !== latest.current) return
-      setTracker(t)
+      const keepTags = tagsThen !== tagChanges.current
+      setTracker(prev => (keepTags && prev?.id === t.id ? { ...t, tags: prev.tags } : t))
       setAlerts(notifs)
       setSellers(sellerRows)
       setOverlap(overlapData)
@@ -706,6 +711,17 @@ export default function TrackerDetail() {
             </a>
           )}
         </div>
+        {tracker.tags && (
+          <ItemTags
+            key={tracker.id}
+            trackerId={tracker.id}
+            tags={tracker.tags}
+            onChanged={tags => {
+              tagChanges.current++
+              setTracker(prev => (prev && prev.id === tracker.id ? { ...prev, tags } : prev))
+            }}
+          />
+        )}
       </div>
 
       {tracker.status === 'purchased' && purchases[0] && (
@@ -1054,7 +1070,7 @@ export default function TrackerDetail() {
           onSubmit={async (values) => {
             const { purchase, tracker: updated } = await createPurchase(trackerId, values)
             setPurchases([purchase, ...purchases])
-            setTracker(updated)
+            setTracker(prev => (prev?.id === updated.id ? { ...updated, tags: prev.tags } : updated))
             // No toast lib in this app — the banner + updated status badge
             // serve as the confirmation. Reload to refresh stats / sparkline.
             await reload()

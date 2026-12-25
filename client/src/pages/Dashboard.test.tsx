@@ -345,6 +345,48 @@ describe('Dashboard', () => {
     });
   });
 
+  describe('tags', () => {
+    const tagged = [{ ...baseTracker, tags: ['Garden'] }, { ...belowTargetTracker, tags: ['Gifts', 'One', 'Two', 'Three', 'Four'] }, erroredTracker];
+    const names = () => screen.getAllByTestId('tracker-card').map(c => within(c).getByRole('heading').textContent);
+
+    it('are on the cards, three at most, and choosing one keeps it in the address beside the others', async () => {
+      renderAt('/?sort=alpha', tagged);
+      const choice = await screen.findByLabelText('Tag');
+      expect(within(choice).getAllByRole('option').map(o => o.textContent)).toEqual(['All tags', 'Four', 'Garden', 'Gifts', 'One', 'Three', 'Two']);
+      expect(screen.getAllByRole('list', { name: 'Tags' }).map(l => l.textContent)).toEqual(['GiftsOneTwo2 more', 'Garden']);
+      fireEvent.change(choice, { target: { value: 'Garden' } });
+      expect(names()).toEqual(['Widget']);
+      expect(screen.getByTestId('location-probe')).toHaveTextContent('/?sort=alpha&tag=Garden');
+      fireEvent.change(choice, { target: { value: '' } });
+      expect(screen.getByTestId('location-probe')).toHaveTextContent('/?sort=alpha');
+      expect(screen.getByTestId('location-probe')).not.toHaveTextContent('tag=');
+      expect(names()).toHaveLength(3);
+    });
+
+    it('with more than ten from one store, each is there, not the store', async () => {
+      const many = Array.from({ length: 14 }, (_, i) => ({ ...baseTracker, id: 100 + i, name: `Hose ${i}`, tags: i < 11 ? ['Garden'] : [] }));
+      renderAt('/', many);
+      const choice = await screen.findByLabelText('Tag');
+      expect(screen.queryAllByTestId('tracker-card')).toHaveLength(0);
+      fireEvent.change(choice, { target: { value: 'Garden' } });
+      expect(names()).toHaveLength(11);
+    });
+
+    it('one from the address is used, whatever its capitals', async () => {
+      renderAt('/?tag=gArden', tagged);
+      expect(await screen.findByLabelText('Tag')).toHaveValue('Garden');
+      expect(names()).toEqual(['Widget']);
+    });
+
+    it('one on no item says so and can be left', async () => {
+      renderAt('/?tag=Boats', [baseTracker]);
+      expect(await screen.findByText('No items tagged "Boats" match this filter — All.')).toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText('Tag'), { target: { value: '' } });
+      expect(names()).toEqual(['Widget']);
+      expect(screen.queryByLabelText('Tag')).toBeNull();
+    });
+  });
+
   describe('stat card / chip count lockstep', () => {
     const toolbarGroup = () => screen.getByRole('group', { name: /filter by status/i });
 

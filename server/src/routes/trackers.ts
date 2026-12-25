@@ -24,6 +24,7 @@ import { relabelStore, removeStore, setCountAllConditions } from '../db/conditio
 import { alertRulesView, setAlertRules } from '../db/alert-rules.js';
 import { changeLink, checkLink, isRefusal, readingOf, sawThis, type LinkCheck, type LinkRefusal } from '../db/link-change.js';
 import { storeProblem } from '../db/problems.js';
+import { addTag, removeTag, tagsOf } from '../db/tags.js';
 import { getRecentLowTiers, getTrackerIdByNormalizedUrl } from '../db/queries.js';
 import { canonicalSellerUrl, normalizeTrackerUrl } from '../lib/normalize-url.js';
 import {
@@ -463,6 +464,38 @@ router.delete('/:id', (req: Request, res: Response) => {
     return;
   }
   res.status(204).send();
+});
+
+// The owner's own tags. Both answer with the item's tags as they now are, and
+// both take the tag in the body: one like ".." can't be part of an address.
+const tagIn = (req: Request): string => {
+  const { tag } = (req.body ?? {}) as { tag?: unknown };
+  return typeof tag === 'string' ? tag : '';
+};
+
+router.post('/:id/tags', (req: Request, res: Response) => {
+  const id = Number(req.params.id);
+  const userId = req.user!.userId;
+  if (!getTrackerById(id, userId)) {
+    res.status(404).json({ error: 'Tracker not found' });
+    return;
+  }
+  const refused = addTag(id, userId, tagIn(req));
+  if (refused) {
+    res.status(400).json({ error: refused });
+    return;
+  }
+  res.json({ tags: tagsOf([id]).get(id) ?? [] });
+});
+
+router.delete('/:id/tags', (req: Request, res: Response) => {
+  const id = Number(req.params.id);
+  if (!getTrackerById(id, req.user!.userId)) {
+    res.status(404).json({ error: 'Tracker not found' });
+    return;
+  }
+  removeTag(id, tagIn(req));
+  res.json({ tags: tagsOf([id]).get(id) ?? [] });
 });
 
 // Trigger immediate check

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseFilter, parseSort, filterTrackers, filterCounts, sortTrackers } from './dashboard-filter'
+import { parseFilter, parseSort, parseTag, tagsIn, filterTrackers, filterCounts, sortTrackers } from './dashboard-filter'
 import type { Tracker } from '../types'
 
 // Minimal tracker factory — only fields the filter logic reads.
@@ -39,6 +39,25 @@ describe('parseFilter', () => {
 describe('parseSort', () => {
   it('passes through valid sort modes', () => expect(parseSort('price')).toBe('price'))
   it('falls back to smart on junk', () => expect(parseSort('bogus')).toBe('smart'))
+})
+
+describe('tags', () => {
+  const [a, b, c] = fixture
+  const tagged = [{ ...a, tags: ['Garden', 'Gifts'] }, { ...b, tags: ['garden'] }, { ...c, tags: undefined }]
+  it('are listed once each, whatever their capitals, in alphabetical order', () => {
+    expect(tagsIn(tagged)).toEqual(['Garden', 'Gifts'])
+    expect(tagsIn(fixture)).toEqual([])
+  })
+  it('one asked for in the address is found whatever its capitals; an unknown one stays as asked', () => {
+    expect(['GARDEN', ' gifts ', 'Boats', '', null].map(raw => parseTag(raw, ['Garden', 'Gifts']))).toEqual(['Garden', 'Gifts', 'Boats', '', ''])
+    expect(['Cafe\u0301', 'Caf\u00E9 \u200B'].map(raw => parseTag(raw, ['Caf\u00E9']))).toEqual(['Caf\u00E9', 'Caf\u00E9'])
+  })
+  it('narrow the list together with the status and the text', () => {
+    expect(filterTrackers(tagged, 'all', '', 'Garden').map(x => x.id)).toEqual([a.id, b.id])
+    expect(filterTrackers(tagged, 'errors', '', 'Garden')).toEqual([])
+    expect(filterTrackers(tagged, 'all', a.name, 'Garden').map(x => x.id)).toEqual([a.id])
+    expect(filterTrackers(tagged, 'all', '', 'Boats')).toEqual([])
+  })
 })
 
 describe('filterTrackers', () => {

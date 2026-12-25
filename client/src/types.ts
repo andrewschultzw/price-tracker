@@ -65,6 +65,8 @@ export interface Tracker {
   stores_needing_you?: number;
   // Its picture, for GET /api/pictures/:id; null without one.
   picture_id?: string | null;
+  // Its owner's own tags, in alphabetical order (server/src/db/tags.ts).
+  tags?: string[];
   // Today's advice, worked out by the server when asked (server/src/db/advice.ts),
   // null when there is none to give; and the AI summary (migration v8).
   ai_verdict_tier?: 'BUY' | 'WAIT' | 'HOLD' | null;

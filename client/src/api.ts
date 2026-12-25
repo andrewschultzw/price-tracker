@@ -373,6 +373,10 @@ export const updateTracker = (id: number, data: Partial<Tracker>) =>
   request<Tracker>(`/trackers/${id}`, { method: 'PUT', body: JSON.stringify(data) });
 export const deleteTracker = (id: number) =>
   request<void>(`/trackers/${id}`, { method: 'DELETE' });
+export const addTag = (id: number, tag: string) =>
+  request<{ tags: string[] }>(`/trackers/${id}/tags`, { method: 'POST', body: JSON.stringify({ tag }) });
+export const removeTag = (id: number, tag: string) =>
+  request<{ tags: string[] }>(`/trackers/${id}/tags`, { method: 'DELETE', body: JSON.stringify({ tag }) });
 export const checkTracker = (id: number) =>
   request<Tracker & { store_checks: StoreChecks }>(`/trackers/${id}/check`, { method: 'POST' });
 export const testScrape = (url: string, css_selector?: string, condition?: TrackerUrlCondition) =>
