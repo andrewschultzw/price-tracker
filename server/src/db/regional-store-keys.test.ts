@@ -11,6 +11,7 @@ import {
   addNotification, addPriceRecord, createSlugForUrl, createTracker, getCommunityDealFeed, getOverlapForTracker, listAllSlugs,
   updateTrackerNormalizedUrl, updateTrackerUrl,
 } from './queries.js';
+import { createAppKey } from '../app-keys/keys.js';
 import { legacyTrackerKey, normalizeTrackerUrl } from '../lib/normalize-url.js';
 import publicProductRoutes from '../routes/public-products.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
@@ -328,6 +329,44 @@ describe('regional stores keyed apart (every-start pass)', () => {
       // #146: the titled page is let go of; the UK tracker adopts the UK page.
       expect(pageOn(US_KEY)).toMatchObject({ tracker_id: null, product_title: 'Made-up Widget' });
       expect(pageOn(UK_KEY)).toMatchObject({ slug: ukSlug, tracker_id: uk.tracker });
+    });
+  });
+
+  describe('moves pages as if a private item were not there', () => {
+    const seedPrivate = (url: string): Seeded => {
+      const owner = user();
+      const s = seedLegacy(url, 5, owner);
+      const key = createAppKey(owner, 'Helper');
+      if (!key.ok) throw new Error('no key');
+      db().prepare('UPDATE trackers SET app_key_id = ? WHERE id = ?').run(key.summary.id, s.tracker);
+      return s;
+    };
+
+    it("a page with no item doesn't follow it to its regional store; its own key moves", () => {
+      const own = seedPrivate(UK_URL);
+      pagesFor([{ key: US_KEY, tracker: null, title: 'Gadget' }]);
+      const before = pages();
+      runMigrations();
+      expect(trackerKey(own.tracker)).toBe(UK_KEY);
+      expect(pages()).toEqual(before);
+    });
+
+    it("one on the US store doesn't hold a page back there", () => {
+      seedPrivate(US_URL);
+      const uk = seedLegacy(UK_URL, 9);
+      pagesFor([{ key: US_KEY, tracker: uk.tracker, title: 'Gadget' }]);
+      runMigrations();
+      expect(pages()).toEqual([expect.objectContaining({ normalized_url: UK_KEY, product_title: 'Gadget', tracker_id: uk.tracker })]);
+    });
+
+    it("an older one on the US store doesn't keep an ordinary one there from getting its page", () => {
+      seedPrivate(US_URL);
+      const uk = seedLegacy(UK_URL, 9);
+      const us = seedLegacy(US_URL, 10);
+      pagesFor([{ key: US_KEY, tracker: uk.tracker, title: null }]);
+      runMigrations();
+      expect(pageOn(UK_KEY)!.tracker_id).toBe(uk.tracker);
+      expect(pageOn(US_KEY)!.tracker_id).toBe(us.tracker);
     });
   });
 

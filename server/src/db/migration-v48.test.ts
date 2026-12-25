@@ -45,13 +45,15 @@ describe('migration v48: which conditions count', () => {
     const db = getDb();
     const columns = [['trackers', 'count_all_conditions'], ['tracker_urls', 'quiet_price'], ['projects', 'quiet_total'],
       ['notifications', 'condition'], ['price_history', 'condition']] as const;
+    // v53's triggers look at trackers, which can't be made again under them.
+    db.exec('DROP TRIGGER private_item_makes_no_page; DROP TRIGGER private_item_gets_no_page');
     db.pragma('foreign_keys = OFF');
     for (const [t, c] of columns) {
       // Made again without it: SQLite can't drop a last column with a comment above it.
       const rest = (db.pragma(`table_info(${t})`) as { name: string }[]).map(x => x.name).filter(x => x !== c).join(', ');
       db.exec(`CREATE TABLE old_shape AS SELECT ${rest} FROM ${t}; DROP TABLE ${t}; ALTER TABLE old_shape RENAME TO ${t}`);
     }
-    db.prepare('DELETE FROM schema_migrations WHERE version = 48').run();
+    db.prepare('DELETE FROM schema_migrations WHERE version IN (48, 53)').run();
     initializeSchema();
     for (const [t, c] of columns) {
       expect((db.pragma(`table_info(${t})`) as { name: string }[]).map(x => x.name), `${t}.${c}`).toContain(c);

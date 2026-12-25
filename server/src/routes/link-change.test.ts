@@ -17,6 +17,7 @@ vi.mock('../net/egress.js', async importOriginal => ({
   assertAllowedUrl: vi.fn().mockResolvedValue(undefined),
 }));
 
+import { createAppKey } from '../app-keys/keys.js';
 import { sessionToken } from '../auth/sessions.test-support.js';
 import { authMiddleware } from '../auth/middleware.js';
 import { _resetForTests as resetCrypto, initSettingsCrypto } from '../crypto/settings-crypto.js';
@@ -974,6 +975,18 @@ describe('a store the patient browser reads', () => {
     expect(await alerts()).toEqual([]);
     const listed = await request(app).get(`/api/trackers/${item.id}/urls`).set('Cookie', admin.cookie);
     expect(listed.body[1]).toMatchObject({ last_price: 90, new_link_waiting: false });
+  });
+
+  it("isn't used for an item another app added: the server reads the page", async () => {
+    process.env.BROWSER_BOX_HOSTS = new URL(NEW).hostname;
+    const item = lamp({ owner: admin.id });
+    expect((await look(item, NEW, 'new', admin.cookie)).body.reading).toBeNull();
+    expect(reads()).toBe(0);
+    const key = createAppKey(admin.id, 'Helper');
+    if (!key.ok) throw new Error('no key');
+    getDb().prepare('UPDATE trackers SET app_key_id = ? WHERE id = ?').run(key.summary.id, item.id);
+    expect((await look(item, NEW, 'new', admin.cookie)).body.reading).toMatchObject({ price: 90 });
+    expect(reads()).toBe(1);
   });
 
   it('"Change it back" to one puts it straight back in its place, with its prices, and the wrong one\'s stop counting', async () => {

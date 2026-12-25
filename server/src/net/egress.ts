@@ -20,6 +20,7 @@ import { pipeline, Writable } from 'stream';
 import zlib from 'zlib';
 import type { LookupFunction } from 'net';
 import { getDb } from '../db/connection.js';
+import { isPrivateItem } from '../db/private-items.js';
 import { logger } from '../logger.js';
 
 /** What a user is told. The log says why. */
@@ -52,6 +53,14 @@ export function policyForUser(userId: number | null | undefined): EgressPolicy {
   if (userId == null) return PUBLIC_ONLY;
   const row = getDb().prepare('SELECT role FROM users WHERE id = ?').get(userId) as { role: string } | undefined;
   return policyForRole(row?.role);
+}
+
+/**
+ * The policy for loading an item's own pages: its owner's, but public only for
+ * an item another app added (db/private-items.ts).
+ */
+export function policyForItem(item: { user_id: number | null; app_key_id?: number | null }): EgressPolicy {
+  return isPrivateItem(item) ? PUBLIC_ONLY : policyForUser(item.user_id);
 }
 
 // Notifications: one user's alert fans out through many senders, so the

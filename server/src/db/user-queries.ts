@@ -196,7 +196,7 @@ export function getAuthStateById(id: number): AuthState | undefined {
  * The one way a password changes. In one transaction: the new hash, a
  * token_version bump (every access token signed before it is refused at
  * once), every refresh token deleted (every session ends), and, when asked,
- * every live API key revoked. Revoke keys on account recovery (an admin
+ * every live API key and app key revoked (the count is of API keys). Revoke keys on account recovery (an admin
  * reset, an emailed reset): anything minted with the old password is suspect.
  * `mustChange` sets must_change_password: true for a password someone else
  * picked (the admin reset), false for one the user picked.
@@ -218,6 +218,9 @@ export function setUserPassword(
         'UPDATE user_api_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL'
       ).run(Date.now(), id).changes
       : 0;
+    if (opts.revokeApiTokens) {
+      db.prepare('UPDATE app_keys SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').run(new Date().toISOString(), id);
+    }
     return { updated: true, revokedApiTokens };
   })();
 }

@@ -2,6 +2,7 @@ import { getDb } from './connection.js';
 import { isPlaceholderName, usableScrapedTitle } from '../lib/placeholder-name.js';
 import { titledSlug } from '../lib/public-name.js';
 import { logger } from '../logger.js';
+import { isPrivateItemId } from './private-items.js';
 import { slugRedirectKey } from '../crypto/settings-crypto.js';
 
 /**
@@ -23,6 +24,8 @@ import { slugRedirectKey } from '../crypto/settings-crypto.js';
  *   placeholder ("Amazon Product B0..."), compared again inside the UPDATE
  *   so a rename that lands between the read and the write wins. A name the
  *   user typed is theirs and is never touched.
+ * - A private item's scrape names only the item, never a page
+ *   (db/private-items.ts).
  * Returns what changed, for the caller's log and for tests.
  */
 export function adoptScrapedTitle(
@@ -45,7 +48,7 @@ export function adoptScrapedTitle(
 
     let titledPages = 0;
     let renamedSlugs = 0;
-    if (pageKey) {
+    if (pageKey && !isPrivateItemId(tracker.id)) {
       const pages = db.prepare(
         `SELECT slug, normalized_url, product_title FROM public_product_slugs WHERE normalized_url = ?`,
       ).all(pageKey) as Array<{ slug: string; normalized_url: string; product_title: string | null }>;

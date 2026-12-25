@@ -75,6 +75,8 @@ const IGNORED_SERVER_FIELDS = new Set<string>([
   // The two newer alert rules: alert tuning, as low_alert_mode.
   'below_usual_pct',
   'any_drop',
+  // The mark of an item another app added: shown on the web only.
+  'app_key_id',
 ]);
 
 function extractTrackerFields(source: string): string[] {

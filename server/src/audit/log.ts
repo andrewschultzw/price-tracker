@@ -21,6 +21,8 @@ export const AUDIT_EVENTS = [
   'api_token.created',
   'api_token.revoked',
   'api_key.shared_refused',
+  'app_key.created',
+  'app_key.revoked',
   // Users and invites
   'user.registered',
   'invite.created',
@@ -44,7 +46,7 @@ export const AUDIT_EVENTS = [
 export type AuditEvent = typeof AUDIT_EVENTS[number];
 
 /** What a row's target_id names. */
-export type AuditTargetType = 'user' | 'api_token' | 'invite' | 'reset_request' | 'agent_key' | 'store';
+export type AuditTargetType = 'user' | 'api_token' | 'app_key' | 'invite' | 'reset_request' | 'agent_key' | 'store';
 
 export interface AuditEntry {
   event: AuditEvent;

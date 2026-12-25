@@ -29,12 +29,14 @@ beforeEach(() => {
   updateTracker(1, { status: 'paused' });
   // As a build with v49 leaves it. Made again without the columns: SQLite
   // can't drop a last column with a comment above it.
+  // v53's triggers look at trackers, which can't be made again under them.
+  db.exec('DROP TRIGGER private_item_makes_no_page; DROP TRIGGER private_item_gets_no_page');
   db.pragma('foreign_keys = OFF');
   for (const table of TABLES) {
     const kept = columns(table).filter(c => !ADDED[table].includes(c)).join(', ');
     db.exec(`CREATE TABLE old_shape AS SELECT ${kept} FROM ${table}; DROP TABLE ${table}; ALTER TABLE old_shape RENAME TO ${table}`);
   }
-  db.prepare('DELETE FROM schema_migrations WHERE version = 50').run();
+  db.prepare('DELETE FROM schema_migrations WHERE version IN (50, 53)').run();
 });
 afterEach(() => {
   _setDbForTesting(null);

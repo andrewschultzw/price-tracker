@@ -7,6 +7,7 @@ import { COUNTED_READING, getAdvice } from './advice.js';
 import { OWNER_RUNS_SQL } from './owner-runs.js';
 import { alertCountsSql, knownSoldOut, labelCountsSql, sameProductSql, priceSources, readingCountsSql, storeCounts, storeCountsSql, trackerAggregates, type PriceSource } from './counting.js';
 import { alertRulesResumed } from './alert-rules.js';
+import { isPrivateItemId, ofPublicItemSql, publicItemSql } from './private-items.js';
 import type { NewReason } from '../alerts/rules.js';
 import { slugRedirectKey } from '../crypto/settings-crypto.js';
 import { randomBytes, createHash } from 'crypto';
@@ -83,6 +84,9 @@ export interface Tracker {
   // this many percent below the usual price, and (0/1) at any drop. NULL: off.
   below_usual_pct: number | null;
   any_drop: number | null;
+  // The app key that added it (migration v53); NULL for all others. Such an
+  // item is private for life (db/private-items.ts).
+  app_key_id: number | null;
 }
 
 /**
@@ -388,6 +392,8 @@ export function createTracker(data: {
   user_id: number;
   /** The primary seller's condition (default 'new'). */
   condition?: TrackerUrlCondition;
+  /** Added with this app key: the item is private for life (db/private-items.ts). */
+  app_key_id?: number | null;
 }): Tracker {
   const db = getDb();
   const interval = data.check_interval_minutes ?? 360;
@@ -397,8 +403,8 @@ export function createTracker(data: {
   const normalizedUrl = normalizeTrackerUrl(url);
   const tracker = db.transaction(() => {
     const result = db.prepare(`
-      INSERT INTO trackers (name, url, normalized_url, threshold_price, check_interval_minutes, jitter_minutes, css_selector, user_id, count_all_conditions)
-      VALUES (@name, @url, @normalized_url, @threshold_price, @check_interval_minutes, @jitter_minutes, @css_selector, @user_id, @count_all_conditions)
+      INSERT INTO trackers (name, url, normalized_url, threshold_price, check_interval_minutes, jitter_minutes, css_selector, user_id, count_all_conditions, app_key_id)
+      VALUES (@name, @url, @normalized_url, @threshold_price, @check_interval_minutes, @jitter_minutes, @css_selector, @user_id, @count_all_conditions, @app_key_id)
     `).run({
       name: data.name,
       url,
@@ -411,6 +417,7 @@ export function createTracker(data: {
       // Added as refurbished, open-box or warehouse: that is what it is, and
       // it would have no price otherwise.
       count_all_conditions: condition === 'new' ? 0 : 1,
+      app_key_id: data.app_key_id ?? null,
     });
     const trackerId = Number(result.lastInsertRowid);
     // Known-blocked retailer host? Mark the seller (and via aggregation,
@@ -1059,20 +1066,21 @@ export function movePagesToKey(
 
 /**
  * A tracker lets go of a page: the page goes to the oldest other tracker
- * still on the page's key, else to none (it then shows its stored key's
+ * still on the page's key (never a private one), else to none (it then shows its stored key's
  * data, and the next tracker added for that key adopts it). Returns the
  * tracker it went to.
  */
 function releasePage(page: BoundPage, trackerId: number): number | null {
   const db = getDb();
-  const other = (db.prepare('SELECT MIN(id) AS id FROM trackers WHERE normalized_url = ? AND id <> ?')
+  const other = (db.prepare(`SELECT MIN(t.id) AS id FROM trackers t WHERE t.normalized_url = ? AND t.id <> ? AND ${publicItemSql('t')}`)
     .get(page.normalized_url, trackerId) as { id: number | null }).id;
   db.prepare('UPDATE public_product_slugs SET tracker_id = ? WHERE slug = ?').run(other, page.slug);
   return other;
 }
 
-/** A page on the key whose tracker is gone (or let go of it) is this tracker's again. */
+/** A page on the key whose tracker is gone (or let go of it) is this tracker's again, unless that is private. */
 function adoptOrphanPage(key: string, trackerId: number): void {
+  if (isPrivateItemId(trackerId)) return;
   getDb().prepare('UPDATE public_product_slugs SET tracker_id = ? WHERE normalized_url = ? AND tracker_id IS NULL')
     .run(trackerId, key);
 }
@@ -1577,7 +1585,7 @@ export function getOverlapForTracker(trackerId: number, userId: number): Overlap
     SELECT t.user_id, u.display_name
     FROM trackers t
     JOIN users u ON u.id = t.user_id
-    WHERE t.normalized_url = ? AND t.user_id != ?
+    WHERE t.normalized_url = ? AND t.user_id != ? AND ${publicItemSql('t')}
   `).all(tracker.normalized_url, userId) as { user_id: number; display_name: string }[];
 
   // Dedupe peers by user_id — a user tracking the same product twice
@@ -1611,7 +1619,7 @@ export function getOverlapCountsForUser(userId: number): Record<number, number> 
            (SELECT COUNT(DISTINCT peer.user_id)
             FROM trackers peer
             WHERE peer.normalized_url = t.normalized_url
-              AND peer.user_id != t.user_id) AS count
+              AND peer.user_id != t.user_id AND ${publicItemSql('peer')}) AS count
     FROM trackers t
     WHERE t.user_id = ? AND t.normalized_url IS NOT NULL
   `).all(userId) as { tracker_id: number; count: number }[];
@@ -2032,13 +2040,15 @@ export interface PublicProductSlug {
  * from the product key alone (no title yet, and never the tracker's name:
  * that is the user's own label); its first scraped title renames it
  * (db/tracker-title.ts). An existing page for the key is returned unchanged.
- * Returns null when normalized_url is empty (callers skip pages then).
+ * Returns null when normalized_url is empty (callers skip pages then), and
+ * for a private item, which has no page (db/private-items.ts).
  */
 export function createSlugForUrl(
   normalized_url: string | null | undefined,
   tracker_id: number | null = null,
 ): PublicProductSlug | null {
   if (!normalized_url) return null;
+  if (tracker_id !== null && isPrivateItemId(tracker_id)) return null;
   const db = getDb();
   const insert = db.prepare(
     `INSERT OR IGNORE INTO public_product_slugs (slug, normalized_url, display_name, created_at, tracker_id)
@@ -2105,10 +2115,10 @@ export function getProductBySlug(slug: string): ResolvedPublicProduct | null {
   const row = getDb().prepare(
     `SELECT pps.slug, pps.normalized_url, pps.product_title, pps.created_at, pps.tracker_id,
             COALESCE(t.normalized_url, pps.normalized_url) AS key,
-            COALESCE(t.url, (SELECT o.url FROM trackers o WHERE o.normalized_url = pps.normalized_url
+            COALESCE(t.url, (SELECT o.url FROM trackers o WHERE o.normalized_url = pps.normalized_url AND ${publicItemSql('o')}
                               ORDER BY o.id LIMIT 1)) AS tracker_url
        FROM public_product_slugs pps
-       LEFT JOIN trackers t ON t.id = pps.tracker_id
+       LEFT JOIN trackers t ON t.id = pps.tracker_id AND ${publicItemSql('t')}
       WHERE pps.slug = ?`,
   ).get(slug) as ResolvedPublicProduct | undefined;
   return row ?? null;
@@ -2121,8 +2131,9 @@ export function getSlugByNormalizedUrl(normalized_url: string): string | null {
   return row?.slug ?? null;
 }
 
-/** The public page for a tracker: the one bound to it, else the one for its key. */
+/** The public page for a tracker: the one bound to it, else the one for its key. None for a private item. */
 export function getSlugForTracker(trackerId: number, normalized_url: string | null): string | null {
+  if (isPrivateItemId(trackerId)) return null;
   const bound = getDb().prepare(
     `SELECT slug FROM public_product_slugs WHERE tracker_id = ? ORDER BY created_at ASC LIMIT 1`,
   ).get(trackerId) as { slug: string } | undefined;
@@ -2141,8 +2152,8 @@ export function listAllSlugs(): Array<{ slug: string; created_at: number }> {
   return getDb().prepare(
     `SELECT pps.slug, pps.created_at FROM public_product_slugs pps
       WHERE pps.product_title IS NOT NULL -- an unnamed page isn't worth indexing yet
-        AND (EXISTS (SELECT 1 FROM trackers t WHERE t.id = pps.tracker_id)
-             OR EXISTS (SELECT 1 FROM trackers t WHERE t.normalized_url = pps.normalized_url))
+        AND (EXISTS (SELECT 1 FROM trackers t WHERE t.id = pps.tracker_id AND ${publicItemSql('t')})
+             OR EXISTS (SELECT 1 FROM trackers t WHERE t.normalized_url = pps.normalized_url AND ${publicItemSql('t')}))
       ORDER BY pps.created_at ASC`,
   ).all() as Array<{ slug: string; created_at: number }>;
 }
@@ -2155,8 +2166,8 @@ export function listAllSlugs(): Array<{ slug: string; created_at: number }> {
  * only prices read on that product's own page (page_key, migration v37), so
  * a tracker's other sellers (another site, another product) never show
  * here, only from sellers that still exist, and only prices read by a
- * strategy that counts publicly (lib/public-sources.ts). Empty array when
- * there are none.
+ * strategy that counts publicly (lib/public-sources.ts), never a private
+ * item's (db/private-items.ts). Empty array when there are none.
  */
 export function getDailyMinHistoryForNormalizedUrl(
   normalized_url: string,
@@ -2168,7 +2179,7 @@ export function getDailyMinHistoryForNormalizedUrl(
     return db.prepare(`
       SELECT DATE(ph.scraped_at) AS date, MIN(ph.price) AS price
       FROM price_history ph
-      WHERE ph.page_key = ? AND ph.tracker_url_id IS NOT NULL AND ${publicSourceSql('ph.source')} AND ph.scraped_at >= ?
+      WHERE ph.page_key = ? AND ph.tracker_url_id IS NOT NULL AND ${publicSourceSql('ph.source')} AND ${ofPublicItemSql('ph')} AND ph.scraped_at >= ?
       GROUP BY DATE(ph.scraped_at)
       ORDER BY DATE(ph.scraped_at) ASC
     `).all(normalized_url, startIso) as Array<{ date: string; price: number }>;
@@ -2176,7 +2187,7 @@ export function getDailyMinHistoryForNormalizedUrl(
   return db.prepare(`
     SELECT DATE(ph.scraped_at) AS date, MIN(ph.price) AS price
     FROM price_history ph
-    WHERE ph.page_key = ? AND ph.tracker_url_id IS NOT NULL AND ${publicSourceSql('ph.source')}
+    WHERE ph.page_key = ? AND ph.tracker_url_id IS NOT NULL AND ${publicSourceSql('ph.source')} AND ${ofPublicItemSql('ph')}
     GROUP BY DATE(ph.scraped_at)
     ORDER BY DATE(ph.scraped_at) ASC
   `).all(normalized_url) as Array<{ date: string; price: number }>;
@@ -2193,9 +2204,9 @@ export function getDailyMinHistoryForNormalizedUrl(
  */
 function lowestCurrentPriceOnPage(normalized_url: string, newOnly: boolean = false): number | null {
   const row = getDb().prepare(
-    `SELECT MIN(last_price) AS low FROM tracker_urls
-      WHERE page_key = ? AND last_price IS NOT NULL AND ${publicSourceSql('last_source')}
-        ${newOnly ? "AND condition = 'new'" : ''}`,
+    `SELECT MIN(s.last_price) AS low FROM tracker_urls s
+      WHERE s.page_key = ? AND s.last_price IS NOT NULL AND ${publicSourceSql('s.last_source')} AND ${ofPublicItemSql('s')}
+        ${newOnly ? "AND s.condition = 'new'" : ''}`,
   ).get(normalized_url) as { low: number | null };
   return row.low ?? null;
 }
@@ -2275,7 +2286,7 @@ export function getStatsForNormalizedUrl(normalized_url: string): PublicProductS
       COUNT(*) AS sample_count,
       MIN(DATE(ph.scraped_at)) AS first_observed
     FROM price_history ph
-    WHERE ph.page_key = ? AND ph.tracker_url_id IS NOT NULL AND ${publicSourceSql('ph.source')}
+    WHERE ph.page_key = ? AND ph.tracker_url_id IS NOT NULL AND ${publicSourceSql('ph.source')} AND ${ofPublicItemSql('ph')}
   `).get(normalized_url) as { lowest_ever: number | null; sample_count: number; first_observed: string | null };
 
   return {
@@ -2363,6 +2374,8 @@ export function getCommunityDealFeed(limit: number = 50): DealFeedEntry[] {
        AND n.sent_at >= datetime('now', '-7 days')
        -- Named only by a scraped title: no title yet, not listed.
        AND pps.product_title IS NOT NULL
+       -- Whatever its owner shares: never a private item (db/private-items.ts).
+       AND ${publicItemSql('t')}
      GROUP BY pps.slug
      HAVING n.id = MAX(n.id)
      ORDER BY drop_pct DESC, n.sent_at DESC
@@ -2796,7 +2809,8 @@ export function deletePurchase(id: number): void {
  * Monthly buckets use the YYYY-MM prefix of purchased_at; the array is
  * sorted oldest-first so a chart can render left-to-right. Total is
  * rounded to two decimals so the footer doesn't show $123.4500001.
- * No user-scoping: this is everyone's total, for signed-in users only.
+ * No user-scoping: this is everyone's total, for signed-in users only, so
+ * without purchases of private items (db/private-items.ts).
  */
 export function getSavingsSummary(): SavingsSummary {
   const db = getDb();
@@ -2809,7 +2823,8 @@ export function getSavingsSummary(): SavingsSummary {
                  ELSE store_currency(COALESCE(NULLIF(t.normalized_url, ''), t.url)) END AS currency
        FROM purchases p
        LEFT JOIN trackers t ON t.id = p.tracker_id
-       LEFT JOIN tracker_urls tu ON tu.id = p.tracker_url_id`,
+       LEFT JOIN tracker_urls tu ON tu.id = p.tracker_url_id
+      WHERE ${publicItemSql('t')}`,
   ).all() as Array<Pick<Purchase, 'first_price' | 'purchase_price' | 'quantity' | 'purchased_at'> & { currency: string }>;
 
   const round = (v: number): number => Math.round(v * 100) / 100;
