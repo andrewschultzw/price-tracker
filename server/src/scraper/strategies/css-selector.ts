@@ -3,6 +3,7 @@ import {
   closeContextSafely,
   createContext,
   isBotCheckPage,
+  MAX_PAGE_LENGTH,
   PAGE_DEFAULT_TIMEOUT_MS,
   recycleBrowser,
   SCRAPE_HARD_TIMEOUT_MS,
@@ -145,6 +146,8 @@ async function readWithSelector(
       const html = await withTimeout(page.content(), titleLimitMs, 'CSS selector page title read');
       if (page.url() !== loadedAt) {
         logger.info({ url }, 'CSS selector page moved after it loaded; title left out');
+      } else if (html.length > MAX_PAGE_LENGTH) {
+        logger.info({ url, length: html.length }, 'CSS selector page is too long to read; title left out');
       } else if (isBotCheckPage(html, loadedAt)) {
         logger.info({ url }, 'CSS selector page is a bot check; title left out');
       } else {

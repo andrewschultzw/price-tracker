@@ -1,26 +1,17 @@
+import { contentBefore, textAfterTagWith, valueAfter } from './page-scan.js';
+
 export function extractFromMicrodata(html: string): number | null {
-  // Match itemprop="price" with content attribute
-  const contentRegex = /itemprop=["']price["'][^>]*content=["']([^"']+)["']/gi;
-  let match = contentRegex.exec(html);
-  if (match) {
-    const parsed = parseFloat(match[1]);
-    if (!isNaN(parsed) && parsed > 0) return parsed;
-  }
+  const itemprop = /itemprop=["']price["']/gi;
+  const readers = [
+    // itemprop="price" with a content attribute after it, or before it
+    () => valueAfter(html, itemprop, null),
+    () => contentBefore(html, null, itemprop),
+    // itemprop="price" with text content
+    () => textAfterTagWith(html, itemprop)?.replace(/[^0-9.]/g, ''),
+  ];
 
-  // Reverse order: content before itemprop
-  const reverseRegex = /content=["']([^"']+)["'][^>]*itemprop=["']price["']/gi;
-  match = reverseRegex.exec(html);
-  if (match) {
-    const parsed = parseFloat(match[1]);
-    if (!isNaN(parsed) && parsed > 0) return parsed;
-  }
-
-  // itemprop="price" with text content
-  const textRegex = /itemprop=["']price["'][^>]*>([^<]+)</gi;
-  match = textRegex.exec(html);
-  if (match) {
-    const cleaned = match[1].replace(/[^0-9.,]/g, '');
-    const parsed = parseFloat(cleaned.replace(/,/g, ''));
+  for (const read of readers) {
+    const parsed = parseFloat(read() ?? '');
     if (!isNaN(parsed) && parsed > 0) return parsed;
   }
 

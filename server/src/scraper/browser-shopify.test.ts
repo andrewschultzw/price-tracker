@@ -27,7 +27,7 @@ const fakeBrowser = {
 };
 vi.mock('playwright', () => ({ chromium: { launch: async () => fakeBrowser } }));
 
-import { fetchPageContent } from './browser.js';
+import { fetchPageContent, MAX_PAGE_LENGTH } from './browser.js';
 import { logger } from '../logger.js';
 import {
   _resetShopifyPoolForTests,
@@ -142,5 +142,24 @@ describe('fetchPageContent reports where it read the HTML', () => {
     page.url.mockReturnValueOnce('https://x.example/').mockReturnValue('https://made-up-elsewhere.example/landing');
     const r = await fetchPageContent('https://plain.example/item');
     expect(r).toMatchObject({ finalUrl: 'https://x.example/', readOnUrl: null });
+  });
+});
+
+describe('fetchPageContent and very long pages', () => {
+  beforeEach(() => {
+    _resetShopifyPoolForTests();
+    answer = { status: 200, headers: {} };
+    page.url.mockReset().mockReturnValue('https://x.example/');
+  });
+
+  it('a page over the limit is a page that could not be loaded, and is not tried again', async () => {
+    page.content.mockResolvedValueOnce('$9.99 '.padEnd(MAX_PAGE_LENGTH + 1));
+    await expect(fetchPageContent('https://plain.example/item'))
+      .rejects.toMatchObject({ name: 'ScrapeError', kind: 'network', retryable: false });
+  });
+
+  it('a page at the limit is read', async () => {
+    page.content.mockResolvedValueOnce('$9.99 '.padEnd(MAX_PAGE_LENGTH));
+    expect((await fetchPageContent('https://plain.example/item')).html).toHaveLength(MAX_PAGE_LENGTH);
   });
 });

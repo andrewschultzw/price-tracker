@@ -19,6 +19,7 @@
 import type { TrackerUrlCondition } from '../../db/queries.js';
 import { OTHER_PRODUCT_KEYS, namesPage, pageRefOf, type PageRef } from './jsonld.js';
 import { classifyAvailability, withMatchingOffers, type AvailabilitySignal } from './offer-condition.js';
+import { jsonLdTexts } from './page-scan.js';
 
 export type { AvailabilitySignal };
 
@@ -49,13 +50,11 @@ export function extractAvailability(
   pageUrls: ReadonlyArray<string | undefined> = [],
   label?: TrackerUrlCondition,
 ): AvailabilitySignal | null {
-  const scriptRegex = /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
   const signals: AvailabilitySignal[] = [];
   const page = pageRefOf(pageUrls);
-  let match;
-  while ((match = scriptRegex.exec(html)) !== null) {
+  for (const text of jsonLdTexts(html)) {
     try {
-      const data: unknown = JSON.parse(match[1]);
+      const data: unknown = JSON.parse(text);
       collectSignals(label ? withMatchingOffers(data, label, 'stock') : data, signals, false, page);
     } catch {
       // Invalid JSON, skip — same tolerance as the other strategies.

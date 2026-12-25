@@ -15,7 +15,7 @@ vi.mock('../browser.js', async (importOriginal) => ({
 }));
 
 import { extractWithCssSelector } from './css-selector.js';
-import { PAGE_DEFAULT_TIMEOUT_MS, SCRAPE_HARD_TIMEOUT_MS } from '../browser.js';
+import { MAX_PAGE_LENGTH, PAGE_DEFAULT_TIMEOUT_MS, SCRAPE_HARD_TIMEOUT_MS } from '../browser.js';
 import { logger } from '../../logger.js';
 import {
   _resetShopifyPoolForTests,
@@ -107,6 +107,12 @@ describe('extractWithCssSelector reads the product title from the same page', ()
     createContext.mockResolvedValue(ctx);
     expect(await extractWithCssSelector('https://plain.example/item', '.price'))
       .toEqual({ price: 12.34, title: null, readOnUrl: null });
+  });
+
+  it('a page over the length limit gives no title, keeps the price', async () => {
+    createContext.mockResolvedValue(fakeContext(200, {}, async () => PRODUCT_HTML.padEnd(MAX_PAGE_LENGTH + 1)));
+    expect(await extractWithCssSelector('https://plain.example/item', '.price'))
+      .toEqual({ price: 12.34, title: null, readOnUrl: 'https://plain.example/item' });
   });
 
   it('a page with no usable title gives a null title and keeps the price', async () => {
