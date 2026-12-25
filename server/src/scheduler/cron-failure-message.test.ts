@@ -77,4 +77,16 @@ describe('cron.ts stored failure message', () => {
     await checkTrackerUrl(seller);
     expect(sellerRow(seller).last_error).toBe(raw);
   });
+
+  it('a page we cannot read fails that check only; the next one is as usual', async () => {
+    const seller = seedSeller();
+    vi.mocked(extractPrice).mockRejectedValueOnce(new RangeError('made-up'));
+    await checkTrackerUrl(seller);
+    expect(sellerRow(seller)).toMatchObject({
+      failure_kind: 'internal', last_error: 'Something went wrong checking this page. Try again later.',
+    });
+    vi.mocked(extractPrice).mockResolvedValueOnce({ price: 60, currency: 'USD', strategy: 'json-ld', finalUrl: URL, title: 'Widget' });
+    await checkTrackerUrl(seller);
+    expect(sellerRow(seller)).toMatchObject({ failure_kind: null, last_error: null });
+  });
 });

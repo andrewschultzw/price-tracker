@@ -46,6 +46,25 @@ describe('extractFromJsonLd', () => {
     expect(extractFromJsonLd(html)).toBe(5);
   });
 
+  it.each(['offers', '@graph', 'mainEntity'])('reads nested offers and other parts once: %s', key => {
+    const nested = (inner: unknown) => {
+      let data = inner;
+      for (let i = 0; i < 200; i++) data = { '@type': 'Product', [key]: i % 2 ? [data] : data };
+      return `<script type="application/ld+json">${JSON.stringify(data)}</script>`;
+    };
+    expect(extractFromJsonLd(nested({ '@type': 'Product', name: 'Lamp' }))).toBeNull();
+    expect(extractFromJsonLd(nested({ '@type': 'Offer', price: '45.00' }), 'new')).toBe(45);
+  });
+
+  it('takes a product\'s offers before @graph, and @graph before the rest', () => {
+    const offer = (price: string) => ({ '@type': 'Offer', price });
+    const ld = (data: unknown) => `<script type="application/ld+json">${JSON.stringify(data)}</script>`;
+    const parts = { extra: offer('1.00'), '@graph': [offer('2.00')], offers: offer('3.00') };
+    expect(extractFromJsonLd(ld({ '@type': 'Product', ...parts }))).toBe(3);
+    expect(extractFromJsonLd(ld({ '@type': 'WebPage', ...parts }))).toBe(2);
+    expect(extractFromJsonLd(ld({ '@type': 'Product', ...parts, '@graph': [], offers: [] }))).toBe(1);
+  });
+
   it('ignores invalid JSON blocks and moves on', () => {
     const html = `
       <script type="application/ld+json">{ not valid json </script>

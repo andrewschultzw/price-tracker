@@ -210,24 +210,16 @@ function findPriceInJsonLd(data: unknown): number | null {
     }
   }
 
-  // Product with offers
-  if (obj['@type'] === 'Product') {
-    const offers = obj.offers;
-    if (offers) {
-      const price = findPriceInJsonLd(offers);
-      if (price !== null) return price;
-    }
-  }
-
-  // @graph array
-  if (obj['@graph']) {
-    const price = findPriceInJsonLd(obj['@graph']);
+  // A product's offers first, then @graph, then the rest: each part once.
+  const first = obj['@type'] === 'Product' ? ['offers', '@graph'] : ['@graph'];
+  for (const key of first) {
+    const price = findPriceInJsonLd(obj[key]);
     if (price !== null) return price;
   }
 
   // Recurse into nested objects, except those that list other products.
   for (const [key, value] of Object.entries(obj)) {
-    if (OTHER_PRODUCT_KEYS.has(key)) continue;
+    if (OTHER_PRODUCT_KEYS.has(key) || first.includes(key)) continue;
     if (typeof value === 'object' && value !== null) {
       const price = findPriceInJsonLd(value);
       if (price !== null) return price;
