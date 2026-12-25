@@ -27,6 +27,7 @@ import { extractFromOpenGraph } from '../scraper/strategies/opengraph.js';
 import { extractFromCssPatterns, isAmazonCurrentlyUnavailable } from '../scraper/strategies/css-patterns.js';
 import { extractFromRegex } from '../scraper/strategies/regex.js';
 import { isBotCheckPage } from '../scraper/browser.js';
+import { plainTitle } from '../scraper/strategies/page-scan.js';
 
 const TMP_DIR = resolve(process.cwd(), 'tmp/canary');
 const TIMEOUT_MS = 30000;
@@ -65,8 +66,7 @@ function stamp(): string {
  */
 function detectBotCheck(html: string, finalUrl: string): string | null {
   if (!isBotCheckPage(html, finalUrl)) return null;
-  const titleMatch = html.match(/<title[^>]*>([^<]*)<\/title>/i);
-  const title = titleMatch ? titleMatch[1] : '';
+  const title = plainTitle(html);
   if (/robot or human/i.test(title)) return 'walmart-perimeterx';
   if (/robot check/i.test(title)) return 'amazon-robot-check';
   if (/\/errors\/validateCaptcha/i.test(finalUrl)) return 'amazon-validateCaptcha';

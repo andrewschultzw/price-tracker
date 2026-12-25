@@ -260,3 +260,25 @@ describe('extractFromJsonLd (more)', () => {
     expect(extractFromJsonLd(html)).toBe(25);
   });
 });
+
+describe("a list entry that names the page, by the page's address", () => {
+  const listing = (url: string) => '<script type="application/ld+json">'
+    + JSON.stringify({ itemListElement: [{ '@type': 'Product', url, offers: { '@type': 'Offer', price: 5 } }] }) + '</script>';
+  const long = (n: number) => `https://shop.example/p/${'a'.repeat(n)}`;
+
+  it('is the page itself, whatever the queries', () => {
+    const query = `?q=${'b'.repeat(3000)}`;
+    expect(jsonLdHasOnlyOtherProducts(listing('/p/lamp?variant=2'), [`https://shop.example/p/lamp${query}`])).toBe(false);
+    expect(jsonLdHasOnlyOtherProducts(listing(`/p/lamp${query}`), ['https://shop.example/p/lamp'])).toBe(false);
+    expect(jsonLdHasOnlyOtherProducts(listing('?variant=2'), ['https://shop.example/p/lamp?variant=1'])).toBe(false);
+    expect(jsonLdHasOnlyOtherProducts(listing('/p/mug'), ['https://shop.example/p/lamp'])).toBe(true);
+  });
+
+  it('a very long address names no page', () => {
+    expect(jsonLdHasOnlyOtherProducts(listing(long(500)), [long(500)])).toBe(false);
+    expect(jsonLdHasOnlyOtherProducts(listing(long(1000)), [long(1000)])).toBe(true);
+    expect(jsonLdHasOnlyOtherProducts(listing('?a'), [long(1000)])).toBe(true);
+    // The requested address still counts when only the final one is too long.
+    expect(jsonLdHasOnlyOtherProducts(listing('/p/lamp'), [long(1000), 'https://shop.example/p/lamp'])).toBe(false);
+  });
+});

@@ -391,3 +391,13 @@ describe('extractFromCssPatterns', () => {
     });
   });
 });
+
+describe("Amazon's own offer among several", () => {
+  const offer = (price: string, gap: number, seller: string) =>
+    `<input name="items[0.base][customerVisiblePrice][displayString]" value="${price}">${' '.repeat(gap)}<input id="merchantID" name="merchantID" value="${seller}">`;
+
+  it('is read when its seller stands some way after the price, and not when too far', () => {
+    expect(extractFromCssPatterns(offer('$53.99', 100, 'A1MADEUP') + offer('$72.00', 2800, 'ATVPDKIKX0DER'))).toBe(72);
+    expect(extractFromCssPatterns(offer('$72.00', 3000, 'ATVPDKIKX0DER'))).toBeNull();
+  });
+});

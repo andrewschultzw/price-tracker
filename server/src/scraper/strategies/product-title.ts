@@ -9,6 +9,7 @@
  */
 
 import { OTHER_PRODUCT_KEYS } from './jsonld.js';
+import { contentBefore, insideTag, jsonLdTexts, valueAfter } from './page-scan.js';
 
 const MAX_TITLE_LENGTH = 200; // trackers.name route-layer max
 
@@ -77,19 +78,16 @@ function findNameInJsonLd(data: unknown): string | null {
 export function extractProductMarkupTitle(html: string): string | null {
   // 0. Amazon's own title element. Its pages often carry no Product JSON-LD or
   //    og:title, and the <title> tag adds a category ("Amazon.com: Name : Toys").
-  // Bounded, so a hostile page can't make the match run away.
-  const amazon = html.match(/<span\b[^>]{0,300}?\sid=["']productTitle["'][^>]{0,300}>([\s\S]{0,2000}?)<\/span>/i);
-  if (amazon?.[1]) {
-    const cleaned = cleanProductTitle(amazon[1].replace(/<[^>]*>/g, ' '));
+  const amazon = insideTag(html, /<span\b/gi, /\sid=["']productTitle["']/i, /<\/span>/gi, 2000);
+  if (amazon) {
+    const cleaned = cleanProductTitle(amazon.replace(/<[^>]*>/g, ' '));
     if (cleaned) return cleaned;
   }
 
   // 1. JSON-LD Product.name — the same blocks the price strategy reads.
-  const scriptRegex = /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
-  let match;
-  while ((match = scriptRegex.exec(html)) !== null) {
+  for (const text of jsonLdTexts(html)) {
     try {
-      const name = findNameInJsonLd(JSON.parse(match[1]));
+      const name = findNameInJsonLd(JSON.parse(text));
       if (name) {
         const cleaned = cleanProductTitle(name);
         if (cleaned) return cleaned;
@@ -107,17 +105,17 @@ export function extractProductTitle(html: string): string | null {
 
   // 2. og:title (either attribute order).
   const og =
-    html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i) ??
-    html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:title["']/i);
-  if (og?.[1]) {
-    const cleaned = cleanProductTitle(og[1]);
+    valueAfter(html, /<meta/gi, /property=["']og:title["']/gi, 1) ??
+    contentBefore(html, /<meta/gi, /property=["']og:title["']/gi, 1);
+  if (og) {
+    const cleaned = cleanProductTitle(og);
     if (cleaned) return cleaned;
   }
 
   // 3. <title> — noisiest, cleaned hardest.
-  const title = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-  if (title?.[1]) {
-    const cleaned = cleanProductTitle(title[1]);
+  const title = insideTag(html, /<title/gi, null, /<\/title>/gi);
+  if (title) {
+    const cleaned = cleanProductTitle(title);
     if (cleaned) return cleaned;
   }
 

@@ -33,6 +33,7 @@ import type { TrackerUrl } from '../db/queries.js';
 import { extractFromHtml } from '../scraper/extractor.js';
 import { httpErrorFor, isBotCheckPage } from '../scraper/browser.js';
 import { isShopifyHost } from '../scraper/shopify-pool.js';
+import { plainTitle } from '../scraper/strategies/page-scan.js';
 import { isBlockedRetailerHost, RETAILER_BLOCKED_ERROR_MESSAGE } from '../scraper/blocked-retailers.js';
 import { sendNtfyDigest } from '../notifications/ntfy.js';
 import { checkTrackerUrl } from './cron.js';
@@ -680,8 +681,7 @@ export function abandonBrowserJob(jobId: number, reason: string, now: number): b
 export type BoxVerdict = 'ok' | 'challenge' | 'denied';
 
 function pageTitle(html: string): string {
-  const m = html.match(/<title[^>]*>([^<]*)<\/title>/i);
-  return m ? m[1].trim() : '';
+  return plainTitle(html).trim();
 }
 
 /** Akamai's edge "Access Denied" page carries one of these. */

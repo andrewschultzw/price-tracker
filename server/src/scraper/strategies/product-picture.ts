@@ -4,12 +4,12 @@
  * From the page's own product data, else the picture the page gives for
  * sharing (og:image). Amazon's pages aren't read for pictures.
  *
- * Whatever a page holds, looking through it takes time in proportion to its
- * length: everything else in the app waits meanwhile.
+ * Reads the page in one pass (page-scan.ts).
  */
 import { isAmazonFamilyHost } from '../../lib/normalize-url.js';
 import { logger } from '../../logger.js';
 import { isPageProduct, OTHER_PRODUCT_KEYS, pageRefOf, refersToPage, type PageRef } from './jsonld.js';
+import { jsonLdTexts } from './page-scan.js';
 import { decodeEntities } from './product-title.js';
 
 export interface PagePicture {
@@ -109,19 +109,6 @@ function ownProduct(products: Product[], page: string): Product[] {
   const own = named.filter(n => n.names === wanted).map(n => n.product);
   const different = new Set(own.flatMap(p => (typeof p.name === 'string' ? [p.name.replace(/\s+/g, ' ').trim().toLowerCase()] : [])));
   return different.size <= 1 ? own : [];
-}
-
-/** What the page's JSON-LD scripts hold. Each part of the page is read once, however it is written. */
-function* jsonLdTexts(html: string): Generator<string> {
-  const end = /<\/script>/gi;
-  for (const m of tags(html, 'script')) {
-    const from = m.index + m[0].length;
-    if (from < end.lastIndex || !/type=["']application\/ld\+json["']/i.test(m[0])) continue;
-    end.lastIndex = from;
-    const close = end.exec(html);
-    if (!close) return;
-    yield html.slice(from, close.index);
-  }
 }
 
 function fromJsonLd(html: string, page: string): PagePicture | null {

@@ -2,6 +2,7 @@ import { logger } from '../../logger.js';
 import { normalizeTrackerUrl } from '../../lib/normalize-url.js';
 import type { TrackerUrlCondition } from '../../db/queries.js';
 import { withMatchingOffers } from './offer-condition.js';
+import { jsonLdTexts } from './page-scan.js';
 
 /**
  * JSON-LD properties that hold OTHER products: a recommendations strip or a
@@ -75,14 +76,20 @@ function pathKeyOf(u: string): string | null {
   return normalizeTrackerUrl(url.href);
 }
 
+/** Of an address, without its query and fragment. A longer one names no page. */
+const MAX_PAGE_ADDRESS = 1000;
+
+const withoutQuery = (u: string): string => u.split(/[?#]/, 1)[0];
+
 /** The page's URLs (final first, then requested) as a PageRef. */
 export function pageRefOf(urls: ReadonlyArray<string | undefined>): PageRef {
+  const pages = urls.flatMap(u => (u ? [withoutQuery(u)] : [])).filter(u => u.length <= MAX_PAGE_ADDRESS);
   const keys = new Set<string>();
-  for (const u of urls) {
-    const k = u ? pathKeyOf(u) : null;
+  for (const u of pages) {
+    const k = pathKeyOf(u);
     if (k) keys.add(k);
   }
-  return { keys, base: urls.find(u => !!u) };
+  return { keys, base: pages[0] };
 }
 
 /**
@@ -97,6 +104,7 @@ export function refersToPage(obj: Record<string, unknown>, page: PageRef): boole
     // A fragment-only id ("#rec-1") is local to this document, not a page:
     // resolved, it would name this one.
     if (typeof v !== 'string' || !v.trim() || v.trim().startsWith('#')) continue;
+    if (withoutQuery(v).length > MAX_PAGE_ADDRESS) continue;
     let abs: string;
     try {
       abs = new URL(v, page.base).href;
@@ -153,12 +161,10 @@ export function jsonLdHasOnlyOtherProducts(html: string, pageUrls: ReadonlyArray
       scan(value, other || OTHER_PRODUCT_KEYS.has(key));
     }
   };
-  const scriptRegex = /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
-  let match;
-  while ((match = scriptRegex.exec(html)) !== null) {
+  for (const text of jsonLdTexts(html)) {
     let data: unknown;
     try {
-      data = JSON.parse(match[1]);
+      data = JSON.parse(text);
     } catch {
       return false; // A script we can't read may hold the page's own product.
     }
@@ -173,12 +179,9 @@ export function jsonLdHasOnlyOtherProducts(html: string, pageUrls: ReadonlyArray
  * (offer-condition.ts); without one, at the first offer listed.
  */
 export function extractFromJsonLd(html: string, label?: TrackerUrlCondition): number | null {
-  const scriptRegex = /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
-  let match;
-
-  while ((match = scriptRegex.exec(html)) !== null) {
+  for (const text of jsonLdTexts(html)) {
     try {
-      const data = JSON.parse(match[1]);
+      const data = JSON.parse(text);
       const price = findPriceInJsonLd(label ? withMatchingOffers(data, label, 'price') : data);
       if (price !== null) return price;
     } catch {

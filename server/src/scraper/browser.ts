@@ -3,6 +3,7 @@ import { getNextUserAgent } from './user-agents.js';
 import { ScrapeError } from './retry.js';
 import { failureKindForHttpStatus } from './failure-kind.js';
 import { acquireShopifySlot, isShopifyUrl, noteShopifyPageResponse } from './shopify-pool.js';
+import { plainTitle } from './strategies/page-scan.js';
 import { logger } from '../logger.js';
 import { canonicalHref, logUrl } from '../lib/log-url.js';
 import { normalizeTrackerUrl } from '../lib/normalize-url.js';
@@ -21,6 +22,9 @@ export const SCRAPE_HARD_TIMEOUT_MS = 60_000;
 const CONTEXT_CLOSE_TIMEOUT_MS = 10_000;
 const BROWSER_CLOSE_TIMEOUT_MS = 10_000;
 export const PAGE_DEFAULT_TIMEOUT_MS = 20_000;
+
+/** The longest page the app reads, in characters. */
+export const MAX_PAGE_LENGTH = 10_000_000;
 
 export class TimeoutError extends Error {
   constructor(label: string, ms: number) {
@@ -260,6 +264,10 @@ async function loadPage(context: BrowserContext, url: string): Promise<FetchResu
   const finalUrl = response?.url() ?? url;
   const before = page.url();
   const html = await page.content();
+  if (html.length > MAX_PAGE_LENGTH) {
+    // As a page that doesn't load: nothing on it is read, so no price either.
+    throw new ScrapeError(`Page too long to read (${html.length} characters): ${url}`, false, undefined, false, 'network');
+  }
   const after = page.url();
   // By key, like the price's own: a tracking parameter or #fragment a script
   // adds during the read isn't a move.
@@ -378,8 +386,7 @@ export function httpErrorFor(
  */
 export function isCloudflareChallenge(html: string): boolean {
   if (!html) return false;
-  const titleMatch = html.match(/<title[^>]*>([^<]*)<\/title>/i);
-  const title = titleMatch ? titleMatch[1] : '';
+  const title = plainTitle(html);
   if (/^\s*just a moment(\.\.\.|…)?\s*$/i.test(title)) return true;
   if (/^\s*attention required!?\s*\|\s*cloudflare\s*$/i.test(title)) return true;
   const head = html.slice(0, 20000);
@@ -403,8 +410,7 @@ export function isBotCheckPage(html: string, finalUrl: string): boolean {
   // Title-based signals. Amazon's bot-check title is literally
   // "Amazon.com" with a short body like "Enter the characters you see
   // below". Extract the title and check for known intercept phrases.
-  const titleMatch = html.match(/<title[^>]*>([^<]*)<\/title>/i);
-  const title = titleMatch ? titleMatch[1] : '';
+  const title = plainTitle(html);
   if (/robot check/i.test(title)) return true;
   // Walmart's press-and-hold / PerimeterX intercept renders a title of
   // exactly "Robot or human?". Confirmed via canary sweep 2026-04-18 —

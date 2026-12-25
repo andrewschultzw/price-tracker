@@ -9,6 +9,7 @@ import {
 } from '../db/queries.js';
 import { isPlausibilityGuardSuspicious, computePlausibilityBaseline } from './plausibility-guard.js';
 import type { FailureKind } from './failure-kind.js';
+import { withoutParts, withoutTags } from './strategies/page-scan.js';
 
 /**
  * Last-resort price extraction: when every deterministic strategy in
@@ -86,10 +87,12 @@ const SYSTEM_PROMPT =
  * collapses whitespace and caps the length.
  */
 export function htmlToVisibleText(html: string, cap: number = AI_FALLBACK_TEXT_CAP): string {
-  const text = html
-    .replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(/<(script|style|noscript|svg|template|head|header|nav|footer)\b[\s\S]*?<\/\1\s*>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
+  const shown = withoutParts(
+    withoutParts(html, /<!--/g, () => /-->/g),
+    /<(script|style|noscript|svg|template|head|header|nav|footer)\b/gi,
+    m => new RegExp(`</${m[1]}\\s*>`, 'gi'),
+  );
+  const text = withoutTags(shown)
     .replace(/&nbsp;/gi, ' ')
     .replace(/&amp;/gi, '&')
     .replace(/&lt;/gi, '<')
