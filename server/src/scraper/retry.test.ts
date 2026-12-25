@@ -131,6 +131,15 @@ describe('withRetry', () => {
     expect(fn).toHaveBeenCalledTimes(3);
   });
 
+  it('starts no further attempt after retryUntil, the pause before it included', async () => {
+    const fn = vi.fn().mockRejectedValue(new ScrapeError('slow', true));
+    const opts = { maxRetries: 2, baseDelayMs: 1_000, isRetryable: () => true, sleep: instantSleep };
+    await expect(withRetry(fn, { ...opts, retryUntil: Date.now() + 500 })).rejects.toThrow('slow');
+    expect(fn).toHaveBeenCalledTimes(1);
+    await expect(withRetry(fn, { ...opts, retryUntil: Date.now() + 60_000 })).rejects.toThrow('slow');
+    expect(fn).toHaveBeenCalledTimes(4);
+  });
+
   it('maxRetries=0 means exactly one attempt', async () => {
     const fn = vi.fn().mockRejectedValue(new ScrapeError('nope', true));
     await expect(

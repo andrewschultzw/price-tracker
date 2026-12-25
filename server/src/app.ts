@@ -13,6 +13,7 @@ import { mountAdminPasswordResets } from './routes/admin-password-resets.js';
 import { mountAuthRateLimits } from './auth/rate-limits.js';
 import adminRoutes, { mountResetPassword, mountAdminAudit } from './routes/admin.js';
 import trackerRoutes from './routes/trackers.js';
+import manyLinksRoutes from './routes/many-links.js';
 import priceRoutes from './routes/prices.js';
 import settingsRoutes from './routes/settings.js';
 import apiTokenRoutes from './routes/api-tokens.js';
@@ -143,6 +144,8 @@ export function createApp(): express.Express {
   });
 
   // Protected API routes
+  // Before the items: their /:id would take "many".
+  app.use('/api/trackers/many', apiKeyMiddleware, authMiddleware, manyLinksRoutes);
   app.use('/api/trackers', apiKeyMiddleware, authMiddleware, trackerRoutes);
   app.use('/api/trackers', apiKeyMiddleware, authMiddleware, priceRoutes);
   app.use('/api/trackers', apiKeyMiddleware, authMiddleware, trackerPurchasesRouter);

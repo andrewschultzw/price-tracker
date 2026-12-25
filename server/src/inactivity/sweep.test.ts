@@ -122,7 +122,7 @@ describe('the 60-day reminder', () => {
 
     await runInactivitySweep(NOW);
     const { text, html } = mails()[0];
-    expect(text).toContain('Your 4 trackers are still watching prices');
+    expect(text).toContain('Your 4 items are still watching prices');
     expect(text).toContain([
       '- UK Lamp: £12.50, below your target of £15.00',
       '- New Rug: no price yet',
@@ -206,15 +206,15 @@ describe('the 60-day reminder', () => {
     expect(userRow(id).inactivity_reminded_at).toBe(at(200));
   });
 
-  it("says so when there are no trackers, and words one tracker right", async () => {
+  it("says so when there are no items, and words one item right", async () => {
     addUser('none@example.test', 61);
     const one = addUser('one@example.test', 61);
     createTracker({ name: 'Solo Lamp', url: 'https://shop.example/lamp', threshold_price: null, user_id: one });
     await runInactivitySweep(NOW);
     const [none, single] = mails();
-    expect(none.text).toContain("It's been a couple of months since you last checked in on Price Tracker. You don't have any trackers right now.");
+    expect(none.text).toContain("It's been a couple of months since you last checked in on Price Tracker. You don't have any items right now.");
     expect(none.text).not.toContain('- ');
-    expect(single.text).toContain("Your 1 tracker is still watching prices, and here's what's happening with it right now:");
+    expect(single.text).toContain("Your 1 item is still watching prices, and here's what's happening with it right now:");
     expect(single.text).toContain('- Solo Lamp: no price yet');
   });
 
@@ -242,7 +242,7 @@ describe('the 90-day pause', () => {
     });
     const paused = mails()[1];
     expect(paused.subject).toBe('Your Price Tracker account is paused');
-    expect(paused.text).toContain("we've paused your Price Tracker account and stopped checking prices on your 1 tracker. Nothing was deleted.");
+    expect(paused.text).toContain("we've paused your Price Tracker account and stopped checking prices on your 1 item. Nothing was deleted.");
     expect(paused.text).toContain('Sign in: https://prices.example.test/login');
     expect(audits()).toEqual([
       { event: 'user.inactivity_reminded', actor_user_id: null, target_id: id, detail: null },

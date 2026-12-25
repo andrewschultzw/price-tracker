@@ -146,7 +146,12 @@ describe('what a page read reports', () => {
     const soldOut = (more = {}) => ld(product({ offers: { '@type': 'Offer', price: '45.00', availability: 'https://schema.org/OutOfStock' }, ...more })) + share;
     expect(await read(soldOut({ image: A }), { readOnUrl: PAGE })).toMatchObject({ outOfStock: true, picture: fromProduct(A) });
     expect(await read(soldOut())).not.toHaveProperty('picture');
-    for (const readOnUrl of ['https://shop.example/sorry', null]) expect(await read(soldOut({ image: A }), { readOnUrl })).not.toHaveProperty('picture');
+    for (const readOnUrl of ['https://shop.example/sorry', null]) {
+      const moved = await read(soldOut({ image: A, name: 'Made-up mug' }), { readOnUrl });
+      expect(moved).not.toHaveProperty('picture');
+      expect(moved.title).toBeNull(); // nor does it name an item
+    }
+    expect((await read(soldOut({ name: 'Made-up mug' }), { readOnUrl: PAGE })).title).toBe('Made-up mug');
   });
 
   it('Shopify: the variant\'s picture, else the product\'s', async () => {

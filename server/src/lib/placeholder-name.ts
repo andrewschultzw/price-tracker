@@ -7,7 +7,11 @@
  * page's display name for good, because the first tracker for a product names
  * its page and the page's name is never updated afterwards.
  *
- * The check is deliberately narrow: only "<Store> Product <10-character id>".
+ * "Several links" names an item the same way when nothing has read its page
+ * yet: "New item from <store's host>" (newItemName). Its first read names it.
+ *
+ * The check is deliberately narrow: only "<Store> Product <10-character id>"
+ * and that one.
  * A name a person typed must never be mistaken for one.
  */
 
@@ -16,10 +20,16 @@
 // code (a part number) is not one.
 const PLACEHOLDER_RE = /^(?:([A-Z][A-Za-z]{1,19}) Product B0[A-Z0-9]{8}|(Amazon) Product [0-9]{9}[0-9X])$/;
 
+const NEW_ITEM_RE = /^New item from [a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
+
+/** The name of an item until its page is first read. */
+export const newItemName = (host: string): string => `New item from ${host}`;
+
 const MAX_NAME_LENGTH = 200; // trackers.name route-layer max
 
 export function isPlaceholderName(name: string | null | undefined): boolean {
-  return typeof name === 'string' && PLACEHOLDER_RE.test(name.trim());
+  if (typeof name !== 'string') return false;
+  return PLACEHOLDER_RE.test(name.trim()) || NEW_ITEM_RE.test(name.trim());
 }
 
 

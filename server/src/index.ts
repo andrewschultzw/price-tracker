@@ -6,6 +6,7 @@ import { generateSetupToken } from './routes/auth.js';
 import { createApp } from './app.js';
 import { sweepResetRequests } from './db/password-resets.js';
 import { startScheduler, stopScheduler, waitForBackgroundAlerts } from './scheduler/cron.js';
+import { stopAllGoes } from './many-links/goes.js';
 import { logBrowserBoxSettings } from './scheduler/browser-box.js';
 import { waitForEmailOutboxIdle } from './notifications/email-outbox.js';
 import { tellOwnersOfRefusedAddress } from './notifications/alert-address.js';
@@ -107,6 +108,7 @@ const pictureSweepInterval = setInterval(runPictureSweep, 24 * 60 * 60 * 1000);
 function shutdown() {
   logger.info('Shutting down...');
   stopScheduler();
+  stopAllGoes();
   stopBackfillCron();
   stopDigestCron();
   clearInterval(cleanupInterval);
