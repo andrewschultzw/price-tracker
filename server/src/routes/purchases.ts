@@ -9,7 +9,7 @@ import {
   deletePurchase,
   getTrackerUrlById,
 } from '../db/queries.js';
-import { withAdvice } from '../db/advice.js';
+import { ownerView } from './owner-view.js';
 
 // Two routers in one file — the tracker-scoped POST lives at
 // /api/trackers/:id/purchases and the rest live at /api/purchases/*.
@@ -76,7 +76,7 @@ trackerPurchasesRouter.post('/:id/purchases', (req: Request, res: Response) => {
   );
 
   const updatedTracker = getTrackerById(trackerId, userId)!;
-  res.status(201).json({ purchase, tracker: withAdvice([updatedTracker])[0] });
+  res.status(201).json({ purchase, tracker: ownerView(updatedTracker) });
 });
 
 // GET /api/purchases — paged list of the current user's purchases,
@@ -143,5 +143,5 @@ purchasesRouter.delete('/:id', (req: Request, res: Response) => {
   }
   deletePurchase(id);
   const updatedTracker = getTrackerById(existing.tracker_id, userId)!;
-  res.json({ ok: true, tracker: withAdvice([updatedTracker])[0] });
+  res.json({ ok: true, tracker: ownerView(updatedTracker) });
 });

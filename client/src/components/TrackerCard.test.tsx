@@ -38,6 +38,21 @@ function renderCard(t: Tracker) {
   )
 }
 
+describe('TrackerCard: the picture', () => {
+  it('stands beside the name, in no link of its own', () => {
+    renderCard(tracker({ picture_id: 'a'.repeat(32) }))
+    const picture = screen.getByTestId('product-picture')
+    expect(picture.querySelector('img')).toHaveAttribute('src', `/api/pictures/${'a'.repeat(32)}`)
+    expect(picture.closest('a, button')).toBeNull()
+    expect(picture.compareDocumentPosition(screen.getByRole('heading')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('an item without one keeps its place', () => {
+    renderCard(tracker({ picture_id: null }))
+    expect(screen.getByTestId('product-picture').querySelector('svg')).toBeInTheDocument()
+  })
+})
+
 describe('TrackerCard: the seller message', () => {
   it("a deferral reads in the viewer's local time, as a note rather than an error", () => {
     renderCard(tracker({ last_error: DEFERRED }))
@@ -153,6 +168,16 @@ describe('TrackerCard: clicking the card', () => {
   it('a click on the card body opens the tracker', () => {
     renderRouted(t())
     fireEvent.click(screen.getByText('$1299.99'))
+    expect(screen.getByText('DETAIL PAGE')).toBeInTheDocument()
+  })
+
+  it('a click on the picture opens the tracker, a middle click in a new tab', () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    renderRouted(tracker({ picture_id: 'a'.repeat(32) }))
+    const img = screen.getByTestId('product-picture').querySelector('img')!
+    fireEvent(img, new MouseEvent('auxclick', { bubbles: true, button: 1 }))
+    expect(open).toHaveBeenCalledWith('/tracker/1', '_blank', 'noopener')
+    fireEvent.click(img)
     expect(screen.getByText('DETAIL PAGE')).toBeInTheDocument()
   })
 

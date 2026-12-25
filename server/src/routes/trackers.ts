@@ -19,13 +19,11 @@ import { logger } from '../logger.js';
 import { asyncRoute } from '../lib/http-errors.js';
 import { BELOW_USUAL_CHOICES } from '../alerts/rules.js';
 import { adviceWindowStart, compareDays, usualPriceOf } from '../ai/verdict.js';
-import { getAdvice, getDailyLows, withAdvice } from '../db/advice.js';
+import { getAdvice, getDailyLows } from '../db/advice.js';
 import { relabelStore, removeStore, setCountAllConditions } from '../db/condition-changes.js';
 import { alertRulesView, setAlertRules } from '../db/alert-rules.js';
-import { withPriceSource } from '../db/counting.js';
 import { changeLink, checkLink, isRefusal, readingOf, sawThis, type LinkCheck, type LinkRefusal } from '../db/link-change.js';
-import { picturesOf } from '../db/pictures.js';
-import { storeProblem, withProblems } from '../db/problems.js';
+import { storeProblem } from '../db/problems.js';
 import { getRecentLowTiers, getTrackerIdByNormalizedUrl } from '../db/queries.js';
 import { canonicalSellerUrl, normalizeTrackerUrl } from '../lib/normalize-url.js';
 import {
@@ -39,11 +37,8 @@ import { AI_FALLBACK_SOURCE } from '../scraper/ai-fallback.js';
 import { classifyFailure, plainFailureMessage } from '../scraper/failure-kind.js';
 import { isBlockedRetailerHost } from '../scraper/blocked-retailers.js';
 import { ShopifyThrottledError } from '../scraper/shopify-pool.js';
-import {
-  affiliateTracker,
-  affiliateTrackers,
-  affiliateUrlOnObjects,
-} from '../lib/serialize-affiliate.js';
+import { affiliateUrlOnObjects } from '../lib/serialize-affiliate.js';
+import { ownerView, ownerViews } from './owner-view.js';
 import { boxReadsUrl, hostOf } from '../scheduler/browser-box.js';
 import { assertAllowedUrl, EgressBlockedError, NOT_ALLOWED, policyForRole } from '../net/egress.js';
 import { currencyFor } from '../lib/currency.js';
@@ -148,24 +143,13 @@ function ownerStores(trackerId: number) {
   })));
 }
 
-/** Each item's picture, for GET /api/pictures/:id; null without one. Computed, not part of the Tracker row shape. */
-function withPictures<T extends Tracker>(trackers: T[]): (T & { picture_id: string | null })[] {
-  const pictures = picturesOf(trackers.map(t => t.id));
-  return trackers.map(t => ({ ...t, picture_id: pictures.get(t.id) ?? null }));
-}
-
-/** One tracker as its owner sees it: today's advice, what is wrong with it, its picture, and affiliate links. */
-function ownerView(tracker: Tracker): Tracker {
-  return affiliateTracker(withPictures(withProblems(withPriceSource(withAdvice([tracker]))))[0]);
-}
-
 router.get('/', (req: Request, res: Response) => {
   const trackers = getAllTrackers(req.user!.userId);
   // Dashboard record-low chips (phase 1): additive computed field, not part
   // of the Tracker row shape (extension parity unaffected).
   const lowTiers = getRecentLowTiers(req.user!.userId);
   res.json(
-    affiliateTrackers(withPictures(withProblems(withPriceSource(withAdvice(trackers))))).map(t => ({
+    ownerViews(trackers).map(t => ({
       ...t,
       recent_low_tier: lowTiers.get(t.id) ?? null,
     })),

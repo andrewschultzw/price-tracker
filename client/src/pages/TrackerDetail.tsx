@@ -37,6 +37,7 @@ function conditionBadgeClass(c: TrackerUrlCondition): string {
   return ''
 }
 
+import ProductPicture from '../components/ProductPicture'
 import StatusBadge from '../components/StatusBadge'
 import { AIInsightsCard } from '../components/AIInsightsCard'
 import useTitle from '../useTitle'
@@ -536,58 +537,66 @@ export default function TrackerDetail() {
 
       {/* The answer: what it costs, and whether that is a good price. */}
       <div className="bg-surface border border-border rounded-xl p-4 sm:p-6 mb-6">
-        <div className="flex items-start justify-between gap-3 mb-3">
-          {editing ? (
-            <div className="min-w-0 flex-1 flex flex-wrap items-end gap-3">
-              <label className="text-xs text-text-muted flex-1 min-w-48">
-                Name
-                <input
-                  value={editName}
-                  onChange={e => setEditName(e.target.value)}
-                  className="block mt-1 bg-bg border border-border rounded-lg px-3 py-1.5 text-text text-lg font-bold w-full focus:outline-none focus:border-primary"
-                />
-              </label>
-              <label className="text-xs text-text-muted">
-                Check every
-                <select
-                  value={editInterval}
-                  onChange={e => setEditInterval(e.target.value)}
-                  className="block mt-1 bg-bg border border-border rounded-lg px-2 py-2 text-text text-sm focus:outline-none focus:border-primary"
-                >
-                  <option value="30">30 min</option>
-                  <option value="60">1 hour</option>
-                  <option value="180">3 hours</option>
-                  <option value="360">6 hours</option>
-                  <option value="720">12 hours</option>
-                  <option value="1440">Day</option>
-                </select>
-              </label>
+        {/* The picture beside the name on a phone, beside the price and the advice too on a wide screen. */}
+        <div className="grid grid-cols-[auto_minmax(0,1fr)] sm:grid-rows-[auto_1fr] gap-x-3 sm:gap-x-5">
+          <div className={`mb-3 sm:mb-0 sm:row-span-2 ${editing ? 'hidden sm:block' : ''}`}>
+            <ProductPicture id={tracker.picture_id} large />
+          </div>
+          <div className={`flex flex-col sm:flex-row items-start sm:justify-between gap-2 sm:gap-3 mb-3 ${editing ? 'col-span-2 sm:col-span-1' : ''}`}>
+            {editing ? (
+              <div className="min-w-0 w-full sm:w-auto sm:flex-1 flex flex-wrap items-end gap-3">
+                <label className="text-xs text-text-muted flex-1 min-w-48">
+                  Name
+                  <input
+                    value={editName}
+                    onChange={e => setEditName(e.target.value)}
+                    className="block mt-1 bg-bg border border-border rounded-lg px-3 py-1.5 text-text text-lg font-bold w-full focus:outline-none focus:border-primary"
+                  />
+                </label>
+                <label className="text-xs text-text-muted">
+                  Check every
+                  <select
+                    value={editInterval}
+                    onChange={e => setEditInterval(e.target.value)}
+                    className="block mt-1 bg-bg border border-border rounded-lg px-2 py-2 text-text text-sm focus:outline-none focus:border-primary"
+                  >
+                    <option value="30">30 min</option>
+                    <option value="60">1 hour</option>
+                    <option value="180">3 hours</option>
+                    <option value="360">6 hours</option>
+                    <option value="720">12 hours</option>
+                    <option value="1440">Day</option>
+                  </select>
+                </label>
+              </div>
+            ) : (
+              <h1 className="min-w-0 max-w-full text-lg sm:text-2xl font-bold break-words">{tracker.name}</h1>
+            )}
+            <div className="flex-shrink-0">
+              <StatusBadge status={tracker.status} />
             </div>
-          ) : (
-            <h1 className="min-w-0 text-lg sm:text-2xl font-bold break-words">{tracker.name}</h1>
-          )}
-          <div className="flex-shrink-0">
-            <StatusBadge status={tracker.status} />
+          </div>
+
+          <div className="col-span-2 sm:col-span-1">
+            {tracker.price_gap ? (
+              <div className="mb-2">
+                <div className="text-xl font-bold">{noPriceTitle(tracker.price_gap)}</div>
+                <p className="text-sm text-text-muted mt-1">{noNewPriceReason(tracker)}</p>
+              </div>
+            ) : (
+              <div className="text-3xl font-bold mb-2">
+                {tracker.last_price != null ? formatMoney(tracker.last_price, currency) : 'No price yet'}
+                {tracker.last_price != null && priceLabel(tracker.price_condition) && (
+                  <span className="text-sm font-medium ml-2">{priceLabel(tracker.price_condition)}</span>
+                )}
+                {cheapest && sellers.length > 1 && (
+                  <span className="text-sm font-normal text-text-muted ml-2">at {getHostname(cheapest.url)}</span>
+                )}
+              </div>
+            )}
+            <AIInsightsCard tracker={tracker} />
           </div>
         </div>
-
-        {tracker.price_gap ? (
-          <div className="mb-2">
-            <div className="text-xl font-bold">{noPriceTitle(tracker.price_gap)}</div>
-            <p className="text-sm text-text-muted mt-1">{noNewPriceReason(tracker)}</p>
-          </div>
-        ) : (
-          <div className="text-3xl font-bold mb-2">
-            {tracker.last_price != null ? formatMoney(tracker.last_price, currency) : 'No price yet'}
-            {tracker.last_price != null && priceLabel(tracker.price_condition) && (
-              <span className="text-sm font-medium ml-2">{priceLabel(tracker.price_condition)}</span>
-            )}
-            {cheapest && sellers.length > 1 && (
-              <span className="text-sm font-normal text-text-muted ml-2">at {getHostname(cheapest.url)}</span>
-            )}
-          </div>
-        )}
-        <AIInsightsCard tracker={tracker} />
 
         <div className="flex flex-wrap items-center gap-2 mt-4">
           {editing ? (

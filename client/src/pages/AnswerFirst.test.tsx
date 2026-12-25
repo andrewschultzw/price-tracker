@@ -91,6 +91,29 @@ describe('alerts not set up', () => {
   });
 });
 
+describe('the picture', () => {
+  it('comes before the name', async () => {
+    await show({ picture_id: 'a'.repeat(32) });
+    const picture = screen.getByTestId('product-picture');
+    expect(picture.querySelector('img')).toHaveAttribute('src', `/api/pictures/${'a'.repeat(32)}`);
+    expect(picture.compareDocumentPosition(screen.getByRole('heading', { name: 'Made-up kettle' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('makes room for the name field on a phone while editing', async () => {
+    await show({ picture_id: 'a'.repeat(32) });
+    const room = () => screen.getByTestId('product-picture').parentElement!;
+    expect(room()).not.toHaveClass('hidden');
+    fireEvent.click(screen.getByRole('button', { name: /^edit/i }));
+    expect(screen.getByLabelText('Name')).toBeInTheDocument();
+    expect(room()).toHaveClass('hidden', 'sm:block');
+  });
+
+  it('an item without one has the tile', async () => {
+    await show({ picture_id: null });
+    expect(screen.getByTestId('product-picture').querySelector('svg')).toBeInTheDocument();
+  });
+});
+
 describe('the order of the page', () => {
   it('price and advice, chart, stores, alerts and target, then More tools, closed', async () => {
     await show();

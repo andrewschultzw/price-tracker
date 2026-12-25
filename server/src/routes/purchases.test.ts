@@ -6,6 +6,7 @@ import cookieParser from 'cookie-parser';
 import request from 'supertest';
 import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
+import { runMigrations } from '../db/migrations.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
 import { authMiddleware } from '../auth/middleware.js';
 import { sessionToken } from '../auth/sessions.test-support.js';
@@ -54,6 +55,7 @@ beforeEach(() => {
   initSettingsCrypto(randomBytes(32).toString('base64'));
   _setDbForTesting(new Database(':memory:'));
   initializeSchema();
+  runMigrations();
 });
 
 describe('POST /api/trackers/:id/purchases', () => {
@@ -276,6 +278,28 @@ describe('DELETE /api/purchases/:id', () => {
     expect(del.status).toBe(200);
     expect(del.body.ok).toBe(true);
     expect(del.body.tracker.status).toBe('active');
+  });
+
+  it('both answers carry the item as its page shows it: its picture and what is wrong with it', async () => {
+    const userId = seedUser('a@b.com');
+    const trackerId = seedTracker(userId, { last_price: 50 });
+    const storeId = getDb().prepare(
+      "INSERT INTO tracker_urls (tracker_id, url, position, status) VALUES (?, 'https://shop.example/x', 0, 'active')",
+    ).run(trackerId).lastInsertRowid;
+    const picture = 'a'.repeat(32);
+    getDb().prepare("INSERT INTO tracker_pictures (store_id, tracker_id, file_id, next_try_at) VALUES (?, ?, ?, '2026-01-01')")
+      .run(storeId, trackerId, picture);
+    const created = await request(makeApp())
+      .post(`/api/trackers/${trackerId}/purchases`)
+      .set('Cookie', authCookie(userId))
+      .send({ purchase_price: 40 });
+    const del = await request(makeApp())
+      .delete(`/api/purchases/${created.body.purchase.id}`)
+      .set('Cookie', authCookie(userId));
+    for (const { body } of [created, del]) {
+      expect(body.tracker.picture_id).toBe(picture);
+      expect(body.tracker).toHaveProperty('problem');
+    }
   });
 
   it('keeps tracker purchased if other purchases remain', async () => {
