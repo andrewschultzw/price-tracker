@@ -4,7 +4,7 @@ import request from 'supertest';
 import { randomBytes } from 'crypto';
 import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
-import { createTracker, generateOrGetWishlistShareToken, setTrackerWishlistFlag } from '../db/queries.js';
+import { createTracker, generateOrGetWishlistShareToken, setSetting, setTrackerWishlistFlag } from '../db/queries.js';
 import { getUserById } from '../db/user-queries.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
 import { sessionTokenForUser } from '../auth/sessions.test-support.js';
@@ -58,6 +58,8 @@ beforeEach(() => {
   kettle = createTracker({ name: 'Made-up Kettle', url: 'https://shop.example/kettle', user_id: ownerId }).id;
   lamp = createTracker({ name: 'Made-up Lamp', url: 'https://shop.example/lamp', user_id: ownerId }).id;
   for (const id of [kettle, lamp]) setTrackerWishlistFlag(id, ownerId, true);
+  getDb().prepare("UPDATE tracker_urls SET availability = 'out_of_stock', last_checked_at = '2026-06-01 11:00:00' WHERE tracker_id = ?").run(kettle);
+  setSetting('wishlist_name', 'Pat and family', ownerId);
   share = generateOrGetWishlistShareToken(ownerId);
   ownerCookie = cookieFor(ownerId);
   guestCookie = cookieFor(seedUser('sam@example.test', 'user'));
@@ -94,8 +96,23 @@ describe('a claim, seen by the owner', () => {
     // Real answers, not the same refusal twice.
     expect(paths.filter(p => before[p].status !== 200)).toEqual([]);
     expect(errors.map(p => before[p].status)).toEqual([404, 404]);
+    // What the wishlist page shows is in there, for the claimed item too.
+    const mine = JSON.parse(before['/api/wishlist/me'].text);
+    expect(mine.guest_name).toBe('Pat and family');
+    expect(mine.items.map((i: { id: number; out_of_stock: boolean }) => [i.id, i.out_of_stock]).sort()).toEqual([[kettle, true], [lamp, false]]);
     await guestClaims(kettle);
     expect(await readAll()).toEqual(before);
+  });
+
+  it('saving the name and asking for the link answer the same after a claim', async () => {
+    const both = async () => [
+      seen(await request(app).put('/api/settings').set('Cookie', ownerCookie).send({ wishlist_name: 'Pat' })),
+      seen(await request(app).post('/api/wishlist/share-token').set('Cookie', ownerCookie).send({})),
+    ];
+    const before = await both();
+    expect(before.map(a => a.status)).toEqual([200, 200]);
+    await guestClaims(kettle);
+    expect(await both()).toEqual(before);
   });
 
   it('their own link: every item in order, no word about claims, never stored', async () => {

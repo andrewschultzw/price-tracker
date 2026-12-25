@@ -4,7 +4,8 @@ import { publicSourceSql, STRUCTURED_PRICE_SOURCES } from '../lib/public-sources
 import { untitledSlug } from '../lib/public-name.js';
 import { currencyFor } from '../lib/currency.js';
 import { COUNTED_READING, getAdvice } from './advice.js';
-import { alertCountsSql, labelCountsSql, sameProductSql, priceSources, readingCountsSql, storeCounts, storeCountsSql, trackerAggregates, type PriceSource } from './counting.js';
+import { OWNER_RUNS_SQL } from './owner-runs.js';
+import { alertCountsSql, knownSoldOut, labelCountsSql, sameProductSql, priceSources, readingCountsSql, storeCounts, storeCountsSql, trackerAggregates, type PriceSource } from './counting.js';
 import { alertRulesResumed } from './alert-rules.js';
 import type { NewReason } from '../alerts/rules.js';
 import { slugRedirectKey } from '../crypto/settings-crypto.js';
@@ -551,18 +552,12 @@ export function getDueTrackers(): Tracker[] {
 
 // --- Tracker URLs (sellers) ---
 
+export { OWNER_RUNS_SQL };
+
 export interface DueTrackerUrl extends TrackerUrl {
   tracker_check_interval_minutes: number;
   tracker_user_id: number | null;
 }
-
-/**
- * SQL condition on a query that names the tracker `t`: its owner is neither
- * deactivated by an admin (is_active = 0) nor paused for inactivity
- * (paused_at, v46). A tracker with no owner still runs, as before.
- */
-export const OWNER_RUNS_SQL = `NOT EXISTS (
-      SELECT 1 FROM users ou WHERE ou.id = t.user_id AND (ou.is_active = 0 OR ou.paused_at IS NOT NULL))`;
 
 /**
  * Why a tracker owner's checks are held, or null when they run: 'deactivated'
@@ -2455,6 +2450,20 @@ export function getOwnerWishlist(userId: number): Tracker[] {
   ).all(userId) as Tracker[];
 }
 
+/** The longest name for guests, as the page's own maxLength counts it. */
+export const WISHLIST_NAME_MAX = 60;
+
+/**
+ * The name guests see on the owner's wishlist, '' for none ("A Wishlist").
+ * Its own setting, wishlist_name. Until the owner has saved one, it is what
+ * guests saw before there was a setting: the account's name, if that is
+ * shared with other users.
+ */
+export function wishlistGuestName(owner: { id: number; display_name: string }): string {
+  return getSetting('wishlist_name', owner.id)
+    ?? (getSetting('share_display_name', owner.id) === 'true' ? owner.display_name : '');
+}
+
 /**
  * One row of the public wishlist GET response. Carries only the fields safe
  * to expose to anonymous gift-givers: name, URL (so they can buy from the
@@ -2478,12 +2487,13 @@ export interface PublicWishlistItem {
   price_condition: TrackerUrlCondition | null;
   /** No new store has it now (db/counting.ts PriceSource); last_price is then null. */
   no_new_price: boolean;
+  /** Every store that counts is known to have none (knownSoldOut). */
+  out_of_stock: boolean;
 }
 
 /**
- * Resolve a public-facing wishlist by share token. Returns the owner's
- * display name (gated by the share_display_name setting at the route level)
- * and a list of items with claim status. Null when the token doesn't match
+ * Resolve a public-facing wishlist by share token. Returns the name guests
+ * see (null for none) and a list of items with claim status. Null when the token doesn't match
  * a user — route layer 404s without leaking existence.
  *
  * `viewerId` is the signed-in user asking, or null for a guest. For the
@@ -2493,7 +2503,7 @@ export interface PublicWishlistItem {
 export function getPublicWishlistByToken(
   token: string,
   viewerId: number | null = null,
-): { display_name: string; share_display_name_on: boolean; own_list: boolean; items: PublicWishlistItem[] } | null {
+): { guest_name: string | null; own_list: boolean; items: PublicWishlistItem[] } | null {
   const owner = getUserByWishlistToken(token);
   if (!owner) return null;
   const ownList = viewerId === owner.id;
@@ -2534,13 +2544,9 @@ export function getPublicWishlistByToken(
       ? { url, last_price: null, price_condition: null, no_new_price: true }
       : { url, last_price: r.last_price, price_condition, no_new_price: false };
   };
-  // share_display_name is a per-user setting (the same one that gates
-  // overlap-name visibility). Reuse it here so users have one consistent
-  // "show my name in public surfaces" toggle.
-  const shareSetting = getSetting('share_display_name', owner.id);
+  const soldOut = knownSoldOut(rows.map(r => r.tracker_id));
   return {
-    display_name: owner.display_name,
-    share_display_name_on: shareSetting === 'true',
+    guest_name: wishlistGuestName(owner) || null,
     own_list: ownList,
     // The key isn't sent (the page shows the link); only its currency is.
     items: rows.map(({ normalized_url, ...r }) => ({
@@ -2549,6 +2555,7 @@ export function getPublicWishlistByToken(
       ...adviceFor(r.tracker_id),
       ...(claimed && { is_claimed: claimed.has(r.tracker_id) }),
       currency: storeCurrency(normalized_url, r.url),
+      out_of_stock: soldOut.has(r.tracker_id),
     })),
   };
 }

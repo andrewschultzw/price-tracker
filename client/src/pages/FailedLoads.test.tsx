@@ -10,7 +10,6 @@ import { ConnectedAppsCard } from '../components/ConnectedAppsCard';
 import { DigestCard } from '../components/DigestCard';
 import { InvitesCard } from '../components/InvitesCard';
 import { PriceContext } from '../components/PriceContext.test-support';
-import { WishlistCard } from '../components/WishlistCard';
 import Admin from './Admin';
 import Buy from './Buy';
 import Category from './Category';
@@ -24,6 +23,7 @@ import Purchased from './Purchased';
 import Savings from './Savings';
 import Settings from './Settings';
 import TrackerDetail from './TrackerDetail';
+import Wishlist from './Wishlist';
 import WishlistPublic from './WishlistPublic';
 
 // A load that fails says so and offers "Try again"; it never looks like "there
@@ -71,7 +71,7 @@ beforeEach(() => {
   vi.mocked(api.getMyInviteQuota).mockResolvedValue({ used: 0, remaining: 3, default: 3 });
   vi.mocked(api.listApiTokens).mockResolvedValue([]);
   vi.mocked(api.getWishlistShareToken).mockResolvedValue({ token: 't', share_url: 'https://app.example/wishlist/t' });
-  vi.mocked(api.getMyWishlist).mockResolvedValue({ items: [], count: 0 });
+  vi.mocked(api.getMyWishlist).mockResolvedValue({ items: [], count: 0, guest_name: '' });
   vi.mocked(api.getPublicWishlist).mockResolvedValue({ display_name: null, items: [] });
   vi.mocked(api.getUsers).mockResolvedValue([]);
   vi.mocked(api.getInvites).mockResolvedValue([]);
@@ -113,7 +113,7 @@ const CASES: Case[] = [
   ['the weekly digest card', () => vi.mocked(api.getSettings), <DigestCard />, '/x', '/x', null, /send me a weekly digest/i],
   ['the invites card', () => vi.mocked(api.getMyInvites), <InvitesCard />, '/x', '/x', /no active invites/i, /no active invites/i],
   ['the connected apps card', () => vi.mocked(api.listApiTokens), <ConnectedAppsCard />, '/x', '/x', /no keys/i, /no keys yet/i],
-  ['the wishlist card', () => vi.mocked(api.getMyWishlist), <WishlistCard />, '/x', '/x', null, /0 items on your wishlist/i],
+  ['your wishlist', () => vi.mocked(api.getMyWishlist), <Wishlist />, '/x', '/x', /nothing here yet/i, /nothing here yet/i],
   ['the add-to-project list', () => vi.mocked(api.getTrackers),
     <AddTrackerModal projectId={3} excludeIds={new Set()} onClose={() => {}} onAdded={() => {}} />, '/x', '/x', /no items match/i, /made-up kettle/i],
   ['Admin invites', () => vi.mocked(api.getInvites), <Admin />, '/x', '/x?tab=invites', /no invite codes/i, /no invite codes yet/i],
@@ -378,6 +378,17 @@ describe('a failed save is shown', () => {
     fireEvent.click(save);
     await waitFor(() => expect(said()).toBeNull());
   });
+  it('in Settings, the wishlist card follows a changed display name', async () => {
+    vi.mocked(api.updateSettings).mockResolvedValue({});
+    show(<Settings />);
+    expect(await screen.findByText('Guests see "A Wishlist".')).toBeInTheDocument();
+    vi.mocked(api.getMyWishlist).mockResolvedValue({ items: [], count: 0, guest_name: 'Dana' });
+    const box = screen.getByRole('checkbox', { name: /Show my display name/ });
+    fireEvent.click(box);
+    fireEvent.click(within(box.closest('.rounded-xl') as HTMLElement).getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Guests see "Dana\'s Wishlist".')).toBeInTheDocument();
+  });
+
   it('in Settings, a wait between alerts that is not a whole number is refused before anything is sent', async () => {
     vi.mocked(api.getSettings).mockResolvedValue({ discord_cooldown_hours: '1.5' });
     show(<Settings />);

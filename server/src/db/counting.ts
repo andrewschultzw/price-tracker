@@ -15,6 +15,7 @@
  */
 import { currencyFor } from '../lib/currency.js';
 import { getDb } from './connection.js';
+import { OWNER_RUNS_SQL } from './owner-runs.js';
 import type { Tracker, TrackerUrl, TrackerUrlCondition } from './queries.js';
 
 /** Whether a store's price counts for its item. */
@@ -245,6 +246,33 @@ export function priceSources(trackerIds: number[]): Map<number, PriceSource> {
     });
   }
   return out;
+}
+
+/**
+ * Which of these items are known to be sold out: every store that counts said
+ * "out of stock" at its last check, and is still being checked. A store keeps
+ * the stock it had when that stops being known, so these don't count:
+ *   - a store whose last check failed or was put off, by hand (its note) or not;
+ *   - an item, or an owner, whose checks are paused;
+ *   - a store not checked for its interval and two days more, whatever the reason;
+ *   - a store handed to the patient browser, which clears its failures, until
+ *     that has checked it: its last check then came after a load, by a day at
+ *     most (a page may wait on a person).
+ */
+export function knownSoldOut(trackerIds: number[]): Set<number> {
+  const rows = getDb().prepare(`
+    SELECT t.id FROM trackers t JOIN tracker_urls s ON s.tracker_id = t.id AND ${storeCountsSql('s', 't')}
+    WHERE t.id IN (SELECT value FROM json_each(@ids)) AND t.status = 'active' AND ${OWNER_RUNS_SQL}
+    GROUP BY t.id
+    HAVING MIN(s.availability = 'out_of_stock' AND s.status = 'active' AND s.consecutive_failures = 0
+      AND s.last_error IS NULL
+      AND s.last_checked_at IS NOT NULL
+      AND julianday(@now) - julianday(s.last_checked_at) <= 2 + t.check_interval_minutes / 1440.0
+      AND (s.fetch_via <> 'browser_box' OR EXISTS (SELECT 1 FROM browser_box_loads l
+        WHERE l.tracker_url_id = s.id
+          AND l.at_ms BETWEEN (strftime('%s', s.last_checked_at) - 86400) * 1000 AND strftime('%s', s.last_checked_at) * 1000 + 999))) = 1
+  `).all({ ids: JSON.stringify(trackerIds), now: new Date().toISOString() }) as { id: number }[];
+  return new Set(rows.map(r => r.id));
 }
 
 /** Tracker rows with where their price comes from (PriceSource). */

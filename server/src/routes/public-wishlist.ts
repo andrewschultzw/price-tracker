@@ -77,7 +77,7 @@ router.get('/:token', (req: Request, res: Response) => {
     return;
   }
   res.json({
-    display_name: data.share_display_name_on ? data.display_name : null,
+    display_name: data.guest_name,
     ...(data.own_list && { own_list: true }),
     items: data.items.map(item => ({ ...item, url: item.url && affiliateUrl(stripPersonalIds(item.url)) })),
   });

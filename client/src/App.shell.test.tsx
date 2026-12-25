@@ -253,9 +253,26 @@ describe('the sign-in page', () => {
   });
 });
 
+describe('your own wishlist', () => {
+  it.each(['/wishlist', '/wishlist/'])('%s opens in the app, marked in the menu', async path => {
+    vi.mocked(api.getWishlistShareToken).mockResolvedValue({ token: 'wl_x', share_url: 'https://app.example/wishlist/wl_x' });
+    vi.mocked(api.getMyWishlist).mockResolvedValue({ items: [], count: 0, guest_name: '' });
+    renderAt(path, true);
+    expect(await screen.findByLabelText('Your link')).toHaveValue('https://app.example/wishlist/wl_x');
+    expect(within(document.querySelector('nav')!).getByRole('link', { name: 'Wishlist' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it("a guest's link stays outside the app's menus, signed in or not", async () => {
+    vi.mocked(api.getPublicWishlist).mockResolvedValue({ display_name: null, items: [] });
+    renderAt('/wishlist/wl_x', true);
+    expect(await screen.findByRole('heading', { name: 'A Wishlist' })).toBeInTheDocument();
+    expect(document.querySelector('nav')).toBeNull();
+  });
+});
+
 describe('an address without a page', () => {
-  // /loginn and /wishlist/ are drawn without the header, like the pages they resemble.
-  describe.each(['/no-such-page', '/deals/no-such-page', '/loginn', '/wishlist/'])('%s', path => {
+  // /loginn is drawn without the header, like the page it resembles.
+  describe.each(['/no-such-page', '/deals/no-such-page', '/loginn'])('%s', path => {
     it.each([['signed in', true], ['signed out', false]])('says "Page not found", with a way home (%s)', async (_label, signedIn) => {
       renderAt(path, signedIn);
       expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeInTheDocument();

@@ -114,7 +114,6 @@ describe('getPublicWishlistByToken', () => {
 
     const data = getPublicWishlistByToken(token);
     expect(data).not.toBeNull();
-    expect(data!.display_name).toBe('Alice');
     expect(data!.items).toHaveLength(2);
     const a = data!.items.find(i => i.tracker_id === t1.id)!;
     const b = data!.items.find(i => i.tracker_id === t2.id)!;
@@ -122,13 +121,20 @@ describe('getPublicWishlistByToken', () => {
     expect(b.is_claimed).toBe(false);
   });
 
-  it('exposes share_display_name_on flag derived from the user setting', () => {
+  it("the name guests see: the account's if shared, until one is saved; an emptied one is none", () => {
     const u = seedUser('a@x.com', 'Alice');
     const token = generateOrGetWishlistShareToken(u);
-    // Default = false (setting not present)
-    expect(getPublicWishlistByToken(token)?.share_display_name_on).toBe(false);
+    const name = () => getPublicWishlistByToken(token)!.guest_name;
+    expect(name()).toBeNull();
     setSetting('share_display_name', 'true', u);
-    expect(getPublicWishlistByToken(token)?.share_display_name_on).toBe(true);
+    expect(name()).toBe('Alice');
+    setSetting('wishlist_name', 'Aunt Al', u);
+    expect(name()).toBe('Aunt Al');
+    setSetting('wishlist_name', '', u);
+    expect(name()).toBeNull();
+    setSetting('wishlist_name', 'Aunt Al', u);
+    setSetting('share_display_name', 'false', u);
+    expect(name()).toBe('Aunt Al');
   });
 
   it('does not include threshold_price on returned items', () => {

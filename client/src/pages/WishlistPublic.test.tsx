@@ -81,10 +81,16 @@ describe("the owner's own list", () => {
         </Routes>
       </MemoryRouter>,
     );
-    show();
+    const { unmount } = show();
     fireEvent.click(await screen.findByRole('button', { name: 'Sign out and open it as a guest' }));
     expect(await screen.findByText('Already claimed by someone')).toBeInTheDocument();
     expect(forget).toHaveBeenCalledTimes(1);
+    unmount();
+    // "Sign in" is the one main button; trying again couldn't help.
+    vi.mocked(api.getPublicWishlist)
+      .mockRejectedValueOnce(Object.assign(new Error('Your sign-in has run out.'), { status: 401, code: api.SIGN_IN_ENDED }));
+    show();
+    await screen.findByRole('button', { name: 'Sign out and open it as a guest' });
     fireEvent.click(screen.getByRole('link', { name: 'Sign in' }));
     expect(screen.getByText('back to /wishlist/wl_x')).toBeInTheDocument();
   });
@@ -127,6 +133,8 @@ describe("the owner's own list", () => {
     fireEvent.click(await screen.findByRole('button', { name: /as a guest/ }));
     expect(await screen.findByText('Made-up outage')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /as a guest/ })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Sign in' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 
   it('no way to open it as a guest after any other failure', async () => {
@@ -134,6 +142,24 @@ describe("the owner's own list", () => {
     renderAtToken('wl_x');
     expect(await screen.findByText('Made-up outage')).toBeInTheDocument();
     expect(screen.queryByText(/as a guest/)).toBeNull();
+  });
+});
+
+describe('stock', () => {
+  it('"Out of stock" only when the server knows it; otherwise the price, or that there is none', async () => {
+    const item = (tracker_id: number, name: string, over: Partial<api.PublicWishlistItem>) => ({
+      tracker_id, name, url: null, last_price: 30, ai_verdict_tier: null, ai_verdict_reason: null, is_claimed: false, ...over,
+    });
+    vi.spyOn(api, 'getPublicWishlist').mockResolvedValue({ display_name: null, items: [
+      item(1, 'Lamp', { out_of_stock: false }),
+      item(2, 'Kettle', { out_of_stock: true, no_new_price: true, last_price: null }),
+      item(3, 'Chair', { no_new_price: true, last_price: null }),
+    ] });
+    renderAtToken('wl_x');
+    const priceOf = async (name: string) => (await screen.findByRole('heading', { name })).nextElementSibling!.textContent;
+    expect(await priceOf('Lamp')).toBe('$30.00');
+    expect(await priceOf('Kettle')).toBe('Out of stock');
+    expect(await priceOf('Chair')).toBe('No new price at the moment');
   });
 });
 

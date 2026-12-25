@@ -1,5 +1,5 @@
 import { Router, NextFunction, Request, Response } from 'express';
-import { getAllSettings, setSetting } from '../db/queries.js';
+import { getAllSettings, setSetting, WISHLIST_NAME_MAX } from '../db/queries.js';
 import { testDiscordWebhook } from '../notifications/discord.js';
 import { testNtfyWebhook } from '../notifications/ntfy.js';
 import { testGenericWebhook } from '../notifications/webhook.js';
@@ -7,6 +7,7 @@ import { alertEmailRefused } from '../notifications/alert-address.js';
 import { testEmail } from '../notifications/email.js';
 import { testLimits } from '../notifications/test-limits.js';
 import { config, isEmailConfigured, isWebPushConfigured } from '../config.js';
+import { plainName } from '../lib/plain-name.js';
 import { isBareEmail } from '../lib/bare-email.js';
 import { logger } from '../logger.js';
 import { asyncRoute } from '../lib/http-errors.js';
@@ -28,6 +29,8 @@ const ALLOWED_SETTING_KEYS = new Set([
   'email_recipient',
   'share_display_name',
   'share_in_deal_feed',
+  // The name guests see on the wishlist; '' is none (db/queries.ts wishlistGuestName).
+  'wishlist_name',
   'discord_cooldown_hours',
   'ntfy_cooldown_hours',
   'webhook_cooldown_hours',
@@ -96,11 +99,18 @@ async function destinationRefused(req: Request, res: Response, url: string): Pro
 }
 
 router.put('/', asyncRoute(async (req: Request, res: Response) => {
-  const body = req.body as Record<string, string>;
-  // Before anything is saved, so a refused URL leaves every setting as it was.
+  const body = { ...req.body } as Record<string, string>;
+  // Before anything is saved, so a refused URL or name leaves every setting as it was.
   for (const key of DESTINATION_URL_KEYS) {
     const value = body[key];
     if (typeof value === 'string' && value !== '' && await destinationRefused(req, res, value)) return;
+  }
+  if (typeof body.wishlist_name === 'string') {
+    body.wishlist_name = plainName(body.wishlist_name);
+    if (body.wishlist_name.length > WISHLIST_NAME_MAX) {
+      res.status(400).json({ error: `The name can be at most ${WISHLIST_NAME_MAX} characters.` });
+      return;
+    }
   }
   for (const [key, value] of Object.entries(body)) {
     if (!ALLOWED_SETTING_KEYS.has(key)) continue;
