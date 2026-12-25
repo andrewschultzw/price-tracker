@@ -1514,9 +1514,11 @@ export function tick(): void {
       }
       shopifyRoom--;
       enqueueInBackground(seller.id, 'tick');
+      const check = inFlight.get(seller.id);
+      if (!check) continue; // not queued: it failed, or went to the patient browser
       shopifyQueued.add(seller.id);
       const done = () => { shopifyQueued.delete(seller.id); };
-      inFlight.get(seller.id)?.then(done, done); // errors are logged by enqueueInBackground
+      check.then(done, done); // errors are logged by enqueueInBackground
       continue;
     }
     enqueueInBackground(seller.id, 'tick');

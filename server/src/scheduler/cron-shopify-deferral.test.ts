@@ -52,6 +52,7 @@ describe('scheduler: Shopify pool deferrals', () => {
   afterEach(() => {
     _setDbForTesting(null);
     resetCrypto();
+    vi.unstubAllEnvs();
   });
 
   it('a throttled check records the plain message and nothing else', async () => {
@@ -144,6 +145,73 @@ describe('scheduler: Shopify pool deferrals', () => {
     await flush();
     expect(_inFlightSellerIds()).toHaveLength(12);
     await release();
+  });
+
+  describe('a check that was not queued takes up no place at the next tick', () => {
+    /** Twelve items at box.example, which is a minute's worth, then one at shop.example. */
+    function fullMinute(): { boxed: number[]; next: number } {
+      vi.stubEnv('BROWSER_BOX_ENABLED', 'true');
+      vi.stubEnv('BROWSER_BOX_TOKEN_SHA256', '0'.repeat(64));
+      vi.stubEnv('BROWSER_BOX_HOSTS', 'box.example');
+      const { userId } = seed('https://box.example/products/p0');
+      getDb().prepare("UPDATE users SET role = 'admin'").run();
+      for (let i = 1; i < 12; i++) {
+        createTracker({ name: `Item ${i}`, url: `https://box.example/products/p${i}`, user_id: userId });
+      }
+      createTracker({ name: 'Next', url: 'https://shop.example/products/next', user_id: userId });
+      const ids = getDb().prepare('SELECT id FROM tracker_urls ORDER BY id').pluck().all() as number[];
+      return { boxed: ids.slice(0, 12), next: ids[12] };
+    }
+
+    /** Let the database fail for the statements `which` picks; returns how often it did, and the way back. */
+    function failing(which: (sql: string) => boolean): { times: () => number; stop: () => void } {
+      const db = getDb();
+      const prepare = db.prepare.bind(db);
+      let n = 0;
+      const spy = vi.spyOn(db, 'prepare').mockImplementation(((sql: string) => {
+        if (which(sql)) { n++; throw new Error('database is locked'); }
+        return prepare(sql);
+      }) as never);
+      return { times: () => n, stop: () => spy.mockRestore() };
+    }
+    const routing = (sql: string) => sql.includes('tu.fetch_via, u.role');
+    const ofOne = (sql: string) => sql.trimEnd().endsWith('WHERE tu.id = ?');
+
+    it('because queueing it failed', async () => {
+      const { next } = fullMinute();
+      vi.stubEnv('BROWSER_BOX_HOSTS', ''); // all of them stay with the server
+      const db = failing(sql => routing(sql) && ofOne(sql));
+      const release = holdChecks();
+      tick();
+      await flush();
+      expect(db.times()).toBe(12);
+      expect(_inFlightSellerIds()).toEqual([]);
+      db.stop();
+
+      getDb().prepare("UPDATE trackers SET status = 'paused' WHERE name <> 'Next'").run();
+      tick();
+      await flush();
+      expect(_inFlightSellerIds()).toEqual([next]);
+      await release();
+    });
+
+    it('because it went over to the patient browser just then', async () => {
+      const { boxed, next } = fullMinute();
+      // The tick's own step that moves them fails, so each goes over when its check is queued.
+      const db = failing(sql => routing(sql) && !ofOne(sql));
+      const release = holdChecks();
+      tick();
+      await flush();
+      expect(db.times()).toBe(1);
+      expect(boxed.map(id => getTrackerUrlById(id)!.fetch_via)).toEqual(boxed.map(() => 'browser_box'));
+      expect(_inFlightSellerIds()).toEqual([]);
+      db.stop();
+
+      tick();
+      await flush();
+      expect(_inFlightSellerIds()).toEqual([next]);
+      await release();
+    });
   });
 });
 
