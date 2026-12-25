@@ -17,7 +17,7 @@ vi.mock('../scraper/preview-cache.js', async original => {
 
 import { createApp } from '../app.js';
 import { config } from '../config.js';
-import { ADDS_PER_DAY, CHECKS_PER_KEY, KEEP_DAYS, sweepAppAdds, UNDOS_PER_DAY } from '../app-keys/adds.js';
+import { addItem, ADDS_PER_DAY, CHECK_LIMIT_MS, CHECKS_PER_KEY, KEEP_DAYS, sweepAppAdds, UNDOS_PER_DAY } from '../app-keys/adds.js';
 import { APP_KEY_DAYS, createAppKey, revokeAppKey } from '../app-keys/keys.js';
 import { _resetTriesForTests, REFUSED_PER_WINDOW } from '../auth/refused-keys.js';
 import { sessionToken } from '../auth/sessions.test-support.js';
@@ -299,6 +299,79 @@ describe('the same add again', () => {
     const answers = await Promise.all(all);
     expect(answers.filter(a => a.status === 201)).toHaveLength(CHECKS_PER_KEY);
     expect((await put()).status).toBe(201);
+  });
+
+  describe('an address check that hangs', () => {
+    let free: Array<() => void>;
+    beforeEach(() => {
+      free = [];
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      beforeAnswer = () => new Promise<void>(r => { free.push(r); });
+    });
+    afterEach(async () => {
+      beforeAnswer = null;
+      free.forEach(f => f());
+      await new Promise(setImmediate);
+    });
+    it('is waited for only so long: the add goes through, and the key\'s next ones too', async () => {
+      let done = false;
+      const waits = put({ link: LAMP }).then(r => { done = true; return r; });
+      await vi.waitFor(() => expect(free).toHaveLength(1), { interval: 5 });
+      // waitFor moves this clock a little too, so not to the last millisecond.
+      await vi.advanceTimersByTimeAsync(CHECK_LIMIT_MS - 500);
+      await new Promise(r => setImmediate(() => setImmediate(r)));
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(500);
+      expect((await waits).status).toBe(201);
+      expect(logged()).toContain('took too long');
+      beforeAnswer = null;
+      expect((await put({ link: `${LAMP}2` }, 'send-0002')).status).toBe(201);
+    });
+
+    it.each(['shop', 'inside', 'missing'])('until it ends, no other name is looked up, for any key; %s', async name => {
+      const adds = [LAMP, `https://${name}.example/mug`].map((link, i) => put({ link }, `send-hang-${i}`).then(r => r));
+      await vi.waitFor(() => expect(free).toHaveLength(1), { interval: 5 });
+      await vi.advanceTimersByTimeAsync(CHECK_LIMIT_MS);
+      // The second one's turn came after that: it isn't looked up either.
+      expect((await Promise.all(adds)).map(a => a.status)).toEqual([201, 201]);
+      expect((await put({ link: `https://${name}.example/lamp` }, REF, newKey(BEN).key)).status).toBe(201);
+      expect(shops()).toBe(1);
+      // An address written as numbers needs no lookup.
+      for (const inside of ['10.0.0.8', '127.0.0.1']) {
+        expect((await put({ link: `https://${inside}/lamp` }, `send-${inside.replaceAll('.', '-')}`)).body.code).toBe('link_not_allowed');
+      }
+      beforeAnswer = null;
+      free[0]();
+      await new Promise(setImmediate);
+      expect((await put({ link: 'https://inside.example/lamp' }, 'send-0009')).body.code).toBe('link_not_allowed');
+      expect(shops()).toBe(2);
+    });
+
+    it.each([['an address inside', 'inside', null], ['no such name', 'shop', Object.assign(new Error('no such name'), { code: 'ENOTFOUND' })]])('may end with %s: it is over then too', async (_what, name, err) => {
+      let end!: () => void;
+      vi.mocked(dns.lookup).mockImplementationOnce(((_h: string, _o: unknown, cb: (...a: unknown[]) => void) => {
+        end = () => (err ? cb(err) : cb(null, [{ address: '10.0.0.8', family: 4 }]));
+      }) as unknown as typeof dns.lookup);
+      const add = addItem({ id: key.id, userId: ANN } as Parameters<typeof addItem>[0], REF, { link: `https://${name}.example/lamp`, target: null, currency: null });
+      await vi.advanceTimersByTimeAsync(CHECK_LIMIT_MS);
+      expect(await add).toMatchObject({ item: { state: 'added' } });
+      end();
+      await new Promise(setImmediate);
+      beforeAnswer = null;
+      expect((await put({ link: 'https://inside.example/lamp' }, 'send-0009')).body.code).toBe('link_not_allowed');
+    });
+
+    it('that ends in time isn\'t counted', async () => {
+      for (let i = 0; i < 3; i++) {
+        const add = put({ link: `${LAMP}${i}` }, `send-000${i}`).then(r => r);
+        await vi.waitFor(() => expect(free).toHaveLength(i + 1), { interval: 5 });
+        await vi.advanceTimersByTimeAsync(CHECK_LIMIT_MS - 500);
+        free[i]();
+        expect((await add).status).toBe(201);
+        await vi.advanceTimersByTimeAsync(CHECK_LIMIT_MS);
+      }
+      expect(logged()).not.toContain('took too long');
+    });
   });
 
   it('looks up nothing more for adds that waited while the key was removed', async () => {

@@ -6,7 +6,8 @@ import { itemWith } from '../db/same-item.js';
 import { currencyFor } from '../lib/currency.js';
 import { canonicalSellerUrl, isShortLinkUrl } from '../lib/normalize-url.js';
 import { newItemName } from '../lib/placeholder-name.js';
-import { assertAllowedUrl, EgressBlockedError, PUBLIC_ONLY } from '../net/egress.js';
+import { logger } from '../logger.js';
+import { assertAllowedUrl, checkLiteralHost, EgressBlockedError, PUBLIC_ONLY } from '../net/egress.js';
 import { removePicture } from '../pictures/storage.js';
 import { isBlockedRetailerHost } from '../scraper/blocked-retailers.js';
 import { failureKindOf, type FailureKind } from '../scraper/failure-kind.js';
@@ -134,6 +135,33 @@ const checking = new Map<number, { count: number; last: Promise<void> }>();
 /** How many a key may have at a time, the one under way included. */
 export const CHECKS_PER_KEY = 10;
 const CHECKS_RETRY_SECONDS = 10;
+/** The longest one address check is waited for. */
+export const CHECK_LIMIT_MS = 5_000;
+/** Checks given up on whose lookup is still under way, over all keys. */
+let leftBehind = 0;
+
+/**
+ * Check a link's address. A name lookup can't be stopped, and the whole app
+ * can do only a few at once. So one that takes too long is left behind, and
+ * until it ends no other name is looked up here. Both count as a lookup that
+ * fails for now: the page's own load looks the name up again, and refuses an
+ * address inside.
+ */
+async function checkAddress(key: AppKeyRef, url: string): Promise<void> {
+  if (leftBehind > 0) return checkLiteralHost(new URL(url).hostname, PUBLIC_ONLY);
+  const check = assertAllowedUrl(url, PUBLIC_ONLY, { mustExist: true });
+  let timer: NodeJS.Timeout | undefined;
+  const tooLong = new Promise<true>(resolve => { timer = setTimeout(() => resolve(true), CHECK_LIMIT_MS); });
+  try {
+    if (await Promise.race([check, tooLong]) !== true) return;
+  } finally {
+    clearTimeout(timer);
+  }
+  leftBehind++;
+  logger.warn({ appKeyId: key.id, leftBehind }, 'app key: an address check took too long; going on without it');
+  const over = (): void => { leftBehind--; };
+  check.then(over, over);
+}
 
 /**
  * Why a link's address may not be read, or null. One at a time per key: name
@@ -145,7 +173,7 @@ async function addressRefusal(key: AppKeyRef, url: string, still: () => Refusal 
   if (before.count >= CHECKS_PER_KEY) return { refused: 'too_many_calls', retryAfterSeconds: CHECKS_RETRY_SECONDS };
   const mine = before.last.then(async () => {
     const refusal = still();
-    if (!refusal) await assertAllowedUrl(url, PUBLIC_ONLY, { mustExist: true });
+    if (!refusal) await checkAddress(key, url);
     return refusal;
   });
   // The next one's turn, however this one ends; it is answered below.
