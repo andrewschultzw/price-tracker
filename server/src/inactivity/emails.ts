@@ -6,7 +6,7 @@ import { config } from '../config.js';
 import type { ReminderTracker } from '../db/inactivity.js';
 
 /**
- * The two inactivity emails, in Andy's approved wording (2026-12-21). Names
+ * The two inactivity emails, in Andy's approved wording (2026-12-21, "items" since 2026-12-24). Names
  * (the user's and their trackers') are the user's own text: escaped in the
  * HTML, and never in a subject.
  */
@@ -46,10 +46,10 @@ export function reminderEmail(name: string, count: number, top: ReminderTracker[
   const pauseUrl = `${base}/pause-account#t=${token}`;
   const opening = "It's been a couple of months since you last checked in on Price Tracker.";
   const watching = count === 0
-    ? "You don't have any trackers right now."
-    : `Your ${plural(count, 'tracker is', 'trackers are')} still watching prices, and here's what's happening with ${count === 1 ? 'it' : 'them'} right now:`;
+    ? "You don't have any items right now."
+    : `Your ${plural(count, 'item is', 'items are')} still watching prices, and here's what's happening with ${count === 1 ? 'it' : 'them'} right now:`;
   const lines = count === 0 ? [] : top.map(trackerLine);
-  const pauseLine = "we'll pause it and stop checking prices. Your trackers stay saved, and signing in any time turns everything back on.";
+  const pauseLine = "we'll pause it and stop checking prices. Your items stay saved, and signing in any time turns everything back on.";
   const closing = "If we don't hear from you in the next 30 days, we'll pause it for you.";
 
   const text = [
@@ -58,7 +58,7 @@ export function reminderEmail(name: string, count: number, top: ReminderTracker[
     `${opening} ${watching}`,
     ...(lines.length ? ['', ...lines.map(l => `- ${l}`)] : []),
     '',
-    `See my trackers: ${trackersUrl}`,
+    `See my items: ${trackersUrl}`,
     '',
     "Not using it anymore? That's fine.",
     `I don't need my account: ${pauseUrl}`,
@@ -71,7 +71,7 @@ export function reminderEmail(name: string, count: number, top: ReminderTracker[
     `<p>Hi ${esc(name)},</p>`,
     `<p>${esc(opening)} ${esc(watching)}</p>`,
     ...(lines.length ? [`<ul>${lines.map(l => `<li>${esc(l)}</li>`).join('')}</ul>`] : []),
-    `<p><a href="${esc(trackersUrl)}" style="${BUTTON_STYLE}">See my trackers</a></p>`,
+    `<p><a href="${esc(trackersUrl)}" style="${BUTTON_STYLE}">See my items</a></p>`,
     `<p>Not using it anymore? That's fine.</p>`,
     `<p><a href="${esc(pauseUrl)}" style="color: #2563eb;">I don't need my account</a>: ${esc(pauseLine)}</p>`,
     `<p>${esc(closing)}</p>`,
@@ -84,7 +84,7 @@ export function pausedEmail(name: string, count: number): EmailContent {
   const signInUrl = `${config.publicUrl}/login`;
   const what = count === 0
     ? "Since we haven't seen you in a while, we've paused your Price Tracker account. Nothing was deleted."
-    : `Since we haven't seen you in a while, we've paused your Price Tracker account and stopped checking prices on your ${plural(count, 'tracker', 'trackers')}. Nothing was deleted.`;
+    : `Since we haven't seen you in a while, we've paused your Price Tracker account and stopped checking prices on your ${plural(count, 'item', 'items')}. Nothing was deleted.`;
   const back = 'Want it back? Just sign in and everything starts again right where it left off.';
   const text = [`Hi ${name},`, '', what, '', back, '', `Sign in: ${signInUrl}`].join('\n');
   const body = html([
