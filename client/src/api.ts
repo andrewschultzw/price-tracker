@@ -1,4 +1,4 @@
-import type { StoreChecks, Tracker, PriceRecord, ScrapeResult, User, InviteCode, SetupStatus, Overlap, Project, BasketMember, ProjectDetail, WebPushDevice, SubscribePayload, TrackerUrlCondition, Purchase, PurchaseWithTracker, SavingsSummary, TrackerPriceStats } from './types';
+import type { ManyLinksGo, StoreChecks, Tracker, PriceRecord, ScrapeResult, User, InviteCode, SetupStatus, Overlap, Project, BasketMember, ProjectDetail, WebPushDevice, SubscribePayload, TrackerUrlCondition, Purchase, PurchaseWithTracker, SavingsSummary, TrackerPriceStats } from './types';
 
 import { loginUrlReturningTo } from './lib/safe-return-path';
 import { replyText, SessionExpiredError, UNREACHABLE } from './lib/error-text';
@@ -383,6 +383,20 @@ export const testScrape = (url: string, css_selector?: string, condition?: Track
   request<ScrapeResult>('/trackers/test-scrape', {
     method: 'POST', body: JSON.stringify({ url, css_selector, condition }),
   });
+/**
+ * Several links at once: the server adds them one after the other. `key` is
+ * made up here, so that sending a start again (its answer got lost) gives
+ * the same go, not a second one.
+ */
+export const startManyLinks = (key: string, links: string[]) =>
+  request<ManyLinksGo>('/trackers/many', { method: 'POST', body: JSON.stringify({ key, links }) });
+/** The last go: running, or ended within the hour. */
+export const getLastManyLinks = () => request<{ go: ManyLinksGo | null }>('/trackers/many');
+/** Asked again and again: one that hangs (a phone that slept) must not hold up the next. */
+export const getManyLinks = (key: string) =>
+  request<ManyLinksGo>(`/trackers/many/${key}`, { signal: AbortSignal.timeout(15_000) });
+export const stopManyLinks = (key: string) =>
+  request<ManyLinksGo>(`/trackers/many/${key}/stop`, { method: 'POST' });
 // Share-target dedup (phase 2): server-side normalized-URL match.
 export const matchTrackerByUrl = (url: string) =>
   request<{ tracker_id: number | null }>(`/trackers/match?url=${encodeURIComponent(url)}`);

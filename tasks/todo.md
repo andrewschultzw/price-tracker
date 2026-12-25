@@ -75,6 +75,11 @@ Deployed and live at `prices.schultzsolutions.tech` (CT 302, `192.168.1.166:3100
 - [ ] Option B, not decided: fix the score itself. Anyone with a channel's minimum strength set would get fewer alerts (none at a usual price), and the webhook's `confidence.level` would change. `cron-alert-strength.test.ts` pins today's send decisions and would change with it.
 - [ ] Debt: `GET /api/trackers/:id/stats` still sends `current_percentile_90d: null` for pages opened before `days_compared_90d` replaced it. Drop it in a later release.
 
+### Tags and "Several links" (2026-12-24, both Low)
+
+- [ ] A dashboard card shows three tags and then "2 more": the others are only in a tooltip, which touch and keyboard can't open. The item page shows them all.
+- [ ] "Several links": when several users' links have each waited over a minute at one store, they all go before a preview there, one gap (5 s) each. Let a waiting preview go after each such link.
+
 ### Maintenance scripts (from `fix/sweep-explicit-start`, 2026-12-24, Low)
 
 - [ ] Started through a linked path, `canary-sweep.ts` and `ai-smoke.ts` do nothing and don't say so: they compare the path they were started with to their own, and a link is another path. Compare the real paths, with a test.

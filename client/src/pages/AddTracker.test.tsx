@@ -39,10 +39,36 @@ const found = (price: number, title: string | null = null): ScrapeResult => ({
 beforeEach(() => {
   vi.restoreAllMocks()
   vi.useFakeTimers()
+  vi.spyOn(api, 'getLastManyLinks').mockResolvedValue({ go: null })
 })
 
 afterEach(() => {
   vi.useRealTimers()
+})
+
+describe('AddTracker: several links', () => {
+  const lines = [{ link: URL_A, state: 'added' as const }, { link: URL_B, state: 'reading' as const }]
+
+  it('a way to the page for several', async () => {
+    renderPage()
+    await settle()
+    expect(screen.getByRole('link', { name: 'Several links' })).toHaveAttribute('href', '/add/several')
+    expect(screen.getByRole('link', { name: 'One link' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.queryByText(/still being added/)).toBeNull()
+  })
+
+  it('says when some are still being added, and no more once they are done', async () => {
+    vi.mocked(api.getLastManyLinks).mockResolvedValueOnce({ go: { key: 'go-number-1', ended: null, lines } })
+    const { unmount } = renderPage()
+    await settle()
+    expect(screen.getByText(/still being added: 1 of 2 done/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'See how far it is' })).toHaveAttribute('href', '/add/several')
+    unmount()
+    vi.mocked(api.getLastManyLinks).mockResolvedValueOnce({ go: { key: 'go-number-1', ended: 'done', lines } })
+    renderPage()
+    await settle()
+    expect(screen.queryByText(/still being added/)).toBeNull()
+  })
 })
 
 describe('AddTracker: no manual Test button', () => {

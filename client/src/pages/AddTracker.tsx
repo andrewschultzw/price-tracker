@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Loader2, CheckCircle, ChevronDown, ChevronRight, Info, RotateCw } from 'lucide-react'
 import { createTracker, testScrape } from '../api'
 import { localizeTimes } from '../lib/local-time'
+import { AddModes, LinksUnderWay } from '../components/AddModes'
 import { LinkedText } from '../components/SafeLink'
 import { currencyFor, currencySymbol, formatMoney } from '../lib/money'
 import type { ScrapeResult, TrackerUrlCondition } from '../types'
@@ -222,7 +223,9 @@ export default function AddTracker() {
 
   return (
     <div className="max-w-2xl mx-auto">
-      <h1 className="text-2xl font-bold mb-6">Add an item</h1>
+      <h1 className="text-2xl font-bold mb-4">Add an item</h1>
+      <AddModes />
+      <LinksUnderWay />
       <form onSubmit={handleSubmit} className="space-y-5">
         <div>
           <label htmlFor="add-url" className="block text-sm font-medium text-text-muted mb-1.5">

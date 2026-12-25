@@ -42,6 +42,8 @@ export interface RetryOptions {
   isRetryable: (err: unknown) => boolean;
   onRetry?: (err: unknown, attempt: number, delayMs: number) => void;
   sleep?: (ms: number) => Promise<void>;
+  /** No further attempt starts after this moment (epoch ms). */
+  retryUntil?: number;
 }
 
 const defaultSleep = (ms: number): Promise<void> =>
@@ -71,6 +73,7 @@ export async function withRetry<T>(fn: () => Promise<T>, opts: RetryOptions): Pr
       if (!opts.isRetryable(err)) break;
 
       const delayMs = opts.baseDelayMs * Math.pow(3, attempt);
+      if (opts.retryUntil !== undefined && Date.now() + delayMs > opts.retryUntil) break;
       opts.onRetry?.(err, attempt + 1, delayMs);
       await sleep(delayMs);
     }

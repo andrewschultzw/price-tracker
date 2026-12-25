@@ -732,6 +732,15 @@ export async function checkTrackerUrl(
         });
         refreshTrackerAggregates(tracker.id);
         if (wentOos && !relabelled) storeSoldOut(tracker.id);
+        // Only the item's own made-up name, never a public page's title: that
+        // comes from a priced read (below).
+        if (seller.position === 0) {
+          try {
+            adoptScrapedTitle(tracker, null, outcome.title);
+          } catch (err) {
+            logger.warn({ trackerId: tracker.id, err }, 'Could not name an item after its sold-out page');
+          }
+        }
         logger.info(
           { trackerId: tracker.id, trackerUrlId: seller.id, transition: wentOos },
           'Seller is out of stock (no alert; badge only)',
@@ -889,8 +898,8 @@ export async function checkTrackerUrl(
 
       // A tracker added with a made-up name ("Amazon Product B0...") gets the
       // page's real title once a primary-seller scrape reads one. Never fatal.
-      // (Out-of-stock pages return earlier and are skipped on purpose: a name
-      // fix can wait for the next priced scrape.) The page is found by the key
+      // (Out-of-stock pages return earlier: they only replace the item's own
+      // made-up name.) The page is found by the key
       // of the page just fetched, not the tracker's stored one. Only when the
       // HTML was read on that page: not when it can't name its page
       // (readOnUrl null), and not when a CSS-selector load landed on another
@@ -1373,6 +1382,29 @@ export function enqueueSellerCheck(sellerId: number, manual: boolean = false, op
     });
   inFlight.set(sellerId, run);
   return run;
+}
+
+let slotReads = 0;
+
+/**
+ * Run a page read for "Several links" (many-links/goes.ts) on the queue the
+ * checks share, so all page loads together keep to one limit. It lets every
+ * check go first until `patientUntil`; from then on it is next, so it waits
+ * at most for the checks already running.
+ */
+export async function inScrapeSlot<T>(read: () => Promise<T>, patientUntil: number): Promise<T> {
+  const id = `many-links-${++slotReads}`;
+  let started = false;
+  const patience = patientUntil - Date.now();
+  const raise = setTimeout(() => { if (!started) queue.setPriority(id, 2); }, Math.max(0, patience));
+  try {
+    return await queue.add(() => {
+      started = true;
+      return read();
+    }, { id, priority: patience > 0 ? -1 : 2 }) as T;
+  } finally {
+    clearTimeout(raise);
+  }
 }
 
 /**

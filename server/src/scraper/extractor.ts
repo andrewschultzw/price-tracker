@@ -71,6 +71,7 @@ export interface ExtractionResult {
 export interface OutOfStockResult {
   outOfStock: true;
   finalUrl: string;
+  /** Null, too, when the page was no longer at finalUrl when it was read. */
   title: string | null;
   /** Only from the product's own data, and only if the page was still at finalUrl when it was read. */
   picture?: PagePicture | null;
@@ -171,6 +172,8 @@ export interface ExtractOptions {
   /** Where the requests may go: the tracker owner's (net/egress.ts).
    *  Defaults to public addresses only. */
   policy?: EgressPolicy;
+  /** A page that fails isn't tried again after this moment (epoch ms). */
+  retryUntil?: number;
 }
 
 export async function extractPrice(
@@ -222,6 +225,7 @@ export async function extractPrice(
     {
       maxRetries: config.scrapeMaxRetries,
       baseDelayMs: config.scrapeRetryBaseMs,
+      retryUntil: opts.retryUntil,
       isRetryable: (err) => (err instanceof ScrapeError ? err.retryable : !(err instanceof EgressBlockedError)),
       onRetry: (err, attempt, delayMs) => {
         logger.warn(
@@ -281,10 +285,10 @@ export async function extractFromHtml(
 
   if (isAmazonCurrentlyUnavailable(html) || extractAvailability(html, pageUrls, condition) === 'out_of_stock') {
     logger.info({ url }, 'Product is out of stock (affirmative page signal)');
-    // A script may have moved the page on: then the picture is another page's.
+    // A script may have moved the page on: then the title and the picture are another page's.
     const moved = opts.readOnUrl !== undefined
       && (opts.readOnUrl === null || normalizeTrackerUrl(opts.readOnUrl) !== normalizeTrackerUrl(finalUrl));
-    return { outOfStock: true, finalUrl, title: titleOf(html), ...(picture?.fromProduct && !moved ? { picture } : {}) };
+    return { outOfStock: true, finalUrl, title: moved ? null : titleOf(html), ...(picture?.fromProduct && !moved ? { picture } : {}) };
   }
 
   const regexUnsafe =

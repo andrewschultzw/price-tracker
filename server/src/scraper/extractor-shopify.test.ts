@@ -14,6 +14,7 @@ import { extractPrice } from './extractor.js';
 import { fetchPageContent } from './browser.js';
 import { tryShopifyProduct } from './shopify.js';
 import { extractWithCssSelector } from './strategies/css-selector.js';
+import { ScrapeError } from './retry.js';
 import { ShopifyThrottledError } from './shopify-pool.js';
 
 const URL = 'https://shop.example/products/acme-log-splitter';
@@ -49,6 +50,13 @@ describe('extractPrice: Shopify JSON first, page pipeline as fallback', () => {
     const r = await extractPrice(URL);
     expect(fetchPageContent).toHaveBeenCalledTimes(1);
     expect(r).toMatchObject({ price: 1349, strategy: 'json-ld' });
+  });
+
+  it('a page that fails is not tried again after retryUntil', async () => {
+    vi.mocked(tryShopifyProduct).mockResolvedValue(null);
+    vi.mocked(fetchPageContent).mockReset().mockRejectedValue(new ScrapeError('slow', true));
+    await expect(extractPrice(URL, null, { retryUntil: Date.now() })).rejects.toThrow('slow');
+    expect(fetchPageContent).toHaveBeenCalledTimes(1);
   });
 
   it('a user CSS selector still wins: it runs first, and Shopify is skipped when it finds a price', async () => {

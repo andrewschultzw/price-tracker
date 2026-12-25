@@ -223,6 +223,31 @@ export interface PriceRecord {
   scraped_at: string;
 }
 
+/** What came of one pasted link (server/src/many-links/goes.ts LineState). */
+export type ManyLinksState =
+  | 'waiting' | 'turn' | 'reading' | 'added' | 'added_later' | 'there' | 'twice' | 'not_link'
+  | 'too_long' | 'not_allowed' | 'blocked' | 'slow_limit' | 'unread' | 'not_done';
+
+export interface ManyLinksLine {
+  link: string;
+  state: ManyLinksState;
+  /** Why it couldn't be read. */
+  why?: string;
+  tracker_id?: number;
+  name?: string;
+  /** Null: out of stock. */
+  price?: number | null;
+  currency?: string;
+}
+
+/** Several links being added, or done. */
+export interface ManyLinksGo {
+  key: string;
+  /** Null while it runs. */
+  ended: 'done' | 'stopped' | 'account' | null;
+  lines: ManyLinksLine[];
+}
+
 export interface ScrapeResult {
   // Absent when the page is affirmatively out of stock (outOfStock: true).
   price?: number;
