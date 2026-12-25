@@ -3,7 +3,7 @@
  * whether a failure sorts itself out or needs a person, and when the store
  * is really checked next. The words are the client's (lib/problem.ts there).
  */
-import type { FailureKind } from '../scraper/failure-kind.js';
+import { failureKindOf, type FailureKind } from '../scraper/failure-kind.js';
 import { shopifyBackoffUntil } from '../scraper/shopify-pool.js';
 import { usesShopifyPool } from '../scraper/shopify.js';
 import { config } from '../config.js';
@@ -13,7 +13,9 @@ import type { Tracker, TrackerUrl } from './queries.js';
 
 export interface StoreProblem {
   /** Why the last check failed; 'unknown' for a failure from before kinds were kept. */
-  kind: FailureKind | 'unknown';
+  kind: Exclude<FailureKind, 'left_shop'> | 'unknown';
+  /** With 'no_price': the link led to another shop. Not a kind of its own here, since pages of an older build have no words for one. */
+  left_shop?: true;
   /** Waiting won't fix it (or hasn't): the owner is asked to do something. */
   needs_you: boolean;
   /** Whether we check it again by ourselves. */
@@ -77,7 +79,8 @@ export function storeProblem(store: StoreRow, item: ItemRow, now: number = Date.
   const failing = store.status !== 'active' || (store.last_error !== null && store.consecutive_failures > 0);
   if (!failing) return null;
 
-  const kind = store.status === 'blocked' ? 'blocked' : store.failure_kind ?? 'unknown';
+  const why = failureKindOf(store);
+  const kind = why === 'left_shop' ? 'no_price' : why;
   const dormant = store.status === 'dormant';
   // 'blocked' and the old 'paused' are never checked by the scheduler.
   const retries = store.status !== 'blocked' && store.status !== 'paused';
@@ -91,7 +94,7 @@ export function storeProblem(store: StoreRow, item: ItemRow, now: number = Date.
     if (usesShopifyPool(store.url, now)) at = Math.max(at, shopifyBackoffUntil(now) ?? 0);
   }
   return {
-    kind, needs_you, retries,
+    kind, ...(why === 'left_shop' ? { left_shop: true as const } : {}), needs_you, retries,
     next_check_at: at === null || Number.isNaN(at) ? null : new Date(at).toISOString(),
   };
 }

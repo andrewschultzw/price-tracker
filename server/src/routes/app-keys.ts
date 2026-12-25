@@ -31,7 +31,7 @@ router.post('/', (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const made = createAppKey(userId, parsed.data.name);
   if (!made.ok) {
-    res.status(409).json({ error: `You can have ${MAX_ACTIVE_APP_KEYS} app keys. Revoke one first.` });
+    res.status(409).json({ error: `You can have ${MAX_ACTIVE_APP_KEYS} app keys. Remove one first.` });
     return;
   }
   logger.info({ userId, appKeyId: made.summary.id }, 'app key made');

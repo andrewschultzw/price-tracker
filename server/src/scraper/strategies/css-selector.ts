@@ -7,12 +7,14 @@ import {
   PAGE_DEFAULT_TIMEOUT_MS,
   recycleBrowser,
   SCRAPE_HARD_TIMEOUT_MS,
+  type SeenAt,
   TimeoutError,
   withTimeout,
 } from '../browser.js';
 import { normalizeTrackerUrl } from '../../lib/normalize-url.js';
 import { PUBLIC_ONLY, type EgressPolicy } from '../../net/egress.js';
 import { parsePrice } from '../extractor.js';
+import { ScrapeError } from '../retry.js';
 import { extractProductPicture, type PagePicture } from './product-picture.js';
 import { extractProductMarkupTitle } from './product-title.js';
 import { logger } from '../../logger.js';
@@ -52,6 +54,7 @@ export async function extractWithCssSelector(
   url: string,
   selector: string,
   policy: EgressPolicy = PUBLIC_ONLY,
+  seenAt?: SeenAt,
 ): Promise<SelectorReading | null> {
   // A page load like any other: known Shopify stores wait their turn in the
   // shared pool and aren't loaded while it backs off (throws).
@@ -66,9 +69,10 @@ export async function extractWithCssSelector(
     // after domcontentloaded could otherwise hang page.$, textContent() or
     // content(), and with them the check (the scheduler sets no limit).
     const deadline = Date.now() + SCRAPE_HARD_TIMEOUT_MS;
-    return await withTimeout(readWithSelector(context, url, selector, deadline, read), SCRAPE_HARD_TIMEOUT_MS, 'CSS selector page read');
+    return await withTimeout(readWithSelector(context, url, selector, deadline, read, seenAt), SCRAPE_HARD_TIMEOUT_MS, 'CSS selector page read');
   } catch (err) {
     if (err instanceof ShopifyThrottledError) throw err; // deferral, not a selector miss
+    if (err instanceof ScrapeError && err.kind === 'left_shop') throw err; // nor is a page at another shop
     if (err instanceof TimeoutError) {
       hardTimedOut = true;
       read.over = true;
@@ -99,6 +103,7 @@ async function readWithSelector(
   deadline: number,
   // Over once the caller has given up on this read (its hard limit).
   read: { over: boolean },
+  seenAt: SeenAt | undefined,
 ): Promise<SelectorReading | null> {
   const page = await context.newPage();
 
@@ -111,16 +116,19 @@ async function readWithSelector(
   });
 
   const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  seenAt?.(response?.url() ?? url);
   if (response) noteShopifyPageResponse(url, response.status(), response.headers());
   await page.waitForTimeout(2000);
   // Where the load landed, read before the selector runs, so a navigation
   // at any later point shows up as a change.
   const loadedAt = page.url();
+  seenAt?.(loadedAt);
 
   const element = await page.$(selector);
   if (!element) return null;
 
   const text = await element.textContent();
+  seenAt?.(page.url());
   if (!text) return null;
 
   const price = parsePrice(text);

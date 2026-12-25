@@ -15,6 +15,10 @@ import { EgressBlockedError, NOT_ALLOWED } from '../net/egress.js';
  *                 other 4xx, browser crashes)
  *   not_allowed   the page (or a redirect from it) is at an address this
  *                 user may not reach (net/egress.ts). Since v29.
+ *   left_shop     the link another app sent led to another shop, so nothing
+ *                 was read. Stored as no_price with its own message, which
+ *                 failureKindOf tells apart: the pages of an older build
+ *                 have no words for it.
  *   internal      our own fault (a bug, the database), nothing to do with
  *                 the page. Since v29.
  */
@@ -26,6 +30,7 @@ export const FAILURE_KINDS = [
   'timeout',
   'network',
   'not_allowed',
+  'left_shop',
   'internal',
 ] as const;
 
@@ -47,6 +52,7 @@ const PLAIN_MESSAGES: Record<FailureKind, string> = {
   network: "Couldn't load this page right now. Try again later.",
   no_price: "Couldn't find a price on this page.",
   not_allowed: NOT_ALLOWED,
+  left_shop: 'That link left the shop.',
   internal: 'Something went wrong checking this page. Try again later.',
 };
 
@@ -65,6 +71,7 @@ const PROBLEM_MESSAGES: Record<FailureKind | 'unknown', string> = {
   captcha: "This store doesn't let us read its prices. Try the same product at another store.",
   no_price: "We can't find a price on this page. Check that the link opens the product.",
   not_allowed: "We can't check this address. Add the product's page at a store instead.",
+  left_shop: "This link led to another shop, so we didn't read it.",
   timeout: "We couldn't load this page.",
   network: "We couldn't load this page.",
   internal: 'Something went wrong on our side.',
@@ -87,6 +94,7 @@ const ALERT_WHEN: Record<FailureKind, string> = {
   captcha: '',
   no_price: " We'll look again in a day.",
   not_allowed: '',
+  left_shop: " We'll look again in a day.",
   timeout: TRY_AGAIN,
   network: TRY_AGAIN,
   internal: TRY_AGAIN,
@@ -103,7 +111,7 @@ export function problemAlertText(kind: FailureKind): string {
  * or says nothing the user can act on, so the plain message loses nothing.
  */
 const PLAIN_STORED_KINDS: ReadonlySet<FailureKind> = new Set([
-  'blocked', 'captcha', 'listing_gone', 'not_allowed', 'internal',
+  'blocked', 'captcha', 'listing_gone', 'not_allowed', 'left_shop', 'internal',
 ]);
 
 /**
@@ -116,6 +124,16 @@ const PLAIN_STORED_KINDS: ReadonlySet<FailureKind> = new Set([
 export function storedFailureMessage(kind: FailureKind, err: unknown): string {
   if (PLAIN_STORED_KINDS.has(kind) || !(err instanceof ScrapeError)) return plainFailureMessage(kind);
   return err.message;
+}
+
+/** The failure_kind to store with it (left_shop, above). */
+export const storedFailureKind = (kind: FailureKind): FailureKind => (kind === 'left_shop' ? 'no_price' : kind);
+
+/** Why a store's last check failed; 'unknown' for a failure from before kinds were kept. */
+export function failureKindOf(store: { status: string; failure_kind: FailureKind | null; last_error: string | null }): FailureKind | 'unknown' {
+  if (store.status === 'blocked') return 'blocked';
+  if (store.failure_kind === 'no_price' && store.last_error === PLAIN_MESSAGES.left_shop) return 'left_shop';
+  return store.failure_kind ?? 'unknown';
 }
 
 export function failureKindForHttpStatus(status: number): FailureKind {

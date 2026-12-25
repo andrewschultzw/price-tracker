@@ -23,14 +23,15 @@ describe('gatherDigestData: needs-attention detail', () => {
     ['no_price', "We can't find a price on this page. Check that the link opens the product."],
     ['timeout', "We couldn't load this page."],
     [null, "We can't check this page."],
-  ])('says in plain words what happened (%s), never the raw error', (kind, words) => {
+    ['no_price', "This link led to another shop, so we didn't read it.", 'That link left the shop.'],
+  ])('says in plain words what happened (%s), never the raw error', (kind, words, error = 'raw detail') => {
     const userId = Number(getDb().prepare(
       `INSERT INTO users (email, password_hash, display_name, role, is_active)
        VALUES ('d@example.com', 'h', 'D', 'user', 1)`,
     ).run().lastInsertRowid);
     const tracker = createTracker({ name: 'Log splitter', url: 'https://shop.example/products/acme', user_id: userId });
-    getDb().prepare(`UPDATE tracker_urls SET status = 'dormant', last_error = 'raw detail', consecutive_failures = 3, failure_kind = ?,
-      last_checked_at = '2026-01-01 14:00:00' WHERE tracker_id = ?`).run(kind, tracker.id);
+    getDb().prepare(`UPDATE tracker_urls SET status = 'dormant', last_error = ?, consecutive_failures = 3, failure_kind = ?,
+      last_checked_at = '2026-01-01 14:00:00' WHERE tracker_id = ?`).run(error, kind, tracker.id);
     refreshTrackerAggregates(tracker.id);
 
     const data = gatherDigestData(userId, Date.UTC(2026, 0, 2, 15, 0));

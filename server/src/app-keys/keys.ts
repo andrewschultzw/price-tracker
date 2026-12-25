@@ -100,6 +100,26 @@ export function findWorkingAppKey(presented: string, now: number = Date.now()): 
   return { id: row.id, userId: row.user_id };
 }
 
+/** Whether a key that was let in still works: asked again after something was waited for. */
+export function appKeyWorks(id: number, now: number = Date.now()): boolean {
+  const row = getDb().prepare(`
+    SELECT k.user_id, u.must_change_password FROM app_keys k JOIN users u ON u.id = k.user_id
+     WHERE k.id = ? AND k.revoked_at IS NULL AND k.expires_at > ?
+  `).get(id, new Date(now).toISOString()) as { user_id: number; must_change_password: number } | undefined;
+  return !!row && !row.must_change_password && ownerCheckHold(row.user_id) === null;
+}
+
+/** When a key stops working. */
+export function appKeyEnds(id: number): string {
+  return getDb().prepare('SELECT expires_at FROM app_keys WHERE id = ?').pluck().get(id) as string;
+}
+
+/** The name its owner gave the key that added this item, for the owner alone. */
+export function addedBy(item: { app_key_id?: number | null }): string | null {
+  if (item.app_key_id == null) return null;
+  return (getDb().prepare('SELECT name FROM app_keys WHERE id = ?').pluck().get(item.app_key_id) as string | undefined) ?? null;
+}
+
 /** Note a key's use, at most once a minute. */
 export function touchAppKey(id: number, now: number = Date.now()): void {
   getDb().prepare('UPDATE app_keys SET last_used_at = ? WHERE id = ? AND (last_used_at IS NULL OR last_used_at <= ?)')

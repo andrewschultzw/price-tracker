@@ -3,7 +3,9 @@ import {
   createTracker, getTrackerById, getTrackerUrlsForTracker, ownerCheckHold,
 } from '../db/queries.js';
 import { currencyFor } from '../lib/currency.js';
-import { canonicalSellerUrl, normalizeTrackerUrl } from '../lib/normalize-url.js';
+import { noteAskedFor } from '../db/app-adds.js';
+import { itemWith, pageKey } from '../db/same-item.js';
+import { canonicalSellerUrl } from '../lib/normalize-url.js';
 import { newItemName, usableScrapedTitle } from '../lib/placeholder-name.js';
 import { sleep } from '../lib/sleep.js';
 import { logger } from '../logger.js';
@@ -161,7 +163,7 @@ export function startGo(userId: number, key: string, links: string[], now: numbe
     const page = pageKey(url);
     if (seen.has(page)) return { link, state: 'twice' };
     seen.add(page);
-    const mine = itemWith(userId, [url]);
+    const mine = theirs(userId, [url]);
     if (mine) return { link, state: 'there', ...mine };
     if (boxReadsUrl(url, role)) {
       if (slowLeft <= 0) return { link, state: 'slow_limit' };
@@ -308,7 +310,7 @@ async function addLine(go: Go, line: Line): Promise<void> {
   const { userId } = go;
   if (!mayAdd(userId)) return end(go, 'account');
   const url = canonicalSellerUrl(line.link);
-  const already = itemWith(userId, [url]);
+  const already = theirs(userId, [url]);
   if (already) return void Object.assign(line, { state: 'there', ...already });
 
   const role = roleOf(userId);
@@ -350,7 +352,7 @@ async function addLine(go: Go, line: Line): Promise<void> {
     return end(go, 'account');
   }
   const landed = 'price' in read ? read.readOnUrl || read.finalUrl : read.finalUrl;
-  const meanwhile = itemWith(userId, [url, landed]) ?? itemLedTo(go, landed);
+  const meanwhile = theirs(userId, [url, landed]) ?? itemLedTo(go, landed);
   if (meanwhile) return void Object.assign(line, { state: 'there', ...meanwhile });
 
   const item = createTracker({ user_id: userId, name, url, condition: 'new' });
@@ -397,20 +399,11 @@ function roleOf(userId: number): string | undefined {
   return getDb().prepare('SELECT role FROM users WHERE id = ?').pluck().get(userId) as string | undefined;
 }
 
-/** What makes two links the same page. */
-const pageKey = (url: string): string => normalizeTrackerUrl(url) ?? url;
-
-/** This user's item that has one of these pages, as its link or where a store of it leads. */
-function itemWith(userId: number, urls: string[]): { tracker_id: number; name: string } | null {
-  const row = getDb().prepare(`
-    SELECT t.id AS tracker_id, t.name FROM trackers t
-    WHERE t.user_id = @userId AND (
-      t.normalized_url IN (SELECT value FROM json_each(@pages)) OR t.url IN (SELECT value FROM json_each(@pages))
-      OR EXISTS (SELECT 1 FROM tracker_urls s WHERE s.tracker_id = t.id
-        AND (s.page_key IN (SELECT value FROM json_each(@pages)) OR s.url IN (SELECT value FROM json_each(@pages)))))
-    ORDER BY t.id LIMIT 1
-  `).get({ userId, pages: JSON.stringify([...new Set(urls.flatMap(u => [u, pageKey(u)]))]) });
-  return (row as { tracker_id: number; name: string } | undefined) ?? null;
+/** The item they have already. If another app added it, they have now asked for it themselves. */
+function theirs(userId: number, urls: string[]): { tracker_id: number; name: string } | null {
+  const item = itemWith(userId, urls);
+  if (item) noteAskedFor(item.tracker_id);
+  return item;
 }
 
 /** The item another link of this go became, if that led to the same page and is still there. */

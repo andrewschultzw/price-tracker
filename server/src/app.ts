@@ -17,6 +17,7 @@ import manyLinksRoutes from './routes/many-links.js';
 import priceRoutes from './routes/prices.js';
 import settingsRoutes from './routes/settings.js';
 import apiTokenRoutes from './routes/api-tokens.js';
+import { mountAppItems } from './routes/app-items.js';
 import { mountAppKeys } from './routes/app-keys.js';
 import inviteRoutes from './routes/invites.js';
 import releaseRoutes from './routes/releases.js';
@@ -87,6 +88,9 @@ export function createApp(): express.Express {
   // routes also come before the app-wide parser and raise the limit on their
   // submit route only (routes/feedback.ts).
   mountFeedback(app);
+  // Another app's items: X-App-Key only, its own chain, which checks the key
+  // before it reads a body. It never sets req.user.
+  mountAppItems(app);
   app.use(express.json());
   // The feedback agent's API: X-Agent-Key only, its own chain. Not behind the
   // API-key or cookie middleware (those are mounted per path below, none on

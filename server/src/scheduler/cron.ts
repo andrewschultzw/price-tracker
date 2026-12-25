@@ -1,6 +1,6 @@
 import cron from 'node-cron';
 import PQueue from 'p-queue';
-import { normalizeTrackerUrl } from '../lib/normalize-url.js';
+import { normalizeTrackerUrl, isShortLinkUrl } from '../lib/normalize-url.js';
 import {
   getDueTrackerUrls,
   getTrackerUrlById,
@@ -38,6 +38,9 @@ import { FAILED_BY_HAND_NOTE, storeCounts } from '../db/counting.js';
 import { extractPrice } from '../scraper/extractor.js';
 import { noteLoad } from '../scraper/store-gap.js';
 import { adoptScrapedTitle } from '../db/tracker-title.js';
+import { foreignTarget, hasSentLink, setFirstTarget } from '../db/app-adds.js';
+import { getDb } from '../db/connection.js';
+import { isPrivateItem } from '../db/private-items.js';
 import { isStoresPage } from '../db/pictures.js';
 import { offerPicture } from '../pictures/queue.js';
 import type { ScrapeOutcome } from '../scraper/extractor.js';
@@ -50,7 +53,7 @@ import {
   shopifyPoolSettings,
   ShopifyThrottledError,
 } from '../scraper/shopify-pool.js';
-import { classifyFailure, storedFailureMessage, problemAlertText, type FailureKind } from '../scraper/failure-kind.js';
+import { classifyFailure, storedFailureKind, storedFailureMessage, problemAlertText, type FailureKind } from '../scraper/failure-kind.js';
 import { RETAILER_BLOCKED_ERROR_MESSAGE } from '../scraper/blocked-retailers.js';
 import {
   isPlausibilityGuardSuspicious,
@@ -463,6 +466,9 @@ async function firePriceAlertsForOwner(
     aiCommentary = null;
   }
 
+  // Deleted while the lines above were written: nobody is told of it any more.
+  if (wasDeleted(seller)) return [];
+
   // One line for every reason. If a newer rule leads, a target that isn't
   // reached stays out of what a person reads (the webhook still names it).
   const why = combineReasons(low, newer.news);
@@ -612,6 +618,13 @@ function takePicture(seller: TrackerUrl, address: string, pageKey: string | null
   }
 }
 
+/** The item, or this store of it, was deleted while something was waited for: nothing is left to record or to tell. */
+function wasDeleted(seller: TrackerUrl): boolean {
+  if (getTrackerUrlById(seller.id)) return false;
+  logger.info({ trackerId: seller.tracker_id, trackerUrlId: seller.id }, 'Seller was deleted during its check; nothing recorded');
+  return true;
+}
+
 /**
  * Scrape a single seller (tracker_urls row). This replaces the old
  * per-tracker checkTracker(). After updating the seller's own state, we
@@ -640,8 +653,9 @@ export async function checkTrackerUrl(
   try {
     const seller = getTrackerUrlById(trackerUrlId);
     if (!seller) return;
-    const tracker = getTrackerById(seller.tracker_id);
-    if (!tracker) return;
+    const found = getTrackerById(seller.tracker_id);
+    if (!found) return;
+    let tracker: Tracker = found;
     // The due queries already skip these owners; this covers every other
     // way a check starts (a queued check, recovery, a basket, purchase-arm).
     const hold = ownerCheckHold(tracker.user_id);
@@ -701,7 +715,9 @@ export async function checkTrackerUrl(
           sellerId: seller.id,
           condition: seller.condition,
           policy: policyForItem(tracker),
+          ...(isPrivateItem(tracker) && hasSentLink(seller.id) ? { sameShopOnly: true } : {}),
         });
+      if (wasDeleted(seller)) return undefined;
 
       // Affirmative out-of-stock (phase 4): a HEALTHY state, not a failure.
       // No price row (a cached list price on a dead page is not a price),
@@ -810,6 +826,19 @@ export async function checkTrackerUrl(
           'ai_fallback_currency_mismatch: stored the store\'s currency, not the model\'s',
         );
       }
+      // A target another app sent, in another currency than this price, decides
+      // nothing about this read. And one its owner changed during the load
+      // counts as it is now: the old one may have been such a target. Nor is it
+      // the limit of a purchase, which is read again when one is armed.
+      let foreign: ReturnType<typeof foreignTarget> = null;
+      if (isPrivateItem(tracker)) {
+        foreign = foreignTarget(tracker.id, seller.id, { currency, placed: pageKey !== '', short: isShortLinkUrl(seller.url) });
+        tracker = { ...tracker, threshold_price: foreign ? null : getTrackerById(tracker.id)?.threshold_price ?? null };
+        if (foreign) {
+          tracker.buy_armed = 0;
+          logger.info({ trackerId: tracker.id, trackerUrlId: seller.id, currency, foreign }, 'The target another app sent is not in this currency');
+        }
+      }
       // What decides the alerts is read now, not before the page load: the
       // user may have changed the setting or a label meanwhile. A label
       // changed meanwhile makes this the old label's offer: nothing is sent
@@ -853,7 +882,7 @@ export async function checkTrackerUrl(
       let quietNow = quiet;
       if (quiet !== null && !relabelledMeanwhile) {
         quietNow = firstSinceRelabel || otherOfferBefore ? result.price : quietAfter(quiet, result.price, {
-          target: nowTracker.threshold_price,
+          target: foreign ? null : nowTracker.threshold_price,
           restocked: counts && seller.availability === 'out_of_stock',
           priorPrices: getRecentSuccessfulPricesForSeller(seller.id, PLAUSIBILITY_GUARD_MEDIAN_WINDOW - 1),
           confirming: confirms,
@@ -865,7 +894,18 @@ export async function checkTrackerUrl(
       if (alreadySeen) {
         logger.info({ trackerId: tracker.id, trackerUrlId: seller.id, price: result.price, quiet: quietNow }, 'Price already seen when this store started to count; not announced');
       }
-      const reading = addPriceRecord(tracker.id, result.price, currency, seller.id, source, pageKey);
+      const record = () => addPriceRecord(tracker.id, result.price, currency, seller.id, source, pageKey);
+      // The first good read of an item another app added without a target sets
+      // one (db/app-adds.ts), together with the read. The alerts below don't
+      // see it: `tracker` is from before.
+      const reading = !isPrivateItem(tracker) ? record() : getDb().transaction(() => {
+        const row = record();
+        const target = setFirstTarget(tracker.id, seller.id, {
+          price: result.price, currency, byAi: result.strategy === AI_FALLBACK_SOURCE, doubted: held || inDoubt(seller.id, result.price), counts, placed: pageKey !== '',
+        });
+        if (target !== null) logger.info({ trackerId: tracker.id, trackerUrlId: seller.id, target }, 'First target set');
+        return row;
+      })();
 
       // A successfully priced page is an in-stock signal (phase 4). The
       // prior state decides whether this scrape is a restock transition;
@@ -1169,6 +1209,7 @@ export async function checkTrackerUrl(
       }
       return 'read';
     } catch (err) {
+      if (wasDeleted(seller)) return undefined;
       const errorMsg = err instanceof Error ? err.message : String(err);
 
       // The shared Shopify pool is backing off: the check was deferred, not
@@ -1271,7 +1312,7 @@ export async function checkTrackerUrl(
         last_checked_at: new Date().toISOString().replace('T', ' ').slice(0, 19),
         last_error: shownError,
         consecutive_failures: failures,
-        failure_kind: failureKind,
+        failure_kind: storedFailureKind(failureKind),
         status: newStatus,
         ...(backoff ? { dormant_step: backoff.step, next_retry_at: backoff.nextRetryAt } : {}),
       });

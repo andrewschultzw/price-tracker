@@ -9,7 +9,8 @@ import type { TrackerUrlCondition } from './queries.js';
  *
  * A stretch of inactivity starts at a user's last signed-in day
  * (users.last_seen_at, auth/last-seen.ts; a user who has never had one counts
- * from when the account was made). After REMIND_AFTER_DAYS of it, one
+ * from when the account was made), or when another app last added an item for
+ * them if that is later (users.last_add_at, app-keys/adds.ts). After REMIND_AFTER_DAYS of it, one
  * reminder; after PAUSE_AFTER_DAYS, and at least PAUSE_LINK_DAYS after that
  * reminder, the account is paused. A visit starts a new stretch.
  *
@@ -27,7 +28,7 @@ export function sqlTime(now: Date): string {
   return now.toISOString().replace('T', ' ').slice(0, 19);
 }
 
-const SINCE = 'COALESCE(last_seen_at, created_at)';
+const SINCE = "MAX(datetime(COALESCE(last_seen_at, created_at)), COALESCE(datetime(last_add_at), ''))";
 
 /** Who the job may act on: not an admin, not deactivated, not already paused. */
 const ELIGIBLE = `role <> 'admin' AND is_active = 1 AND paused_at IS NULL`;

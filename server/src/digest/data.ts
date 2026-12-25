@@ -139,7 +139,7 @@ function attentionList(trackers: TrackerRow[], nowMs: number): DigestAttention[]
       // Each of several stores can fail for its own reason: the page says which.
       detail: t.stores > 1
         ? "The stores this item's price comes from can't be read right now. Open the item to see why."
-        : problemMessage(t.problem?.kind ?? 'unknown'),
+        : problemMessage(t.problem?.left_shop ? 'left_shop' : t.problem?.kind ?? 'unknown'),
       daysSince: Number.isFinite(checked) ? Math.floor((nowMs - checked) / DAY_MS) : null,
     });
   }

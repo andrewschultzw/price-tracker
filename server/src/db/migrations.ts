@@ -1851,6 +1851,50 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 54,
+    description: 'app_key_adds: what another app added; users.last_add_at',
+    up: () => {
+      // One new, empty table and one empty column; no existing row is written.
+      // An older build ignores both; what it deletes still leaves the lines
+      // as they should be (foreign keys).
+      const db = getDb();
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS app_key_adds (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          app_key_id INTEGER NOT NULL REFERENCES app_keys(id) ON DELETE CASCADE,
+          -- The other app's own name for the add.
+          ref TEXT NOT NULL,
+          -- To tell the same add sent again from another one. NULL: undone before it was added.
+          content_hash TEXT,
+          outcome TEXT NOT NULL CHECK(outcome IN ('added', 'already_there', 'undone', 'never_added')),
+          -- NULL with 'added': its owner deleted the item.
+          tracker_id INTEGER REFERENCES trackers(id) ON DELETE SET NULL,
+          -- The store made with it, or the one its owner put in that one's place (link_changed).
+          store_id INTEGER REFERENCES tracker_urls(id) ON DELETE SET NULL,
+          link_changed INTEGER NOT NULL DEFAULT 0,
+          -- 1 until the first good read sets a target.
+          target_pending INTEGER NOT NULL DEFAULT 0,
+          -- The currency of a target that was sent.
+          target_currency TEXT,
+          -- The target the app itself gave the item, and the hash of the name it did.
+          target_set REAL,
+          target_dropped INTEGER NOT NULL DEFAULT 0,
+          name_hash TEXT,
+          created_at TEXT NOT NULL,
+          undone_at TEXT,
+          UNIQUE(app_key_id, ref)
+        );
+        CREATE INDEX IF NOT EXISTS idx_app_key_adds_tracker ON app_key_adds(tracker_id);
+        CREATE INDEX IF NOT EXISTS idx_app_key_adds_store ON app_key_adds(store_id);
+      `);
+      const users = (db.pragma('table_info(users)') as { name: string }[]).map(c => c.name);
+      if (users.length > 0 && !users.includes('last_add_at')) {
+        // When another app last added an item for them (db/inactivity.ts).
+        db.exec('ALTER TABLE users ADD COLUMN last_add_at TEXT');
+      }
+    },
+  },
 ];
 
 /**

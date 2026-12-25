@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { randomBytes } from 'crypto';
+import dns from 'dns';
 
 // The nightly inactivity job: the 60-day reminder, the 90-day pause, and
 // that it is safe to rerun. Made-up users, stores and prices only.
@@ -41,6 +42,8 @@ const { logger } = await import('../logger.js');
 const { sha256 } = await import('../db/password-resets.js');
 const { runInactivitySweep } = await import('./sweep.js');
 const { sqlTime } = await import('../db/inactivity.js');
+const { createAppKey } = await import('../app-keys/keys.js');
+const { addItem, lookUp, undoItem } = await import('../app-keys/adds.js');
 
 const DAY = 86_400_000;
 const NOW = new Date('2027-03-01T03:00:00Z');
@@ -270,6 +273,46 @@ describe('the 90-day pause', () => {
     getDb().prepare('UPDATE users SET last_seen_at = ? WHERE id = ?').run(sqlTime(later(5)), id);
     await runInactivitySweep(later(30));
     expect(userRow(id).paused_at).toBeNull();
+  });
+
+  it('another app adding an item counts as being here; nothing else it does', async () => {
+    vi.spyOn(dns, 'lookup').mockImplementation(((_h: string, _o: unknown, cb: (...a: unknown[]) => void) => cb(null, [{ address: '203.0.114.10', family: 4 }])) as typeof dns.lookup);
+    const time = (days: number) => later(days).getTime();
+    const user = (email: string) => {
+      const id = addUser(email, 70);
+      const made = createAppKey(id, 'Helper');
+      if (!made.ok) throw new Error('no key');
+      return { id, userId: id, key: { id: made.summary.id, userId: id } };
+    };
+    const lamp = { link: 'https://shop.example/lamp', target: null, currency: null };
+    const adding = user('ada@example.test');
+    const asking = user('bo@example.test');
+    createTracker({ name: 'Lamp', url: lamp.link, user_id: asking.id });
+    await addItem(asking.key, 'send-old1', { ...lamp, link: 'https://shop.example/mug' }, time(-65));
+    await addItem(adding.key, 'send-0001', lamp, time(-1));
+    // Sent again, undone, looked up, there already, refused.
+    await addItem(asking.key, 'send-old1', { ...lamp, link: 'https://shop.example/mug' }, time(-1));
+    expect(lookUp(asking.key, 'send-old1')).toMatchObject({ item: { state: 'added' } });
+    expect(await addItem(asking.key, 'send-0002', lamp, time(-1))).toMatchObject({ item: { state: 'already_there' } });
+    expect(await addItem(asking.key, 'send-0003', { ...lamp, link: 'http://shop.example/x' }, time(-1))).toMatchObject({ refused: 'link_not_allowed' });
+    expect(undoItem(asking.key, 'send-old1', time(-1))).toMatchObject({ item: { state: 'undone' } });
+
+    expect(await runInactivitySweep(NOW)).toEqual({ reminded: 1, paused: 0, failed: 0 });
+    expect(mails().map(m => m.to)).toEqual(['bo@example.test']);
+    expect((await runInactivitySweep(later(30))).paused).toBe(1);
+    expect([userRow(adding.id).paused_at, userRow(asking.id).paused_at]).toEqual([null, sqlTime(later(30))]);
+    // The day of the last sign-in stays what it is.
+    expect(getDb().prepare('SELECT last_seen_at FROM users WHERE id = ?').pluck().get(adding.id)).toBe(at(70));
+    // The add starts a stretch like any visit: a reminder, then a pause.
+    expect(await runInactivitySweep(later(60))).toMatchObject({ reminded: 1, paused: 0 });
+    // One more add after the reminder: no pause.
+    await addItem(adding.key, 'send-0009', { ...lamp, link: 'https://shop.example/desk' }, time(80));
+    expect((await runInactivitySweep(later(90))).paused).toBe(0);
+    expect((await runInactivitySweep(later(140))).reminded).toBe(1);
+    expect((await runInactivitySweep(later(170))).paused).toBe(1);
+    // A paused account's key doesn't work, so an add can't wake it.
+    expect(await addItem(adding.key, 'send-0010', { ...lamp, link: 'https://shop.example/pen' }, time(171))).toEqual({ refused: 'key' });
+    expect(userRow(adding.id).paused_at).toBe(sqlTime(later(170)));
   });
 
   it('pauses even if the paused email fails, and says so in the log', async () => {

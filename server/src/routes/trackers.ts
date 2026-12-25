@@ -50,12 +50,15 @@ const router = Router();
 
 const CONDITION_VALUES = ['new', 'warehouse', 'refurb', 'open_box'] as const;
 
+/** A target, wherever one comes from. */
+export const targetPrice = z.number().positive();
+
 const createSchema = z.object({
   name: textOf(1, 200),
   // Trimmed so the stored URL is the page the tracker checks (and the page
   // its preview read; see takePreview below).
   url: z.string().trim().url(),
-  threshold_price: z.number().positive().nullable().optional(),
+  threshold_price: targetPrice.nullable().optional(),
   check_interval_minutes: z.number().int().min(5).optional(),
   css_selector: z.string().nullable().optional(),
   // The primary seller's condition, set before its first observation (which
@@ -63,11 +66,11 @@ const createSchema = z.object({
   condition: z.enum(CONDITION_VALUES).optional(),
 });
 
-const updateSchema = z
+export const updateSchema = z
   .object({
     name: textOf(1, 200).optional(),
     // No url: the route refuses it (PUT_URL_REFUSED).
-    threshold_price: z.number().positive().nullable().optional(),
+    threshold_price: targetPrice.nullable().optional(),
     check_interval_minutes: z.number().int().min(5).optional(),
     css_selector: z.string().nullable().optional(),
     status: z.enum(['active', 'paused']).optional(),
@@ -134,6 +137,13 @@ async function urlRefused(
     res.status(400).json({ error: NOT_ALLOWED });
     return true;
   }
+}
+
+/** The item was deleted while the request waited for something. Sends the 404 and returns true. */
+function goneMeanwhile(res: Response, tracker: Tracker): boolean {
+  if (getTrackerById(tracker.id)) return false;
+  res.status(404).json({ error: 'Tracker not found' });
+  return true;
 }
 
 /** An item's stores as its owner sees them: what is wrong with each, and affiliate links. */
@@ -474,6 +484,7 @@ router.post('/:id/urls', asyncRoute(async (req: Request, res: Response) => {
     return;
   }
   if (await urlRefused(req, res, parsed.data.url, policyForItem(tracker))) return;
+  if (goneMeanwhile(res, tracker)) return;
   const newSeller = addTrackerUrl(tracker.id, parsed.data.url, parsed.data.condition);
 
   // Scrape immediately so the user sees a price right away instead of
@@ -658,6 +669,7 @@ async function linkRequest(req: Request, res: Response, link: z.infer<typeof lin
     return null;
   }
   if (await urlRefused(req, res, link.url, policyForItem(tracker))) return null;
+  if (goneMeanwhile(res, tracker)) return null;
   const trackerUrlId = Number(req.params.urlId);
   const url = canonicalSellerUrl(link.url);
   const box = !isPrivateItem(tracker) && boxReadsUrl(url, req.user?.role);
@@ -679,9 +691,11 @@ async function linkRequest(req: Request, res: Response, link: z.infer<typeof lin
 async function readNewLink(req: Request, res: Response, link: LinkRequest): Promise<ScrapeOutcome | null> {
   noteLoad(link.url);
   try {
-    return await extractPrice(link.url, link.selector, { condition: link.condition, policy: policyForItem(link.tracker) });
+    const read = await extractPrice(link.url, link.selector, { condition: link.condition, policy: policyForItem(link.tracker) });
+    return goneMeanwhile(res, link.tracker) ? null : read;
   } catch (err) {
     forgetLinkCheck(link);
+    if (goneMeanwhile(res, link.tracker)) return null;
     sendUnread(req, res, link.url, err, 'Could not read a new link');
     return null;
   }

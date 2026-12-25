@@ -93,7 +93,7 @@ describe('a user manages their app keys', () => {
     for (let i = 0; i < MAX_ACTIVE_APP_KEYS; i++) ids.push((await make(ANN)).body.id);
     const full = await make(ANN);
     expect(full.status).toBe(409);
-    expect(full.body.error).toBe('You can have 3 app keys. Revoke one first.');
+    expect(full.body.error).toBe('You can have 3 app keys. Remove one first.');
     expect((await make(BEN)).status).toBe(201);
     await request(app).post(`${PATH}/${ids[0]}/revoke`).set('Cookie', cookie(ANN));
     expect((await make(ANN)).status).toBe(201);

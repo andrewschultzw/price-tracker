@@ -4,6 +4,7 @@ import { Save, Send, CheckCircle, XCircle, MessageSquare, Bell, Webhook, Mail, U
 import { getSettings, updateSettings, testWebhook, testNtfy, testGenericWebhook, testEmail } from '../api'
 import useTitle from '../useTitle'
 import { WebPushSettings } from '../components/WebPushSettings'
+import { AppKeysCard } from '../components/AppKeysCard'
 import { ConnectedAppsCard } from '../components/ConnectedAppsCard'
 import { PasswordCard } from '../components/PasswordCard'
 import { InvitesCard } from '../components/InvitesCard'
@@ -385,6 +386,10 @@ export default function SettingsPage() {
 
       <div className="mt-4">
         <ConnectedAppsCard />
+      </div>
+
+      <div className="mt-4">
+        <AppKeysCard />
       </div>
 
       <div className="mt-4">

@@ -2,6 +2,8 @@ import { getDb } from './connection.js';
 import { isPlaceholderName, usableScrapedTitle } from '../lib/placeholder-name.js';
 import { titledSlug } from '../lib/public-name.js';
 import { logger } from '../logger.js';
+import { noteGivenName } from './app-adds.js';
+import { quietName } from '../lib/quiet-name.js';
 import { isPrivateItemId } from './private-items.js';
 import { slugRedirectKey } from '../crypto/settings-crypto.js';
 
@@ -25,7 +27,8 @@ import { slugRedirectKey } from '../crypto/settings-crypto.js';
  *   so a rename that lands between the read and the write wins. A name the
  *   user typed is theirs and is never touched.
  * - A private item's scrape names only the item, never a page
- *   (db/private-items.ts).
+ *   (db/private-items.ts), and without mentions or markup: its link may be
+ *   anyone's, and the name goes into alerts (lib/quiet-name.ts).
  * Returns what changed, for the caller's log and for tests.
  */
 export function adoptScrapedTitle(
@@ -40,15 +43,18 @@ export function adoptScrapedTitle(
   const db = getDb();
   return db.transaction(() => {
     let renamedTracker = false;
-    if (isPlaceholderName(tracker.name)) {
+    const isPrivate = isPrivateItemId(tracker.id);
+    const name = isPrivate ? usableScrapedTitle(quietName(title)) : title;
+    if (name && isPlaceholderName(tracker.name)) {
       renamedTracker = db.prepare(
         `UPDATE trackers SET name = ?, updated_at = datetime('now') WHERE id = ? AND name = ?`,
-      ).run(title, tracker.id, tracker.name).changes > 0;
+      ).run(name, tracker.id, tracker.name).changes > 0;
+      if (renamedTracker && isPrivate) noteGivenName(tracker.id, name);
     }
 
     let titledPages = 0;
     let renamedSlugs = 0;
-    if (pageKey && !isPrivateItemId(tracker.id)) {
+    if (pageKey && !isPrivate) {
       const pages = db.prepare(
         `SELECT slug, normalized_url, product_title FROM public_product_slugs WHERE normalized_url = ?`,
       ).all(pageKey) as Array<{ slug: string; normalized_url: string; product_title: string | null }>;
