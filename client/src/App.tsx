@@ -58,6 +58,7 @@ const Projects = lazy(() => import('./pages/Projects'))
 const ProjectDetail = lazy(() => import('./pages/ProjectDetail'))
 const Purchased = lazy(() => import('./pages/Purchased'))
 const Savings = lazy(() => import('./pages/Savings'))
+const Wishlist = lazy(() => import('./pages/Wishlist'))
 const Buy = lazy(() => import('./pages/Buy'))
 const MyFeedback = lazy(() => import('./pages/MyFeedback'))
 
@@ -92,6 +93,8 @@ function App() {
             <Route path="/reset-password" element={<ResetPassword />} />
             <Route path="/pause-account" element={<PauseAccount />} />
             <Route path="/wishlist/:token" element={<WishlistPublic />} />
+            {/* /wishlist/ with nothing after it: the owner's own page, in the shell. */}
+            <Route path="/wishlist" element={<Navigate to="/wishlist" replace />} />
             {/* Such as /loginn: the prefixes above match more than these pages. */}
             <Route path="*" element={<NotFound />} />
           </Routes>
@@ -131,6 +134,7 @@ function App() {
             <Route path="/notifications" element={<ProtectedRoute><Notifications /></ProtectedRoute>} />
             <Route path="/projects" element={<ProtectedRoute><Projects /></ProtectedRoute>} />
             <Route path="/projects/:id" element={<ProtectedRoute><ProjectDetail /></ProtectedRoute>} />
+            <Route path="/wishlist" element={<ProtectedRoute><Wishlist /></ProtectedRoute>} />
             <Route path="/purchased" element={<ProtectedRoute><Purchased /></ProtectedRoute>} />
             <Route path="/savings" element={<ProtectedRoute><Savings /></ProtectedRoute>} />
             <Route path="/buy/:token" element={<ProtectedRoute><Buy /></ProtectedRoute>} />

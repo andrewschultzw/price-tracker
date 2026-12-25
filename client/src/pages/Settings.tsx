@@ -118,6 +118,8 @@ export default function SettingsPage() {
   const [shareInDealFeed, setShareInDealFeed] = useState(false)
   const [savingCommunity, setSavingCommunity] = useState(false)
   const [savedCommunity, setSavedCommunity] = useState(false)
+  // The wishlist card asks again after each save: the display name is also what guests see until a wishlist name is saved.
+  const [communitySaves, setCommunitySaves] = useState(0)
   const [savingKey, setSavingKey] = useState<ChannelKey | null>(null)
   const [savedKey, setSavedKey] = useState<ChannelKey | null>(null)
   const [testingKey, setTestingKey] = useState<ChannelKey | null>(null)
@@ -212,6 +214,7 @@ export default function SettingsPage() {
       showSaveError('community', err)
     } finally {
       setSavingCommunity(false)
+      setCommunitySaves(n => n + 1)
     }
   }
 
@@ -389,7 +392,7 @@ export default function SettingsPage() {
       </div>
 
       <div className="mt-4">
-        <WishlistCard />
+        <WishlistCard reloadOn={communitySaves} />
       </div>
 
       {loaded && <div className="bg-surface border border-border rounded-xl p-4 sm:p-6 mt-4">

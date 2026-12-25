@@ -748,9 +748,16 @@ export async function getPublicProduct(slug: string): Promise<PublicProduct> {
 
 // === Wishlist / gift mode ===
 
+export interface OwnerWishlistItem extends Tracker {
+  /** Every store that counts is known to have none. */
+  out_of_stock?: boolean;
+}
+
 export interface OwnerWishlist {
-  items: Tracker[];
+  items: OwnerWishlistItem[];
   count: number;
+  /** The name guests see; '' is none. */
+  guest_name?: string;
 }
 
 export interface PublicWishlistItem {
@@ -767,6 +774,8 @@ export interface PublicWishlistItem {
   price_condition?: TrackerUrlCondition | null;
   /** No new store has it now; last_price is then null. */
   no_new_price?: boolean;
+  /** Every store that counts is known to have none. */
+  out_of_stock?: boolean;
   /** The store's currency, from where the link led (older servers: absent). */
   currency?: string;
 }

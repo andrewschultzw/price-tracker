@@ -91,6 +91,34 @@ describe('GET /api/settings/alert-choices', () => {
   });
 });
 
+describe('PUT /api/settings wishlist_name', () => {
+  it.each([
+    ['  Dana  &  Sam ', 'Dana & Sam'],
+    ['<b>Dana</b>', '<b>Dana</b>'], // plain text: shown as typed, never as markup
+    ['Dana\r\nSam\u0000', 'Dana Sam'],
+    ['Dana\u202Emas', 'Danamas'],
+    ['\u200B \u2060', ''],
+    ['\u3164', ''], // letters and a symbol that look like nothing
+    ['\u115F\u1160 \uFFA0', ''],
+    ['\u2800', ''],
+    ['Dana\u{E0041}\u{E0042}', 'Dana'], // hidden text
+    ['\u{1F469}\u200D\u{1F467} Dana', '\u{1F469}\u200D\u{1F467} Dana'], // one emoji, held together by a joiner
+    ['', ''],
+    ['x'.repeat(60), 'x'.repeat(60)],
+  ])('keeps %j as %j', async (typed, kept) => {
+    const res = await put({ wishlist_name: typed });
+    expect([res.status, res.body.wishlist_name]).toEqual([200, kept]);
+  });
+
+  it('refuses a longer one, and then saves nothing of what came with it', async () => {
+    await put({ wishlist_name: 'Dana' });
+    const res = await put({ share_display_name: 'true', wishlist_name: 'x'.repeat(61) });
+    expect([res.status, res.body.error]).toEqual([400, 'The name can be at most 60 characters.']);
+    expect(getSetting('wishlist_name', userId)).toBe('Dana');
+    expect(getSetting('share_display_name', userId)).toBeUndefined();
+  });
+});
+
 describe('PUT /api/settings alert_card_answered', () => {
   it('is kept, for this user only, and takes nothing but true', async () => {
     expect((await put({ alert_card_answered: 'maybe' })).status).toBe(400);

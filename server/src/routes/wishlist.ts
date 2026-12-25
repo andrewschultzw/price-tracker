@@ -5,9 +5,11 @@ import {
   rotateWishlistShareToken,
   getOwnerWishlist,
   setTrackerWishlistFlag,
+  wishlistGuestName,
 } from '../db/queries.js';
 import { withAdvice } from '../db/advice.js';
-import { withPriceSource } from '../db/counting.js';
+import { knownSoldOut, withPriceSource } from '../db/counting.js';
+import { getUserById } from '../db/user-queries.js';
 import { logger } from '../logger.js';
 
 /**
@@ -41,8 +43,11 @@ router.post('/share-token', (req: Request, res: Response) => {
 router.get('/me', (req: Request, res: Response) => {
   // The query already excludes claim columns. This response intentionally
   // does NOT join wishlist_claims — the owner stays surprise-blind.
-  const items = withPriceSource(withAdvice(getOwnerWishlist(req.user!.userId)));
-  res.json({ items, count: items.length });
+  const owner = getUserById(req.user!.userId)!;
+  const rows = withPriceSource(withAdvice(getOwnerWishlist(owner.id)));
+  const soldOut = knownSoldOut(rows.map(r => r.id));
+  const items = rows.map(r => ({ ...r, out_of_stock: soldOut.has(r.id) }));
+  res.json({ items, count: items.length, guest_name: wishlistGuestName(owner) });
 });
 
 const patchSchema = z.object({

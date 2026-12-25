@@ -12,7 +12,7 @@ import {
   refreshTrackerAggregates, searchTrackersByName, setTrackerWishlistFlag, updateTrackerUrl, type TrackerUrlCondition,
 } from './queries.js';
 import { setCountAllConditions } from './condition-changes.js';
-import { readingCountsSql } from './counting.js';
+import { FAILED_BY_HAND_NOTE, knownSoldOut, readingCountsSql } from './counting.js';
 import { trackersForReminder } from './inactivity.js';
 import { trackerLine } from '../inactivity/emails.js';
 import { evaluateBasket } from '../projects/basket.js';
@@ -192,6 +192,73 @@ describe('an item with no new price: said as such, never $0, never the refurbish
     expect(searchTrackersByName(userId, 'lamp')).toEqual([expect.objectContaining({ price_gap: 'no_new_price' })]);
     setCountAllConditions(id, true);
     expect(searchTrackersByName(userId, 'lamp')).toEqual([expect.objectContaining({ price_gap: null, price_condition: 'refurb' })]);
+  });
+
+  it('"out of stock" on the wishlist only when every store that counts is known to be out', async () => {
+    const { id, store, refurb } = lamp(249);
+    setTrackerWishlistFlag(id, userId, true);
+    const token = generateOrGetWishlistShareToken(userId);
+    const said = async () => {
+      const guest = getPublicWishlistByToken(token)!.items[0].out_of_stock;
+      expect((await get('/wishlist/me')).items[0].out_of_stock).toBe(guest); // the owner is told the same
+      return guest;
+    };
+    expect(await said()).toBe(false);
+    const ago = (days: number) => new Date(Date.now() - days * 86400000).toISOString().replace('T', ' ').slice(0, 19);
+    for (const s of [store, refurb]) updateTrackerUrl(s, { last_checked_at: ago(0) });
+    updateTrackerUrl(store, { availability: 'out_of_stock' });
+    expect(await said()).toBe(true); // the refurbished store has it, but doesn't count
+    setCountAllConditions(id, true);
+    expect(await said()).toBe(false);
+    updateTrackerUrl(refurb, { availability: 'unknown' });
+    expect(await said()).toBe(false);
+    updateTrackerUrl(refurb, { availability: 'out_of_stock' });
+    expect(await said()).toBe(true);
+    // Not known any more: a store that can't be read, one given up on, an item that isn't checked.
+    updateTrackerUrl(refurb, { consecutive_failures: 1 });
+    expect(await said()).toBe(false);
+    updateTrackerUrl(refurb, { consecutive_failures: 0, status: 'dormant' });
+    expect(await said()).toBe(false);
+    updateTrackerUrl(refurb, { status: 'active' });
+    expect(await said()).toBe(true);
+    // A failed check by hand leaves only its note.
+    updateTrackerUrl(refurb, { last_error: FAILED_BY_HAND_NOTE });
+    expect(await said()).toBe(false);
+    updateTrackerUrl(refurb, { last_error: null });
+    // Not checked for its interval (six hours) and two days more.
+    updateTrackerUrl(refurb, { last_checked_at: ago(2.2) });
+    expect(await said()).toBe(true);
+    updateTrackerUrl(refurb, { last_checked_at: ago(2.3) });
+    expect(await said()).toBe(false);
+    updateTrackerUrl(refurb, { last_checked_at: null });
+    expect(await said()).toBe(false);
+    updateTrackerUrl(refurb, { last_checked_at: ago(0) });
+    // Handed to the patient browser, which hasn't loaded it since.
+    updateTrackerUrl(refurb, { fetch_via: 'browser_box' });
+    const load = getDb().prepare('INSERT INTO browser_box_loads (job_id, tracker_url_id, host, at_ms) VALUES (1, ?, ?, ?)');
+    expect(await said()).toBe(false);
+    load.run(refurb, 'outlet.example', Date.now() - 2 * 86400000);
+    expect(await said()).toBe(false);
+    updateTrackerUrl(refurb, { last_checked_at: ago(0.1) });
+    load.run(refurb, 'outlet.example', Date.now()); // handed the page, no answer yet
+    expect(await said()).toBe(false);
+    updateTrackerUrl(refurb, { last_checked_at: ago(0) });
+    expect(await said()).toBe(true);
+    // Its owner's checks are paused, or the account is off.
+    const owner = (set: string) => getDb().prepare(`UPDATE users SET ${set} WHERE id = ?`).run(userId);
+    owner("paused_at = '2026-12-01 00:00:00'");
+    expect(await said()).toBe(false);
+    owner('paused_at = NULL, is_active = 0');
+    expect(knownSoldOut([id]).has(id)).toBe(false);
+    owner('is_active = 1');
+    expect(await said()).toBe(true);
+    getDb().prepare("UPDATE trackers SET status = 'paused' WHERE id = ?").run(id);
+    expect(await said()).toBe(false);
+    // No store that counts at all.
+    getDb().prepare("UPDATE trackers SET status = 'active' WHERE id = ?").run(id);
+    setCountAllConditions(id, false);
+    deleteTrackerUrl(store, id);
+    expect(await said()).toBe(false);
   });
 
   it('no store that counts: a guest gets no link to the refurbished one', async () => {

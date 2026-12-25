@@ -14,6 +14,7 @@ import {
   type HttpError,
   type PublicWishlist,
 } from '../api';
+import { wishlistTitle } from '../lib/wishlist-title';
 import { errorText } from '../lib/error-text';
 import { LoadFailed } from '../components/LoadFailed';
 
@@ -234,7 +235,8 @@ export default function WishlistPublic() {
             <BarChart3 className="w-6 h-6 text-primary" />
             Price Tracker
           </Link>
-          {!(state.kind === 'ready' && state.data.own_list) && (
+          {/* Not twice: a sign-in that has ended has its own button below. */}
+          {!(state.kind === 'ready' && state.data.own_list) && !(state.kind === 'error' && state.signInEnded) && (
             <Link to="/login" state={{ from: pathname }} className="text-sm text-primary hover:underline">
               Sign in
             </Link>
@@ -258,16 +260,30 @@ export default function WishlistPublic() {
             </p>
           </div>
         )}
-        {state.kind === 'error' && (
+        {state.kind === 'error' && !state.signInEnded && (
           <LoadFailed what="this wishlist" reason={state.message} onRetry={reload} />
         )}
+        {/* Trying again can't help here: only signing in, or giving the sign-in up. */}
         {state.kind === 'error' && state.signInEnded && (
-          <p className="text-center text-sm text-text-muted">
-            Someone else's list?{' '}
-            <button type="button" onClick={openAsGuest} className="text-primary hover:underline cursor-pointer">
-              Sign out and open it as a guest
-            </button>
-          </p>
+          <div className="flex flex-col items-center justify-center gap-3 min-h-64 text-center px-4 py-8">
+            <div role="alert" className="flex flex-col gap-2">
+              <p className="text-text font-medium">Couldn't load this wishlist.</p>
+              {state.message && <p className="text-sm text-text-muted">{state.message}</p>}
+            </div>
+            <Link
+              to="/login"
+              state={{ from: pathname }}
+              className="px-4 py-2 bg-primary hover:bg-primary-dark text-white rounded-lg text-sm font-medium transition-colors no-underline"
+            >
+              Sign in
+            </Link>
+            <p className="text-sm text-text-muted">
+              Someone else's list?{' '}
+              <button type="button" onClick={openAsGuest} className="text-primary hover:underline cursor-pointer">
+                Sign out and open it as a guest
+              </button>
+            </p>
+          </div>
         )}
         {state.kind === 'ready' && (
           <WishlistView
@@ -296,7 +312,7 @@ function WishlistView({
   onClaim: (trackerId: number) => void;
   onUnclaim: (trackerId: number) => void;
 }) {
-  const title = data.display_name ? `${data.display_name}'s Wishlist` : 'A Wishlist';
+  const title = wishlistTitle(data.display_name);
   return (
     <div className="space-y-6">
       <div>
@@ -335,14 +351,16 @@ function WishlistView({
                   {item.name}
                 </h2>
                 <div className="flex items-baseline gap-3">
-                  {item.no_new_price ? (
-                    <span className="text-base font-bold text-text">{noPriceTitle('no_new_price')}</span>
+                  {item.out_of_stock || item.no_new_price ? (
+                    <span className="text-base font-bold text-text">
+                      {item.out_of_stock ? 'Out of stock' : noPriceTitle('no_new_price')}
+                    </span>
                   ) : (
                     <span className="text-xl font-bold text-text">
                       {formatPrice(item.last_price, item)}
                     </span>
                   )}
-                  {priceLabel(item.price_condition) && (
+                  {!item.out_of_stock && priceLabel(item.price_condition) && (
                     <span className="text-sm text-text-muted">{priceLabel(item.price_condition)}</span>
                   )}
                   {item.ai_verdict_tier && (

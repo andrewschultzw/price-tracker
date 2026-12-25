@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { BarChart3, Plus, Settings as SettingsIcon, Shield, Menu, X, Inbox, Package, TrendingUp, ShoppingBag, MessageSquarePlus } from 'lucide-react'
+import { BarChart3, Gift, Plus, Settings as SettingsIcon, Shield, Menu, X, Inbox, Package, TrendingUp, ShoppingBag, MessageSquarePlus } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import NotificationBell from './NotificationBell'
 import UserMenu from './UserMenu'
@@ -29,11 +29,13 @@ const DRAWER_BASE = 'flex items-center gap-2 pl-3 pr-4 py-2 border-l-2 text-sm n
 const DRAWER_ACTIVE = 'border-primary text-text font-semibold'
 const DRAWER_IDLE = 'border-transparent text-text-muted font-medium hover:text-text hover:bg-surface-hover rounded-r-lg'
 
-function NavItem({ to, label, icon, layout }: {
+function NavItem({ to, label, icon, layout, crowded = false }: {
   to: string
   label: string
   icon: React.ReactNode
   layout: 'bar' | 'drawer'
+  /** A bar that only has room for the icon on a wide screen. */
+  crowded?: boolean
 }) {
   const { pathname } = useLocation()
   const active = isActivePath(pathname, to)
@@ -43,7 +45,7 @@ function NavItem({ to, label, icon, layout }: {
     : (active ? DRAWER_ACTIVE : DRAWER_IDLE)
   return (
     <Link to={to} aria-current={active ? 'page' : undefined} className={`${base} ${state}`}>
-      {icon}
+      {(layout === 'bar' && crowded ? <span className="hidden xl:inline">{icon}</span> : icon)}
       {label}
     </Link>
   )
@@ -129,9 +131,10 @@ export default function SiteHeader() {
 
         {/* Desktop nav */}
         <div className="hidden md:flex items-center gap-2">
-          <NavItem to="/" label="Dashboard" icon={<BarChart3 className="w-4 h-4" />} layout="bar" />
-          <NavItem to="/deals" label="Deals" icon={<TrendingUp className="w-4 h-4" />} layout="bar" />
-          <NavItem to="/projects" label="Projects" icon={<Package className="w-4 h-4" />} layout="bar" />
+          <NavItem to="/" label="Dashboard" icon={<BarChart3 className="w-4 h-4" />} layout="bar" crowded />
+          <NavItem to="/deals" label="Deals" icon={<TrendingUp className="w-4 h-4" />} layout="bar" crowded />
+          <NavItem to="/projects" label="Projects" icon={<Package className="w-4 h-4" />} layout="bar" crowded />
+          <NavItem to="/wishlist" label="Wishlist" icon={<Gift className="w-4 h-4" />} layout="bar" crowded />
           <Link
             to="/add"
             className="flex items-center gap-2 px-4 py-2 ml-2 bg-primary hover:bg-primary-dark text-white rounded-lg text-sm font-medium transition-colors no-underline"
@@ -161,6 +164,7 @@ export default function SiteHeader() {
             <NavItem to="/" label="Dashboard" icon={<BarChart3 className="w-4 h-4" />} layout="drawer" />
             <NavItem to="/deals" label="Deals" icon={<TrendingUp className="w-4 h-4" />} layout="drawer" />
             <NavItem to="/projects" label="Projects" icon={<Package className="w-4 h-4" />} layout="drawer" />
+            <NavItem to="/wishlist" label="Wishlist" icon={<Gift className="w-4 h-4" />} layout="drawer" />
             <Link
               to="/add"
               className="flex items-center justify-center gap-2 px-4 py-2 my-1 bg-primary hover:bg-primary-dark text-white rounded-lg text-sm font-medium transition-colors no-underline"
