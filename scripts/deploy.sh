@@ -5,6 +5,22 @@ TARGET="root@192.168.1.166"
 REMOTE_DIR="/opt/price-tracker"
 PUBLIC_URL="https://prices.schultzsolutions.tech"
 
+# Only with exactly this option: anything else stops here, before the build
+# and before anything leaves this machine.
+if [ "$#" -ne 1 ] || [ "$1" != "--live" ]; then
+  if [ "$#" -gt 0 ]; then
+    echo "Not understood: $*" >&2
+  fi
+  echo "Nothing done. With --live, this script:" >&2
+  echo "  1. builds the server and the client from this folder as it is now" >&2
+  echo "  2. replaces $REMOTE_DIR on $TARGET with this folder" >&2
+  echo "     (keeps its data, .env, .git, .worktrees and node_modules; deletes other files this folder doesn't have)" >&2
+  echo "  3. runs scripts/rebuild.sh there, which restarts the live app" >&2
+  echo "  4. checks that $PUBLIC_URL serves the new build" >&2
+  echo "usage: bash scripts/deploy.sh --live" >&2
+  exit 2
+fi
+
 cd "$(dirname "$0")/.."
 ROOT_DIR="$(pwd)"
 
