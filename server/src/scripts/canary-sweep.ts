@@ -6,10 +6,10 @@
  * any URL that fails or looks like a bot-check intercept. Output HTMLs
  * land in `tmp/canary/<host>-<stamp>.html` (gitignored) for post-mortem.
  *
- * Usage:
- *   npm run canary                 # fetch tracker URLs from prod DB via SSH
+ * Runs only when started directly, and only with one of these:
  *   npm run canary -- --file urls.txt
  *   npm run canary -- --urls https://a.example/x,https://b.example/y
+ *   npm run canary -- --from-server   # the stored links, read over SSH
  *
  * Designed to be re-run on demand — no cron integration. The whole point
  * is to catch strategy drift BEFORE it causes silent data quality issues
@@ -21,6 +21,7 @@ import { chromium, Browser } from 'playwright';
 import { writeFileSync, mkdirSync, readFileSync } from 'fs';
 import { execFileSync } from 'child_process';
 import { resolve } from 'path';
+import { pathToFileURL } from 'url';
 import { extractFromJsonLd } from '../scraper/strategies/jsonld.js';
 import { extractFromMicrodata } from '../scraper/strategies/microdata.js';
 import { extractFromOpenGraph } from '../scraper/strategies/opengraph.js';
@@ -28,6 +29,11 @@ import { extractFromCssPatterns, isAmazonCurrentlyUnavailable } from '../scraper
 import { extractFromRegex } from '../scraper/strategies/regex.js';
 import { isBotCheckPage } from '../scraper/browser.js';
 import { plainTitle } from '../scraper/strategies/page-scan.js';
+
+const USAGE = `usage: npm run canary -- <one of>
+  --file <path>      links from a file, one per line
+  --urls <a>,<b>     links given here
+  --from-server      the stored links, read from the server over SSH`;
 
 const TMP_DIR = resolve(process.cwd(), 'tmp/canary');
 const TIMEOUT_MS = 30000;
@@ -158,8 +164,8 @@ function saveFixture(host: string, kind: string, html: string): string {
   return path;
 }
 
-async function loadUrls(): Promise<string[]> {
-  const argv = process.argv.slice(2);
+/** The links to sweep, or null when the arguments don't say where from. */
+function loadUrls(argv: string[]): string[] | null {
   const fileIdx = argv.indexOf('--file');
   const urlsIdx = argv.indexOf('--urls');
 
@@ -172,7 +178,9 @@ async function loadUrls(): Promise<string[]> {
     return argv[urlsIdx + 1].split(',').map(u => u.trim()).filter(Boolean);
   }
 
-  // Default: pull from prod DB via SSH. Requires key-based access set up
+  if (!argv.includes('--from-server')) return null;
+
+  // Pull from prod DB via SSH. Requires key-based access set up
   // on CT 300 (the dev container) — see reference_ssh_access memory.
   // Script is base64-encoded because SSH args get re-parsed by the remote
   // shell and multi-line JS with quotes / parens triggers bash syntax
@@ -225,8 +233,13 @@ function printReport(outcomes: Outcome[]): void {
   }
 }
 
-async function main() {
-  const urls = await loadUrls();
+export async function main(argv: string[]): Promise<void> {
+  const urls = loadUrls(argv);
+  if (urls === null) {
+    console.error(USAGE);
+    process.exitCode = 1;
+    return;
+  }
   if (urls.length === 0) {
     console.error('No URLs to sweep.');
     process.exit(1);
@@ -254,7 +267,10 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error('FATAL:', err);
-  process.exit(1);
-});
+// Only when started directly: loading this file must do nothing.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main(process.argv.slice(2)).catch((err) => {
+    console.error('FATAL:', err);
+    process.exit(1);
+  });
+}

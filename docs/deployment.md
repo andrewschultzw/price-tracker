@@ -89,8 +89,11 @@ From CT 300:
 
 ```bash
 cd /root/price-tracker
-bash scripts/deploy.sh
+bash scripts/deploy.sh --live
 ```
+
+Without `--live` (or with anything else) it only says what it would do and to
+which server, and stops.
 
 **What it does:**
 1. Builds server (`tsc`) and client (`vite build`) locally on CT 300
@@ -128,7 +131,7 @@ bash scripts/deploy.sh
 
 ## First-Time Setup (new server)
 
-1. Clone repo and run `scripts/deploy.sh`
+1. Clone repo and run `bash scripts/deploy.sh --live`
 2. SSH to CT 302, create `.env` with required vars (generate `JWT_SECRET` with `openssl rand -hex 32`)
 3. Restart service, check logs for the setup URL: `journalctl -u price-tracker -n 20`
 4. Visit the setup URL to create the admin account
@@ -145,7 +148,7 @@ CI/success/main → `scripts/deploy-local.sh <sha>` (checkout SHA, build server 
 client, back up DB, restart, verify live bundle).
 
 **Break-glass (manual):** if the webhook chain is down, deploy from CT 300 with
-`scripts/deploy.sh` exactly as before — it is unchanged.
+`bash scripts/deploy.sh --live`.
 
 **Listener logs:** `journalctl -u price-tracker-deploy -f` on CT 302.
 
