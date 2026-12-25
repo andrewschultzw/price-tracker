@@ -290,9 +290,11 @@ describe('the same add again', () => {
 
   it('lets only so many adds of a key wait, and takes more once they are done', async () => {
     const free = hold();
-    const all = addMany(CHECKS_PER_KEY + 2);
-    const first = await Promise.race(all);
-    expect([first.status, first.body.code, first.headers['retry-after']]).toEqual([429, 'too_many_calls', '10']);
+    // Both that are too many, before any other gets its turn: they may come late.
+    const refused: request.Response[] = [];
+    const all = addMany(CHECKS_PER_KEY + 2).map(add => add.then(r => { if (r.status !== 201) refused.push(r); return r; }));
+    await vi.waitFor(() => expect(refused).toHaveLength(2), { timeout: 4_000 });
+    for (const r of refused) expect([r.status, r.body.code, r.headers['retry-after']]).toEqual([429, 'too_many_calls', '10']);
     free();
     const answers = await Promise.all(all);
     expect(answers.filter(a => a.status === 201)).toHaveLength(CHECKS_PER_KEY);
@@ -339,6 +341,19 @@ describe('the same add again', () => {
     expect(told[0]).toEqual(told[1]);
   });
 
+  it('keeps to its limit for a day when the last add comes twice at once', async () => {
+    for (let i = 1; i < ADDS_PER_DAY; i++) await put({ link: `${LAMP}${i}` }, `send-day-${i}`);
+    // The second waits for its turn while the first one's address is looked up.
+    const free = hold();
+    const both = ['a', 'b'].map(x => put({ link: `${LAMP}${x}` }, `send-last-${x}`).then(r => r));
+    await vi.waitFor(() => expect(beforeAnswer).toBeNull());
+    await new Promise(r => setTimeout(r, 100));
+    free();
+    const last = await Promise.all(both);
+    expect(last.map(r => r.status).sort()).toEqual([201, 429]);
+    expect(items()).toHaveLength(ADDS_PER_DAY);
+  });
+
   it('adds a link whose name can\'t be looked up just now: its first read will tell', async () => {
     expect((await put({ link: 'https://slow.example/lamp' })).status).toBe(201);
   });
@@ -351,6 +366,26 @@ describe('undoing', () => {
     expect(items()).toEqual([]);
     expect(getDb().prepare('SELECT target_set, target_currency, name_hash, tracker_id, store_id FROM app_key_adds').get())
       .toEqual({ target_set: null, target_currency: null, name_hash: null, tracker_id: null, store_id: null });
+  });
+
+  it('leaves an item its owner shared a link to; looking the link up changes nothing', async () => {
+    await put();
+    const id = items()[0].id;
+    await request(app).get('/api/trackers/match').query({ url: LAMP }).set('Cookie', cookie(ANN)).expect(200, { tracker_id: id });
+    const ask = (user: number) => request(app).post(`/api/trackers/${id}/asked-for`).set('Cookie', cookie(user));
+    await ask(BEN).expect(404);
+    await put({ link: `${LAMP}2` }, 'send-0002');
+    expect((await undo('send-0002')).body.state).toBe('undone');
+    await ask(ANN).expect(204);
+    expect((await undo()).body.code).toBe('touched');
+    expect(items()).toHaveLength(1);
+  });
+
+  it('an item someone else asks about can still be undone', async () => {
+    await put();
+    await request(app).get('/api/trackers/match').query({ url: LAMP }).set('Cookie', cookie(ANN));
+    await request(app).post(`/api/trackers/${items()[0].id}/asked-for`).set('Cookie', cookie(BEN)).expect(404);
+    expect((await undo()).body.state).toBe('undone');
   });
 
   it('leaves an item its owner changed; one put back can be undone', async () => {

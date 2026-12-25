@@ -400,6 +400,9 @@ export const stopManyLinks = (key: string) =>
 // Share-target dedup (phase 2): server-side normalized-URL match.
 export const matchTrackerByUrl = (url: string) =>
   request<{ tracker_id: number | null }>(`/trackers/match?url=${encodeURIComponent(url)}`);
+/** A share led to an item that is there already: its owner wants it, whoever added it. The item waits for this, so not for long. */
+export const noteAskedFor = (id: number) =>
+  request<void>(`/trackers/${id}/asked-for`, { method: 'POST', signal: AbortSignal.timeout(5_000) });
 export const getOverlap = (trackerId: number) =>
   request<Overlap>(`/trackers/${trackerId}/overlap`);
 export const getOverlapCounts = () =>

@@ -32,6 +32,7 @@ import {
   suggestThreshold,
   thresholdStaleness,
 } from '../stats/price-stats.js';
+import { noteAskedFor } from '../db/app-adds.js';
 import { cancelOpenIntentsForTracker } from '../db/purchase-intents.js';
 import { extractPrice } from '../scraper/extractor.js';
 import { noteLoad, previewTurn, TooManyPreviewsError } from '../scraper/store-gap.js';
@@ -379,6 +380,17 @@ router.delete('/:id', (req: Request, res: Response) => {
     res.status(404).json({ error: 'Tracker not found' });
     return;
   }
+  res.status(204).send();
+});
+
+/** The owner shared a link to this item and is shown it: if another app added it, they want it too now (db/app-adds.ts). */
+router.post('/:id/asked-for', (req: Request, res: Response) => {
+  const tracker = getTrackerById(Number(req.params.id), req.user!.userId);
+  if (!tracker) {
+    res.status(404).json({ error: 'Tracker not found' });
+    return;
+  }
+  noteAskedFor(tracker.id);
   res.status(204).send();
 });
 

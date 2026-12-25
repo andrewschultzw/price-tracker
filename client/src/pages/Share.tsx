@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Share2 } from 'lucide-react'
-import { matchTrackerByUrl } from '../api'
+import { matchTrackerByUrl, noteAskedFor } from '../api'
 import { cleanSharedTitle, extractSharedUrl } from '../lib/share-url'
 
 /**
@@ -36,6 +36,13 @@ export default function Share() {
       }
       if (cancelled) return
       if (existingId !== null) {
+        try {
+          await noteAskedFor(existingId)
+        } catch (err) {
+          // The item opens all the same.
+          console.error('share: could not note that the item was asked for', { trackerId: existingId, status: (err as { status?: number } | null)?.status })
+        }
+        if (cancelled) return
         navigate(`/tracker/${existingId}`, { replace: true, state: { sharedDuplicate: true } })
       } else {
         const prefill = new URLSearchParams({ url: sharedUrl })
