@@ -340,7 +340,8 @@ router.post('/refresh', (req: Request, res: Response) => {
   // A string only: cookie-parser turns a "j:{...}" cookie into an object,
   // which hashing would throw on (a 500 the client doesn't treat as signed out).
   if (typeof refreshToken !== 'string' || !refreshToken) {
-    res.status(401).json({ error: 'No refresh token' });
+    // The code tells the client that nobody was signed in here, not that a sign-in ended.
+    res.status(401).json({ error: 'No refresh token', code: 'no_refresh_token' });
     return;
   }
 

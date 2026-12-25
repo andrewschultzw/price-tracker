@@ -2470,7 +2470,8 @@ export interface PublicWishlistItem {
   last_price: number | null;
   ai_verdict_tier: 'BUY' | 'WAIT' | 'HOLD' | null;
   ai_verdict_reason: string | null;
-  is_claimed: boolean;
+  /** Absent from the owner's own view. */
+  is_claimed?: boolean;
   /** The store's currency (lib/currency.ts), from the item's key, else its link. */
   currency: string;
   /** The label of the store whose price is shown; the link is that store's. */
@@ -2484,25 +2485,31 @@ export interface PublicWishlistItem {
  * display name (gated by the share_display_name setting at the route level)
  * and a list of items with claim status. Null when the token doesn't match
  * a user — route layer 404s without leaking existence.
+ *
+ * `viewerId` is the signed-in user asking, or null for a guest. For the
+ * owner (`own_list`) claims aren't read at all, so nothing in the answer
+ * can depend on them.
  */
 export function getPublicWishlistByToken(
   token: string,
-): { display_name: string; share_display_name_on: boolean; items: PublicWishlistItem[] } | null {
+  viewerId: number | null = null,
+): { display_name: string; share_display_name_on: boolean; own_list: boolean; items: PublicWishlistItem[] } | null {
   const owner = getUserByWishlistToken(token);
   if (!owner) return null;
+  const ownList = viewerId === owner.id;
   const rows = getDb().prepare(`
-    SELECT t.id AS tracker_id, t.name, t.url, t.last_price,
-           CASE WHEN c.id IS NOT NULL THEN 1 ELSE 0 END AS is_claimed,
-           t.normalized_url
-    FROM trackers t
-    LEFT JOIN wishlist_claims c ON c.tracker_id = t.id
-    WHERE t.user_id = ? AND t.is_wishlisted = 1
-    ORDER BY t.name
+    SELECT id AS tracker_id, name, url, last_price, normalized_url
+    FROM trackers
+    WHERE user_id = ? AND is_wishlisted = 1
+    ORDER BY name
   `).all(owner.id) as Array<Pick<PublicWishlistItem, 'tracker_id' | 'name' | 'last_price'> & {
     url: string;
-    is_claimed: number;
     normalized_url: string | null;
   }>;
+  const claimed = ownList ? null : new Set((getDb().prepare(`
+    SELECT c.tracker_id FROM wishlist_claims c JOIN trackers t ON t.id = c.tracker_id
+    WHERE t.user_id = ?
+  `).all(owner.id) as { tracker_id: number }[]).map(c => c.tracker_id));
   // Worked out now, never the stored verdict: an old one's reason was written
   // by a model that had seen the owner's target. Nothing while still
   // gathering prices, which is no news to a guest.
@@ -2534,12 +2541,13 @@ export function getPublicWishlistByToken(
   return {
     display_name: owner.display_name,
     share_display_name_on: shareSetting === 'true',
+    own_list: ownList,
     // The key isn't sent (the page shows the link); only its currency is.
     items: rows.map(({ normalized_url, ...r }) => ({
       ...r,
       ...storeFor(r),
       ...adviceFor(r.tracker_id),
-      is_claimed: r.is_claimed === 1,
+      ...(claimed && { is_claimed: claimed.has(r.tracker_id) }),
       currency: storeCurrency(normalized_url, r.url),
     })),
   };

@@ -194,9 +194,17 @@ async function authRequest<T>(path: string, options?: RequestInit, renew = false
  * that never got an answer from the app (no network, or any other status,
  * such as a proxy's 502 during a deploy): the session may be fine, so
  * callers must not treat either as signed out.
+ *
+ * 'none' is signed out too: the browser had no refresh token to send (a
+ * guest), where 'refused' is a sign-in that has ended.
  */
-type Renewal = 'renewed' | 'refused' | 'busy' | 'unavailable';
+type Renewal = 'renewed' | 'refused' | 'none' | 'busy' | 'unavailable';
 let renewal: Promise<Renewal> | null = null;
+/**
+ * A sign-in ended while this page was open. A refusal may delete the
+ * cookies, after which another renewal says 'none', as for a guest.
+ */
+let endedHere = false;
 
 /**
  * Requests in this tab whose replies set this session's cookies (a renewal,
@@ -221,7 +229,12 @@ function refreshSession(): Promise<Renewal> {
       try {
         const res = await fetch(`${BASE}/auth/refresh`, { method: 'POST', credentials: 'include' });
         if (res.ok) return 'renewed';
-        if (res.status === 401) return 'refused';
+        if (res.status === 401) {
+          const body = await res.json().catch(() => ({}));
+          if (body?.code === 'no_refresh_token') return 'none';
+          endedHere = true;
+          return 'refused';
+        }
         if (res.status === 429) return 'busy';
         console.error('Session renewal failed', { status: res.status });
         return 'unavailable';
@@ -281,7 +294,9 @@ export async function logout(): Promise<{ success: boolean }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), LOGOUT_REQUEST_TIMEOUT_MS);
   try {
-    return await authRequest<{ success: boolean }>('/auth/logout', { method: 'POST', signal: controller.signal });
+    const done = await authRequest<{ success: boolean }>('/auth/logout', { method: 'POST', signal: controller.signal });
+    endedHere = false;
+    return done;
   } finally {
     clearTimeout(timer);
   }
@@ -746,7 +761,8 @@ export interface PublicWishlistItem {
   last_price: number | null;
   ai_verdict_tier: 'BUY' | 'WAIT' | 'HOLD' | null;
   ai_verdict_reason: string | null;
-  is_claimed: boolean;
+  /** Absent on the viewer's own list (own_list). */
+  is_claimed?: boolean;
   /** The label of the store whose price is shown; null with no price. */
   price_condition?: TrackerUrlCondition | null;
   /** No new store has it now; last_price is then null. */
@@ -757,6 +773,8 @@ export interface PublicWishlistItem {
 
 export interface PublicWishlist {
   display_name: string | null;
+  /** The viewer is the list's signed-in owner: claims are left out. */
+  own_list?: boolean;
   items: PublicWishlistItem[];
 }
 
@@ -795,23 +813,86 @@ export async function setTrackerWishlist(trackerId: number, isWishlisted: boolea
   if (!r.ok) throw await failure(r);
 }
 
+/** A sign-in this browser had is over: it isn't shown the list as a guest would be. */
+const signInEnded = () => Object.assign(
+  httpError('Your sign-in has run out. Sign in again to open this list.', 401), { code: SIGN_IN_ENDED });
+export const SIGN_IN_ENDED = 'sign_in_ended';
+
 /**
- * Fetch a public wishlist by share token. Like getPublicProduct, omits
- * `credentials: 'include'` — the endpoint is public and we don't want to
- * send the authenticated user's cookie when it isn't needed. Throws
- * 'NOT_FOUND' on 404 so the page can render a clean error state.
+ * Give up a sign-in that has ended, so this browser counts as a guest. For
+ * someone who can't sign in again (their account was closed) but still has
+ * its dead cookie. Leaves a sign-in that is live after all (made in another
+ * tab meanwhile) as it is.
+ */
+export async function forgetEndedSignIn(): Promise<void> {
+  try {
+    await settleSignIn();
+  } catch (err) {
+    if ((err as HttpError).code !== SIGN_IN_ENDED) throw err;
+    await logout();
+  }
+}
+
+/**
+ * Whether this browser is signed in, renewing a sign-in that has run out.
+ * False only for a browser with no sign-in at all. Throws when that can't
+ * be told (offline, a 5xx, a rate limit) and when a sign-in has ended.
+ */
+async function settleSignIn(): Promise<boolean> {
+  const me = await send(`${BASE}/auth/me`, { credentials: 'include' });
+  if (!me.ok) {
+    if (me.status !== 401) throw await failure(me);
+    const renewed = await refreshSession();
+    const unknown = sessionUnknown(renewed);
+    if (unknown) throw unknown;
+    if (renewed !== 'renewed') {
+      if (endedHere) throw signInEnded();
+      return false;
+    }
+  }
+  endedHere = false;
+  return true;
+}
+
+/**
+ * fetch() for the shared wishlist, which guests open without signing in and
+ * which leaves claims out for its owner. The access cookie disappears when
+ * it runs out, and the server would then take the owner for a guest: so the
+ * sign-in is settled before every call, and the server is told when there
+ * is one (it answers 401, before reading or writing anything, unless it
+ * sees that sign-in live). Never from the browser's cache, which may hold
+ * an answer given to a guest.
+ */
+async function wishlistFetch(path: string, init?: { method: string; body: string }): Promise<Response> {
+  const attempt = (signedIn: boolean) => send(`${BASE}/public/wishlist/${path}`, {
+    credentials: 'include',
+    cache: 'no-store',
+    ...init,
+    headers: { 'Content-Type': 'application/json', ...(signedIn && { 'X-Signed-In': '1' }) },
+  });
+  const res = await attempt(await settleSignIn());
+  if (res.status !== 401) return res;
+  const renewed = await refreshSession();
+  const unknown = sessionUnknown(renewed);
+  if (unknown) throw unknown;
+  if (renewed !== 'renewed') throw signInEnded();
+  return attempt(true);
+}
+
+/**
+ * Fetch a shared wishlist by its token. Throws 'NOT_FOUND' on 404 so the
+ * page can render a clean error state.
  */
 export async function getPublicWishlist(token: string): Promise<PublicWishlist> {
-  const r = await send(`/api/public/wishlist/${encodeURIComponent(token)}`);
+  const r = await wishlistFetch(encodeURIComponent(token));
   if (r.status === 404) throw new Error('NOT_FOUND');
   if (!r.ok) throw await failure(r);
   return r.json();
 }
 
 export async function claimWishlistItem(token: string, trackerId: number): Promise<{ claim_token: string }> {
-  const r = await send(`/api/public/wishlist/${encodeURIComponent(token)}/claim/${trackerId}`, {
+  const r = await wishlistFetch(`${encodeURIComponent(token)}/claim/${trackerId}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({}),
   });
   if (r.status === 409) throw new Error('ALREADY_CLAIMED');
@@ -820,9 +901,8 @@ export async function claimWishlistItem(token: string, trackerId: number): Promi
 }
 
 export async function unclaimWishlistItem(token: string, trackerId: number, claimToken: string): Promise<void> {
-  const r = await send(`/api/public/wishlist/${encodeURIComponent(token)}/claim/${trackerId}`, {
+  const r = await wishlistFetch(`${encodeURIComponent(token)}/claim/${trackerId}`, {
     method: 'DELETE',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ claim_token: claimToken }),
   });
   if (!r.ok) throw await failure(r);

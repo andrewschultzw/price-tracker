@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { BarChart3, Gift, ExternalLink, Check, X } from 'lucide-react';
 import { SafeLink } from '../components/SafeLink';
 import { VerdictPill } from '../components/VerdictPill';
@@ -9,6 +9,9 @@ import {
   getPublicWishlist,
   claimWishlistItem,
   unclaimWishlistItem,
+  forgetEndedSignIn,
+  SIGN_IN_ENDED,
+  type HttpError,
   type PublicWishlist,
 } from '../api';
 import { errorText } from '../lib/error-text';
@@ -41,7 +44,7 @@ function formatPrice(value: number | null, item: { url: string | null; currency?
 type LoadState =
   | { kind: 'loading' }
   | { kind: 'not-found' }
-  | { kind: 'error'; message: string | null }
+  | { kind: 'error'; message: string | null; signInEnded?: boolean }
   | { kind: 'ready'; data: PublicWishlist };
 
 /**
@@ -75,10 +78,12 @@ function storedClaims(token: string | undefined): Record<number, string> {
  *     claim_token in localStorage
  *
  * The wishlist owner deliberately CANNOT see claim status anywhere in the
- * app — that's the whole surprise-preservation invariant.
+ * app — that's the whole surprise-preservation invariant. Signed in, they
+ * get this page without claims or claim buttons (`own_list`).
  */
 export default function WishlistPublic() {
   const { token } = useParams<{ token: string }>();
+  const { pathname } = useLocation();
   // The answer for a token, kept with the token it was fetched for: until
   // the address's own answer arrives, the page shows as loading.
   const [loaded, setLoaded] = useState<{ token: string; state: LoadState } | null>(null);
@@ -87,8 +92,17 @@ export default function WishlistPublic() {
     : loaded?.token === token ? loaded.state : { kind: 'loading' }), [token, loaded]);
   const showWishlist = (forToken: string, data: PublicWishlist) =>
     setLoaded({ token: forToken, state: { kind: 'ready', data } });
+  // Counts the reads: an answer overtaken by a newer read is dropped, so a
+  // guest's late one can't replace the owner's view.
+  const reads = useRef(0);
+  // The list the page is on now: a late answer about another one is dropped.
+  const current = useRef(token);
   // Bumped by "Try again".
   const [attempt, setAttempt] = useState(0);
+  const reload = () => {
+    setLoaded(null);
+    setAttempt(n => n + 1);
+  };
   // Map of tracker_id → claim_token (i.e. items THIS visitor has claimed and
   // can un-claim), read again from localStorage when the token changes.
   const [claims, setClaims] = useState(() => ({ token, map: storedClaims(token) }));
@@ -99,9 +113,11 @@ export default function WishlistPublic() {
   const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
+    current.current = token;
     // No token: not found, worked out as the page renders.
     if (!token) return;
     let cancelled = false;
+    reads.current += 1;
     getPublicWishlist(token)
       .then(data => {
         if (!cancelled) showWishlist(token, data);
@@ -113,7 +129,7 @@ export default function WishlistPublic() {
         } else {
           setLoaded({
             token,
-            state: { kind: 'error', message: errorText(err) },
+            state: { kind: 'error', message: errorText(err), signInEnded: (err as HttpError | null)?.code === SIGN_IN_ENDED },
           });
         }
       });
@@ -137,14 +153,39 @@ export default function WishlistPublic() {
     setMeta('og:type', 'website');
   }, [state]);
 
+  async function readAgain(forToken: string) {
+    if (forToken !== current.current) return;
+    const read = ++reads.current;
+    const data = await getPublicWishlist(forToken);
+    if (read === reads.current) showWishlist(forToken, data);
+  }
+
   /** After a change that went through: a failure here mustn't read as if it hadn't. */
   async function refresh(done: string) {
     if (!token) return;
     try {
-      showWishlist(token, await getPublicWishlist(token));
+      await readAgain(token);
     } catch (err) {
       console.error('Could not read the wishlist again', err);
       setActionError(`${done}, but the list couldn't be refreshed. Reload the page to see it.`);
+    }
+  }
+
+  /** A refused claim or undo. On their own list, the owner's view replaces what was shown. */
+  function claimFailed(err: unknown) {
+    setActionError(errorText(err));
+    if ((err as HttpError | null)?.code === 'own_wishlist') reload();
+  }
+
+  /** Someone who can't sign in again would otherwise never see the list in this browser. */
+  async function openAsGuest() {
+    if (!token) return;
+    try {
+      await forgetEndedSignIn();
+      reload();
+    } catch (err) {
+      if (token !== current.current) return;
+      setLoaded({ token, state: { kind: 'error', message: errorText(err), signInEnded: true } });
     }
   }
 
@@ -159,10 +200,9 @@ export default function WishlistPublic() {
     } catch (e) {
       if (e instanceof Error && e.message === 'ALREADY_CLAIMED') {
         setActionError('Someone else just claimed this. Refreshing…');
-        const fresh = await getPublicWishlist(token).catch(() => null);
-        if (fresh) showWishlist(token, fresh);
+        await readAgain(token).catch(err => console.error('Could not read the wishlist again', err));
       } else {
-        setActionError(errorText(e));
+        claimFailed(e);
       }
     }
   }
@@ -182,7 +222,7 @@ export default function WishlistPublic() {
       });
       await refresh('Claim removed');
     } catch (e) {
-      setActionError(errorText(e));
+      claimFailed(e);
     }
   }
 
@@ -194,9 +234,11 @@ export default function WishlistPublic() {
             <BarChart3 className="w-6 h-6 text-primary" />
             Price Tracker
           </Link>
-          <Link to="/login" className="text-sm text-primary hover:underline">
-            Sign in
-          </Link>
+          {!(state.kind === 'ready' && state.data.own_list) && (
+            <Link to="/login" state={{ from: pathname }} className="text-sm text-primary hover:underline">
+              Sign in
+            </Link>
+          )}
         </div>
       </header>
 
@@ -217,7 +259,15 @@ export default function WishlistPublic() {
           </div>
         )}
         {state.kind === 'error' && (
-          <LoadFailed what="this wishlist" reason={state.message} onRetry={() => { setLoaded(null); setAttempt(n => n + 1); }} />
+          <LoadFailed what="this wishlist" reason={state.message} onRetry={reload} />
+        )}
+        {state.kind === 'error' && state.signInEnded && (
+          <p className="text-center text-sm text-text-muted">
+            Someone else's list?{' '}
+            <button type="button" onClick={openAsGuest} className="text-primary hover:underline cursor-pointer">
+              Sign out and open it as a guest
+            </button>
+          </p>
         )}
         {state.kind === 'ready' && (
           <WishlistView
@@ -254,7 +304,9 @@ function WishlistView({
           <Gift className="w-6 h-6 text-primary" /> {title}
         </h1>
         <p className="text-sm text-text-muted">
-          Pick something to gift. Items already claimed by others are marked.
+          {data.own_list
+            ? "This is your own list, so we don't show what was claimed."
+            : 'Pick something to gift. Items already claimed by others are marked.'}
         </p>
       </div>
 
@@ -310,7 +362,7 @@ function WishlistView({
                   </SafeLink>
                 )}
 
-                <div className="mt-2">
+                {!data.own_list && <div className="mt-2">
                   {minePending ? (
                     <button
                       onClick={() => onUnclaim(item.tracker_id)}
@@ -336,7 +388,7 @@ function WishlistView({
                       Claim this gift
                     </button>
                   )}
-                </div>
+                </div>}
               </div>
             );
           })}

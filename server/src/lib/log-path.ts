@@ -23,7 +23,9 @@ export function loggablePath(req: Pick<Request, 'baseUrl' | 'path'>): string {
   const lower = path.toLowerCase();
   for (const prefix of CAPABILITY_PREFIXES) {
     if (!lower.startsWith(prefix)) continue;
-    const rest = path.slice(prefix.length).replace(/^[^/]*/, '[redacted]');
+    const rest = path.slice(prefix.length).replace(/^[^/]*/, '[redacted]')
+      // Nor which wishlist item someone claims: its owner may read the log.
+      .replace(/^(\[redacted\]\/claim\/)[^/]+/i, '$1[redacted]');
     return `${path.slice(0, prefix.length)}${rest}`;
   }
   return path;

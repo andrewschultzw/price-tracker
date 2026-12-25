@@ -46,7 +46,8 @@ let limitedSinceLog = 0;
  *   minutes (routes/account-pause.ts).
  * - Renewal: lenient. A signed-in tab renews once per 15-minute expiry (one
  *   renewal per tab, client/src/api.ts), and any full page load without a
- *   valid access cookie, visitors' included, tries one renewal. 60 a minute
+ *   valid access cookie, visitors' included, tries one renewal. A visitor's
+ *   shared wishlist tries one more per read, claim or undo. 60 a minute
  *   per IP leaves room for a busy shared address and only stops a loop, which
  *   could otherwise push other users out of the rotation grace window
  *   (auth/refresh-grace.ts).
