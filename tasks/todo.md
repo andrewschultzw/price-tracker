@@ -463,6 +463,7 @@ extracts. Off unless `BROWSER_BOX_ENABLED=true`.
   - The name another app's item takes from its page loses words that look like an address with a path: "Node.js/React book" becomes "book" (`lib/quiet-name.ts`). Its owner can rename it.
   - [x] (`fix/buying-link-closes`: Share notes it before it opens the item) Sharing a link to an item another app added opens that item but doesn't mark it as asked for, as "Several links" does, so that app can still undo it (`pages/Share.tsx`).
   - No test takes an ordinary item through a whole price check to a purchase; the decision itself is tested (`scheduler/arm-decision.test.ts`).
+- `fix/buying-link-closes` review (round 3, Low, not built): in `routes/app-items.test.ts`, "lets only so many adds of a key wait" frees its held add only when its checks before that pass. If it ever fails, later tests in the file fail with it. Free it in a `finally`.
 - #174 review (round 2, Lows, not built):
   - A share-link tracker with a custom CSS selector is never re-keyed (the CSS-selector path's finalUrl is the link as typed; `TODO(debt)` in `scraper/extractor.ts`), so a tracker added as an amzn.eu link counts as USD while its readings are EUR: since #174 it shows no price, where before it showed a euro price behind a "$".
   - Threshold alerts compare a seller's price with the tracker's target across currencies: a £24 amazon.co.uk seller on a tracker with a $30 target fires one (pre-existing).
