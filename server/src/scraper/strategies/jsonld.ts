@@ -41,6 +41,11 @@ function typesOf(obj: Record<string, unknown>): string[] {
     .map(t => t.replace(/^(?:https?:\/\/schema\.org\/|schema:)/i, '').toLowerCase());
 }
 
+/** A product itself (or the group its variants are in), not an offer. */
+export function isPageProduct(obj: Record<string, unknown>): boolean {
+  return typesOf(obj).some(t => t !== 'offer' && t !== 'aggregateoffer' && PRODUCT_LIKE_TYPES.has(t));
+}
+
 /** A product or offer of any kind: a product-like type, or anything that carries offers (a Book, a WebPage). */
 export function isProductLike(obj: Record<string, unknown>): boolean {
   const offers = obj.offers;
@@ -86,7 +91,7 @@ export function pageRefOf(urls: ReadonlyArray<string | undefined>): PageRef {
  * "this page" on a store whose products differ only by query
  * (`/product?id=2`): such a page isn't flagged, and reads as on main.
  */
-function refersToPage(obj: Record<string, unknown>, page: PageRef): boolean {
+export function refersToPage(obj: Record<string, unknown>, page: PageRef): boolean {
   if (page.keys.size === 0) return false;
   for (const v of [obj.url, obj['@id']]) {
     // A fragment-only id ("#rec-1") is local to this document, not a page:

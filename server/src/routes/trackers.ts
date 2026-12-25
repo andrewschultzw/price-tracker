@@ -24,6 +24,7 @@ import { relabelStore, removeStore, setCountAllConditions } from '../db/conditio
 import { alertRulesView, setAlertRules } from '../db/alert-rules.js';
 import { withPriceSource } from '../db/counting.js';
 import { changeLink, checkLink, isRefusal, readingOf, sawThis, type LinkCheck, type LinkRefusal } from '../db/link-change.js';
+import { picturesOf } from '../db/pictures.js';
 import { storeProblem, withProblems } from '../db/problems.js';
 import { getRecentLowTiers, getTrackerIdByNormalizedUrl } from '../db/queries.js';
 import { canonicalSellerUrl, normalizeTrackerUrl } from '../lib/normalize-url.js';
@@ -147,9 +148,15 @@ function ownerStores(trackerId: number) {
   })));
 }
 
-/** One tracker as its owner sees it: today's advice, what is wrong with it, and affiliate links. */
+/** Each item's picture, for GET /api/pictures/:id; null without one. Computed, not part of the Tracker row shape. */
+function withPictures<T extends Tracker>(trackers: T[]): (T & { picture_id: string | null })[] {
+  const pictures = picturesOf(trackers.map(t => t.id));
+  return trackers.map(t => ({ ...t, picture_id: pictures.get(t.id) ?? null }));
+}
+
+/** One tracker as its owner sees it: today's advice, what is wrong with it, its picture, and affiliate links. */
 function ownerView(tracker: Tracker): Tracker {
-  return affiliateTracker(withProblems(withPriceSource(withAdvice([tracker])))[0]);
+  return affiliateTracker(withPictures(withProblems(withPriceSource(withAdvice([tracker]))))[0]);
 }
 
 router.get('/', (req: Request, res: Response) => {
@@ -158,7 +165,7 @@ router.get('/', (req: Request, res: Response) => {
   // of the Tracker row shape (extension parity unaffected).
   const lowTiers = getRecentLowTiers(req.user!.userId);
   res.json(
-    affiliateTrackers(withProblems(withPriceSource(withAdvice(trackers)))).map(t => ({
+    affiliateTrackers(withPictures(withProblems(withPriceSource(withAdvice(trackers))))).map(t => ({
       ...t,
       recent_low_tier: lowTiers.get(t.id) ?? null,
     })),
@@ -648,7 +655,8 @@ router.post('/test-scrape', asyncRoute(async (req: Request, res: Response) => {
     const result = 'price' in read ? { ...read, currency: currencyFor(read.readOnUrl || read.finalUrl || target) } : read;
     // Keyed on the page actually read, as is the lookup on create.
     rememberPreview(req.user!.userId, target, css_selector, result, undefined, condition);
-    res.json(result);
+    const { picture: _forTheServer, ...shown } = result;
+    res.json(shown);
   } catch (err) {
     // A later preview that failed replaces an earlier good one.
     forgetPreview(req.user!.userId, target, css_selector, condition);

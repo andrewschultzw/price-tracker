@@ -1750,6 +1750,30 @@ const migrations: Migration[] = [
       add('notifications', 'newer_rules', 'TEXT');
     },
   },
+  {
+    version: 51,
+    description: "tracker_pictures: each item's product picture, by the store it came from",
+    up: () => {
+      // One new, empty table; no existing row is written. An older build
+      // ignores it, and what it deletes still takes the lines along (foreign keys).
+      getDb().exec(`
+        CREATE TABLE IF NOT EXISTS tracker_pictures (
+          store_id INTEGER PRIMARY KEY REFERENCES tracker_urls(id) ON DELETE CASCADE,
+          tracker_id INTEGER NOT NULL REFERENCES trackers(id) ON DELETE CASCADE,
+          -- The file's random name (pictures/storage.ts). NULL: no picture, only tries.
+          file_id TEXT UNIQUE,
+          bytes INTEGER,
+          width INTEGER,
+          height INTEGER,
+          fetched_at TEXT,
+          -- Failed tries in a row, and when the next one may be.
+          failures INTEGER NOT NULL DEFAULT 0,
+          next_try_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_tracker_pictures_tracker_id ON tracker_pictures(tracker_id);
+      `);
+    },
+  },
 ];
 
 /**

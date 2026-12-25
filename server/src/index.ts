@@ -18,6 +18,7 @@ import { logger } from './logger.js';
 import { startRelease } from './release/releases.js';
 import { probeImageSupport } from './feedback/images.js';
 import { sweepFeedbackFiles } from './feedback/maintenance.js';
+import { stopPictures, sweepPictures } from './pictures/queue.js';
 import { installCrashHandlers } from './lib/crash-handlers.js';
 
 // First (after the imports have loaded): a crash anywhere from here on is
@@ -91,6 +92,17 @@ function runFeedbackSweep(): void {
 const feedbackSweepStart = setTimeout(runFeedbackSweep, 60 * 1000);
 const feedbackSweepInterval = setInterval(runFeedbackSweep, 24 * 60 * 60 * 1000);
 
+// Daily, and a little after startup: files of product pictures no item uses.
+function runPictureSweep(): void {
+  try {
+    sweepPictures();
+  } catch (err) {
+    logger.error({ err }, 'pictures: clean-up failed');
+  }
+}
+const pictureSweepStart = setTimeout(runPictureSweep, 90 * 1000);
+const pictureSweepInterval = setInterval(runPictureSweep, 24 * 60 * 60 * 1000);
+
 // Graceful shutdown
 function shutdown() {
   logger.info('Shutting down...');
@@ -100,12 +112,15 @@ function shutdown() {
   clearInterval(cleanupInterval);
   clearTimeout(feedbackSweepStart);
   clearInterval(feedbackSweepInterval);
+  clearTimeout(pictureSweepStart);
+  clearInterval(pictureSweepInterval);
+  const picturesStopped = stopPictures();
   server.close(() => {
     // Let an email batch mid-send finish marking itself sent before the DB
     // closes; otherwise startup recovery would send it a second time. The
     // same for alerts a create or seller add sent after its reply: their
     // cooldown rows must land, or the next check sends them again.
-    closeBrowser().then(() => Promise.all([waitForEmailOutboxIdle(), waitForBackgroundAlerts()])).then(() => {
+    closeBrowser().then(() => Promise.all([waitForEmailOutboxIdle(), waitForBackgroundAlerts(), picturesStopped])).then(() => {
       closeDb();
       logger.info('Shutdown complete');
       process.exit(0);

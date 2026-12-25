@@ -1,23 +1,9 @@
+import { loadSharp } from '../lib/sharp.js';
 import { logger } from '../logger.js';
 import { FEEDBACK_LIMITS as L } from './limits.js';
 import { FeedbackInputError } from './validate.js';
 
-type Sharp = import('sharp').SharpConstructor;
-
-/**
- * sharp is loaded on first use, not at startup: if its native build were
- * missing on a server, only screenshot uploads would fail (logged), not the
- * whole app. probeImageSupport() logs the state once at startup.
- */
-let sharpPromise: Promise<Sharp> | null = null;
-function loadSharp(): Promise<Sharp> {
-  sharpPromise ??= import('sharp').then(m => m.default).catch(err => {
-    sharpPromise = null; // allow a later retry
-    throw err;
-  });
-  return sharpPromise;
-}
-
+/** Logs once at startup whether the image library loads (lib/sharp.ts). */
 export async function probeImageSupport(): Promise<void> {
   try {
     const sharp = await loadSharp();

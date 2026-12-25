@@ -28,6 +28,7 @@ import { trackerPurchasesRouter, purchasesRouter } from './routes/purchases.js';
 import { buyRouter } from './routes/buy.js';
 import { publicSavingsRouter } from './routes/public-savings.js';
 import { faviconRouter } from './routes/favicon.js';
+import { picturesRouter } from './routes/pictures.js';
 import browserBoxRoutes from './routes/browser-box.js';
 import { mountFeedback } from './routes/feedback.js';
 import { mountAdminFeedback } from './routes/admin-feedback.js';
@@ -104,6 +105,8 @@ export function createApp(): express.Express {
   // Public favicon proxy (intentionally no auth — favicons aren't sensitive
   // and unauthenticated <img> tags are simpler than cookie-gated assets).
   app.use('/api/favicon', faviconRouter);
+  // Product pictures, by a random id only the owner's views name (no auth, as above).
+  app.use('/api/pictures', picturesRouter);
 
   // Public anonymous wishlist surface (token-gated, no auth). Mounted before
   // the broader /api/public mount so the more-specific path wins. Spec:

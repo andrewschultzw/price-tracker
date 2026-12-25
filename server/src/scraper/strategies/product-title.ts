@@ -13,7 +13,7 @@ import { OTHER_PRODUCT_KEYS } from './jsonld.js';
 const MAX_TITLE_LENGTH = 200; // trackers.name route-layer max
 
 /** Minimal HTML entity decode for the handful that appear in real titles. */
-function decodeEntities(s: string): string {
+export function decodeEntities(s: string): string {
   return s
     .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
