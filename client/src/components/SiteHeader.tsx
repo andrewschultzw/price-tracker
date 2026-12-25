@@ -83,7 +83,7 @@ function Brand() {
   )
 }
 
-// Anonymous visitors (e.g. on the public /deals and /savings pages): same bar,
+// Anonymous visitors (e.g. on the public /deals page): same bar,
 // same brand and Deals link, but only a Sign in action on the right.
 function AnonymousHeader({ loading }: { loading: boolean }) {
   const { pathname, search } = useLocation()

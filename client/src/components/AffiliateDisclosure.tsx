@@ -1,23 +1,21 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useAuth } from '../context/AuthContext'
 import { usePublicConfig } from '../lib/use-public-config'
-import { getPublicSavings } from '../api'
+import { getSavings } from '../api'
 import type { SavingsSummary } from '../types'
 import { formatTotals, savingsTotals } from '../lib/money'
 import { formatSavingsSince } from '../lib/purchase-date'
 
 /**
- * Public footer line showing cumulative savings + a link to the
- * `/savings` page. Pulls from the no-auth, no-PII
- * `/api/public/savings` endpoint, which is cached server-side for
- * 5 min, so this is safe to mount on every page. Hides cleanly when
- * there are no purchases logged yet (or the endpoint returns 0) so
- * the footer doesn't read as broken on a fresh install.
+ * What everyone here has saved together, linking to the `/savings` page.
+ * Rendered for signed-in users only, as the numbers are. Hidden while there
+ * are none, so the footer doesn't read as broken on a fresh install.
  */
 function SavingsLine() {
   const [data, setData] = useState<SavingsSummary | null>(null)
   useEffect(() => {
-    getPublicSavings()
+    getSavings()
       .then(setData)
       .catch(() => {
         /* swallow: a failed fetch should just hide the line, not break the
@@ -33,7 +31,7 @@ function SavingsLine() {
   return (
     <div className="text-xs text-text-muted mb-2">
       <Link to="/savings" className="hover:text-primary no-underline">
-        Saved {formatTotals(totals, { grouped: true })} since {sinceLabel} →
+        Everyone here has saved {formatTotals(totals, { grouped: true })} since {sinceLabel} →
       </Link>
     </div>
   )
@@ -55,15 +53,16 @@ function SavingsLine() {
  * (PublicProduct, CommunityDeals, WishlistPublic) so any user-facing
  * surface that might contain an affiliate-tagged link also carries
  * the disclosure. Affiliate paragraph is a no-op when the boolean is
- * false; SavingsLine is independent so the cumulative-savings line
- * still appears on installs that haven't wired Amazon Associates.
+ * false; SavingsLine, for signed-in users, doesn't depend on it.
  */
 export default function AffiliateDisclosure() {
   const cfg = usePublicConfig()
+  const { user } = useAuth()
   const showAffiliate = !!cfg?.amazon_affiliate_enabled
   return (
     <footer className="w-full max-w-6xl mx-auto px-4 py-6 text-xs text-text-muted text-center">
-      <SavingsLine />
+      {/* Not before a forced password change: the server refuses it until then. */}
+      {user && !user.must_change_password && <SavingsLine />}
       {showAffiliate && (
         <div>As an Amazon Associate, this site earns from qualifying purchases.</div>
       )}

@@ -37,9 +37,13 @@ export default function Login() {
   return (
     <div className="min-h-screen bg-bg flex items-center justify-center px-4">
       <div className="w-full max-w-sm">
-        <div className="flex items-center justify-center gap-2 mb-8">
-          <BarChart3 className="w-8 h-8 text-primary" />
-          <h1 className="text-2xl font-bold text-text">Price Tracker</h1>
+        <div className="mb-8 text-center">
+          <div className="flex items-center justify-center gap-2">
+            <BarChart3 className="w-8 h-8 text-primary" />
+            <h1 className="text-2xl font-bold text-text">Price Tracker</h1>
+          </div>
+          <p className="mt-3 text-text-muted">Watches the prices of things you want to buy and tells you when they drop.</p>
+          <p className="mt-1 text-sm text-text-muted">Invite only.</p>
         </div>
 
         <div className="bg-surface border border-border rounded-xl p-6">

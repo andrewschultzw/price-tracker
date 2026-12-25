@@ -26,7 +26,7 @@ import wishlistRoutes from './routes/wishlist.js';
 import publicWishlistRoutes from './routes/public-wishlist.js';
 import { trackerPurchasesRouter, purchasesRouter } from './routes/purchases.js';
 import { buyRouter } from './routes/buy.js';
-import { publicSavingsRouter } from './routes/public-savings.js';
+import savingsRoutes from './routes/savings.js';
 import { faviconRouter } from './routes/favicon.js';
 import { picturesRouter } from './routes/pictures.js';
 import browserBoxRoutes from './routes/browser-box.js';
@@ -113,11 +113,6 @@ export function createApp(): express.Express {
   // docs/superpowers/specs/2026-05-07-wishlist-mode-design.md
   app.use('/api/public/wishlist', publicWishlistRoutes);
 
-  // Public site-wide savings rollup — aggregate only, intentionally no PII.
-  // Mounted before the broader /api/public mount so the more-specific path
-  // wins. Spec: docs/superpowers/specs/2026-05-20-purchased-tracking-design.md
-  app.use(publicSavingsRouter);
-
   // Public product pages (intentionally no auth — anonymous CamelCamelCamel-
   // style aggregated price-history. Mount BEFORE the auth-gated routes so
   // no middleware accidentally gates access). Spec:
@@ -152,6 +147,7 @@ export function createApp(): express.Express {
   app.use('/api/trackers', apiKeyMiddleware, authMiddleware, priceRoutes);
   app.use('/api/trackers', apiKeyMiddleware, authMiddleware, trackerPurchasesRouter);
   app.use('/api/purchases', apiKeyMiddleware, authMiddleware, purchasesRouter);
+  app.use('/api/savings', apiKeyMiddleware, authMiddleware, savingsRoutes);
   app.use('/api/buy', apiKeyMiddleware, authMiddleware, buyRouter);
   app.use('/api/settings/api-tokens', apiKeyMiddleware, authMiddleware, apiTokenRoutes);
   app.use('/api/settings', apiKeyMiddleware, authMiddleware, settingsRoutes);

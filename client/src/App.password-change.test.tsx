@@ -54,7 +54,7 @@ function mockServer(user: User) {
   vi.mocked(api.getTrackerStats).mockResolvedValue({});
   vi.mocked(api.getSettings).mockResolvedValue({});
   vi.mocked(api.getOverlapCounts).mockResolvedValue({});
-  vi.mocked(api.getPublicSavings).mockResolvedValue({ total_saved: 0, purchase_count: 0, since: null, monthly: [] });
+  vi.mocked(api.getSavings).mockResolvedValue({ total_saved: 0, purchase_count: 0, since: null, monthly: [] });
   vi.mocked(api.getNotificationHistory).mockResolvedValue([]);
   vi.mocked(api.getUnreadNotificationCount).mockResolvedValue({ count: 0 });
   vi.mocked(api.getLatestRelease).mockResolvedValue({ version: 'dev', notes: [] });

@@ -26,6 +26,8 @@ import ChangePassword from './pages/ChangePassword'
 // Admin-approved password reset: ask, then the emailed link's page.
 import ForgotPassword from './pages/ForgotPassword'
 import ResetPassword from './pages/ResetPassword'
+// Any address without a page, in the shell or bare.
+import NotFound from './pages/NotFound'
 // The inactivity reminder's "I don't need my account" link; bare, like the above.
 import PauseAccount from './pages/PauseAccount'
 
@@ -67,7 +69,7 @@ function RouteFallback() {
 
 // Only the pre-auth pages and the SEO / gift-giver landing pages bypass the
 // app shell: they are deliberately chrome-free. Everything else, including the
-// pages anonymous visitors may open (/deals, /savings, /p/<slug>), renders inside the
+// pages anonymous visitors may open (/deals, /p/<slug>), renders inside the
 // shell, so the header, nav and signed-in state are the same on every page.
 // /change-password is bare too: a user who must change their password gets a
 // 403 from almost every API, so the shell's own calls must not run there.
@@ -90,6 +92,8 @@ function App() {
             <Route path="/reset-password" element={<ResetPassword />} />
             <Route path="/pause-account" element={<PauseAccount />} />
             <Route path="/wishlist/:token" element={<WishlistPublic />} />
+            {/* Such as /loginn: the prefixes above match more than these pages. */}
+            <Route path="*" element={<NotFound />} />
           </Routes>
         </Suspense>
         <AffiliateDisclosure />
@@ -114,7 +118,6 @@ function App() {
           <Routes>
             {/* Public: open to anonymous and signed-in users alike. */}
             <Route path="/deals" element={<CommunityDeals />} />
-            <Route path="/savings" element={<Savings />} />
             <Route path="/p/:slug" element={<PublicProduct />} />
 
             <Route path="/" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
@@ -129,10 +132,12 @@ function App() {
             <Route path="/projects" element={<ProtectedRoute><Projects /></ProtectedRoute>} />
             <Route path="/projects/:id" element={<ProtectedRoute><ProjectDetail /></ProtectedRoute>} />
             <Route path="/purchased" element={<ProtectedRoute><Purchased /></ProtectedRoute>} />
+            <Route path="/savings" element={<ProtectedRoute><Savings /></ProtectedRoute>} />
             <Route path="/buy/:token" element={<ProtectedRoute><Buy /></ProtectedRoute>} />
             <Route path="/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
             <Route path="/feedback" element={<ProtectedRoute><MyFeedback /></ProtectedRoute>} />
             <Route path="/admin" element={<ProtectedRoute><AdminRoute><Admin /></AdminRoute></ProtectedRoute>} />
+            <Route path="*" element={<NotFound />} />
           </Routes>
         </Suspense>
       </main>

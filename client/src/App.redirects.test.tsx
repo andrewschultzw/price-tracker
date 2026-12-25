@@ -69,7 +69,7 @@ function mockAuthedHappyPath() {
   vi.mocked(api.getOverlapCounts).mockResolvedValue({});
   // AffiliateDisclosure renders unconditionally at the bottom of the
   // authenticated shell and fires this on mount.
-  vi.mocked(api.getPublicSavings).mockResolvedValue(emptySavings);
+  vi.mocked(api.getSavings).mockResolvedValue(emptySavings);
   // NotificationBell (Task 6) fetches notification history on mount to
   // compute its unread badge.
   vi.mocked(api.getNotificationHistory).mockResolvedValue([]);

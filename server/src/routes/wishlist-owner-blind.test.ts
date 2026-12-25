@@ -80,7 +80,7 @@ describe('a claim, seen by the owner', () => {
       `${item}/export?format=csv`, `${item}/export?format=json`,
       '/api/purchases', '/api/projects', '/api/settings', '/api/notifications', '/api/notifications/unread-count',
       '/api/auth/me', '/api/health', '/api/releases/latest', '/api/invites', '/api/feedback',
-      '/api/public/deals', '/api/public/savings', '/sitemap.xml',
+      '/api/public/deals', '/api/savings', '/sitemap.xml',
       '/api/admin/users', '/api/admin/audit', '/api/admin/invites', '/api/admin/feedback',
     ];
     const errors = [`${list()}x`, '/api/trackers/999999'];

@@ -39,7 +39,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(api.getSetupStatus).mockResolvedValue({ needsSetup: false, hasSetupToken: false });
   vi.mocked(api.getMe).mockRejectedValue(httpError(401, 'Unauthorized'));
-  vi.mocked(api.getPublicSavings).mockResolvedValue({ total_saved: 0, purchase_count: 0, since: null, monthly: [] });
+  vi.mocked(api.getSavings).mockResolvedValue({ total_saved: 0, purchase_count: 0, since: null, monthly: [] });
 });
 
 describe('PauseAccount', () => {

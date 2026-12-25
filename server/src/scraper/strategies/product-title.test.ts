@@ -109,6 +109,12 @@ describe('extractProductTitle', () => {
 });
 
 describe('cleanProductTitle', () => {
+  it('leaves a character number that does not exist as it is, instead of failing the read', () => {
+    expect(cleanProductTitle('Kettle &#9999999999; &#1114112; &#55357; 1&#160;L &#128522;'))
+      .toBe('Kettle &#9999999999; &#1114112; &#55357; 1 L 😊');
+    expect(extractProductTitle(`<title>Made-up Kettle &#${'9'.repeat(400)};</title>`)).toMatch(/^Made-up Kettle/);
+  });
+
   it('decodes entities and collapses whitespace', () => {
     expect(cleanProductTitle('Ben &amp; Jerry&#39;s   Widget')).toBe("Ben & Jerry's Widget");
   });
