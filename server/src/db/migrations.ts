@@ -8,6 +8,7 @@ import { untitledSlug } from '../lib/public-name.js';
 import { createSlugForUrl, KEY_RULE, movePagesToKey } from './queries.js';
 import { fillSessionIds } from './user-queries.js';
 import { settleConditionCounting } from './counting.js';
+import { publicItemSql, takePagesOffPrivateItems } from './private-items.js';
 
 interface Migration {
   version: number;
@@ -1794,6 +1795,62 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 53,
+    description: 'app_keys, and trackers.app_key_id: the mark of a private item',
+    up: () => {
+      const db = getDb();
+      // A key is revoked, never deleted, so no item loses its mark; deleting
+      // the account takes both.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS app_keys (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          -- The user's own name for it; only they see it.
+          name TEXT NOT NULL,
+          key_hash TEXT NOT NULL UNIQUE,
+          prefix TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          expires_at TEXT NOT NULL,
+          last_used_at TEXT,
+          revoked_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_app_keys_user ON app_keys(user_id);
+      `);
+      const has = (table: string, column: string) =>
+        !!db.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name = ?').get(table, column);
+      if (!has('trackers', 'app_key_id')) {
+        // Set once, when a key adds the item (db/private-items.ts).
+        db.exec('ALTER TABLE trackers ADD COLUMN app_key_id INTEGER REFERENCES app_keys(id)');
+      }
+      db.exec('CREATE INDEX IF NOT EXISTS idx_trackers_app_key ON trackers(app_key_id) WHERE app_key_id IS NOT NULL');
+      if (!has('public_product_slugs', 'tracker_id')) return; // partial test fixtures only
+      // No public page is ever a private item's. This build never tries; an
+      // older one, which doesn't know the mark, can't either: a page made for
+      // a private item isn't made, and one given to it goes to the oldest
+      // ordinary item for its product other than the one it leaves, as it
+      // would without the private item, or to no item. A page that had no
+      // item (OLD.tracker_id is NULL) keeps none.
+      // A later migration that rebuilds `trackers` or `public_product_slugs`
+      // drops these triggers and must make them again (migration-v53.test.ts
+      // fails without them).
+      db.exec(`
+        CREATE TRIGGER IF NOT EXISTS private_item_makes_no_page BEFORE INSERT ON public_product_slugs
+        WHEN EXISTS (SELECT 1 FROM trackers WHERE id = NEW.tracker_id AND app_key_id IS NOT NULL)
+        BEGIN
+          SELECT RAISE(IGNORE);
+        END;
+        CREATE TRIGGER IF NOT EXISTS private_item_gets_no_page AFTER UPDATE OF tracker_id ON public_product_slugs
+        WHEN EXISTS (SELECT 1 FROM trackers WHERE id = NEW.tracker_id AND app_key_id IS NOT NULL)
+        BEGIN
+          UPDATE public_product_slugs SET tracker_id = (
+            SELECT MIN(id) FROM trackers
+             WHERE normalized_url = NEW.normalized_url AND app_key_id IS NULL AND id <> OLD.tracker_id
+          ) WHERE slug = NEW.slug;
+        END;
+      `);
+    },
+  },
 ];
 
 /**
@@ -1971,10 +2028,10 @@ function rekeyRegionalStores(): {
   // A tracker's key follows its primary seller (cron re-keys it from that
   // seller's reads), not trackers.url, which an edit can change alone.
   const trackers = db.prepare(
-    `SELECT t.id, tu.url, t.normalized_url FROM trackers t
+    `SELECT t.id, tu.url, t.normalized_url, ${publicItemSql('t')} AS public FROM trackers t
        JOIN tracker_urls tu ON tu.tracker_id = t.id AND tu.position = 0
       WHERE ${regionalUrlFilter('tu.url')} AND NOT ${keptByThisBuild('tu.id')}`,
-  ).all() as Array<{ id: number; url: string; normalized_url: string | null }>;
+  ).all() as Array<{ id: number; url: string; normalized_url: string | null; public: 0 | 1 }>;
   const setTracker = db.prepare('UPDATE trackers SET normalized_url = ? WHERE id = ?');
   const movers: Array<{ id: number; prev: string; next: string }> = [];
   for (const t of trackers) {
@@ -1983,13 +2040,14 @@ function rekeyRegionalStores(): {
     const next = t.normalized_url === null ? null : rekey(t.normalized_url, t.url);
     if (!next) continue;
     setTracker.run(next, t.id);
-    movers.push({ id: t.id, prev: t.normalized_url!, next });
+    out.trackers++;
+    // The rest is about public pages: as if a private item didn't exist.
+    if (t.public) movers.push({ id: t.id, prev: t.normalized_url!, next });
   }
-  out.trackers = movers.length;
   if (movers.length === 0) return out;
 
   const pageOn = db.prepare('SELECT slug, tracker_id FROM public_product_slugs WHERE normalized_url = ?');
-  const left = db.prepare('SELECT 1 FROM trackers WHERE normalized_url = ? LIMIT 1');
+  const left = db.prepare(`SELECT 1 FROM trackers t WHERE t.normalized_url = ? AND ${publicItemSql('t')} LIMIT 1`);
   const byPrev = new Map<string, typeof movers>();
   for (const m of movers) byPrev.set(m.prev, [...(byPrev.get(m.prev) ?? []), m]);
   for (const [prev, group] of byPrev) {
@@ -2007,7 +2065,7 @@ function rekeyRegionalStores(): {
   // A tracker that stayed on a key whose page moved away (#146 moves an
   // untitled page with its tracker) gets a page for its key again.
   for (const prev of byPrev.keys()) {
-    const stayer = db.prepare('SELECT MIN(id) AS id FROM trackers WHERE normalized_url = ?').get(prev) as { id: number | null };
+    const stayer = db.prepare(`SELECT MIN(t.id) AS id FROM trackers t WHERE t.normalized_url = ? AND ${publicItemSql('t')}`).get(prev) as { id: number | null };
     if (stayer.id !== null && !pageOn.get(prev)) createSlugForUrl(prev, stayer.id);
   }
   return out;
@@ -2115,6 +2173,10 @@ export function runMigrations(): void {
   // pass runs on every start: one small table, a no-op once all are hashed.
   const hashed = db.transaction(hashPlainSlugRedirects)();
   if (hashed > 0) logger.warn({ hashed }, 'Hashed old public slugs an older build stored in plain text');
+
+  // Before the passes below, which move pages along with their items.
+  const taken = db.transaction(takePagesOffPrivateItems)();
+  if (taken.moved + taken.deleted > 0) logger.warn(taken, 'Took public pages off private items');
 
   // Regional stores are keyed apart (amazon.co.uk/dp/<asin>, not
   // amazon.com/dp/<asin>). Every start, before the page pass below, so rows

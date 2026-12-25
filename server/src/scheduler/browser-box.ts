@@ -39,6 +39,7 @@ import { sendNtfyDigest } from '../notifications/ntfy.js';
 import { checkTrackerUrl } from './cron.js';
 import { logger } from '../logger.js';
 import { policyForUser, withEgressPolicy } from '../net/egress.js';
+import { isPrivateItem, publicItemSql } from '../db/private-items.js';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -328,19 +329,21 @@ interface RoutingRow {
   status: TrackerUrl['status'];
   fetch_via: TrackerUrl['fetch_via'];
   role: string | null;
+  app_key_id: number | null;
 }
 
 const ROUTING_SELECT = `
-  SELECT tu.id, tu.tracker_id, tu.url, tu.status, tu.fetch_via, u.role
+  SELECT tu.id, tu.tracker_id, tu.url, tu.status, tu.fetch_via, u.role, t.app_key_id
   FROM tracker_urls tu
   JOIN trackers t ON t.id = tu.tracker_id
   LEFT JOIN users u ON u.id = t.user_id`;
 
 /** The box checks a seller when the feature is on, the tracker is an admin's
- *  (Andy's trackers only), the host is opted in, and it isn't a Shopify
- *  store (those keep the product-JSON pool). */
+ *  own and not one another app added (the box has no rule on addresses),
+ *  the host is opted in, and it isn't a Shopify store (those
+ *  keep the product-JSON pool). */
 function wantsBox(row: RoutingRow, s: BrowserBoxSettings): boolean {
-  return boxReadsUrl(row.url, row.role, s);
+  return !isPrivateItem(row) && boxReadsUrl(row.url, row.role, s);
 }
 
 /** Whether a seller at this URL, on a tracker of a user with this role,
@@ -608,7 +611,7 @@ export function claimBrowserJob(now: number, rand: () => number = Math.random, s
      JOIN trackers t ON t.id = tu.tracker_id
      WHERE j.state = 'queued' AND j.not_before_ms <= ?
        AND tu.fetch_via = 'browser_box' AND t.status NOT IN ('paused','purchased')
-       AND ${OWNER_RUNS_SQL}
+       AND ${OWNER_RUNS_SQL} AND ${publicItemSql('t')}
      ORDER BY j.not_before_ms, j.id`,
   ).all(now) as (BrowserJob & { url: string })[];
 
@@ -743,11 +746,14 @@ export class BrowserJobStateError extends Error {}
  */
 export async function submitBrowserResult(jobId: number, input: BoxResultInput, now: number): Promise<{ verdict: BoxVerdict; keep_tab: boolean }> {
   noteBoxSeen(now);
+  const s = browserBoxSettings();
+  // A private item an older build sent to the box goes back first, which closes its job.
+  const store = getDb().prepare(`${ROUTING_SELECT} JOIN browser_jobs j ON j.tracker_url_id = tu.id WHERE j.id = ?`).get(jobId) as RoutingRow | undefined;
+  if (store && isPrivateItem(store)) applyRoute(store, s, now);
   const job = getBrowserJob(jobId);
   if (!job || (job.state !== 'claimed' && job.state !== 'waiting_human')) {
     throw new BrowserJobStateError(`job ${jobId} is not open`);
   }
-  const s = browserBoxSettings();
   const verdict = classifyBoxPage(input.html, input.finalUrl, input.httpStatus);
   const db = getDb();
 

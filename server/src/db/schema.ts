@@ -54,6 +54,7 @@ export function initializeSchema(): void {
       below_usual_pct INTEGER,
       any_drop INTEGER CHECK(any_drop IN (0,1)),
       rule_state TEXT,
+      -- app_key_id, the mark of a private item, comes with migration v53.
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );

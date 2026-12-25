@@ -137,6 +137,12 @@ async function runEverything() {
   produced.push(tok.body.token);
   expect((await request(app).delete(`/api/settings/api-tokens/${tok.body.id}`).set('Cookie', patCookie)).status).toBeLessThan(300);
 
+  // App keys: made and revoked.
+  const appKey = await request(app).post('/api/settings/app-keys').set('Cookie', patCookie).send({ name: SECRET.tokenName });
+  expect(appKey.status).toBe(201);
+  produced.push(appKey.body.key);
+  expect((await request(app).post(`/api/settings/app-keys/${appKey.body.id}/revoke`).set('Cookie', patCookie)).status).toBe(200);
+
   // Pat changes their password.
   const changed = await request(app).post('/api/auth/change-password').set('Cookie', patCookie).set('X-Forwarded-For', nextIp())
     .send({ current_password: SECRET.patPassword, new_password: SECRET.patChanged });
@@ -211,7 +217,7 @@ describe('the audit log', { timeout: 20_000 }, () => {
     expect(eventsOf()).toEqual([
       'user.registered', 'auth.login', 'invite.created', 'invite.created', 'user.registered', 'invite.used',
       'auth.login_failed', 'auth.login_failed', 'auth.login',
-      'api_token.created', 'api_token.revoked', 'password.changed', 'password.admin_reset', 'api_key.shared_refused',
+      'api_token.created', 'api_token.revoked', 'app_key.created', 'app_key.revoked', 'password.changed', 'password.admin_reset', 'api_key.shared_refused',
       'password_reset.approved', 'password_reset.link_used', 'password_reset.denied',
       'agent_key.created', 'agent_key.revoked', 'browser_box.store_resumed',
       'user.inactivity_reminded', 'user.paused', 'user.unpaused',

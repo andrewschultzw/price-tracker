@@ -1156,6 +1156,7 @@ export const AUDIT_EVENTS = [
   'password.changed', 'password.admin_reset',
   'password_reset.approved', 'password_reset.denied', 'password_reset.link_used',
   'api_token.created', 'api_token.revoked', 'api_key.shared_refused',
+  'app_key.created', 'app_key.revoked',
   'user.registered', 'invite.created', 'invite.used',
   'user.deactivated', 'user.reactivated', 'user.role_changed', 'user.deleted',
   'user.inactivity_reminded', 'user.paused', 'user.unpaused',
@@ -1169,7 +1170,7 @@ export interface AuditEntry {
   created_at: string;
   actor_user_id: number | null;
   event: AuditEvent;
-  target_type: 'user' | 'api_token' | 'invite' | 'reset_request' | 'agent_key' | 'store' | null;
+  target_type: 'user' | 'api_token' | 'app_key' | 'invite' | 'reset_request' | 'agent_key' | 'store' | null;
   target_id: number | null;
   ip: string | null;
   detail: string | null;

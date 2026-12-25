@@ -17,6 +17,7 @@ import manyLinksRoutes from './routes/many-links.js';
 import priceRoutes from './routes/prices.js';
 import settingsRoutes from './routes/settings.js';
 import apiTokenRoutes from './routes/api-tokens.js';
+import { mountAppKeys } from './routes/app-keys.js';
 import inviteRoutes from './routes/invites.js';
 import releaseRoutes from './routes/releases.js';
 import notificationRoutes from './routes/notifications.js';
@@ -152,6 +153,8 @@ export function createApp(): express.Express {
   app.use('/api/purchases', apiKeyMiddleware, authMiddleware, purchasesRouter);
   app.use('/api/savings', apiKeyMiddleware, authMiddleware, savingsRoutes);
   app.use('/api/buy', apiKeyMiddleware, authMiddleware, buyRouter);
+  // Cookie-only, so before the general /api/settings mount.
+  mountAppKeys(app);
   app.use('/api/settings/api-tokens', apiKeyMiddleware, authMiddleware, apiTokenRoutes);
   app.use('/api/settings', apiKeyMiddleware, authMiddleware, settingsRoutes);
   app.use('/api/invites', apiKeyMiddleware, authMiddleware, inviteRoutes);

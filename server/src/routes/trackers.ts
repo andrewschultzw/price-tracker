@@ -41,7 +41,8 @@ import { ShopifyThrottledError } from '../scraper/shopify-pool.js';
 import { affiliateUrlOnObjects } from '../lib/serialize-affiliate.js';
 import { ownerView, ownerViews } from './owner-view.js';
 import { boxReadsUrl, hostOf } from '../scheduler/browser-box.js';
-import { assertAllowedUrl, EgressBlockedError, NOT_ALLOWED, policyForRole } from '../net/egress.js';
+import { assertAllowedUrl, EgressBlockedError, NOT_ALLOWED, policyForItem, policyForRole, type EgressPolicy } from '../net/egress.js';
+import { isPrivateItem } from '../db/private-items.js';
 import { currencyFor } from '../lib/currency.js';
 import { textOf } from '../lib/text-length.js';
 
@@ -115,14 +116,17 @@ const updateSchema = z
 
 /**
  * Refuse a store URL this user may not have checked: not http(s), or (for
- * non-admins) a host on a private or local address (net/egress.ts). Sends
+ * non-admins, and an item another app added) a host on a private or local
+ * address (net/egress.ts). Sends
  * the 400 and returns true when refused. The scrape checks again, after
  * resolving, on every request.
  */
-async function urlRefused(req: Request, res: Response, url: string | undefined): Promise<boolean> {
+async function urlRefused(
+  req: Request, res: Response, url: string | undefined, policy: EgressPolicy = policyForRole(req.user?.role),
+): Promise<boolean> {
   if (url === undefined) return false;
   try {
-    await assertAllowedUrl(url, policyForRole(req.user?.role));
+    await assertAllowedUrl(url, policy);
     return false;
   } catch (err) {
     if (!(err instanceof EgressBlockedError)) throw err;
@@ -469,7 +473,7 @@ router.post('/:id/urls', asyncRoute(async (req: Request, res: Response) => {
     res.status(400).json({ error: parsed.error.flatten() });
     return;
   }
-  if (await urlRefused(req, res, parsed.data.url)) return;
+  if (await urlRefused(req, res, parsed.data.url, policyForItem(tracker))) return;
   const newSeller = addTrackerUrl(tracker.id, parsed.data.url, parsed.data.condition);
 
   // Scrape immediately so the user sees a price right away instead of
@@ -653,10 +657,10 @@ async function linkRequest(req: Request, res: Response, link: z.infer<typeof lin
     res.status(404).json({ error: 'Tracker not found' });
     return null;
   }
-  if (await urlRefused(req, res, link.url)) return null;
+  if (await urlRefused(req, res, link.url, policyForItem(tracker))) return null;
   const trackerUrlId = Number(req.params.urlId);
   const url = canonicalSellerUrl(link.url);
-  const box = boxReadsUrl(url, req.user?.role);
+  const box = !isPrivateItem(tracker) && boxReadsUrl(url, req.user?.role);
   // What the address alone settles, before the page is loaded.
   const early = checkLink(tracker, trackerUrlId, { url, condition: link.condition, read: box ? 'box' : 'unread' });
   if (isRefusal(early)) {
@@ -675,7 +679,7 @@ async function linkRequest(req: Request, res: Response, link: z.infer<typeof lin
 async function readNewLink(req: Request, res: Response, link: LinkRequest): Promise<ScrapeOutcome | null> {
   noteLoad(link.url);
   try {
-    return await extractPrice(link.url, link.selector, { condition: link.condition, policy: policyForRole(req.user?.role) });
+    return await extractPrice(link.url, link.selector, { condition: link.condition, policy: policyForItem(link.tracker) });
   } catch (err) {
     forgetLinkCheck(link);
     sendUnread(req, res, link.url, err, 'Could not read a new link');

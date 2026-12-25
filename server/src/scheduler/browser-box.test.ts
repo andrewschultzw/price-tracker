@@ -15,6 +15,7 @@ import { initializeSchema } from '../db/schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
 import { addNotification, createTracker, getTrackerUrlById, getDueTrackerUrls, setSetting, getAllTrackers } from '../db/queries.js';
 import { sendNtfyDigest, sendNtfyPriceAlert } from '../notifications/ntfy.js';
+import { createAppKey } from '../app-keys/keys.js';
 import {
   browserBoxTick,
   claimBrowserJob,
@@ -118,6 +119,47 @@ describe('routing', () => {
     expect(seller.last_error).toBeNull();
     // ...and the server's own scheduler never picks it up.
     expect(getDueTrackerUrls().map(s => s.id)).not.toContain(sellerId);
+  });
+
+  it("leaves an admin's private item alone, and takes one back that an older build sent there", () => {
+    enable();
+    const admin = seedUser('admin', 'a@example.com');
+    const key = createAppKey(admin, 'Helper');
+    if (!key.ok) throw new Error('no key');
+    const t = createTracker({ name: 'Bit set', url: HD_URL, user_id: admin, app_key_id: key.summary.id });
+    const store = getDb().prepare('SELECT id FROM tracker_urls WHERE tracker_id = ?').pluck().get(t.id) as number;
+    browserBoxTick(T10, zero);
+    expect(getTrackerUrlById(store)).toMatchObject({ fetch_via: 'server', status: 'blocked' });
+    expect(jobsFor(store)).toEqual([]);
+
+    // An older build doesn't know the mark.
+    getDb().prepare('UPDATE trackers SET app_key_id = NULL WHERE id = ?').run(t.id);
+    browserBoxTick(T10, zero);
+    expect(jobsFor(store)).toEqual([expect.objectContaining({ state: 'queued' })]);
+    getDb().prepare('UPDATE trackers SET app_key_id = ? WHERE id = ?').run(key.summary.id, t.id);
+    browserBoxTick(T10, zero);
+    expect(getTrackerUrlById(store)!.fetch_via).toBe('server');
+    expect(jobsFor(store)).toEqual([expect.objectContaining({ state: 'failed' })]);
+    expect(claimBrowserJob(T10, zero)).toBeNull();
+  });
+
+  it("before that first tick, a private item's page isn't handed out, nor taken when it was out already", async () => {
+    enable();
+    const admin = seedUser('admin', 'a@example.com');
+    const key = createAppKey(admin, 'Helper');
+    if (!key.ok) throw new Error('no key');
+    const store = seedSeller(admin);
+    const mark = (id: number | null) => getDb().prepare('UPDATE trackers SET app_key_id = ?').run(id);
+    browserBoxTick(T10, zero);
+    mark(key.summary.id);
+    expect(claimBrowserJob(T10, zero)).toBeNull();
+    mark(null);
+    const job = claimBrowserJob(T10, zero)!;
+    expect(job).not.toBeNull();
+    mark(key.summary.id);
+    await expect(submitBrowserResult(job.job_id, { html: HD_HTML, finalUrl: HD_URL, httpStatus: 200 }, T10 + MIN)).rejects.toThrow('not open');
+    expect(getTrackerUrlById(store)).toMatchObject({ fetch_via: 'server', last_price: null });
+    expect(jobsFor(store)).toEqual([expect.objectContaining({ state: 'failed' })]);
   });
 
   it("leaves other users' sellers, other hosts and Shopify stores alone", () => {
@@ -437,6 +479,16 @@ describe('results', () => {
     expect(browserBoxStatus(T10 + MIN).paused_hosts).toEqual([
       { host: 'homedepot.com', until: new Date(T10 + MIN + 24 * HOUR).toISOString(), deny_step: 1 },
     ]);
+  });
+
+  it('takes a page that was out when the feature was turned off', async () => {
+    enable();
+    const store = seedSeller(seedUser('admin', 'a@example.com'));
+    browserBoxTick(T10, zero);
+    const job = claimBrowserJob(T10, zero)!;
+    delete process.env.BROWSER_BOX_ENABLED;
+    expect(await submitBrowserResult(job.job_id, { html: HD_HTML, finalUrl: HD_URL, httpStatus: 200 }, T10 + MIN)).toEqual({ verdict: 'ok', keep_tab: false });
+    expect(getTrackerUrlById(store)!.last_price).not.toBeNull();
   });
 
   it('refuses results for a job that is not out', async () => {

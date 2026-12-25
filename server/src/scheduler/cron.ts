@@ -72,7 +72,7 @@ import { generateAlertCopy, computeSignalsAndVerdictForTracker } from '../ai/gen
 import { computeConfidence } from '../ai/confidence.js';
 import type { Confidence } from '../ai/confidence.js';
 import { evaluateAndFireForProject } from '../projects/firer.js';
-import { EgressBlockedError, policyForUser, REQUEST_DEADLINE_MS, withEgressPolicy } from '../net/egress.js';
+import { EgressBlockedError, policyForItem, policyForUser, REQUEST_DEADLINE_MS, withEgressPolicy } from '../net/egress.js';
 import { currencyFor, formatMoney } from '../lib/currency.js';
 
 const PUBLIC_ORIGIN = 'https://prices.schultzsolutions.tech';
@@ -700,7 +700,7 @@ export async function checkTrackerUrl(
         : await extractPrice(seller.url, tracker.css_selector, {
           sellerId: seller.id,
           condition: seller.condition,
-          policy: policyForUser(tracker.user_id),
+          policy: policyForItem(tracker),
         });
 
       // Affirmative out-of-stock (phase 4): a HEALTHY state, not a failure.
