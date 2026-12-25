@@ -103,13 +103,12 @@ describe('GET /api/public/wishlist/:token', () => {
     expect(res.body.display_name).toBeNull();
   });
 
-  it('sets a 60-second Cache-Control header', async () => {
+  it('is never stored: the owner must not get an answer kept from a guest', async () => {
     const u = seedUser('a@x.com');
     const token = generateOrGetWishlistShareToken(u);
     const res = await request(makeApp()).get(`/api/public/wishlist/${token}`);
     expect(res.status).toBe(200);
-    expect(res.headers['cache-control']).toMatch(/max-age=60/);
-    expect(res.headers['cache-control']).toMatch(/public/);
+    expect(res.headers['cache-control']).toBe('private, no-store');
   });
 
   it('does NOT require auth — no Cookie / no Authorization / no X-API-Key still works', async () => {
