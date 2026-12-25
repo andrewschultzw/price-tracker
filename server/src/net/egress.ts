@@ -261,6 +261,8 @@ export interface EgressFetchInit {
   redirect?: 'follow' | 'manual';
   /** Response body cap; larger bodies fail the request. Default 5 MB. */
   maxBytes?: number;
+  /** Refuse a packed answer, so that maxBytes counts what really arrives. */
+  refusePacked?: boolean;
 }
 
 const MAX_REDIRECTS = 5;
@@ -290,7 +292,7 @@ export async function egressFetch(rawUrl: string, init: EgressFetchInit, policy:
       throw new EgressBlockedError('', '', NOT_HTTP);
     }
     checkLiteralHost(url.hostname, policy);
-    const res = await requestOnce(url, method, headers, body, init.signal, policy, init.maxBytes ?? DEFAULT_MAX_BYTES, deadlineAt);
+    const res = await requestOnce(url, method, headers, body, init.signal, policy, init.maxBytes ?? DEFAULT_MAX_BYTES, deadlineAt, init.refusePacked);
     const location = res.headers.get('location');
     if (init.redirect !== 'manual' && [301, 302, 303, 307, 308].includes(res.status) && location) {
       if (hop >= MAX_REDIRECTS) throw new Error(`too many redirects from ${origin}`);
@@ -337,6 +339,7 @@ function requestOnce(
   policy: EgressPolicy,
   maxBytes: number,
   deadlineAt: number,
+  refusePacked = false,
 ): Promise<Response> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason ?? new Error('aborted'));
@@ -389,6 +392,7 @@ function requestOnce(
         // encoding is read as-is (it has no bytes to decode).
         const noBody = nullBody || res.headers['content-length'] === '0';
         const enc = noBody ? '' : String(res.headers['content-encoding'] || '').toLowerCase();
+        if (refusePacked && enc && enc !== 'identity') return finish(new Error(`a packed answer from ${url.host}`));
         const decoder = enc === 'gzip' || enc === 'x-gzip' ? zlib.createGunzip()
           : enc === 'deflate' ? zlib.createInflate()
             : enc === 'br' ? zlib.createBrotliDecompress()

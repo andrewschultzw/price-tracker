@@ -12,6 +12,7 @@ import {
 import { normalizeTrackerUrl } from '../../lib/normalize-url.js';
 import { PUBLIC_ONLY, type EgressPolicy } from '../../net/egress.js';
 import { parsePrice } from '../extractor.js';
+import { extractProductPicture, type PagePicture } from './product-picture.js';
 import { extractProductMarkupTitle } from './product-title.js';
 import { logger } from '../../logger.js';
 import {
@@ -20,6 +21,14 @@ import {
   noteShopifyPageResponse,
   ShopifyThrottledError,
 } from '../shopify-pool.js';
+
+export interface SelectorReading {
+  price: number;
+  title: string | null;
+  readOnUrl: string | null;
+  /** Under the title's conditions, and only from the product's own data. */
+  picture?: PagePicture;
+}
 
 /**
  * Extract price using a user-provided CSS selector.
@@ -42,7 +51,7 @@ export async function extractWithCssSelector(
   url: string,
   selector: string,
   policy: EgressPolicy = PUBLIC_ONLY,
-): Promise<{ price: number; title: string | null; readOnUrl: string | null } | null> {
+): Promise<SelectorReading | null> {
   // A page load like any other: known Shopify stores wait their turn in the
   // shared pool and aren't loaded while it backs off (throws).
   if (isShopifyUrl(url)) await acquireShopifySlot();
@@ -89,7 +98,7 @@ async function readWithSelector(
   deadline: number,
   // Over once the caller has given up on this read (its hard limit).
   read: { over: boolean },
-): Promise<{ price: number; title: string | null; readOnUrl: string | null } | null> {
+): Promise<SelectorReading | null> {
   const page = await context.newPage();
 
   await page.route('**/*', (route) => {
@@ -119,6 +128,7 @@ async function readWithSelector(
   const readOnUrl = answered && page.url() === loadedAt ? loadedAt : null;
 
   let title: string | null = null;
+  let picture: PagePicture | null = null;
   if (!response || response.status() >= 400) {
     logger.info({ url, status: response?.status() ?? null }, 'CSS selector page answered with an error; title left out');
   } else if (!sameProductPage(url, loadedAt)) {
@@ -139,6 +149,7 @@ async function readWithSelector(
         logger.info({ url }, 'CSS selector page is a bot check; title left out');
       } else {
         title = extractProductMarkupTitle(html);
+        picture = extractProductPicture(html, loadedAt, false);
       }
     } catch (err) {
       // After the hard limit, the read's end is already logged (as a
@@ -146,7 +157,7 @@ async function readWithSelector(
       if (!read.over) logger.warn({ err, url }, 'CSS selector page title read failed');
     }
   }
-  return { price, title, readOnUrl };
+  return { price, title, readOnUrl, ...(picture ? { picture } : {}) };
 }
 
 /** The loaded address is the requested product's page (same tracker key). */

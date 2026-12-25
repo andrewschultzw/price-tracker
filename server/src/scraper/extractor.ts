@@ -8,12 +8,14 @@ import { extractFromCssPatterns, extractFromAmazonPriceBlock, isAmazonCurrentlyU
 import { extractFromRegex } from './strategies/regex.js';
 import { extractWithCssSelector } from './strategies/css-selector.js';
 import { extractProductMarkupTitle, extractProductTitle } from './strategies/product-title.js';
+import { extractProductPicture, type PagePicture } from './strategies/product-picture.js';
 import { extractAvailability } from './strategies/availability.js';
 import { withRetry, ScrapeError } from './retry.js';
 import { aiFallbackExtract, failureKindForPageKind, AI_FALLBACK_SOURCE } from './ai-fallback.js';
 import { config } from '../config.js';
 import { logger } from '../logger.js';
 import { canonicalHref } from '../lib/log-url.js';
+import { normalizeTrackerUrl } from '../lib/normalize-url.js';
 import {
   assertAllowedUrl,
   EgressBlockedError,
@@ -54,6 +56,8 @@ export interface ExtractionResult {
    * Consumed by the share-flow name autofill via POST /test-scrape.
    */
   title: string | null;
+  /** The picture the page names for the product, if any (strategies/product-picture.ts). */
+  picture?: PagePicture | null;
 }
 
 /**
@@ -68,6 +72,8 @@ export interface OutOfStockResult {
   outOfStock: true;
   finalUrl: string;
   title: string | null;
+  /** Only from the product's own data, and only if the page was still at finalUrl when it was read. */
+  picture?: PagePicture | null;
 }
 
 export type ScrapeOutcome = ExtractionResult | OutOfStockResult;
@@ -190,6 +196,7 @@ export async function extractPrice(
       return {
         price: found.price, currency: 'USD', strategy: 'css-selector', finalUrl: url,
         readOnUrl: found.readOnUrl === null ? null : canonicalHref(found.readOnUrl), title: found.title,
+        ...(found.picture ? { picture: found.picture } : {}),
       };
     }
     logger.debug({ url }, 'User CSS selector failed, falling back to pipeline');
@@ -270,10 +277,14 @@ export async function extractFromHtml(
   const noOwnProduct = jsonLdHasOnlyOtherProducts(html, pageUrls);
   const condition = opts.condition ?? 'new';
   const titleOf = noOwnProduct ? extractProductMarkupTitle : extractProductTitle;
+  const picture = noOwnProduct ? null : extractProductPicture(html, finalUrl, true);
 
   if (isAmazonCurrentlyUnavailable(html) || extractAvailability(html, pageUrls, condition) === 'out_of_stock') {
     logger.info({ url }, 'Product is out of stock (affirmative page signal)');
-    return { outOfStock: true, finalUrl, title: titleOf(html) };
+    // A script may have moved the page on: then the picture is another page's.
+    const moved = opts.readOnUrl !== undefined
+      && (opts.readOnUrl === null || normalizeTrackerUrl(opts.readOnUrl) !== normalizeTrackerUrl(finalUrl));
+    return { outOfStock: true, finalUrl, title: titleOf(html), ...(picture?.fromProduct && !moved ? { picture } : {}) };
   }
 
   const regexUnsafe =
@@ -316,7 +327,7 @@ export async function extractFromHtml(
       }
       const listed = name === 'json-ld' ? extractFromJsonLd(html) : null;
       const other = listed !== null && listed !== price ? { otherOfferPrice: listed } : {};
-      return { price, currency: 'USD', strategy: name, finalUrl, ...readOn, ...other, title: titleOf(html) };
+      return { price, currency: 'USD', strategy: name, finalUrl, ...readOn, ...other, title: titleOf(html), ...(picture ? { picture } : {}) };
     }
   }
 
@@ -338,6 +349,7 @@ export async function extractFromHtml(
       finalUrl,
       ...readOn,
       title: titleOf(html),
+      ...(picture ? { picture } : {}),
     };
   }
   const kind = ai ? failureKindForPageKind(ai.pageKind) : 'no_price';

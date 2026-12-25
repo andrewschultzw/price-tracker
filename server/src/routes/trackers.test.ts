@@ -673,6 +673,17 @@ describe('POST /api/trackers/test-scrape — failure messages', () => {
     return request(app).post('/api/trackers/test-scrape').set('Cookie', authCookie(u)).send({ url: URL });
   }
 
+  it('a page that was read: its price, not the address of its picture', async () => {
+    vi.mocked(extractPrice).mockResolvedValueOnce({
+      price: 45, currency: 'USD', strategy: 'json-ld', finalUrl: URL, title: 'Widget',
+      picture: { url: 'https://cdn.shop.example/widget.jpg', fromProduct: true },
+    });
+    const app = await makeApp();
+    const res = await request(app).post('/api/trackers/test-scrape').set('Cookie', authCookie(seedUser('a@x.com'))).send({ url: URL });
+    expect(res.body).toMatchObject({ price: 45, title: 'Widget' });
+    expect(res.text).not.toContain('widget.jpg');
+  });
+
   it.each([
     ['403', new ScrapeError(`HTTP 403 from ${URL}`, false, 403, false, 'blocked')],
     ['429', new ScrapeError(`HTTP 429 from ${URL}`, false, 429, false, 'blocked')],

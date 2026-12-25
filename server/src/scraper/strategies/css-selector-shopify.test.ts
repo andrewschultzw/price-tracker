@@ -156,6 +156,18 @@ describe('extractWithCssSelector reads the product title from the same page', ()
       .toEqual({ price: 12.34, title: 'Made-up Spinning Reel 3000', readOnUrl: 'https://plain.example/item' });
   });
 
+  it('the picture comes only from the product data, under the title\'s conditions', async () => {
+    const html = '<meta property="og:image" content="https://cdn.example/share.jpg">'
+      + '<script type="application/ld+json">{"@type":"Product","name":"Made-up Rod","image":"/rod.jpg"}</script>';
+    createContext.mockResolvedValue(fakeContext(200, {}, async () => html));
+    expect(await extractWithCssSelector('https://plain.example/item', '.price'))
+      .toMatchObject({ price: 12.34, picture: { url: 'https://plain.example/rod.jpg', fromProduct: true } });
+    createContext.mockResolvedValue(fakeContext(200, {}, async () => html.split('<script')[0]));
+    expect(await extractWithCssSelector('https://plain.example/item', '.price')).not.toHaveProperty('picture');
+    createContext.mockResolvedValue(fakeContext(200, {}, async () => html, undefined, () => 'https://plain.example/other'));
+    expect(await extractWithCssSelector('https://plain.example/item', '.price')).not.toHaveProperty('picture');
+  });
+
   it('no response from the load gives no title, keeps the price', async () => {
     const ctx = fakeContext(200);
     ctx.page.goto.mockResolvedValue(null);

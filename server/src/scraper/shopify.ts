@@ -2,6 +2,7 @@ import { getNextUserAgent } from './user-agents.js';
 import { logger } from '../logger.js';
 import type { ScrapeOutcome } from './extractor.js';
 import type { TrackerUrlCondition } from '../db/queries.js';
+import { pictureAt } from './strategies/product-picture.js';
 import { matchingVariants } from './strategies/offer-condition.js';
 import {
   acquireShopifySlot,
@@ -93,10 +94,12 @@ interface ShopifyVariant {
   title: string | null;
   price: number;
   available: boolean;
+  featured_image?: { src?: unknown } | null;
 }
 
 interface ShopifyProduct {
   title: string;
+  featured_image?: unknown;
   variants: ShopifyVariant[];
 }
 
@@ -262,8 +265,13 @@ export async function tryShopifyProduct(url: string, deps: ShopifyDeps = {}): Pr
     ? `${product.title} - ${variant.title}`
     : product.title;
 
+  // Sent on to another product on the same site: not this one's picture.
+  const moved = !!res.url && !new URL(res.url).pathname.toLowerCase().endsWith(`/products/${ref.handle}.js`.toLowerCase());
+  const image = moved ? null : pictureAt(variant.featured_image?.src ?? product.featured_image, url, true);
+  const picture = image ? { picture: image } : {};
+
   if (!variant.available) {
-    return { outOfStock: true, finalUrl: url, title };
+    return { outOfStock: true, finalUrl: url, title, ...picture };
   }
   const price = Math.round(variant.price) / 100;
   if (price < PRICE_MIN || price > PRICE_MAX) {
@@ -274,5 +282,6 @@ export async function tryShopifyProduct(url: string, deps: ShopifyDeps = {}): Pr
   return {
     price, currency: 'USD', strategy: 'shopify-json', finalUrl: url, title,
     ...(listed.price !== variant.price ? { otherOfferPrice: Math.round(listed.price) / 100 } : {}),
+    ...picture,
   };
 }

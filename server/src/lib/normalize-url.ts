@@ -298,7 +298,7 @@ export function publicProductUrl(trackerUrl: string | null, key: string): string
 }
 
 /** Amazon stores, regional storefronts and its short-link hosts. */
-function isAmazonFamilyHost(host: string): boolean {
+export function isAmazonFamilyHost(host: string): boolean {
   return /(?:^|\.)(?:amazon\.[a-z.]+|amzn\.[a-z.]+|a\.co)$/i.test(host);
 }
 

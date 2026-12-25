@@ -37,6 +37,8 @@ import { keepProjectsQuiet } from '../db/condition-changes.js';
 import { FAILED_BY_HAND_NOTE, storeCounts } from '../db/counting.js';
 import { extractPrice } from '../scraper/extractor.js';
 import { adoptScrapedTitle } from '../db/tracker-title.js';
+import { isStoresPage } from '../db/pictures.js';
+import { offerPicture } from '../pictures/queue.js';
 import type { ScrapeOutcome } from '../scraper/extractor.js';
 import { ScrapeError } from '../scraper/retry.js';
 import { browserBoxTick, routesToBrowserBox, requestBoxCheck } from './browser-box.js';
@@ -589,6 +591,26 @@ async function fireErrorAlerts(
   });
 }
 
+/** Whether the price just recorded waits to be confirmed, or is so far below those before it that it could be a misread. */
+function inDoubt(trackerUrlId: number, price: number): boolean {
+  if (getTrackerUrlById(trackerUrlId)?.pending_confirmation_at) return true;
+  const before = getRecentSuccessfulPricesForSeller(trackerUrlId, PLAUSIBILITY_GUARD_MEDIAN_WINDOW).slice(1);
+  return isPlausibilityGuardSuspicious(price, before, config.plausibilityGuardDropThreshold);
+}
+
+/**
+ * Offer the picture a store's page names, if that page is the store's own
+ * product and the price it was read with, if any, isn't in doubt. Never fails a check.
+ */
+function takePicture(seller: TrackerUrl, address: string, pageKey: string | null, price?: number): void {
+  try {
+    if (price !== undefined && inDoubt(seller.id, price)) return;
+    if (pageKey && isStoresPage(seller, pageKey)) offerPicture(seller, address);
+  } catch (err) {
+    logger.error({ trackerId: seller.tracker_id, trackerUrlId: seller.id, err }, "Could not take the page's picture");
+  }
+}
+
 /**
  * Scrape a single seller (tracker_urls row). This replaces the old
  * per-tracker checkTracker(). After updating the seller's own state, we
@@ -712,6 +734,7 @@ export async function checkTrackerUrl(
           { trackerId: tracker.id, trackerUrlId: seller.id, transition: wentOos },
           'Seller is out of stock (no alert; badge only)',
         );
+        if (outcome.picture?.fromProduct) takePicture(seller, outcome.picture.url, normalizeTrackerUrl(outcome.finalUrl));
         return 'read';
       }
       const result = outcome;
@@ -1127,6 +1150,11 @@ export async function checkTrackerUrl(
           },
           'Confirmation diverged, alert suppressed',
         );
+      }
+      // The product's picture, under the title's conditions (above): only from
+      // the page that was asked for, and never from a reading in doubt.
+      if (result.picture && pageKey === titleKey && !held) {
+        takePicture(seller, result.picture.url, pageKey, result.price);
       }
       return 'read';
     } catch (err) {
