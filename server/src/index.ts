@@ -19,6 +19,7 @@ import { logger } from './logger.js';
 import { startRelease } from './release/releases.js';
 import { probeImageSupport } from './feedback/images.js';
 import { sweepFeedbackFiles } from './feedback/maintenance.js';
+import { sweepAppAdds } from './app-keys/adds.js';
 import { stopPictures, sweepPictures } from './pictures/queue.js';
 import { installCrashHandlers } from './lib/crash-handlers.js';
 
@@ -104,6 +105,18 @@ function runPictureSweep(): void {
 const pictureSweepStart = setTimeout(runPictureSweep, 90 * 1000);
 const pictureSweepInterval = setInterval(runPictureSweep, 24 * 60 * 60 * 1000);
 
+// Daily, and a little after startup: what is left of adds by other apps whose item is long gone.
+function runAppAddsSweep(): void {
+  try {
+    const deleted = sweepAppAdds();
+    if (deleted) logger.info({ deleted }, 'app key: old adds deleted');
+  } catch (err) {
+    logger.error({ err }, 'app key: clean-up failed');
+  }
+}
+const appAddsSweepStart = setTimeout(runAppAddsSweep, 120 * 1000);
+const appAddsSweepInterval = setInterval(runAppAddsSweep, 24 * 60 * 60 * 1000);
+
 // Graceful shutdown
 function shutdown() {
   logger.info('Shutting down...');
@@ -116,6 +129,8 @@ function shutdown() {
   clearInterval(feedbackSweepInterval);
   clearTimeout(pictureSweepStart);
   clearInterval(pictureSweepInterval);
+  clearTimeout(appAddsSweepStart);
+  clearInterval(appAddsSweepInterval);
   const picturesStopped = stopPictures();
   server.close(() => {
     // Let an email batch mid-send finish marking itself sent before the DB

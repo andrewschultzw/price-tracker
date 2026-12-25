@@ -2,8 +2,10 @@ import { describe, it, expect } from 'vitest';
 import {
   classifyFailure,
   failureKindForHttpStatus,
+  failureKindOf,
   plainFailureMessage,
   problemAlertText,
+  storedFailureKind,
   storedFailureMessage,
   FAILURE_KINDS,
 } from './failure-kind.js';
@@ -33,7 +35,25 @@ describe('problemAlertText', () => {
 
   it('asks for nothing yet where waiting may fix it', () => {
     for (const kind of ['timeout', 'network', 'internal'] as const) expect(problemAlertText(kind)).toContain("nothing to do yet");
-    for (const kind of ['listing_gone', 'no_price', 'blocked', 'captcha', 'not_allowed'] as const) expect(problemAlertText(kind)).not.toContain('nothing to do');
+    for (const kind of ['listing_gone', 'no_price', 'blocked', 'captcha', 'not_allowed', 'left_shop'] as const) expect(problemAlertText(kind)).not.toContain('nothing to do');
+  });
+});
+
+describe('a store as it is stored', () => {
+  const stored = (kind: (typeof FAILURE_KINDS)[number]) =>
+    ({ status: 'active', failure_kind: storedFailureKind(kind), last_error: storedFailureMessage(kind, new ScrapeError('x', false, undefined, false, kind)) });
+
+  it('gives back every kind', () => {
+    for (const kind of FAILURE_KINDS) expect(failureKindOf(stored(kind))).toBe(kind);
+  });
+
+  it('has no kind the pages of an older build lack', () => {
+    expect(stored('left_shop').failure_kind).toBe('no_price');
+  });
+
+  it('is blocked when parked as blocked, and unknown without a kind', () => {
+    expect(failureKindOf({ status: 'blocked', failure_kind: 'no_price', last_error: null })).toBe('blocked');
+    expect(failureKindOf({ status: 'active', failure_kind: null, last_error: 'That link left the shop.' })).toBe('unknown');
   });
 });
 

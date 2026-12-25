@@ -7,6 +7,7 @@ import { COUNTED_READING, getAdvice } from './advice.js';
 import { OWNER_RUNS_SQL } from './owner-runs.js';
 import { alertCountsSql, knownSoldOut, labelCountsSql, sameProductSql, priceSources, readingCountsSql, storeCounts, storeCountsSql, trackerAggregates, type PriceSource } from './counting.js';
 import { alertRulesResumed } from './alert-rules.js';
+import { noteOwnTarget, noteReplacedStore } from './app-adds.js';
 import { isPrivateItemId, ofPublicItemSql, publicItemSql } from './private-items.js';
 import type { NewReason } from '../alerts/rules.js';
 import { slugRedirectKey } from '../crypto/settings-crypto.js';
@@ -515,6 +516,8 @@ export function updateTracker(id: number, data: Partial<{
       : { id, threshold_price: data.threshold_price });
   }
 
+  if (data.threshold_price !== undefined && (userId === undefined || getTrackerById(id, userId))) noteOwnTarget(id, data.threshold_price);
+
   if (data.status === 'active') {
     const was = getTrackerById(id, userId)?.status;
     if (was === 'paused' || was === 'purchased') alertRulesResumed({ trackerId: id });
@@ -913,6 +916,7 @@ export function replaceTrackerUrl(old: TrackerUrl, url: string, condition: Track
     // In the order they were replaced: ids are never used twice.
     if (past.back) db.prepare('UPDATE replaced_links SET store_id = NULL WHERE store_id = ? AND id > ?').run(old.id, past.back.id);
     db.prepare('UPDATE replaced_links SET store_id = ? WHERE store_id = ?').run(added.id, old.id);
+    noteReplacedStore(old.id, added.id);
     db.prepare('DELETE FROM tracker_urls WHERE id = ?').run(old.id);
     db.prepare('UPDATE tracker_urls SET position = ? WHERE id = ?').run(old.position, added.id);
     if (old.position === 0) followNewPrimary(old.tracker_id, added.url);

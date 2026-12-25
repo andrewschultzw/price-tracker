@@ -5,13 +5,20 @@ import { nextCheckText, problemActions, problemShort, problemText, storesProblem
 const KINDS: ProblemKind[] = ['listing_gone', 'no_price', 'blocked', 'captcha', 'not_allowed', 'timeout', 'network', 'internal', 'unknown']
 const p = (kind: ProblemKind, more: Partial<StoreProblem> = {}): StoreProblem =>
   ({ kind, needs_you: true, retries: true, next_check_at: null, ...more })
-const all = KINDS.flatMap(k => [p(k), p(k, { needs_you: false })])
+const left = p('no_price', { left_shop: true })
+const all = [...KINDS.map(k => p(k)), left].flatMap(one => [one, { ...one, needs_you: false }])
 
 describe('the words for a store that cannot be read', () => {
   it('never use our own terms', () => {
     for (const one of all) {
       expect(`${problemText(one)} ${problemShort(one)}`).not.toMatch(/dormant|scrape|backoff|captcha|undefined/i)
     }
+  })
+
+  it('say it when a link led to another shop', () => {
+    expect(problemText(left)).toMatch(/^This link led to another shop, so we didn't read it\. Paste the link/)
+    expect(problemShort({ ...left, needs_you: false })).toMatch(/^This link led to another shop last time\./)
+    expect(problemActions(left)[0]).toBe('link')
   })
 
   it('ask nothing while waiting may fix it', () => {

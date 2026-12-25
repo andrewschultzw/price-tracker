@@ -10,6 +10,8 @@ import type { Request } from 'express';
 const CAPABILITY_PREFIXES = [
   '/api/buy/', '/api/public/wishlist/', '/api/auth/invite-info/',
   '/buy/', '/wishlist/',
+  // Not one, but another app's own name for something of its user's.
+  '/api/app/items/',
 ];
 
 /**

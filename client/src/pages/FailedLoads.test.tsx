@@ -6,6 +6,7 @@ import * as api from '../api';
 import { SessionExpiredError } from '../lib/error-text';
 import type { StoreChecks, InviteCode, Project, ProjectDetail, Tracker } from '../types';
 import { AddTrackerModal } from '../components/AddTrackerModal';
+import { AppKeysCard } from '../components/AppKeysCard';
 import { ConnectedAppsCard } from '../components/ConnectedAppsCard';
 import { DigestCard } from '../components/DigestCard';
 import { InvitesCard } from '../components/InvitesCard';
@@ -70,6 +71,7 @@ beforeEach(() => {
   vi.mocked(api.getMyInvites).mockResolvedValue([]);
   vi.mocked(api.getMyInviteQuota).mockResolvedValue({ used: 0, remaining: 3, default: 3 });
   vi.mocked(api.listApiTokens).mockResolvedValue([]);
+  vi.mocked(api.listAppKeys).mockResolvedValue([]);
   vi.mocked(api.getWishlistShareToken).mockResolvedValue({ token: 't', share_url: 'https://app.example/wishlist/t' });
   vi.mocked(api.getMyWishlist).mockResolvedValue({ items: [], count: 0, guest_name: '' });
   vi.mocked(api.getPublicWishlist).mockResolvedValue({ display_name: null, items: [] });
@@ -113,6 +115,7 @@ const CASES: Case[] = [
   ['the weekly digest card', () => vi.mocked(api.getSettings), <DigestCard />, '/x', '/x', null, /send me a weekly digest/i],
   ['the invites card', () => vi.mocked(api.getMyInvites), <InvitesCard />, '/x', '/x', /no active invites/i, /no active invites/i],
   ['the connected apps card', () => vi.mocked(api.listApiTokens), <ConnectedAppsCard />, '/x', '/x', /no keys/i, /no keys yet/i],
+  ['the app keys card', () => vi.mocked(api.listAppKeys), <AppKeysCard />, '/x', '/x', /no app keys/i, /no app keys yet/i],
   ['your wishlist', () => vi.mocked(api.getMyWishlist), <Wishlist />, '/x', '/x', /nothing here yet/i, /nothing here yet/i],
   ['the add-to-project list', () => vi.mocked(api.getTrackers),
     <AddTrackerModal projectId={3} excludeIds={new Set()} onClose={() => {}} onAdded={() => {}} />, '/x', '/x', /no items match/i, /made-up kettle/i],

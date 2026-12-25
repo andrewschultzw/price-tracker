@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { randomBytes } from 'crypto';
+import dns from 'dns';
 
 // The page load and the alert senders are the only fakes: the queue, the gap
 // between loads and the check that records the first price are the real ones.
@@ -11,7 +12,10 @@ vi.mock('../notifications/discord.js', () => ({
 }));
 
 import { _resetForTests as resetCrypto, initSettingsCrypto } from '../crypto/settings-crypto.js';
+import { addItem, undoItem } from '../app-keys/adds.js';
+import { createAppKey } from '../app-keys/keys.js';
 import { _setDbForTesting, getDb } from '../db/connection.js';
+import { adoptScrapedTitle } from '../db/tracker-title.js';
 import { addTrackerUrl, createTracker, getTrackerUrlsForTracker, setSetting } from '../db/queries.js';
 import { initializeSchema } from '../db/schema.js';
 import { isPlaceholderName } from '../lib/placeholder-name.js';
@@ -117,6 +121,38 @@ describe('a go', () => {
     expect(go().lines[0]).toMatchObject({ name: 'Mine', tracker_id: 1 });
     expect(go().ended).toBe('done');
     expect(extractPrice).not.toHaveBeenCalled();
+  });
+
+  it('an item another app added, asked for here too, is no longer that app\'s to undo', async () => {
+    const made = createAppKey(pat, 'Helper');
+    if (!made.ok) throw new Error('no key');
+    const key = { id: made.summary.id, userId: pat };
+    const lookup = vi.spyOn(dns, 'lookup').mockImplementation(((_h: string, _o: unknown, cb: (...a: unknown[]) => void) => cb(null, [{ address: '203.0.114.10', family: 4 }])) as typeof dns.lookup);
+    for (const item of ['kettle', 'lamp', 'mug']) await addItem(key, `send-${item}`, { link: link(item), target: null, currency: null });
+    lookup.mockRestore();
+    // One by its link, one by the page a link leads to.
+    pages(SECOND, () => read(link('lamp')));
+    startGo(pat, 'key-00001', [link('kettle'), link('other')]);
+    await pass(MINUTE);
+    expect(states()).toEqual(['there', 'there']);
+    // Named by its page after that: still theirs.
+    adoptScrapedTitle({ id: 1, name: 'New item from kettle.example' }, null, 'The kettle');
+    const undone = (ref: string) => { const a = undoItem(key, ref); return 'refused' in a ? a.refused : a.item.state; };
+    expect([undone('send-kettle'), undone('send-lamp'), undone('send-mug')]).toEqual(['touched', 'touched', 'undone']);
+  });
+
+  it('so is one another app added while its link waited its turn', async () => {
+    const made = createAppKey(pat, 'Helper');
+    if (!made.ok) throw new Error('no key');
+    const key = { id: made.summary.id, userId: pat };
+    const lookup = vi.spyOn(dns, 'lookup').mockImplementation(((_h: string, _o: unknown, cb: (...a: unknown[]) => void) => cb(null, [{ address: '203.0.114.10', family: 4 }])) as typeof dns.lookup);
+    startGo(pat, 'key-00001', [link('lamp'), link('kettle')]);
+    await pass(0);
+    await addItem(key, 'send-kettle', { link: link('kettle'), target: null, currency: null });
+    lookup.mockRestore();
+    await pass(MINUTE);
+    expect([states(), loads.map(l => l.url)]).toEqual([['added', 'there'], [link('lamp')]]);
+    expect(undoItem(key, 'send-kettle')).toEqual({ refused: 'touched' });
   });
 
   it('takes the same page twice in one paste once', async () => {

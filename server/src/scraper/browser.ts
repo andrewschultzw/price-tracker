@@ -189,9 +189,12 @@ export interface FetchResult {
   readOnUrl?: string | null;
 }
 
+/** Told each address the page is seen at, before anything on it is read. It may throw, to end the load. */
+export type SeenAt = (address: string) => void;
+
 /** Navigate + extract on a fresh page. The caller owns the context lifecycle
  * (and the hard timeout that bounds this whole operation). */
-async function loadPage(context: BrowserContext, url: string): Promise<FetchResult> {
+async function loadPage(context: BrowserContext, url: string, seenAt: SeenAt = () => {}): Promise<FetchResult> {
   const page = await context.newPage();
   page.setDefaultTimeout(PAGE_DEFAULT_TIMEOUT_MS);
 
@@ -229,6 +232,8 @@ async function loadPage(context: BrowserContext, url: string): Promise<FetchResu
     throw new ScrapeError(`Failed to load ${url}: ${msg}`, true, undefined, false, kind);
   }
 
+  seenAt(response?.url() ?? url);
+
   // Shopify stores share one rate pool: learn them from headers, and turn
   // a Shopify 429 into a pool-wide backoff (ShopifyThrottledError).
   if (response) noteShopifyPageResponse(url, response.status(), response.headers());
@@ -263,12 +268,14 @@ async function loadPage(context: BrowserContext, url: string): Promise<FetchResu
   // tracker's page, which follows the response URL.)
   const finalUrl = response?.url() ?? url;
   const before = page.url();
+  seenAt(before);
   const html = await page.content();
   if (html.length > MAX_PAGE_LENGTH) {
     // As a page that doesn't load: nothing on it is read, so no price either.
     throw new ScrapeError(`Page too long to read (${html.length} characters): ${url}`, false, undefined, false, 'network');
   }
   const after = page.url();
+  seenAt(after);
   // By key, like the price's own: a tracking parameter or #fragment a script
   // adds during the read isn't a move.
   const finalKey = normalizeTrackerUrl(finalUrl);
@@ -310,14 +317,14 @@ async function loadPage(context: BrowserContext, url: string): Promise<FetchResu
  * Callers should wrap this in `withRetry()` to actually take advantage of
  * the retryable flag.
  */
-export async function fetchPageContent(url: string, policy: EgressPolicy = PUBLIC_ONLY): Promise<FetchResult> {
+export async function fetchPageContent(url: string, policy: EgressPolicy = PUBLIC_ONLY, seenAt?: SeenAt): Promise<FetchResult> {
   // A known Shopify store waits its turn in the shared pool, and isn't loaded
   // at all while the pool backs off (throws ShopifyThrottledError).
   if (isShopifyUrl(url)) await acquireShopifySlot();
   const context = await createContext(policy);
   let hardTimedOut = false;
   try {
-    return await withTimeout(loadPage(context, url), SCRAPE_HARD_TIMEOUT_MS, `scrape ${url}`);
+    return await withTimeout(loadPage(context, url, seenAt), SCRAPE_HARD_TIMEOUT_MS, `scrape ${url}`);
   } catch (err) {
     if (err instanceof TimeoutError) {
       hardTimedOut = true;

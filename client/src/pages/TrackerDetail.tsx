@@ -705,6 +705,7 @@ export default function TrackerDetail() {
           >
             {tracker.is_wishlisted ? '🎁 On wishlist' : '+ Add to wishlist'}
           </button>
+          {tracker.added_by && <span className="min-w-0 break-words">Added by {tracker.added_by}</span>}
           {publicSlug && (
             <a href={`/p/${publicSlug}`} target="_blank" rel="noopener noreferrer" className="text-text-muted hover:text-primary">
               View public page →
@@ -878,7 +879,7 @@ export default function TrackerDetail() {
                     <td className="py-2 pl-4">
                       {s.problem ? (
                         <span className={`text-xs ${s.problem.needs_you ? 'text-danger' : 'text-text-muted'}`}>
-                          {s.problem.kind === 'unknown' ? 'Not working' : FAILURE_KIND_LABELS[s.problem.kind]}
+                          {s.problem.left_shop ? 'Led to another shop' : s.problem.kind === 'unknown' ? 'Not working' : FAILURE_KIND_LABELS[s.problem.kind]}
                         </span>
                       ) : waiting ? (
                         <span className="text-text-muted text-xs">Waiting</span>

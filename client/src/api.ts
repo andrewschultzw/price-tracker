@@ -696,6 +696,40 @@ export async function revokeApiToken(id: number): Promise<void> {
   if (!r.ok) throw await failure(r);
 }
 
+// === App keys: another app adds items with one ===
+
+export interface AppKeySummary {
+  id: number;
+  name: string;
+  prefix: string;
+  created_at: string;
+  expires_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+}
+
+export async function listAppKeys(): Promise<AppKeySummary[]> {
+  const r = await authedFetch('/api/settings/app-keys');
+  if (!r.ok) throw await failure(r);
+  return ((await r.json()) as { keys: AppKeySummary[] }).keys;
+}
+
+/** `key` is the key itself, sent this once. */
+export async function createAppKey(name: string): Promise<AppKeySummary & { key: string }> {
+  const r = await authedFetch('/api/settings/app-keys', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+  });
+  if (!r.ok) throw await failure(r);
+  return r.json();
+}
+
+export async function revokeAppKey(id: number): Promise<void> {
+  const r = await authedFetch(`/api/settings/app-keys/${id}/revoke`, { method: 'POST' });
+  if (!r.ok) throw await failure(r);
+}
+
 // === Per-user invites (Settings → Invites card) ===
 
 export interface InviteQuota {

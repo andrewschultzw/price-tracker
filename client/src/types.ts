@@ -13,6 +13,8 @@ export type ProblemKind = FailureKind | 'unknown';
 // Why a store can't be read, and whose move it is (server/src/db/problems.ts).
 export interface StoreProblem {
   kind: ProblemKind;
+  // With 'no_price': the link led to another shop, so nothing was read.
+  left_shop?: true;
   // Waiting won't fix it: its owner is asked to do something.
   needs_you: boolean;
   // Whether we check it again by ourselves, and when (ISO 8601; null = unknown).
@@ -67,6 +69,8 @@ export interface Tracker {
   picture_id?: string | null;
   // Its owner's own tags, in alphabetical order (server/src/db/tags.ts).
   tags?: string[];
+  // The name its owner gave the key another app added it with; null for the owner's own items.
+  added_by?: string | null;
   // Today's advice, worked out by the server when asked (server/src/db/advice.ts),
   // null when there is none to give; and the AI summary (migration v8).
   ai_verdict_tier?: 'BUY' | 'WAIT' | 'HOLD' | null;

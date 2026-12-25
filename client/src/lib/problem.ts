@@ -11,12 +11,13 @@ const SLOW = "We couldn't load this page."
 const CHECK_LINK = 'Check that the link opens the product.'
 
 /** What happened, and what helps, once it is up to the owner. */
-const NEEDS_YOU: Record<ProblemKind, [what: string, todo: string]> = {
+const NEEDS_YOU: Record<ProblemKind | 'left_shop', [what: string, todo: string]> = {
   listing_gone: ['This page is gone from the store.', 'Paste a new link if it moved.'],
   no_price: ["We can't find a price on this page.", CHECK_LINK],
   blocked: [BLOCKED, 'Try the same product at another store.'],
   captcha: [BLOCKED, 'Try the same product at another store.'],
   not_allowed: ["We can't check this address.", "Paste a link to the product's page in a store."],
+  left_shop: ["This link led to another shop, so we didn't read it.", "Paste the link of the product's page at its shop."],
   timeout: ["We still can't load this page.", CHECK_LINK],
   network: ["We still can't load this page.", CHECK_LINK],
   internal: ["We still can't check this page. The fault is on our side.", ''],
@@ -24,17 +25,20 @@ const NEEDS_YOU: Record<ProblemKind, [what: string, todo: string]> = {
 }
 
 /** The same while waiting may still fix it. */
-const PASSING: Record<ProblemKind, string> = {
+const PASSING: Record<ProblemKind | 'left_shop', string> = {
   listing_gone: 'The store said this page is gone.',
   no_price: 'We found no price on this page last time.',
   blocked: 'This store turned us away last time.',
   captcha: "This store asked us to prove we're not a robot.",
   not_allowed: "We can't check this address.",
+  left_shop: 'This link led to another shop last time.',
   timeout: SLOW,
   network: SLOW,
   internal: 'Something went wrong on our side.',
   unknown: "We couldn't check this page.",
 }
+
+const wordsFor = (p: StoreProblem): ProblemKind | 'left_shop' => (p.left_shop ? 'left_shop' : p.kind)
 
 /** "today at 3:42 PM", "tomorrow at 9:05 AM", "on Sat, Jan 3 at 9:05 AM", or "soon" once it is due. */
 export function whenText(iso: string, now: Date = new Date(), opts: { locale?: string; timeZone?: string } = {}): string {
@@ -61,12 +65,12 @@ export function nextCheckText(p: StoreProblem): string {
 
 /** What happened, in a few words, for the dashboard card. */
 export function problemShort(p: StoreProblem): string {
-  return p.needs_you ? NEEDS_YOU[p.kind][0] : `${PASSING[p.kind]} We'll try again.`
+  return p.needs_you ? NEEDS_YOU[wordsFor(p)][0] : `${PASSING[wordsFor(p)]} We'll try again.`
 }
 
 /** What happened, what helps and when we look again. */
 export function problemText(p: StoreProblem): string {
-  const parts = p.needs_you ? NEEDS_YOU[p.kind] : [PASSING[p.kind]]
+  const parts = p.needs_you ? NEEDS_YOU[wordsFor(p)] : [PASSING[wordsFor(p)]]
   return [...parts, nextCheckText(p), p.needs_you ? '' : 'Nothing for you to do.'].filter(Boolean).join(' ')
 }
 

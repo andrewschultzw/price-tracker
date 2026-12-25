@@ -1,5 +1,5 @@
 import type { TrackerUrlCondition } from '../db/queries.js';
-import { fetchPageContent } from './browser.js';
+import { fetchPageContent, type SeenAt } from './browser.js';
 import { tryShopifyProduct } from './shopify.js';
 import { extractFromJsonLd, jsonLdHasOnlyOtherProducts } from './strategies/jsonld.js';
 import { extractFromMicrodata } from './strategies/microdata.js';
@@ -16,6 +16,7 @@ import { config } from '../config.js';
 import { logger } from '../logger.js';
 import { canonicalHref } from '../lib/log-url.js';
 import { normalizeTrackerUrl } from '../lib/normalize-url.js';
+import { sameShop } from '../lib/same-shop.js';
 import {
   assertAllowedUrl,
   EgressBlockedError,
@@ -172,6 +173,8 @@ export interface ExtractOptions {
   /** Where the requests may go: the tracker owner's (net/egress.ts).
    *  Defaults to public addresses only. */
   policy?: EgressPolicy;
+  /** The link may not lead to another shop: then nothing is read (kind left_shop). */
+  sameShopOnly?: boolean;
   /** A page that fails isn't tried again after this moment (epoch ms). */
   retryUntil?: number;
 }
@@ -190,10 +193,16 @@ export async function extractPrice(
   // it then hold no raw spaces or quotes, so the logger can cut them whole.
   url = canonicalHref(url);
 
+  // Asked at every address the page is seen at: where a redirect or a script
+  // took it. (The Shopify JSON below is only ever the link's own site's.)
+  const seenAt: SeenAt | undefined = opts.sameShopOnly
+    ? at => { if (!sameShop(url, at)) throw new ScrapeError('The link led to another shop', false, undefined, false, 'left_shop'); }
+    : undefined;
+
   // If user provided a CSS selector, try that first with a separate page load
   if (cssSelector) {
     logger.debug({ url, strategy: 'css-selector' }, 'Trying user CSS selector');
-    const found = await extractWithCssSelector(url, cssSelector, policy);
+    const found = await extractWithCssSelector(url, cssSelector, policy, ...(seenAt ? [seenAt] : []));
     if (found !== null) {
       // TODO(debt): finalUrl is the requested URL, not the loaded one (tasks/todo.md).
       return {
@@ -221,7 +230,7 @@ export async function extractPrice(
   // timeouts, 5xx) plus unknown error types (browser context crashes and
   // similar). Deterministic failures like 4xx fail fast.
   const fetched = await withRetry(
-    () => fetchPageContent(url, policy),
+    () => fetchPageContent(url, policy, ...(seenAt ? [seenAt] : [])),
     {
       maxRetries: config.scrapeMaxRetries,
       baseDelayMs: config.scrapeRetryBaseMs,

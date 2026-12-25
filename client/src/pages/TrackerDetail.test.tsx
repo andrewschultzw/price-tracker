@@ -81,6 +81,19 @@ describe('TrackerDetail: Check Now', () => {
   })
 })
 
+describe('TrackerDetail: an item another app added', () => {
+  it('says which key added it; an own item says nothing', async () => {
+    vi.mocked(api.getTracker).mockResolvedValue({ ...TRACKER, added_by: 'Shopping list' })
+    const { unmount } = renderPage()
+    expect(await screen.findByText('Added by Shopping list')).toBeInTheDocument()
+    unmount()
+    vi.mocked(api.getTracker).mockResolvedValue({ ...TRACKER, added_by: null })
+    renderPage()
+    expect(await screen.findByText(/^Checked /)).toBeInTheDocument()
+    expect(screen.queryByText(/added by/i)).toBeNull()
+  })
+})
+
 describe('TrackerDetail: tags', () => {
   it('has them, and nothing about them when the server sends none', async () => {
     vi.mocked(api.getTracker).mockResolvedValue({ ...TRACKER, tags: ['Garden'] })

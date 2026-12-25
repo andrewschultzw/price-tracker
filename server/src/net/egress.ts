@@ -228,8 +228,11 @@ export function checkLiteralHost(hostname: string, policy: EgressPolicy): void {
  * for non-admins every address its host resolves to must be public. The
  * fetch-time check is the real guard (DNS can change); this is so users hear
  * about it when they save. Throws EgressBlockedError.
+ *
+ * `mustExist`: also for a name that doesn't exist, which is otherwise the
+ * fetch's to report. The caller then can't tell it from a name inside.
  */
-export async function assertAllowedUrl(raw: string, policy: EgressPolicy): Promise<void> {
+export async function assertAllowedUrl(raw: string, policy: EgressPolicy, { mustExist = false } = {}): Promise<void> {
   let url: URL;
   try {
     url = new URL(raw);
@@ -250,6 +253,7 @@ export async function assertAllowedUrl(raw: string, policy: EgressPolicy): Promi
   if (net.isIP(host)) return;
   await new Promise<void>((resolve, reject) => {
     checkedLookup(policy)(host, { all: true }, (err: NodeJS.ErrnoException | null) => {
+      if (mustExist && err?.code === 'ENOTFOUND') return reject(new EgressBlockedError(host, '', 'no such name'));
       // Not resolving is the fetch's problem to report, not a policy refusal.
       if (err && !(err instanceof EgressBlockedError)) return resolve();
       if (err) return reject(err);
