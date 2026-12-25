@@ -260,6 +260,8 @@ export async function maybeArmPurchase(
 ): Promise<boolean> {
   const tracker = getTrackerById(trackerId);
   if (!tracker || tracker.buy_armed !== 1 || !tracker.threshold_price) return false;
+  // Bought while this check was reading the page: no link to buy it again.
+  if (tracker.status === 'purchased') return false;
   // Alerts can now fire without a threshold hit (record lows, phase 1) —
   // never arm a purchase at a price the user's threshold doesn't cover.
   if (currentPrice > tracker.threshold_price) return false;

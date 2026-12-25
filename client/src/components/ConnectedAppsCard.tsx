@@ -90,7 +90,7 @@ export function ConnectedAppsCard() {
 
       {tokens === null ? (!loadError && <p className="text-text-muted text-sm">Loading...</p>) : tokens.length === 0 ? (
         <p className="text-text-muted text-sm">
-          No keys yet. Make one to connect the browser extension or another app.
+          No keys yet. Make one to connect the browser extension.
         </p>
       ) : (
         <ul className="divide-y divide-border">

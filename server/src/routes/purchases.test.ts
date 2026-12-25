@@ -10,6 +10,8 @@ import { runMigrations } from '../db/migrations.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
 import { authMiddleware } from '../auth/middleware.js';
 import { sessionToken } from '../auth/sessions.test-support.js';
+import { approveIntent, createIntent, getIntentByToken, recordPurchase } from '../db/purchase-intents.js';
+import { buyRouter } from './buy.js';
 import { trackerPurchasesRouter, purchasesRouter } from './purchases.js';
 
 function seedUser(email: string): number {
@@ -47,6 +49,7 @@ function makeApp(): express.Express {
   app.use(cookieParser());
   app.use('/api/trackers', authMiddleware, trackerPurchasesRouter);
   app.use('/api/purchases', authMiddleware, purchasesRouter);
+  app.use('/api/buy', authMiddleware, buyRouter);
   return app;
 }
 
@@ -88,6 +91,74 @@ describe('POST /api/trackers/:id/purchases', () => {
       .send({ purchase_price: 40, keep_watching: true });
     expect(res.status).toBe(201);
     expect(res.body.tracker.status).toBe('active');
+  });
+
+  describe('with a buying link open', () => {
+    const open = (trackerId: number) => createIntent({
+      tracker_id: trackerId, tracker_url_id: null, asin: 'B0MADEUP01', price_at_arm: 40, threshold_at_arm: 45, quantity: 1, expires_at: '2999-01-01 00:00:00',
+    });
+    const count = () => getDb().prepare('SELECT COUNT(*) FROM purchases').pluck().get();
+    const armed = (id: number) => getDb().prepare('SELECT buy_armed FROM trackers WHERE id = ?').pluck().get(id);
+
+    it.each([['not used yet', false, false], ['opened at the store', true, false], ['opened, and the item stays watched', true, true]])(
+      'closes the link (%s): it records no second purchase', async (_how, approved, keep_watching) => {
+        const userId = seedUser('a@b.com');
+        const [mine, other] = [seedTracker(userId, { last_price: 50 }), seedTracker(userId, { last_price: 50 })];
+        getDb().prepare('UPDATE trackers SET buy_armed = 1').run();
+        const [link, others] = [open(mine), open(other)];
+        if (approved) approveIntent(link.id);
+        const app = makeApp();
+        const post = (path: string, body: object) => request(app).post(path).set('Cookie', authCookie(userId)).send(body);
+
+        const bought = await post(`/api/trackers/${mine}/purchases`, { purchase_price: 40, keep_watching });
+        expect(bought.status).toBe(201);
+        expect(bought.body.tracker.status).toBe(keep_watching ? 'active' : 'purchased');
+        expect((await post(`/api/buy/${link.token}/approve`, {})).status).toBe(409);
+        expect((await post(`/api/buy/${link.token}/resolve`, { outcome: 'purchased' })).status).toBe(409);
+        expect(count()).toBe(1);
+        expect(getIntentByToken(link.token)).toMatchObject({ status: 'purchased', purchase_id: bought.body.purchase.id });
+        // No new link at the next low price either; another item's stays as it is.
+        expect([armed(mine), armed(other), getIntentByToken(others.token)!.status]).toEqual([0, 1, 'armed']);
+      });
+
+    it('changes no link that was closed before', async () => {
+      const userId = seedUser('a@b.com');
+      const id = seedTracker(userId, { last_price: 50 });
+      const old = ['expired', 'canceled', 'not_completed', 'purchased'].map(status => {
+        const link = open(id);
+        getDb().prepare("UPDATE purchase_intents SET status = ?, resolved_at = '2026-01-01 00:00:00' WHERE id = ?").run(status, link.id);
+        return link.token;
+      });
+      const link = open(id);
+      const before = old.map(getIntentByToken);
+      await request(makeApp()).post(`/api/trackers/${id}/purchases`).set('Cookie', authCookie(userId)).send({}).expect(201);
+      expect(old.map(getIntentByToken)).toEqual(before);
+      expect(getIntentByToken(link.token)!.resolved_at).not.toBeNull();
+    });
+
+    it('records nothing when the link could not be closed', () => {
+      const id = seedTracker(seedUser('a@b.com'), { last_price: 50 });
+      open(id);
+      getDb().exec("CREATE TRIGGER stuck BEFORE UPDATE ON purchase_intents BEGIN SELECT RAISE(ABORT, 'made up'); END");
+      expect(() => recordPurchase(id, { purchase_price: 40 }, { keep_watching: false })).toThrow('made up');
+      expect(count()).toBe(0);
+    });
+
+    it('leaves the link open when the purchase is refused', async () => {
+      const userId = seedUser('a@b.com');
+      const id = seedTracker(userId);
+      const link = open(id);
+      expect((await request(makeApp()).post(`/api/trackers/${id}/purchases`).set('Cookie', authCookie(userId)).send({})).status).toBe(400);
+      expect(getIntentByToken(link.token)!.status).toBe('armed');
+    });
+
+    it('without one, buying help stays as it was', async () => {
+      const userId = seedUser('a@b.com');
+      const id = seedTracker(userId, { last_price: 50 });
+      getDb().prepare('UPDATE trackers SET buy_armed = 1').run();
+      await request(makeApp()).post(`/api/trackers/${id}/purchases`).set('Cookie', authCookie(userId)).send({ keep_watching: true });
+      expect(armed(id)).toBe(1);
+    });
   });
 
   it('defaults purchase_price to tracker.last_price', async () => {

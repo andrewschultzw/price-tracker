@@ -1,0 +1,1 @@
+When you record a purchase on an item's page, its open buying link now closes too, so the same purchase can't be recorded twice. Buying help for that item goes off, as it does when you confirm from the link.

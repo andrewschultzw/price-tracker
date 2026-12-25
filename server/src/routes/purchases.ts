@@ -1,7 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import {
-  createPurchase,
   getTrackerById,
   listPurchases,
   getPurchase,
@@ -9,6 +8,7 @@ import {
   deletePurchase,
   getTrackerUrlById,
 } from '../db/queries.js';
+import { recordPurchase } from '../db/purchase-intents.js';
 import { ownerView } from './owner-view.js';
 
 // Two routers in one file — the tracker-scoped POST lives at
@@ -64,7 +64,7 @@ trackerPurchasesRouter.post('/:id/purchases', (req: Request, res: Response) => {
       .json({ error: 'purchase_price required when tracker has no last_price' });
   }
 
-  const purchase = createPurchase(
+  const purchase = recordPurchase(
     trackerId,
     {
       purchase_price: purchasePrice,

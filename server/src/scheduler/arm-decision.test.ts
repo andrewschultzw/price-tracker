@@ -4,8 +4,9 @@ import { randomBytes } from 'crypto';
 import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
+import { getTrackerById } from '../db/queries.js';
 import { maybeArmPurchase } from './cron.js';
-import { getOpenIntentForTracker, createIntent, approveIntent, resolveIntentNotCompleted } from '../db/purchase-intents.js';
+import { getOpenIntentForTracker, createIntent, approveIntent, recordPurchase, resolveIntentNotCompleted } from '../db/purchase-intents.js';
 
 let trackerId: number;
 let sellerId: number;
@@ -55,6 +56,20 @@ describe('maybeArmPurchase', () => {
   it('does not arm an unarmed tracker', async () => {
     seed({ buy_armed: 0, url: 'https://www.amazon.com/dp/B07XYZ1234' });
     expect(await maybeArmPurchase(trackerId, 79.99, sellerRow(), noChannels)).toBe(false);
+  });
+
+  it('arms an item whose last checks failed', async () => {
+    seed({ buy_armed: 1, url: 'https://www.amazon.com/dp/B07XYZ1234' });
+    getDb().prepare("UPDATE trackers SET status = 'error'").run();
+    expect(await maybeArmPurchase(trackerId, 79.99, sellerRow(), noChannels)).toBe(true);
+  });
+
+  it('does not arm an item bought while its page was being read', async () => {
+    seed({ buy_armed: 1, url: 'https://www.amazon.com/dp/B07XYZ1234' });
+    recordPurchase(trackerId, { purchase_price: 90 }, { keep_watching: false });
+    expect(getTrackerById(trackerId)!.buy_armed).toBe(1);
+    expect(await maybeArmPurchase(trackerId, 79.99, sellerRow(), noChannels)).toBe(false);
+    expect(getOpenIntentForTracker(trackerId)).toBeFalsy();
   });
 
   it('does not arm a non-Amazon seller', async () => {

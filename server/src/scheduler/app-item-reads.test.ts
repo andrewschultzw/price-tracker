@@ -307,6 +307,15 @@ describe('a target that was sent', () => {
     expect([rows('purchase_intents'), alerts(), target(id)]).toEqual([purchases, 1 - purchases, 100]);
   });
 
+  it.each([['GBP', null], ['USD', 80]])('keeps no price marked as seen in another currency (%s)', async (currency, mark) => {
+    const us = 'https://www.amazon.com/dp/B0TESTAAAA';
+    const id = await add('https://amzn.eu/d/abc', 100, currency);
+    const other = addTrackerUrl(id, us);
+    getDb().prepare("UPDATE tracker_urls SET quiet_price = 80, availability = 'in_stock' WHERE id = ?").run(other.id);
+    await read(other.id, page({ price: 85 }, us));
+    expect(getDb().prepare('SELECT quiet_price FROM tracker_urls WHERE id = ?').pluck().get(other.id)).toBe(mark);
+  });
+
   it('stays while a store is left that has its currency, also once its own is gone', async () => {
     const us = 'https://www.amazon.com/dp/B0TESTAAAA';
     const id = await add('https://amzn.to/abc', 100, 'USD');

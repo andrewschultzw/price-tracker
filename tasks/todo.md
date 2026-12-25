@@ -454,11 +454,14 @@ extracts. Off unless `BROWSER_BOX_ENABLED=true`.
   - Pruning the rate-limited sign-in audit map walks every entry on each new address (O(n) per insert).
   - In a crash reason, a secret field's getter is read before it is redacted (the value is never logged, but the getter runs).
 - `feature/plainer-words` review (round 1, Low, not built):
-  - An open buying link isn't closed when the purchase is recorded on the item's page instead (`createPurchase`), so following the link afterwards can record a second purchase (pre-existing).
+  - [x] (`fix/buying-link-closes`: the purchase closes the link, and buying help goes off) An open buying link isn't closed when the purchase is recorded on the item's page instead (`createPurchase`), so following the link afterwards can record a second purchase (pre-existing).
+- `fix/buying-link-closes` review (round 2, Lows, not built):
+  - No test checks that Share's `asked-for` call gives up after 5 seconds (`client/src/api.ts`).
+  - Renewing a session has no time limit (pre-existing, `refreshSession`): if it never answers, the page that waits for it stays on its loading text.
 - `feature/app-key-items` review (round 3, Lows, not built):
-  - Two tests are missing (the code is right): the daily limit asked again at the moment an add is written, and a store's quiet mark while the target sent is in another currency (`scheduler/cron.ts`).
+  - [x] (`fix/buying-link-closes`: both added) Two tests are missing (the code is right): the daily limit asked again at the moment an add is written, and a store's quiet mark while the target sent is in another currency (`scheduler/cron.ts`).
   - The name another app's item takes from its page loses words that look like an address with a path: "Node.js/React book" becomes "book" (`lib/quiet-name.ts`). Its owner can rename it.
-  - Sharing a link to an item another app added opens that item but doesn't mark it as asked for, as "Several links" does, so that app can still undo it (`pages/Share.tsx`).
+  - [x] (`fix/buying-link-closes`: Share notes it before it opens the item) Sharing a link to an item another app added opens that item but doesn't mark it as asked for, as "Several links" does, so that app can still undo it (`pages/Share.tsx`).
   - No test takes an ordinary item through a whole price check to a purchase; the decision itself is tested (`scheduler/arm-decision.test.ts`).
 - #174 review (round 2, Lows, not built):
   - A share-link tracker with a custom CSS selector is never re-keyed (the CSS-selector path's finalUrl is the link as typed; `TODO(debt)` in `scraper/extractor.ts`), so a tracker added as an amzn.eu link counts as USD while its readings are EUR: since #174 it shows no price, where before it showed a euro price behind a "$".

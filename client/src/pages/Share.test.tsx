@@ -24,6 +24,7 @@ function renderAt(path: string) {
 
 beforeEach(() => {
   vi.mocked(api.matchTrackerByUrl).mockReset()
+  vi.mocked(api.noteAskedFor).mockReset()
 })
 
 describe('Share', () => {
@@ -38,6 +39,7 @@ describe('Share', () => {
     renderAt('/share?url=https%3A%2F%2Fshop.example%2Fp%2Fwidget&title=Made-up%20Widget')
     expect(screen.getByText('Looking up shared product…')).toBeInTheDocument()
     expect(await screen.findByTestId('where')).toHaveTextContent('/add?url=https%3A%2F%2Fshop.example%2Fp%2Fwidget')
+    expect(api.noteAskedFor).not.toHaveBeenCalled()
     expect(api.matchTrackerByUrl).toHaveBeenCalledWith('https://shop.example/p/widget')
   })
 
@@ -45,5 +47,16 @@ describe('Share', () => {
     vi.mocked(api.matchTrackerByUrl).mockResolvedValue({ tracker_id: 42 } as Awaited<ReturnType<typeof api.matchTrackerByUrl>>)
     renderAt('/share?url=https%3A%2F%2Fshop.example%2Fp%2Fwidget')
     expect(await screen.findByTestId('where')).toHaveTextContent('/tracker/42')
+    expect(vi.mocked(api.noteAskedFor).mock.calls).toEqual([[42]])
+  })
+
+  it('opens it too when it could not be noted that it was asked for', async () => {
+    vi.mocked(api.matchTrackerByUrl).mockResolvedValue({ tracker_id: 42 } as Awaited<ReturnType<typeof api.matchTrackerByUrl>>)
+    vi.mocked(api.noteAskedFor).mockRejectedValue(new Error('down'))
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    renderAt('/share?url=https%3A%2F%2Fshop.example%2Fp%2Fwidget')
+    expect(await screen.findByTestId('where')).toHaveTextContent('/tracker/42')
+    expect(logged).toHaveBeenCalledTimes(1)
+    logged.mockRestore()
   })
 })

@@ -1,6 +1,6 @@
 import { randomBytes } from 'crypto';
 import { getDb } from './connection.js';
-import { createPurchase, type Purchase } from './queries.js';
+import { createPurchase, type Purchase, type PurchaseInput } from './queries.js';
 import { logger } from '../logger.js';
 
 export type IntentStatus =
@@ -120,6 +120,26 @@ export function resolveIntentPurchased(id: number, purchasePrice?: number): { in
     'purchase_intent_resolved_purchased',
   );
   return result;
+}
+
+/**
+ * Record a purchase the owner logs on the item's page. An open buying link was
+ * for this same purchase: it closes with it, so that it can't record a second
+ * one, and buying help goes off, as after a purchase recorded from the link.
+ */
+export function recordPurchase(trackerId: number, input: PurchaseInput, opts: { keep_watching: boolean }): Purchase {
+  const db = getDb();
+  const { purchase, closed } = db.transaction(() => {
+    const purchase = createPurchase(trackerId, input, opts);
+    const closed = db.prepare(
+      `UPDATE purchase_intents SET status = 'purchased', resolved_at = datetime('now'), purchase_id = ?
+        WHERE tracker_id = ? AND status IN ('armed','approved')`,
+    ).run(purchase.id, trackerId).changes;
+    if (closed > 0) db.prepare('UPDATE trackers SET buy_armed = 0 WHERE id = ?').run(trackerId);
+    return { purchase, closed };
+  })();
+  if (closed > 0) logger.info({ tracker_id: trackerId, purchase_id: purchase.id, closed }, 'purchase_intents_closed_by_purchase');
+  return purchase;
 }
 
 /** approved -> not_completed. Tracker stays active + armed; re-arm cooldown begins. */
