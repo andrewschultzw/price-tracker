@@ -1,0 +1,1 @@
+The page with everyone's total savings, and the line about it at the bottom of each page, are now only for people who are signed in. The sign-in page says what the app does, and an address that doesn't exist now says "Page not found" instead of staying blank.

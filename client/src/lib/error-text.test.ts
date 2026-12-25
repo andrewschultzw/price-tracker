@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { errorText, GENERIC_ERROR, replyText, SessionExpiredError } from './error-text';
-import { createProject, createTracker, getMyInvites, getPublicSavings, login, requestPasswordReset } from '../api';
+import { createProject, createTracker, getMyInvites, getCommunityDeals, login, requestPasswordReset } from '../api';
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -90,7 +90,7 @@ describe('the API client throws plain sentences', () => {
   it.each([
     ['a signed-in call', () => getMyInvites()],
     ['signing in', () => login('a@example.com', 'x')],
-    ['a public page', () => getPublicSavings()],
+    ['a public page', () => getCommunityDeals()],
   ])('%s that gets no reply says the server could not be reached', async (_label, call) => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
     const err = await call().then(() => null, e => e);

@@ -292,7 +292,7 @@ export interface PurchaseInput {
   tracker_url_id?: number | null;
 }
 
-// Public-savings rollup. `since` is the earliest purchased_at (or null
+// Savings rollup. `since` is the earliest purchased_at (or null
 // when there are no purchases yet). `monthly` is sorted oldest-first.
 export interface SavingsSummary {
   /** Dollars saved on purchases in US stores (older readers show this). */
@@ -2788,8 +2788,8 @@ export function deletePurchase(id: number): void {
  * Site-wide savings rollup. Sums savingsForPurchase() across all rows.
  * Monthly buckets use the YYYY-MM prefix of purchased_at; the array is
  * sorted oldest-first so a chart can render left-to-right. Total is
- * rounded to two decimals so the public footer doesn't show $123.4500001.
- * No user-scoping — this is the public aggregate.
+ * rounded to two decimals so the footer doesn't show $123.4500001.
+ * No user-scoping: this is everyone's total, for signed-in users only.
  */
 export function getSavingsSummary(): SavingsSummary {
   const db = getDb();

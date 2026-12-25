@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
-import { getPublicSavings } from '../api';
+import { getSavings } from '../api';
 import type { SavingsSummary } from '../types';
 import { currencySymbol, formatMoney, formatTotals, savingsTotals } from '../lib/money';
 import useTitle from '../useTitle';
@@ -9,18 +9,15 @@ import { errorText } from '../lib/error-text';
 import { formatSavingsSince } from '../lib/purchase-date';
 
 /**
- * Public-facing cumulative-savings page. Backed by
- * `/api/public/savings` — no auth, no PII (no product/retailer
- * names). Hero number on top, cumulative area chart below. Renders inside
- * App's shell like every other page, so visitors get the standard header
- * (and a way back into the app) whether or not they're signed in.
+ * What everyone here has saved together, for signed-in users: the number on
+ * top, a running-total chart below. No product or store names.
  */
 export default function Savings() {
   const [data, setData] = useState<SavingsSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   useTitle('Savings');
 
-  const load = () => getPublicSavings().then(
+  const load = () => getSavings().then(
     d => { setData(d); setError(null); },
     e => { setError(errorText(e)); },
   );

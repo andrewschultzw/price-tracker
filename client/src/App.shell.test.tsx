@@ -10,7 +10,7 @@ import type { User, SavingsSummary } from './types';
 vi.mock('./api');
 
 // Regression coverage for the "public pages don't see the session" bug:
-// /deals and /savings used to bypass the app shell and hard-code an anonymous
+// /deals (and others) used to bypass the app shell and hard-code an anonymous
 // header, so a signed-in user saw "Sign in" there. Every page must now render
 // the same header, driven by AuthContext.
 
@@ -36,7 +36,7 @@ function mockApi(signedIn: boolean) {
   if (signedIn) vi.mocked(api.getMe).mockResolvedValue(authedUser);
   else vi.mocked(api.getMe).mockRejectedValue(new Error('Not authenticated'));
   vi.mocked(api.getCommunityDeals).mockResolvedValue({ entries: [], generated_at: '2026-05-06T12:00:00.000Z' });
-  vi.mocked(api.getPublicSavings).mockResolvedValue(someSavings);
+  vi.mocked(api.getSavings).mockResolvedValue(someSavings);
   vi.mocked(api.getPublicProduct).mockResolvedValue({
     slug: 'example-widget-abc123',
     display_name: 'Example Widget',
@@ -70,7 +70,7 @@ beforeEach(() => {
   vi.restoreAllMocks();
 });
 
-const PUBLIC_PATHS = ['/deals', '/savings', '/p/example-widget-abc123'];
+const PUBLIC_PATHS = ['/deals', '/p/example-widget-abc123'];
 
 describe.each(PUBLIC_PATHS)('%s while signed in', path => {
   it('shows the signed-in header (user menu, full nav) and no Sign in link', async () => {
@@ -108,7 +108,7 @@ describe('auth still loading', () => {
   it('does not flash "Sign in" before the session check resolves', async () => {
     vi.mocked(api.getSetupStatus).mockReturnValue(new Promise(() => {}));
     vi.mocked(api.getCommunityDeals).mockResolvedValue({ entries: [], generated_at: '2026-05-06T12:00:00.000Z' });
-    vi.mocked(api.getPublicSavings).mockResolvedValue(someSavings);
+    vi.mocked(api.getSavings).mockResolvedValue(someSavings);
     render(
       <MemoryRouter initialEntries={['/deals']}>
         <AuthProvider>
@@ -126,7 +126,7 @@ describe('footer savings link', () => {
   it('lands on /savings inside the standard layout with a way back', async () => {
     const user = userEvent.setup();
     renderAt('/deals', true);
-    const link = await screen.findByRole('link', { name: /saved \$120\.00/i });
+    const link = await screen.findByRole('link', { name: /^Everyone here has saved \$120\.00 since Jan 2026/ });
     expect(link).toHaveAttribute('href', '/savings');
     expect(link).not.toHaveAttribute('target');
 
@@ -216,6 +216,58 @@ describe.each(PUBLIC_PATHS)('sign in from %s', path => {
 
     await waitFor(() => expect(screen.getByTestId('location-probe')).toHaveTextContent(path));
     expect(vi.mocked(api.login)).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the savings page is for signed-in users', () => {
+  it('a visitor gets the sign-in page, and the savings after signing in', async () => {
+    vi.mocked(api.getSavings).mockClear();
+    renderLoginFlow('/savings');
+    await screen.findByRole('heading', { name: 'Sign In' });
+    expect(screen.getByTestId('location-probe')).toHaveTextContent('/login');
+    // Nothing asked for the numbers, and nothing shows them.
+    expect(api.getSavings).not.toHaveBeenCalled();
+    expect(document.body).not.toHaveTextContent(/saved/i);
+
+    await submitLogin();
+
+    await screen.findByText(/saved across 3 purchases/i);
+    expect(screen.getByTestId('location-probe')).toHaveTextContent('/savings');
+  });
+
+  it('a visitor on a public page has no savings line in the footer', async () => {
+    vi.mocked(api.getSavings).mockClear();
+    renderAt('/deals', false);
+    const nav = document.querySelector('nav') as HTMLElement;
+    await within(nav).findByRole('link', { name: /sign in/i });
+    expect(api.getSavings).not.toHaveBeenCalled();
+    expect(document.querySelector('footer')).not.toHaveTextContent(/saved/i);
+  });
+});
+
+describe('the sign-in page', () => {
+  it('says what the app does, and that it is invite only', async () => {
+    renderAt('/login', false);
+    expect(await screen.findByText('Watches the prices of things you want to buy and tells you when they drop.')).toBeInTheDocument();
+    expect(screen.getByText('Invite only.')).toBeInTheDocument();
+  });
+});
+
+describe('an address without a page', () => {
+  // /loginn and /wishlist/ are drawn without the header, like the pages they resemble.
+  describe.each(['/no-such-page', '/deals/no-such-page', '/loginn', '/wishlist/'])('%s', path => {
+    it.each([['signed in', true], ['signed out', false]])('says "Page not found", with a way home (%s)', async (_label, signedIn) => {
+      renderAt(path, signedIn);
+      expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Go to the home page' })).toHaveAttribute('href', '/');
+      await waitFor(() => expect(document.title).toBe('Page not found | Price Tracker'));
+    });
+  });
+
+  it('never shows on a page that exists', async () => {
+    renderAt('/deals', true);
+    await screen.findByRole('button', { name: 'Open menu' });
+    expect(screen.queryByText('Page not found')).toBeNull();
   });
 });
 

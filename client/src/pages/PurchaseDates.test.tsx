@@ -12,6 +12,8 @@ import Savings from './Savings';
 // The real components, on a browser in a US time zone, in the evening:
 // 8:30 PM on January 2 in Chicago is already January 3 in UTC.
 vi.mock('../api');
+// The footer's savings line is for signed-in users.
+vi.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 1 } }) }));
 
 const tracker = { id: 1, name: 'Made-up kettle', last_price: 40 } as unknown as Tracker;
 
@@ -70,7 +72,7 @@ describe('reading dates in a US time zone', () => {
   });
 
   it('a first purchase on the 1st counts "since" that month, on the savings page and in the footer', async () => {
-    vi.mocked(api.getPublicSavings).mockResolvedValue({
+    vi.mocked(api.getSavings).mockResolvedValue({
       total_saved: 10, purchase_count: 1, since: '2025-11-01T00:00:00.000Z', monthly: [{ month: '2025-11', saved: 10 }],
     });
     render(<MemoryRouter><Savings /><AffiliateDisclosure /></MemoryRouter>);

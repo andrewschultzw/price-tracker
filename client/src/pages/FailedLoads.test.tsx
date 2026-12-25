@@ -65,7 +65,7 @@ beforeEach(() => {
   vi.mocked(api.getOverlap).mockResolvedValue(null as never);
   vi.mocked(api.getTrackerPublicSlug).mockResolvedValue(null);
   vi.mocked(api.getTrackerPriceStats).mockReturnValue(new Promise(() => {}));
-  vi.mocked(api.getPublicSavings).mockResolvedValue({ total_saved: 0, purchase_count: 0, since: null, monthly: [] });
+  vi.mocked(api.getSavings).mockResolvedValue({ total_saved: 0, purchase_count: 0, since: null, monthly: [] });
   vi.mocked(api.getCommunityDeals).mockResolvedValue({ entries: [], generated_at: '2026-01-02T00:00:00Z' });
   vi.mocked(api.getMyInvites).mockResolvedValue([]);
   vi.mocked(api.getMyInviteQuota).mockResolvedValue({ used: 0, remaining: 3, default: 3 });
@@ -107,7 +107,7 @@ const CASES: Case[] = [
   ['a project', () => vi.mocked(api.getProject), <ProjectDetailPage />, '/p/:id', '/p/3', null, /made-up desk/i],
   ['an item', () => vi.mocked(api.getTracker), <TrackerDetail />, '/t/:id', '/t/7', /the dashboard/i, /made-up kettle/i],
   ["an item's purchases", () => vi.mocked(api.listPurchases), <TrackerDetail />, '/t/:id', '/t/7', /the dashboard/i, /made-up kettle/i],
-  ['Savings', () => vi.mocked(api.getPublicSavings), <Savings />, '/x', '/x', /no purchases/i, /no purchases yet/i],
+  ['Savings', () => vi.mocked(api.getSavings), <Savings />, '/x', '/x', /no purchases/i, /no purchases yet/i],
   ['Deals', () => vi.mocked(api.getCommunityDeals), <CommunityDeals />, '/x', '/x', /no deals/i, /no deals yet/i],
   ['a shared wishlist', () => vi.mocked(api.getPublicWishlist), <WishlistPublic />, '/w/:token', '/w/t', /isn't valid/i, /wishlist/i],
   ['the weekly digest card', () => vi.mocked(api.getSettings), <DigestCard />, '/x', '/x', null, /send me a weekly digest/i],

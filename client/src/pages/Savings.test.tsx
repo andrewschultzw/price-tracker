@@ -20,9 +20,9 @@ beforeEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('Savings public page', () => {
-  it('renders the hero number from the public endpoint', async () => {
-    vi.mocked(api.getPublicSavings).mockResolvedValue({
+describe('Savings page', () => {
+  it('renders the hero number', async () => {
+    vi.mocked(api.getSavings).mockResolvedValue({
       total_saved: 1247.83,
       purchase_count: 23,
       since: '2026-04-01T00:00:00Z',
@@ -37,7 +37,7 @@ describe('Savings public page', () => {
   });
 
   it('a figure per currency, never added together (loading, then loaded)', async () => {
-    vi.mocked(api.getPublicSavings).mockResolvedValue({
+    vi.mocked(api.getSavings).mockResolvedValue({
       total_saved: 1247.83,
       purchase_count: 5,
       since: '2026-04-01T00:00:00Z',
@@ -55,7 +55,7 @@ describe('Savings public page', () => {
   });
 
   it('pounds only: no dollar figure at all', async () => {
-    vi.mocked(api.getPublicSavings).mockResolvedValue({
+    vi.mocked(api.getSavings).mockResolvedValue({
       total_saved: 0,
       purchase_count: 1,
       since: '2026-04-01T00:00:00Z',
@@ -69,7 +69,7 @@ describe('Savings public page', () => {
   });
 
   it('purchases but nothing saved yet: $0.00 and a flat dollar line, as before', async () => {
-    vi.mocked(api.getPublicSavings).mockResolvedValue({
+    vi.mocked(api.getSavings).mockResolvedValue({
       total_saved: 0,
       purchase_count: 2,
       since: '2026-04-01T00:00:00Z',
@@ -83,7 +83,7 @@ describe('Savings public page', () => {
   });
 
   it('renders gracefully when no purchases exist', async () => {
-    vi.mocked(api.getPublicSavings).mockResolvedValue({
+    vi.mocked(api.getSavings).mockResolvedValue({
       total_saved: 0,
       purchase_count: 0,
       since: null,

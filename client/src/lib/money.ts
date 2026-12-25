@@ -173,7 +173,7 @@ export function formatMoneyGrouped(value: number, currency: string = 'USD'): str
 }
 
 /**
- * The public savings rollup's figures by currency, above zero only. An
+ * The savings rollup's figures by currency, above zero only. An
  * older server sends only total_saved (dollars).
  */
 export function savingsTotals(s: { total_saved: number; totals?: Array<{ currency: string; saved: number }> }): MoneyTotals {

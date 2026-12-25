@@ -1037,16 +1037,8 @@ export async function resolveBuyIntent(
   if (!r.ok) throw httpError(`resolve failed: ${r.status}`, r.status);
 }
 
-/**
- * Public, no-auth fetch. Like getPublicProduct, deliberately omits
- * `credentials: 'include'` — the endpoint is public and we don't want
- * to send a cookie when it isn't needed.
- */
-export async function getPublicSavings(): Promise<SavingsSummary> {
-  const r = await send('/api/public/savings');
-  if (!r.ok) throw await failure(r);
-  return r.json();
-}
+/** What everyone here has saved together (signed-in users only). */
+export const getSavings = () => request<SavingsSummary>('/savings');
 
 // Feedback (signed-in users; each sees only their own)
 export type FeedbackStatus = 'submitted' | 'approved' | 'in_progress' | 'not_planned' | 'fixed';
