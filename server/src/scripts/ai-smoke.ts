@@ -13,6 +13,7 @@
  * on demand. NOT part of the test suite.
  */
 
+import { pathToFileURL } from 'url';
 import { generateSummaryForTracker } from '../ai/generators.js';
 import { getTrackerById } from '../db/queries.js';
 import { getAdvice } from '../db/advice.js';
@@ -58,4 +59,7 @@ async function main() {
   });
 }
 
-main().catch(err => { console.error(err); process.exit(1); });
+// Only when started directly: loading this file must do nothing.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch(err => { console.error(err); process.exit(1); });
+}
