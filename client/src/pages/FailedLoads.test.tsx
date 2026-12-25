@@ -98,8 +98,8 @@ const tryAgain = () => fireEvent.click(screen.getByRole('button', { name: 'Try a
 // empty one says (never shown for a failure), what a good retry shows]
 type Case = [string, () => { mockRejectedValueOnce: (e: unknown) => unknown }, ReactElement, string, string, RegExp | null, RegExp];
 const CASES: Case[] = [
-  ['Dashboard', () => vi.mocked(api.getTrackers), <Dashboard />, '/x', '/x', /no trackers yet|welcome to/i, /made-up kettle/i],
-  ['a store page', () => vi.mocked(api.getTrackerStats), <Category />, '/s/:domain', '/s/shop.example', /no trackers for/i, /made-up kettle/i],
+  ['Dashboard', () => vi.mocked(api.getTrackers), <Dashboard />, '/x', '/x', /no items yet|welcome to/i, /made-up kettle/i],
+  ['a store page', () => vi.mocked(api.getTrackerStats), <Category />, '/s/:domain', '/s/shop.example', /no items from/i, /made-up kettle/i],
   ['Notifications', () => vi.mocked(api.getNotificationHistory), <Notifications />, '/x', '/x', /no notifications/i, /no notifications sent yet/i],
   ['Purchased', () => vi.mocked(api.listPurchases), <Purchased />, '/x', '/x', /no purchases/i, /no purchases yet/i],
   ['Projects', () => vi.mocked(api.listProjects), <Projects />, '/x', '/x', /no active projects/i, /made-up desk/i],
@@ -112,10 +112,10 @@ const CASES: Case[] = [
   ['a shared wishlist', () => vi.mocked(api.getPublicWishlist), <WishlistPublic />, '/w/:token', '/w/t', /isn't valid/i, /wishlist/i],
   ['the weekly digest card', () => vi.mocked(api.getSettings), <DigestCard />, '/x', '/x', null, /send me a weekly digest/i],
   ['the invites card', () => vi.mocked(api.getMyInvites), <InvitesCard />, '/x', '/x', /no active invites/i, /no active invites/i],
-  ['the connected apps card', () => vi.mocked(api.listApiTokens), <ConnectedAppsCard />, '/x', '/x', /no tokens/i, /no tokens yet/i],
+  ['the connected apps card', () => vi.mocked(api.listApiTokens), <ConnectedAppsCard />, '/x', '/x', /no keys/i, /no keys yet/i],
   ['the wishlist card', () => vi.mocked(api.getMyWishlist), <WishlistCard />, '/x', '/x', null, /0 items on your wishlist/i],
   ['the add-to-project list', () => vi.mocked(api.getTrackers),
-    <AddTrackerModal projectId={3} excludeIds={new Set()} onClose={() => {}} onAdded={() => {}} />, '/x', '/x', /no trackers match/i, /made-up kettle/i],
+    <AddTrackerModal projectId={3} excludeIds={new Set()} onClose={() => {}} onAdded={() => {}} />, '/x', '/x', /no items match/i, /made-up kettle/i],
   ['Admin invites', () => vi.mocked(api.getInvites), <Admin />, '/x', '/x?tab=invites', /no invite codes/i, /no invite codes yet/i],
 ];
 
@@ -154,7 +154,7 @@ describe('a failed load', () => {
   });
 
   it.each([
-    ['Dashboard', () => vi.mocked(api.getTrackers), <Dashboard />, '/x', /no trackers yet|couldn't load/i],
+    ['Dashboard', () => vi.mocked(api.getTrackers), <Dashboard />, '/x', /no items yet|couldn't load/i],
     ['Projects', () => vi.mocked(api.listProjects), <Projects />, '/x', /no active projects|couldn't load/i],
     ['an item', () => vi.mocked(api.getTracker), <TrackerDetail />, '/t/:id', /couldn't load|isn't here/i],
   ] as Array<[string, Case[1], ReactElement, string, RegExp]>)('%s: with the session over, no error and no "empty" while it goes to sign in', async (_name, call, element, path, wrong) => {
@@ -285,7 +285,7 @@ describe('something that is gone', () => {
     vi.mocked(api.getTracker).mockRejectedValue(gone);
     vi.mocked(api.getProject).mockRejectedValue(gone);
     const item = show(<TrackerDetail />, '/t/:id', '/t/7');
-    expect(await screen.findByText(/this tracker isn't here any more/i)).toBeInTheDocument();
+    expect(await screen.findByText(/this item isn't here any more/i)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
     item.unmount();
     show(<ProjectDetailPage />, '/p/:id', '/p/3');
@@ -336,10 +336,10 @@ describe('a failed save is shown', () => {
   });
 
   it.each([
-    ['Pause', "Couldn't pause this tracker.", () => vi.mocked(api.updateTracker)],
-    ['Delete', "Couldn't delete this tracker.", () => vi.mocked(api.deleteTracker)],
+    ['Pause', "Couldn't pause this item.", () => vi.mocked(api.updateTracker)],
+    ['Delete', "Couldn't delete this item.", () => vi.mocked(api.deleteTracker)],
     ['+ Add to wishlist', "Couldn't add this to your wishlist.", () => vi.mocked(api.setTrackerWishlist)],
-    ['Arm', "Couldn't arm this tracker.", () => vi.mocked(api.setTrackerArm)],
+    ['Help me buy at this price', "Couldn't turn buying help on.", () => vi.mocked(api.setTrackerArm)],
   ] as Array<[string, string, () => { mockRejectedValueOnce: (e: unknown) => unknown }]>)('on an item, %s: says so and stays', async (name, text, call) => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     vi.mocked(api.getTracker).mockResolvedValue({ ...KETTLE, url: 'https://www.amazon.com/dp/B0MADEUP01' });
@@ -378,12 +378,12 @@ describe('a failed save is shown', () => {
     fireEvent.click(save);
     await waitFor(() => expect(said()).toBeNull());
   });
-  it('in Settings, a cooldown that is not a whole number is refused before anything is sent', async () => {
+  it('in Settings, a wait between alerts that is not a whole number is refused before anything is sent', async () => {
     vi.mocked(api.getSettings).mockResolvedValue({ discord_cooldown_hours: '1.5' });
     show(<Settings />);
     await screen.findByRole('heading', { name: 'Discord' });
     fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[0]);
-    expect(await screen.findByText(/The cooldown must be a whole number of hours/)).toBeInTheDocument();
+    expect(await screen.findByText(/The hours to wait must be a whole number/)).toBeInTheDocument();
     expect(api.updateSettings).not.toHaveBeenCalled();
   });
 
@@ -459,13 +459,13 @@ describe('a failed save is shown', () => {
   });
 });
 
-describe('"notify off"', () => {
+describe('"alerts off"', () => {
   const shown = async (settings: Record<string, string>) => {
     vi.mocked(api.getSettings).mockResolvedValue(settings);
     show(<Dashboard />);
     await screen.findByText('Made-up kettle');
     await new Promise(r => setTimeout(r, 20));
-    return screen.queryByText('notify off') !== null;
+    return screen.queryByText('alerts off') !== null;
   };
 
   it('shows when there is no channel at all', async () => {
@@ -489,10 +489,10 @@ describe('"notify off"', () => {
     vi.mocked(api.getSettings).mockResolvedValue({ email_recipient: 'a@example.com' });
     const page = show(<Category />, '/s/:domain', '/s/shop.example');
     await screen.findByText('Made-up kettle');
-    expect(screen.queryByText('notify off')).toBeNull();
+    expect(screen.queryByText('alerts off')).toBeNull();
     page.unmount();
     vi.mocked(api.getSettings).mockResolvedValue({});
     show(<Category />, '/s/:domain', '/s/shop.example');
-    expect(await screen.findByText('notify off')).toBeInTheDocument();
+    expect(await screen.findByText('alerts off')).toBeInTheDocument();
   });
 });

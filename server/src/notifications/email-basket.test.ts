@@ -12,7 +12,7 @@ vi.mock('../config.js', () => ({
 }));
 vi.mock('../logger.js', () => ({ logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn() } }));
 
-import { sendEmailBasketAlert } from './email.js';
+import { sendEmailBasketAlert, sendEmailPurchaseArm } from './email.js';
 import type { Project, BasketState, BasketMember } from '../projects/types.js';
 
 function makeProject(): Project {
@@ -46,13 +46,21 @@ describe("sendEmailBasketAlert: the basket's currency", () => {
   });
 });
 
+describe('sendEmailPurchaseArm', () => {
+  it("its button says the user buys, on Amazon, and opens the app's page", async () => {
+    sentMessages.length = 0;
+    await sendEmailPurchaseArm('Made-up chair', 180, 'https://prices.example/buy/tok', 'user@example.com', 'Ready to buy', 'Plain words', 1);
+    expect(sentMessages[0].html).toMatch(/<a href="https:\/\/prices\.example\/buy\/tok"[^>]*>Buy it yourself on Amazon<\/a>/);
+  });
+});
+
 describe('sendEmailBasketAlert', () => {
   beforeEach(() => { sentMessages.length = 0; });
 
   it('sends email with subject + bodies containing totals + members', async () => {
     const ok = await sendEmailBasketAlert(makeProject(), makeBasket(), makeMembers(), 'user@example.com');
     expect(ok).toBe(true);
-    expect(sentMessages[0].subject).toContain('NAS Build');
+    for (const part of ['subject', 'text', 'html']) expect(sentMessages[0][part]).toContain('Project ready: NAS Build');
     expect(sentMessages[0].subject).toContain('80');
     expect(sentMessages[0].text).toContain('SSD');
     expect(sentMessages[0].html).toContain('SSD');

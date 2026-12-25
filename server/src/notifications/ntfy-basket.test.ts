@@ -43,7 +43,7 @@ describe('sendNtfyBasketAlert', () => {
     expect(body.message).toContain('$80.00');
     expect(body.message).toContain('SSD');
     expect(body.message).toContain('CPU');
-    expect(body.title).toBe('Bundle Ready: NAS Build');
+    expect(body.title).toBe('Project ready: NAS Build');
   });
 
   it('appends aiCommentary when provided', async () => {

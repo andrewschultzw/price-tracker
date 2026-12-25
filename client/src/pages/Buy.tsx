@@ -15,6 +15,16 @@ type State =
 /** The largest price the server takes (routes/buy.ts). */
 const MAX_PRICE = 1_000_000;
 
+/** Where it stands. The app itself never buys anything. */
+const STATUS_TEXT: Record<string, string> = {
+  armed: 'Not used yet',
+  approved: 'Waiting to hear if you bought it',
+  purchased: 'You bought it',
+  not_completed: "You didn't buy it",
+  canceled: "Not valid any more: buying help was stopped, or the store's link was changed",
+  expired: 'This link has run out',
+};
+
 /** What a failed Approve or Resolve tells the user. Never the raw error. */
 function failureMessage(err: unknown): string {
   const status = (err as { status?: number } | null)?.status;
@@ -126,8 +136,8 @@ function BuyIntentPage({ token }: { token: string | undefined }) {
       <div className="rounded-lg border p-4 space-y-1">
         {/* Dollars: only amazon.com sellers arm (#154); a regional arm needs its store's currency. */}
         <div>Price: <strong>{formatMoney(intent.price_at_arm, currency)}</strong></div>
-        <div className="text-sm text-gray-500">Your limit: {formatMoney(intent.threshold_at_arm, currency)} · Qty {intent.quantity}</div>
-        <div className="text-sm text-gray-500">Status: {intent.status}</div>
+        <div className="text-sm text-gray-500">Your target: {formatMoney(intent.threshold_at_arm, currency)} · Qty {intent.quantity}</div>
+        <div className="text-sm text-gray-500">{STATUS_TEXT[intent.status] ?? intent.status}</div>
       </div>
 
       {notice && <div role="alert" className="text-sm text-red-600">{notice}</div>}
@@ -138,13 +148,13 @@ function BuyIntentPage({ token }: { token: string | undefined }) {
           onClick={onApprove}
           className="w-full rounded-lg bg-amber-500 text-white py-3 font-medium disabled:opacity-50"
         >
-          Approve
+          Next: open it on Amazon
         </button>
       )}
 
       {intent.status === 'approved' && (
         <div className="space-y-3">
-          <div className="text-sm">Approved. Open it on Amazon and buy it there, then come back and tell us if it went through.</div>
+          <div className="text-sm">Open it on Amazon and buy it there, then come back and tell us if it went through.</div>
           {buyUrl && !unsafeStoreLink && (
             <SafeLink
               href={buyUrl}
@@ -198,7 +208,7 @@ function BuyIntentPage({ token }: { token: string | undefined }) {
 
       {!isOpen && (
         <div className="text-sm text-gray-500">
-          This purchase is closed ({intent.status}).
+          There is nothing more to do here.
         </div>
       )}
     </div>

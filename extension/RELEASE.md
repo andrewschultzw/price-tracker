@@ -19,17 +19,17 @@ Chrome MV3 extension that adds the current page as a tracker in one click.
 ## First-time setup
 
 1. Sign in to https://prices.schultzsolutions.tech
-2. Go to **Settings → Connected Apps → Generate new token**
-3. Name it ("Browser Extension"), click Generate, **copy the token** (shown once)
+2. Go to **Settings → Connected Apps → New key**
+3. Name it ("Browser Extension"), click **Make key**, **copy the key** (shown once)
 4. In Chrome: right-click the extension icon → **Options**
-5. Paste the token → **Save** → **Test connection** → expect green "Connection works."
+5. Paste the key → **Save** → **Test connection** → expect green "Connection works."
 
 ## Usage
 
 - Click the toolbar icon, OR
-- Right-click any retailer page → **Add to Price Tracker**
+- Right-click any store page → **Add to Price Tracker**
 
-The popup pre-fills the page title + URL. Set an optional threshold price, click **Add Tracker**, done. Re-clicking on a tracked URL shows the current price + AI verdict instead of the Add form.
+The popup pre-fills the page title + URL. Set an optional target price, click **Add item**, done. Re-clicking on a tracked URL shows the current price + AI verdict instead of the Add form.
 
 ## Updating
 
@@ -43,4 +43,4 @@ Then in `chrome://extensions`, click the **Reload** button next to Price Tracker
 
 ## Revoking access
 
-Settings → Connected Apps → **Revoke** next to the token. The extension's stored token will start failing — re-paste a new token in Options.
+Settings → Connected Apps → **Remove** next to the key. The extension's stored key will start failing — paste a new key in Options.

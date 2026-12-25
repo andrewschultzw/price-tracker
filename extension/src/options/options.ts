@@ -8,13 +8,13 @@ const status = document.getElementById('status')!;
   const existing = await getStoredToken();
   if (existing) {
     tokenInput.value = existing;
-    setStatus(`Token loaded (${existing.slice(0, 8)}…).`, 'ok');
+    setStatus(`Key loaded (${existing.slice(0, 8)}…).`, 'ok');
   }
 })();
 
 document.getElementById('save')!.addEventListener('click', async () => {
   const v = tokenInput.value.trim();
-  if (!v) { setStatus('Enter a token first.', 'err'); return; }
+  if (!v) { setStatus('Enter a key first.', 'err'); return; }
   await setStoredToken(v);
   setStatus('Saved.', 'ok');
 });

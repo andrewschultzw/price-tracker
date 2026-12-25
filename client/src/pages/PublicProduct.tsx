@@ -157,7 +157,7 @@ function ProductView({ product }: { product: PublicProduct }) {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <StatCard label="Current low" value={formatPrice(product.lowest_current_price, currency)} />
         <StatCard label="All-time low" value={formatPrice(product.lowest_ever_price, currency)} />
-        <StatCard label="Samples" value={String(product.sample_count)} />
+        <StatCard label="Prices recorded" value={String(product.sample_count)} />
         <StatCard label="First seen" value={formatDate(product.first_observed)} />
       </div>
 
@@ -169,7 +169,7 @@ function ProductView({ product }: { product: PublicProduct }) {
       </div>
 
       <p className="text-xs text-text-muted">
-        Aggregated daily-low across all sellers tracked by Price Tracker users.
+        The lowest price we read on this store's page each day.
         {/* Not while /me is in flight: a signed-in visitor mustn't see a Sign in prompt flash. */}
         {!user && !loading && (
           <>

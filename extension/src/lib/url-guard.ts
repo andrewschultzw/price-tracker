@@ -53,7 +53,7 @@ export function blockedRetailerReason(url: string): string | null {
   }
   if (!BLOCKED_RETAILER_HOSTS.has(host)) return null;
   const display = BLOCKED_RETAILER_DISPLAY_NAMES[host] ?? host;
-  return `${display} blocks our scraper at the network level. Try the same item on Amazon, Newegg, or another retailer.`;
+  return `${display} doesn't let us read its prices. Try the same item at Amazon, Newegg or another store.`;
 }
 
 /**
@@ -84,7 +84,7 @@ export function unsupportedReason(url: string): string | null {
   try {
     parsed = new URL(url);
   } catch {
-    return 'This page doesn\'t have a usable URL.';
+    return 'This page doesn\'t have a link we can use.';
   }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     // Drop the trailing ':' for friendlier display (chrome:, about:, etc.)
@@ -97,7 +97,7 @@ export function unsupportedReason(url: string): string | null {
   // DNS shape: at least one dot, alphanumerics + hyphens + dots only,
   // ending in a TLD of at least 2 characters.
   if (!/^([a-z0-9-]+\.)+[a-z]{2,}$/i.test(parsed.hostname)) {
-    return 'This page doesn\'t look like a retailer product page.';
+    return 'This page doesn\'t look like a store\'s product page.';
   }
   return null;
 }

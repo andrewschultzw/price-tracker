@@ -52,16 +52,16 @@ describe("a basket's currency", () => {
     expect(screen.getByText(/— \/ 100\.00 target · items in different currencies/)).toBeInTheDocument()
   })
 
-  it("each member's price and ceiling in its own currency", () => {
+  it("each member's price and the most to pay for it in its own currency", () => {
     render(<BasketMembersTable projectId={1} members={[member(1, 30, 'GBP'), member(2, 50, 'EUR')]} onChange={() => {}} />)
     expect(screen.getByText('£30.00')).toBeInTheDocument()
-    expect(screen.getByText('ceiling £45.00')).toBeInTheDocument()
+    expect(screen.getByText("most you'd pay: £45.00")).toBeInTheDocument()
     expect(screen.getByText('€50.00')).toBeInTheDocument()
   })
 
   it("recent bundle alerts in the basket's currency", () => {
     const n: ProjectNotificationRecord = { id: 1, project_id: 1, channel: 'email', basket_total: 80, target_total: 100, ai_commentary: null, sent_at: '2026-01-01 00:00:00' }
     render(<RecentAlertsSection notifications={[n]} currency="GBP" />)
-    expect(screen.getByText('£80.00 → fired')).toBeInTheDocument()
+    expect(screen.getByText('£80.00, alert sent')).toBeInTheDocument()
   })
 })

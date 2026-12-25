@@ -46,7 +46,7 @@ describe('sendDiscordPriceAlert', () => {
     vi.restoreAllMocks();
   });
 
-  it('POSTs a Discord embed with price, threshold, and savings', async () => {
+  it('POSTs a Discord embed with price, target, and savings', async () => {
     const fetchMock = mockFetch();
     const tracker = makeTracker({ threshold_price: 60, name: 'Widget' });
 
@@ -70,7 +70,7 @@ describe('sendDiscordPriceAlert', () => {
       (embed.fields as { name: string; value: string }[]).map(f => [f.name, f.value]),
     );
     expect(fieldsByName['Current Price']).toBe('$45.00');
-    expect(fieldsByName['Threshold']).toBe('$60.00');
+    expect(fieldsByName['Target']).toBe('$60.00');
     expect(fieldsByName['Savings']).toBe('$15.00');
   });
 

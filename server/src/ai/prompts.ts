@@ -116,7 +116,7 @@ export interface BasketAlertCopyContext {
 export function buildBasketAlertCopyPrompt(ctx: BasketAlertCopyContext): ClaudePromptInput {
   const systemText = `${TONE_BLOCK}
 
-You are composing a one-sentence punchy line to append to a "bundle ready" alert. The user has set a target total budget for a basket of products, and the basket has just dropped at or below the target. Reference the most striking signal across the basket — e.g. the savings amount, the number of items well below their usual price, or the largest individual contributor to the savings. Length: max 120 characters. Output the sentence only — no quotes, no labels, no preamble.
+You are composing a one-sentence punchy line to append to a "project ready" alert. The user has set a target total budget for a basket of products, and the basket has just dropped at or below the target. Reference the most striking signal across the basket — e.g. the savings amount, the number of items well below their usual price, or the largest individual contributor to the savings. Length: max 120 characters. Output the sentence only — no quotes, no labels, no preamble.
 
 ${HALLUCINATION_GUARD}`;
 

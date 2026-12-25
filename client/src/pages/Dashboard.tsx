@@ -85,7 +85,7 @@ export default function Dashboard() {
       const results = await Promise.allSettled(erroredTrackers.map(t => checkTracker(t.id)))
       const failed = results.filter(r => r.status === 'rejected').length
       if (failed > 0) {
-        setCheckAllError(`${failed} tracker${failed !== 1 ? 's' : ''} failed to refresh. Reloading anyway.`)
+        setCheckAllError(`Couldn't check ${failed} item${failed !== 1 ? 's' : ''}. Try again in a moment.`)
       }
       await load()
     } finally {
@@ -109,7 +109,7 @@ export default function Dashboard() {
     return <div className="flex items-center justify-center h-64 text-text-muted">Loading...</div>
   }
 
-  if (!loaded) return <LoadFailed what="your trackers" reason={loadError} onRetry={load} />
+  if (!loaded) return <LoadFailed what="your items" reason={loadError} onRetry={load} />
 
   if (trackers.length === 0) {
     return (
@@ -117,14 +117,14 @@ export default function Dashboard() {
         <WelcomeModal hasNoTrackers={true} />
         <div className="flex flex-col items-center justify-center h-80 gap-4">
           <Package className="w-16 h-16 text-text-muted/50" />
-          <h2 className="text-xl font-semibold text-text">No trackers yet</h2>
-          <p className="text-text-muted">Add a product URL to start tracking prices.</p>
+          <h2 className="text-xl font-semibold text-text">No items yet</h2>
+          <p className="text-text-muted">Paste a link to a product, and we watch its price.</p>
           <Link
             to="/add"
             className="flex items-center gap-2 px-5 py-2.5 bg-primary hover:bg-primary-dark text-white rounded-lg font-medium transition-colors no-underline"
           >
             <Plus className="w-4 h-4" />
-            Add Tracker
+            Add item
           </Link>
         </div>
       </>
@@ -161,7 +161,7 @@ export default function Dashboard() {
         <div>
           <h1 className="text-2xl font-bold">Dashboard</h1>
           <p className="text-text-muted text-sm mt-1">
-            {trackers.length} tracker{trackers.length !== 1 ? 's' : ''} &middot;{' '}
+            {trackers.length} item{trackers.length !== 1 ? 's' : ''} &middot;{' '}
             {totalActive} active
             {totalErrored > 0 && <span className="text-danger"> &middot; {totalErrored} error{totalErrored !== 1 ? 's' : ''}</span>}
           </p>
@@ -172,7 +172,7 @@ export default function Dashboard() {
             className="flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary-dark text-white rounded-lg text-sm font-medium transition-colors no-underline"
           >
             <Plus className="w-4 h-4" />
-            Add Tracker
+            Add item
           </Link>
         </div>
       </div>
@@ -221,7 +221,7 @@ export default function Dashboard() {
 
       {items.length === 0 ? (
         <div className="flex items-center justify-center h-40 text-text-muted text-sm">
-          No trackers match this filter — {FILTER_LABELS[filter]}.
+          No items match this filter — {FILTER_LABELS[filter]}.
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">

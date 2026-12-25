@@ -13,33 +13,33 @@
       <label>Name</label>
       <input data-field="name" type="text" />
 
-      <label>URL</label>
+      <label>Link to the product</label>
       <input data-field="url" type="text" readonly />
 
-      <label>Threshold price (optional)</label>
+      <label>Target price (optional)</label>
       <input data-field="threshold" type="text" placeholder="$0.00" />
 
       <details class="advanced">
         <summary>Advanced</summary>
-        <label>CSS selector (optional)</label>
+        <label>Where the price is on the page (optional)</label>
         <input data-field="css" type="text" />
         <button data-action="pick-element" type="button" class="ghost-button" style="margin-top: 4px;">
-          Pick price element on this page
+          Point at the price on this page
         </button>
         <div data-pick-status class="muted small hidden" style="margin-top: 4px;"></div>
-        <label>Check interval (minutes)</label>
+        <label>How often to check (minutes)</label>
         <input data-field="interval" type="number" min="5" placeholder="360" />
       </details>
 
-      <button data-action="add" class="primary">Add Tracker</button>
+      <button data-action="add" class="primary">Add item</button>
       <div data-error class="error hidden"></div>
     </div>
   </template>
 
   <template id="tpl-no-token">
-    <div class="header"><strong>Set up your API token</strong></div>
+    <div class="header"><strong>Connect the extension</strong></div>
     <div class="body center">
-      <p>The extension needs an API token from your Price Tracker.</p>
+      <p>The extension needs a key from your Price Tracker.</p>
       <button data-action="open-options" class="primary">Open Settings</button>
     </div>
   </template>
@@ -49,24 +49,24 @@
     <div class="body center">
       <div class="check-icon">✓</div>
       <div class="title">Tracking now</div>
-      <p class="muted">First scrape will run within the next cron tick.</p>
+      <p class="muted">The first price comes soon. A few stores take longer.</p>
 
       <!-- Project picker — populated on mount, hidden if no projects -->
       <div data-add-to-project class="hidden project-picker">
-        <label class="project-picker-label">Add to bundle (optional)</label>
+        <label class="project-picker-label">Add to a project (optional)</label>
         <select data-project-select class="project-picker-select">
           <option value="">— None —</option>
         </select>
-        <button data-add-project class="ghost-button project-picker-button">Add to bundle</button>
+        <button data-add-project class="ghost-button project-picker-button">Add to project</button>
       </div>
 
-      <a data-link class="ghost-button" target="_blank">View tracker →</a>
+      <a data-link class="ghost-button" target="_blank">View item →</a>
       <div class="muted small">closes in 2s…</div>
     </div>
   </template>
 
   <template id="tpl-error">
-    <div class="header"><strong>Couldn't add tracker</strong></div>
+    <div class="header"><strong>Couldn't add the item</strong></div>
     <div class="body">
       <p data-msg></p>
       <button data-action="retry" class="primary">Retry</button>
@@ -86,7 +86,7 @@
 
       <!-- Threshold edit affordance -->
       <div class="threshold-row">
-        <span class="threshold-label">Threshold</span>
+        <span class="threshold-label">Target</span>
         <span data-threshold-display class="threshold-display">—</span>
         <button data-edit-threshold class="threshold-edit-btn">Edit</button>
       </div>
@@ -116,7 +116,7 @@
     <div class="header"><strong>Can't track this page</strong></div>
     <div class="body">
       <p class="muted" data-msg></p>
-      <p class="muted small">Open a product page on a retailer site (Amazon, Newegg, etc.) and click the extension again.</p>
+      <p class="muted small">Open a product page on a store's site (Amazon, Newegg, etc.) and click the extension again.</p>
     </div>
   </template>
 

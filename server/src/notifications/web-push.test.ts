@@ -25,7 +25,7 @@ import { _setDbForTesting, getDb } from '../db/connection.js';
 import { initializeSchema } from '../db/schema.js';
 import { initSettingsCrypto, _resetForTests as resetCrypto } from '../crypto/settings-crypto.js';
 import { upsertWebPushSubscription, getActiveWebPushSubscriptionsForUser } from '../db/queries.js';
-import { sendWebPushPriceAlert, sendWebPushBasketAlert } from './web-push.js';
+import { sendWebPushPriceAlert, sendWebPushBasketAlert, sendWebPushPurchaseArm } from './web-push.js';
 import { ADMIN_POLICY, PUBLIC_ONLY, withEgressPolicy } from '../net/egress.js';
 import type { Tracker } from '../db/queries.js';
 import type { Project, BasketState, BasketMember } from '../projects/types.js';
@@ -311,6 +311,18 @@ describe('sendWebPushPriceAlert', () => {
   });
 });
 
+describe('sendWebPushPurchaseArm', () => {
+  it('says the user buys it, on Amazon', async () => {
+    const u = seedUser();
+    upsertWebPushSubscription({ user_id: u, endpoint: 'https://fcm.googleapis.com/fcm/send/E', p256dh_key: 'P', auth_key: 'A', device_label: null, user_agent: null });
+    sendNotificationMock.mockResolvedValue({ statusCode: 201 });
+    await sendWebPushPurchaseArm('Made-up chair', 180, 200, 'https://prices.example/buy/tok', u);
+    const payload = JSON.parse(sendNotificationMock.mock.calls[0][1]);
+    expect(payload.body).toBe('Hit $180.00 (your target $200.00). Tap to buy it yourself on Amazon.');
+    expect(payload.url).toBe('https://prices.example/buy/tok');
+  });
+});
+
 describe('sendWebPushBasketAlert', () => {
   it("states the total and target in the basket's currency", async () => {
     const u = seedUser();
@@ -332,7 +344,7 @@ describe('sendWebPushBasketAlert', () => {
 
     const arg = sendNotificationMock.mock.calls[0][1];
     const payload = JSON.parse(arg);
-    expect(payload.title).toContain('NAS Build');
+    expect(payload.title).toBe('Project ready: NAS Build');
     expect(payload.body).toContain('1189');
     expect(payload.url).toBe('/projects/1');
     expect(payload.tag).toBe('project-1-basket');

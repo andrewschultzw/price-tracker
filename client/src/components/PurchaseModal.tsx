@@ -136,11 +136,11 @@ export default function PurchaseModal({ tracker, firstPrice, sellers, currency =
 
         {sellers && sellers.length > 1 && (
           <label className="block text-xs text-text-muted mb-3">
-            Seller
+            Store
             <select
               value={sellerId ?? ''}
               onChange={e => setSellerId(Number(e.target.value))}
-              aria-label="seller"
+              aria-label="store"
               className="block w-full mt-1 bg-bg border border-border rounded-lg px-3 py-2 text-sm text-text focus:outline-none focus:border-primary"
             >
               {sellers.map(s => (

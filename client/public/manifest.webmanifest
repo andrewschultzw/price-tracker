@@ -1,7 +1,7 @@
 {
   "name": "Price Tracker",
   "short_name": "Prices",
-  "description": "Track product prices across retailers",
+  "description": "Track product prices across stores",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

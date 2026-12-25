@@ -191,7 +191,7 @@ function startPicker(): PickerState {
     hint.className = 'pt-pick-hint';
     hint.textContent = matchedText
       ? 'Click to use • Esc to cancel'
-      : 'Click to use (not price-shaped) • Esc to cancel';
+      : "Click to use (doesn't look like a price) • Esc to cancel";
     tooltip.appendChild(hint);
   }
 
@@ -241,7 +241,7 @@ function startPicker(): PickerState {
       selector = computeSelector(currentTarget);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      showToast(`Couldn't compute a selector for that element: ${msg}`);
+      showToast(`Couldn't use that part of the page: ${msg}`);
       teardown();
       return;
     }
@@ -264,8 +264,8 @@ function startPicker(): PickerState {
       },
     });
     showToast(matchedText
-      ? `Selector saved • matched "${matchedText}" • open the extension to add this tracker`
-      : `Selector saved • open the extension to add this tracker (no price-shape match — double-check)`);
+      ? `Saved: "${matchedText}" • open the extension to add this item`
+      : `Saved, but it doesn't look like a price • open the extension to add this item`);
     teardown();
   }
 

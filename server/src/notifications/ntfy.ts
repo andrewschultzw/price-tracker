@@ -268,7 +268,7 @@ export async function sendNtfyBasketAlert(
 
   const result = await publish(target.base, {
     topic: target.topic,
-    title: `Bundle Ready: ${project.name}`,
+    title: `Project ready: ${project.name}`,
     message,
     priority: 4,
     tags: ['tada', 'money_with_wings'],
@@ -302,7 +302,7 @@ export async function sendNtfyPurchaseArm(
   const result = await publish(target.base, {
     topic: target.topic,
     title: `Ready to buy: ${trackerName}`,
-    message: `${trackerName} hit ${formatMoney(currentPrice)} (limit ${formatMoney(threshold)}).`,
+    message: `${trackerName} hit ${formatMoney(currentPrice)} (your target ${formatMoney(threshold)}). Tap to buy it yourself on Amazon.`,
     priority: 4,
     tags: ['shopping_cart'],
     click: buyUrl,

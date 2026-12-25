@@ -10,7 +10,7 @@ const statusConfig = {
   // and not user-actionable — the scheduler skips these. Styled in
   // amber (indigo would clash with the active green-ish palette) to
   // read as "attention needed, but not failing".
-  blocked: { icon: ShieldOff, label: 'Retailer blocked', className: 'text-amber-700 bg-amber-100 dark:text-amber-200 dark:bg-amber-900/40' },
+  blocked: { icon: ShieldOff, label: 'Store blocks us', className: 'text-amber-700 bg-amber-100 dark:text-amber-200 dark:bg-amber-900/40' },
   // 'purchased' = user logged a purchase. Tracker is removed from the
   // scrape queue (see queries.ts:getDueTrackerUrls) and rendered with
   // a muted green badge so the dashboard signals "done" without looking

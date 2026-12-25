@@ -30,7 +30,7 @@ export function MoreTools({ tracker, showArm, open, onOpenChange, onChanged, onD
         <ChevronRight className="w-5 h-5 text-text-muted transition-transform group-open:rotate-90 flex-shrink-0" />
         <h2 className="text-lg font-semibold flex-shrink-0">More tools</h2>
         <span className="text-xs text-text-muted">
-          Doorbuster, {showArm ? 'purchase links, ' : ''}downloads, pause, delete
+          Doorbuster, {showArm ? 'buying help, ' : ''}downloads, pause, delete
         </span>
       </summary>
       <div className="px-4 sm:px-6 pb-4 sm:pb-6 divide-y divide-border">
@@ -116,7 +116,7 @@ function Doorbuster({ tracker, onChanged }: Pick<Props, 'tracker' | 'onChanged'>
     const endIso = fromLocalInput(end)
     const minutes = parseInt(interval)
     if (!startIso || !endIso || !(minutes >= 1)) {
-      setError('Fill in all three. The interval must be at least 1 minute.')
+      setError('Fill in all three. The minutes must be 1 or more.')
       return
     }
     if (startIso >= endIso) {
@@ -139,7 +139,7 @@ function Doorbuster({ tracker, onChanged }: Pick<Props, 'tracker' | 'onChanged'>
   return (
     <Tool icon={<Zap className="w-4 h-4 text-warning" />} title="Doorbuster">
       <p className="text-text-muted text-sm mb-3">
-        Checks this item more often during a sale, instead of every{' '}
+        Check more often for a while, instead of every{' '}
         {usual >= 60 ? `${usual / 60} ${usual === 60 ? 'hour' : 'hours'}` : `${usual} minutes`}.
         {window?.state === 'ended' && ` The last one ended ${window.end.toLocaleString()}.`}
       </p>
@@ -152,11 +152,11 @@ function Doorbuster({ tracker, onChanged }: Pick<Props, 'tracker' | 'onChanged'>
         </label>
       </div>
       <div className="flex flex-wrap gap-2">
-        <button onClick={save} disabled={busy} className="px-4 py-2 bg-primary hover:bg-primary-dark text-white rounded-lg text-sm font-medium transition-colors disabled:opacity-50">
-          {busy ? 'Saving...' : 'Save Doorbuster'}
+        <button onClick={save} disabled={busy} aria-label={busy ? undefined : 'Save Doorbuster'} className="px-4 py-2 bg-primary hover:bg-primary-dark text-white rounded-lg text-sm font-medium transition-colors disabled:opacity-50">
+          {busy ? 'Saving...' : 'Save'}
         </button>
         {(tracker.doorbuster_start_at || tracker.doorbuster_end_at || tracker.doorbuster_interval_minutes) && (
-          <button onClick={clear} disabled={busy} className={PLAIN}>{window?.state === 'ended' ? 'Clear it' : 'Turn off'}</button>
+          <button onClick={clear} disabled={busy} className={PLAIN}>{window?.state === 'ended' ? 'Clear it' : 'Turn off Doorbuster'}</button>
         )}
       </div>
       {error && <Problem>{error}</Problem>}
@@ -170,16 +170,16 @@ function Arm({ tracker, onChanged }: Pick<Props, 'tracker' | 'onChanged'>) {
   const armed = !!tracker.buy_armed
 
   const toggle = async () => {
-    const done = await run(armed ? 'disarm this tracker' : 'arm this tracker',
+    const done = await run(armed ? 'turn buying help off' : 'turn buying help on',
       () => setTrackerArm(tracker.id, !armed, Math.max(1, parseInt(quantity) || 1)))
     if (done) await onChanged()
   }
 
   return (
-    <Tool icon={<ShoppingBag className="w-4 h-4 text-warning" />} title="Arm for purchase">
+    <Tool icon={<ShoppingBag className="w-4 h-4 text-warning" />} title="Buying help">
       <p className="text-text-muted text-sm mb-3 max-w-prose">
-        When this item hits your target price, you get a one-tap link to buy it on Amazon. Nothing is bought without
-        your tap. Only a price at a store marked New sends one: a refurbished, open-box or warehouse price never does.
+        When the price reaches your target, your alert links to a page that takes you to Amazon to buy it yourself,
+        then asks what you paid. Only a New price at amazon.com does this.
       </p>
       <div className="flex flex-wrap items-center gap-3">
         {!armed && (
@@ -194,7 +194,9 @@ function Arm({ tracker, onChanged }: Pick<Props, 'tracker' | 'onChanged'>) {
             />
           </label>
         )}
-        <button onClick={toggle} disabled={busy} className={PLAIN}>{armed ? 'Disarm' : 'Arm'}</button>
+        <button onClick={toggle} disabled={busy} aria-label={armed ? 'Stop buying help' : undefined} className={PLAIN}>
+          {armed ? 'Stop' : 'Help me buy at this price'}
+        </button>
       </div>
       {error && <Problem>{error}</Problem>}
     </Tool>
@@ -252,13 +254,13 @@ function PauseAndDelete({ tracker, onChanged, onDeleted }: Pick<Props, 'tracker'
   const stopped = tracker.status === 'paused' || tracker.status === 'purchased'
 
   const toggle = async () => {
-    const done = await run(stopped ? 'resume this tracker' : 'pause this tracker',
+    const done = await run(stopped ? 'resume this item' : 'pause this item',
       () => updateTracker(tracker.id, { status: stopped ? 'active' : 'paused' }))
     if (done) await onChanged()
   }
   const remove = async () => {
-    if (!confirm('Delete this tracker and all price history?')) return
-    if (await run('delete this tracker', () => deleteTracker(tracker.id))) onDeleted()
+    if (!confirm('Delete this item and all its price history?')) return
+    if (await run('delete this item', () => deleteTracker(tracker.id))) onDeleted()
   }
 
   return (

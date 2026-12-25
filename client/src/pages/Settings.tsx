@@ -176,7 +176,7 @@ export default function SettingsPage() {
     // Before anything is sent: the server saves one setting after another, so
     // refusing this there would leave the ones before it saved.
     if (ch.cooldownKey && !/^\d*$/.test(cooldowns[ch.key])) {
-      setSaveError({ key: ch.key, text: 'The cooldown must be a whole number of hours, 0 or more.' })
+      setSaveError({ key: ch.key, text: 'The hours to wait must be a whole number, 0 or more.' })
       return
     }
     setSavingKey(ch.key)
@@ -238,7 +238,7 @@ export default function SettingsPage() {
     <div className="max-w-2xl mx-auto">
       <h1 className="text-2xl font-bold mb-2">Settings</h1>
       <p className="text-text-muted text-sm mb-6">
-        Configure one or more notification channels. You'll receive alerts on every channel you set up.
+        Choose where your alerts go. You'll get them everywhere you set up.
       </p>
 
       {!loaded && (loadError
@@ -264,7 +264,7 @@ export default function SettingsPage() {
 
               {hasConfigInput && (
                 <>
-                  <label className="block text-sm font-medium text-text-muted mb-1.5">{ch.inputType === 'email' ? 'Recipient' : 'URL'}</label>
+                  <label className="block text-sm font-medium text-text-muted mb-1.5">{ch.inputType === 'email' ? 'Email address' : 'URL'}</label>
                   <input
                     type={ch.inputType ?? 'url'}
                     value={val}
@@ -301,7 +301,7 @@ export default function SettingsPage() {
                 {ch.cooldownKey && (
                   <div>
                     <label className="block text-sm font-medium text-text-muted mb-1.5">
-                      Cooldown <span className="text-text-muted/60 font-normal">(hours)</span>
+                      Hours before repeating an alert
                     </label>
                     <input
                       type="number"
@@ -316,7 +316,7 @@ export default function SettingsPage() {
                 )}
                 <div>
                   <label className="block text-sm font-medium text-text-muted mb-1.5">
-                    Minimum confidence
+                    Which deals to alert on
                   </label>
                   <select
                     value={minConfidences[ch.key] || 'LOW'}
@@ -409,7 +409,7 @@ export default function SettingsPage() {
             onChange={e => setShareDisplayName(e.target.checked)}
             className="rounded"
           />
-          <span className="text-sm">Show my display name to other users on trackers we share</span>
+          <span className="text-sm">Show my display name to other users on items we both watch</span>
         </label>
         <div className="border-t border-border pt-4 mb-4">
           <label className="flex items-start gap-2 cursor-pointer mb-1">

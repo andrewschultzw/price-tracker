@@ -228,20 +228,20 @@ location / {
 
 ## Usage
 
-### Adding your first tracker
+### Adding your first item
 
 1. Log in
-2. Click **Add Tracker**
+2. Click **Add item**
 3. Paste a product URL
 4. Set a target price (optional)
-5. Pick a check interval (hourly, 6h, daily, etc.)
+5. Under **Advanced**, pick how often to check (hourly, 6h, daily, etc.)
 6. Save — the server scrapes immediately so you see a current price right away
 
-### Multiple sellers per product
+### Several stores per item
 
-On the tracker detail page, scroll to the **Sellers** section. Paste a second URL pointing to the same product at a different retailer (or a different listing at the same retailer) and hit **Add Seller**. The new URL scrapes immediately and joins the per-seller chart.
+On the item's page, scroll to the **Stores** section. Paste a second URL pointing to the same product at a different store (or a different listing at the same store) and hit **Add store**. The new URL is read immediately and joins the per-store chart.
 
-The dashboard card shows the lowest current price across all your sellers with a "lowest @ retailer.com" indicator. The chart on the detail page draws one color-coded line per seller.
+The dashboard card shows the lowest current price across the item's stores with "lowest at store.com". The chart on the item's page draws one color-coded line per store.
 
 ### Notification setup
 

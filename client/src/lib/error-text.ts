@@ -29,28 +29,36 @@ const FIELD_TEXT: Record<string, string> = {
   name: "The name can't be blank or very long.",
   url: 'Enter a full web address, starting with https://.',
   threshold_price: 'The target price must be more than 0.',
-  check_interval_minutes: 'The check interval must be at least 5 minutes.',
-  css_selector: "The CSS selector isn't valid.",
-  doorbuster_interval_minutes: 'The Doorbuster interval must be at least 1 minute.',
+  check_interval_minutes: 'Choose how often to check: every 5 minutes or less often.',
+  css_selector: "Where the price is on the page has to be a CSS selector. That one isn't valid.",
+  doorbuster_interval_minutes: 'The Doorbuster minutes must be 1 or more.',
   buy_quantity: 'The quantity must be at least 1.',
   quantity: 'The quantity must be at least 1.',
   target_total: 'The target must be more than 0.',
-  per_item_ceiling: 'The ceiling must be more than 0.',
+  per_item_ceiling: "The most you'd pay must be more than 0.",
   purchase_price: "The price paid can't be below 0.",
   purchased_at: 'Enter a valid date.',
 };
 
 const GONE = "That isn't here any more. It may have been deleted.";
+const ITEM_GONE = "That item isn't here any more. It may have been deleted.";
+const STORE_GONE = "That store isn't on this item any more. Reload the page and try again.";
 
 /** Codes and bare notes some routes send in place of a sentence. */
 const CODE_TEXT: Record<string, string> = {
   invalid_body: INVALID,
   'invalid body': INVALID,
   'Not found': GONE,
-  tracker_not_found: "That tracker isn't here any more. It may have been deleted.",
-  'tracker not found': "That tracker isn't here any more. It may have been deleted.",
-  'seller not found': "That store isn't on this tracker any more. Reload the page and try again.",
-  already_member: 'That tracker is already in this project.',
+  tracker_not_found: ITEM_GONE,
+  'tracker not found': ITEM_GONE,
+  'Tracker not found': ITEM_GONE,
+  'seller not found': STORE_GONE,
+  'Tracker URL not found': STORE_GONE,
+  'Cannot delete the last remaining seller for a tracker': 'An item needs at least one store.',
+  'Could not delete seller': "Couldn't remove that store. Try again.",
+  'Token not found': "That key isn't here any more.",
+  'Recipient email is required': 'Enter an email address first.',
+  already_member: 'That item is already in this project.',
 };
 
 /** Written for people: starts with a capital, and names no setting or field like_this. */

@@ -69,7 +69,7 @@ export default function Savings() {
         {formatTotals(totals, { grouped: true }) || formatMoney(0)}
       </div>
       <div className="text-text-muted mt-3">
-        saved across {data.purchase_count} purchases since {since}
+        saved by everyone here across {data.purchase_count} {data.purchase_count === 1 ? 'purchase' : 'purchases'} since {since}
       </div>
 
       <div className="mt-12 h-64">

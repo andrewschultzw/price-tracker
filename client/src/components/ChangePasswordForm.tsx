@@ -84,7 +84,7 @@ export function ChangePasswordForm({
         <label className="flex items-start gap-2 cursor-pointer">
           <input type="checkbox" checked={revoke} onChange={e => setRevoke(e.target.checked)} className="rounded mt-0.5" />
           <span className="text-sm">
-            Also sign out the browser extension and API keys
+            Also sign out the browser extension and other connected apps
             <span className="block text-xs text-text-muted">
               Do this if you think someone else knew your password. You'll need a new key for the extension.
             </span>

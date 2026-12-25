@@ -61,7 +61,7 @@ export function InvitesCard() {
   }
 
   async function handleDelete(id: number) {
-    if (!confirm('Revoke this invite?')) return;
+    if (!confirm('Remove this invite? Its link stops working.')) return;
     setError(null);
     try {
       await deleteMyInvite(id);
@@ -92,7 +92,7 @@ export function InvitesCard() {
           disabled={busy || !canGenerate}
           className="text-sm bg-primary hover:bg-primary-dark text-white px-3 py-1.5 rounded disabled:opacity-50"
         >
-          Generate invite link
+          New invite link
         </button>
       </header>
 
@@ -130,7 +130,7 @@ export function InvitesCard() {
               <button
                 onClick={() => handleDelete(inv.id)}
                 className="text-text-muted hover:text-danger text-sm"
-                title="Revoke"
+                title="Remove invite"
               >
                 <X className="w-4 h-4" />
               </button>

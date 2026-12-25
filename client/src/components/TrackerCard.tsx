@@ -170,7 +170,7 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
             <div className="mt-1 flex">
               <span
                 className="inline-flex items-center gap-0.5 text-[10px] font-medium bg-warning/15 text-warning rounded px-1.5 py-0.5 flex-shrink-0"
-                title={`Doorbuster mode active until ${new Date(tracker.doorbuster_end_at!).toLocaleString()} — checking every ${tracker.doorbuster_interval_minutes} min`}
+                title={`Doorbuster: checking every ${tracker.doorbuster_interval_minutes} min until ${new Date(tracker.doorbuster_end_at!).toLocaleString()}`}
               >
                 <Zap className="w-3 h-3" />
                 Doorbuster
@@ -228,8 +228,8 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
             </p>
           )}
           {sellerCount > 1 && bestSellerHost && !tracker.price_gap && (
-            <div className="text-[11px] text-text-muted mt-0.5 truncate" title={`Lowest price across ${sellerCount} sellers`}>
-              lowest @ <SafeLink href={tracker.best_seller_url} className="text-text hover:text-primary hover:underline">{bestSellerHost}</SafeLink>
+            <div className="text-[11px] text-text-muted mt-0.5 truncate" title={`Lowest price across ${sellerCount} stores`}>
+              lowest at <SafeLink href={tracker.best_seller_url} className="text-text hover:text-primary hover:underline">{bestSellerHost}</SafeLink>
             </div>
           )}
           <div className="text-xs text-text-muted mt-0.5 flex items-center gap-2 flex-wrap">
@@ -239,7 +239,7 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
               </span>
             )}
             {minPrice != null && (
-              <span title="All-time low recorded for this tracker">
+              <span title="The lowest price recorded for this item">
                 Low: <span className={atHistoricalLow ? 'text-success font-semibold' : 'text-text'}>
                   {formatMoney(minPrice, currency)}
                 </span>
@@ -248,16 +248,16 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
             {sellerCount > 1 && (
               <span
                 className="inline-flex items-center gap-1 text-[10px] font-medium text-primary bg-primary/10 rounded-full px-2 py-0.5"
-                title={`${sellerCount} seller URLs tracked`}
+                title={`${sellerCount} stores watched`}
               >
                 <Store className="w-3 h-3" />
-                {sellerCount} sellers
+                {sellerCount} stores
               </span>
             )}
             {tracker.recent_low_tier ? (
               <span
                 className="inline-flex items-center gap-1 text-[10px] font-medium text-success bg-success/10 rounded-full px-2 py-0.5"
-                title="A record-low alert fired for this tracker in the last 48 hours"
+                title="You got a record-low alert for this item in the last 48 hours"
               >
                 <TrendingDown className="w-3 h-3" />
                 {tracker.recent_low_tier === 'low_all_time'
@@ -279,7 +279,7 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
               tracker.oos_seller_count === tracker.seller_count && (
               <span
                 className="inline-flex items-center gap-1 text-[10px] font-medium text-warning bg-warning/10 rounded-full px-2 py-0.5"
-                title="Every seller reports this product out of stock — a back-in-stock alert will fire when it returns"
+                title="Every store says this is out of stock."
               >
                 out of stock
               </span>
@@ -287,10 +287,10 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
             {belowThreshold && !notificationsConfigured && (
               <span
                 className="inline-flex items-center gap-1 text-[10px] font-medium text-warning bg-warning/10 rounded-full px-2 py-0.5"
-                title="This tracker is below its target price but no notification channel is configured. Set one up in Settings."
+                title="This item is at or below its target, but you haven't chosen where alerts go. Do that in Settings."
               >
                 <BellOff className="w-3 h-3" />
-                notify off
+                alerts off
               </span>
             )}
           </div>
@@ -348,7 +348,7 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
       )}
       {checkResult === 'failed' && (
         <div role="alert" className="mt-3 text-xs rounded-lg px-3 py-2 text-danger bg-danger/10">
-          Couldn't check this tracker. Try again.
+          Couldn't check this item. Try again.
         </div>
       )}
     </div>

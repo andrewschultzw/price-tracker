@@ -183,14 +183,14 @@ describe('what is switched on shows outside the closed part', () => {
     expect(within(tools()).getByText(/The last one ended/)).toBeInTheDocument();
   });
 
-  it('armed for purchase', async () => {
+  it('buying help', async () => {
     await show({ buy_armed: 1 });
-    expect(chip(/armed for purchase/i)).toHaveLength(1);
+    expect(chip(/buying help is on/i)).toHaveLength(1);
   });
 });
 
-describe('arming', () => {
-  const arm = () => screen.queryByText('Arm for purchase');
+describe('buying help', () => {
+  const arm = () => screen.queryByText('Buying help');
 
   it('is hidden when no store is Amazon', async () => {
     await show();
@@ -201,6 +201,7 @@ describe('arming', () => {
     vi.mocked(api.getTrackerUrls).mockResolvedValue([seller(1, KETTLE.url), seller(2, 'https://www.amazon.com/dp/B0MADEUP01')]);
     await show();
     expect(arm()).toBeInTheDocument();
+    expect(tools()).toHaveTextContent('takes you to Amazon to buy it yourself, then asks what you paid. Only a New price at amazon.com does this.');
   });
 
   it.each(['https://www.amazon.de/dp/B0MADEUP01', 'https://notamazon.com/dp/B0MADEUP01', 'https://amazon.com.shop.example/dp/B0MADEUP01'])(
@@ -210,10 +211,10 @@ describe('arming', () => {
       expect(arm()).toBeNull();
     });
 
-  it('stays for one already armed, so it can be turned off', async () => {
+  it('stays for an item that has it on, so it can be turned off', async () => {
     await show({ buy_armed: 1 });
     vi.mocked(api.setTrackerArm).mockResolvedValue(KETTLE as never);
-    fireEvent.click(screen.getByRole('button', { name: 'Disarm', hidden: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Stop buying help', hidden: true }));
     await waitFor(() => expect(api.setTrackerArm).toHaveBeenCalledWith(7, false, 1));
   });
 });

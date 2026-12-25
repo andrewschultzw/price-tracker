@@ -1,0 +1,1 @@
+Plainer words across the site and in alerts: "item" instead of "tracker", "store" instead of "seller", "Most you'd pay" instead of "ceiling". "Arm for purchase" is now "Help me buy at this price", and says what it does. API tokens are now called keys.

@@ -59,7 +59,7 @@ describe('TrackerDetail: Check Now', () => {
 
     vi.mocked(api.checkTracker).mockRejectedValueOnce(new Error('Request failed: 500'))
     fireEvent.click(button)
-    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't check this tracker. Try again.")
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't check this item. Try again.")
     expect(screen.getByRole('button', { name: /check now/i })).not.toBeDisabled()
     // The raw error stays out of the page.
     expect(screen.queryByText(/Request failed/)).toBeNull()

@@ -26,8 +26,8 @@ export default function DashboardToolbar({ filter, counts, sort, query, onQueryC
           type="search"
           value={query}
           onChange={e => onQueryChange(e.target.value)}
-          placeholder="Filter trackers…"
-          aria-label="Filter trackers"
+          placeholder="Filter items…"
+          aria-label="Filter items"
           className="pl-9 pr-3 py-2 w-56 bg-surface border border-border rounded-lg text-sm text-text placeholder:text-text-muted focus:outline-none focus:border-primary/60"
         />
       </div>

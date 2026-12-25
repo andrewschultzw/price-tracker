@@ -115,8 +115,8 @@ async function renderForm(url: string, title: string) {
       if ($pickStatus) {
         $pickStatus.classList.remove('hidden');
         $pickStatus.textContent = picked.matchedText
-          ? `Picked from page — matched "${picked.matchedText}"`
-          : `Picked from page — no price-shape match, double-check`;
+          ? `Picked from the page: "${picked.matchedText}"`
+          : `Picked from the page, but it doesn't look like a price. Check it.`;
       }
       // One-shot: consume the picked selector so it doesn't auto-fill on
       // subsequent reopens. User can re-pick if they want a different one.
@@ -143,8 +143,8 @@ async function renderForm(url: string, title: string) {
         if ($pickStatus) {
           $pickStatus.classList.remove('hidden');
           $pickStatus.textContent = resp.detail
-            ? `Couldn't start picker: ${resp.detail}`
-            : `Couldn't start picker.`;
+            ? `Couldn't start pointing at the price: ${resp.detail}`
+            : `Couldn't start pointing at the price.`;
         }
       }
     });
@@ -329,12 +329,12 @@ function parseInterval(s: string): number | undefined {
 
 function errorText(code: ErrorCode, _detail?: string): string {
   switch (code) {
-    case 'NO_TOKEN': return 'Open Settings to paste your API token.';
-    case 'UNAUTHORIZED': return 'Token isn\'t working — re-paste in Settings.';
+    case 'NO_TOKEN': return 'Open Settings to paste your key.';
+    case 'UNAUTHORIZED': return 'Your key isn\'t working. Paste it again in Settings.';
     case 'NETWORK': return 'Couldn\'t reach prices.schultzsolutions.tech.';
-    case 'SERVER': return 'Server hiccup — try again, or add manually.';
-    case 'VALIDATION': return 'URL doesn\'t look right or is missing required info.';
-    case 'CONFLICT': return 'Already tracking this URL.';
+    case 'SERVER': return 'Something went wrong. Try again, or add it on the website.';
+    case 'VALIDATION': return 'The link doesn\'t look right, or something is missing.';
+    case 'CONFLICT': return 'You\'re already watching this link.';
     case 'NOT_IMPLEMENTED': return 'This shouldn\'t happen — please report.';
     case 'UNKNOWN': return 'Something went wrong.';
     default: {

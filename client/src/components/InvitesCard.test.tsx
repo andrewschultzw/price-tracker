@@ -32,7 +32,7 @@ describe('InvitesCard', () => {
     expect(await screen.findByText(/Unlimited \(admin\)/i)).toBeInTheDocument();
   });
 
-  it('disables Generate button when remaining is 0 and not admin', async () => {
+  it('disables "New invite link" when remaining is 0 and not admin', async () => {
     vi.spyOn(api, 'getMyInviteQuota').mockResolvedValue({
       used: 3,
       remaining: 0,
@@ -41,12 +41,12 @@ describe('InvitesCard', () => {
     vi.spyOn(api, 'getMyInvites').mockResolvedValue([]);
     render(<InvitesCard />);
     const btn = await screen.findByRole('button', {
-      name: /Generate invite link/i,
+      name: 'New invite link',
     });
     await waitFor(() => expect(btn).toBeDisabled());
   });
 
-  it('Generate flow calls createMyInvite and refreshes the list', async () => {
+  it('"New invite link" calls createMyInvite and refreshes the list', async () => {
     vi.spyOn(api, 'getMyInviteQuota')
       .mockResolvedValueOnce({ used: 0, remaining: 3, default: 3 })
       .mockResolvedValueOnce({ used: 1, remaining: 2, default: 3 });
@@ -75,7 +75,7 @@ describe('InvitesCard', () => {
 
     render(<InvitesCard />);
     const btn = await screen.findByRole('button', {
-      name: /Generate invite link/i,
+      name: 'New invite link',
     });
     fireEvent.click(btn);
 

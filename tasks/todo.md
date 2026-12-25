@@ -443,6 +443,8 @@ extracts. Off unless `BROWSER_BOX_ENABLED=true`.
   - `tokenHash` and `token_hash` aren't redacted (the suffix rule doesn't reach a name ending in "hash").
   - Pruning the rate-limited sign-in audit map walks every entry on each new address (O(n) per insert).
   - In a crash reason, a secret field's getter is read before it is redacted (the value is never logged, but the getter runs).
+- `feature/plainer-words` review (round 1, Low, not built):
+  - An open buying link isn't closed when the purchase is recorded on the item's page instead (`createPurchase`), so following the link afterwards can record a second purchase (pre-existing).
 - #174 review (round 2, Lows, not built):
   - A share-link tracker with a custom CSS selector is never re-keyed (the CSS-selector path's finalUrl is the link as typed; `TODO(debt)` in `scraper/extractor.ts`), so a tracker added as an amzn.eu link counts as USD while its readings are EUR: since #174 it shows no price, where before it showed a euro price behind a "$".
   - Threshold alerts compare a seller's price with the tracker's target across currencies: a £24 amazon.co.uk seller on a tracker with a $30 target fires one (pre-existing).

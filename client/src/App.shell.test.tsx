@@ -87,7 +87,7 @@ describe.each(PUBLIC_PATHS)('%s while signed in', path => {
     expect(screen.queryByRole('link', { name: /sign in/i })).not.toBeInTheDocument();
     expect(within(nav).getByRole('link', { name: 'Dashboard' })).toBeInTheDocument();
     expect(within(nav).getByRole('link', { name: 'Projects' })).toBeInTheDocument();
-    expect(within(nav).getByRole('link', { name: /add tracker/i })).toBeInTheDocument();
+    expect(within(nav).getByRole('link', { name: /add item/i })).toBeInTheDocument();
   });
 });
 
@@ -100,7 +100,7 @@ describe.each(PUBLIC_PATHS)('%s while anonymous', path => {
     expect(signIn).toHaveAttribute('href', '/login');
     expect(within(nav).getByRole('link', { name: 'Deals' })).toBeInTheDocument();
     expect(within(nav).queryByRole('link', { name: 'Dashboard' })).not.toBeInTheDocument();
-    expect(within(nav).queryByRole('link', { name: /add tracker/i })).not.toBeInTheDocument();
+    expect(within(nav).queryByRole('link', { name: /add item/i })).not.toBeInTheDocument();
   });
 });
 
@@ -132,7 +132,7 @@ describe('footer savings link', () => {
 
     await user.click(link);
 
-    await screen.findByText(/saved across 3 purchases/i);
+    await screen.findByText(/saved by everyone here across 3 purchases/i);
     const nav = document.querySelector('nav') as HTMLElement;
     expect(within(nav).getByRole('link', { name: 'Price Tracker' })).toHaveAttribute('href', '/');
     expect(within(nav).getByRole('link', { name: 'Deals' })).toBeInTheDocument();
@@ -140,7 +140,7 @@ describe('footer savings link', () => {
 });
 
 describe('active nav item', () => {
-  it('marks only the current page with aria-current and never the Add Tracker button', async () => {
+  it('marks only the current page with aria-current and never the "Add item" button', async () => {
     renderAt('/deals', true);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Open menu' })).toBeInTheDocument());
 
@@ -151,8 +151,8 @@ describe('active nav item', () => {
     expect(within(desktop).getByRole('link', { name: 'Dashboard' })).not.toHaveAttribute('aria-current');
     expect(within(desktop).getByRole('link', { name: 'Projects' })).not.toHaveAttribute('aria-current');
 
-    // The active item is a location marker, not a filled button like Add Tracker.
-    const add = within(desktop).getByRole('link', { name: /add tracker/i });
+    // The active item is a location marker, not a filled button like "Add item".
+    const add = within(desktop).getByRole('link', { name: /add item/i });
     expect(add).toHaveClass('bg-primary');
     expect(deals).not.toHaveClass('bg-primary');
     expect(deals).toHaveClass('border-primary');
@@ -231,7 +231,7 @@ describe('the savings page is for signed-in users', () => {
 
     await submitLogin();
 
-    await screen.findByText(/saved across 3 purchases/i);
+    await screen.findByText(/saved by everyone here across 3 purchases/i);
     expect(screen.getByTestId('location-probe')).toHaveTextContent('/savings');
   });
 

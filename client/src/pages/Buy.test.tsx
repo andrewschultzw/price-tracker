@@ -24,7 +24,7 @@ function renderBuy(token = 'tok') {
 }
 
 describe('Buy confirmation page', () => {
-  it("shows the price and limit in the buy link's store's currency", async () => {
+  it("shows the price and target in the buy link's store's currency", async () => {
     vi.mocked(api.getBuyIntent).mockResolvedValue({
       intent: {
         status: 'approved', asin: 'B0MADEUP01', price_at_arm: 49.99, threshold_at_arm: 55,
@@ -35,10 +35,10 @@ describe('Buy confirmation page', () => {
     });
     renderBuy();
     expect(await screen.findByText('£49.99')).toBeInTheDocument();
-    expect(screen.getByText(/Your limit: £55\.00/)).toBeInTheDocument();
+    expect(screen.getByText(/Your target: £55\.00/)).toBeInTheDocument();
   });
 
-  it('renders price and Approve button for an armed intent', async () => {
+  it('shows the price and "Next: open it on Amazon", before anything was pressed', async () => {
     vi.mocked(api.getBuyIntent).mockResolvedValue({
       intent: {
         status: 'armed',
@@ -55,14 +55,14 @@ describe('Buy confirmation page', () => {
     renderBuy();
 
     // Wait for the async load
-    const approveBtn = await screen.findByRole('button', { name: /approve/i });
+    const approveBtn = await screen.findByRole('button', { name: 'Next: open it on Amazon' });
     expect(approveBtn).toBeInTheDocument();
     expect(await screen.findByText(/\$49\.99/)).toBeInTheDocument();
-    // Closed-state message must NOT be present
-    expect(screen.queryByText(/this purchase is closed/i)).toBeNull();
+    expect(screen.getByText('Not used yet')).toBeInTheDocument();
+    expect(screen.queryByText(/nothing more to do here/i)).toBeNull();
   });
 
-  it('renders "closed" message for a terminal (purchased) intent', async () => {
+  it('says there is nothing more to do once it is bought', async () => {
     vi.mocked(api.getBuyIntent).mockResolvedValue({
       intent: {
         status: 'purchased',
@@ -78,9 +78,10 @@ describe('Buy confirmation page', () => {
 
     renderBuy();
 
-    expect(await screen.findByText(/this purchase is closed/i)).toBeInTheDocument();
+    expect(await screen.findByText(/nothing more to do here/i)).toBeInTheDocument();
+    expect(screen.getByText('You bought it')).toBeInTheDocument();
     // No approve/resolve buttons for a terminal state
-    expect(screen.queryByRole('button', { name: /approve/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Next: open it on Amazon' })).toBeNull();
     expect(screen.queryByRole('button', { name: /yes, bought it/i })).toBeNull();
   });
 
@@ -136,13 +137,13 @@ describe('Buy confirmation page', () => {
     await waitFor(() => expect(api.resolveBuyIntent).toHaveBeenCalledWith('tok-b', 'purchased', 49.99));
   });
 
-  it('Approve opens nothing itself; the approved page offers a real store link (no opener, no referrer)', async () => {
+  it('"Next: open it on Amazon" opens nothing itself; the next page offers a real store link (no opener, no referrer)', async () => {
     vi.mocked(api.getBuyIntent).mockResolvedValueOnce(armed).mockResolvedValueOnce(approvedView());
     vi.mocked(api.approveBuyIntent).mockResolvedValue({ buyUrl: 'https://www.amazon.com/dp/B001234' } as never);
     const open = vi.spyOn(window, 'open').mockReturnValue(null);
 
     renderBuy('secret-token-1');
-    fireEvent.click(await screen.findByRole('button', { name: /approve/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Next: open it on Amazon' }));
 
     const link = await screen.findByRole('link', { name: /open on amazon/i });
     expect(link.getAttribute('href')).toBe('https://www.amazon.com/dp/B001234');
@@ -234,7 +235,7 @@ describe('Buy confirmation page', () => {
     });
   });
 
-  describe('a failed Approve or Resolve says so', () => {
+  describe('a failed answer says so', () => {
     it.each([
       ['a rate-limited renewal (429)', () => httpError(429), /too many requests/i],
       ['no network', () => new TypeError('Failed to fetch'), /couldn't reach the server/i],
@@ -252,15 +253,15 @@ describe('Buy confirmation page', () => {
       expect(JSON.stringify(logged.mock.calls)).not.toContain('secret-token-3');
     });
 
-    it('Approve, on a 429: a message, and Approve can be tried again', async () => {
+    it('"Next: open it on Amazon", on a 429: a message, and it can be tried again', async () => {
       vi.mocked(api.getBuyIntent).mockResolvedValue(armed);
       vi.mocked(api.approveBuyIntent).mockRejectedValue(httpError(429));
       const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
       renderBuy('secret-token-4');
-      fireEvent.click(await screen.findByRole('button', { name: /approve/i }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Next: open it on Amazon' }));
 
       expect(await screen.findByRole('alert')).toHaveTextContent(/too many requests/i);
-      expect((screen.getByRole('button', { name: /approve/i }) as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByRole('button', { name: 'Next: open it on Amazon' }) as HTMLButtonElement).disabled).toBe(false);
       expect(logged).toHaveBeenCalledWith('buy: approve failed', { trackerId: 7, status: 429 });
       expect(JSON.stringify(logged.mock.calls)).not.toContain('secret-token-4');
     });
@@ -274,7 +275,7 @@ describe('Buy confirmation page', () => {
       renderBuy('tok');
       fireEvent.click(await screen.findByRole('button', { name: /yes, bought it/i }));
 
-      expect(await screen.findByText(/this purchase is closed \(purchased\)/i)).toBeInTheDocument();
+      expect(await screen.findByText('You bought it')).toBeInTheDocument();
       expect(screen.getByRole('alert')).toHaveTextContent(/changed meanwhile/i);
     });
 
@@ -294,6 +295,17 @@ describe('Buy confirmation page', () => {
       await waitFor(() => expect(api.resolveBuyIntent).toHaveBeenCalledTimes(2));
       expect(api.resolveBuyIntent).toHaveBeenLastCalledWith('tok', 'purchased', 30);
     });
+  });
+
+  it.each([
+    ['not_completed', "You didn't buy it"],
+    ['canceled', "Not valid any more: buying help was stopped, or the store's link was changed"],
+    ['expired', 'This link has run out'],
+  ] as const)('%s, in plain words', async (status, said) => {
+    vi.mocked(api.getBuyIntent).mockResolvedValue({ ...armed, intent: { ...armed.intent, status } });
+    renderBuy();
+    expect(await screen.findByText(said)).toBeInTheDocument();
+    expect(screen.getByText(/nothing more to do here/i)).toBeInTheDocument();
   });
 
   it('renders not-found message when getBuyIntent throws NOT_FOUND', async () => {

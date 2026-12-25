@@ -46,7 +46,7 @@ export async function sendDiscordPriceAlert(
   );
   if (tracker.threshold_price) {
     fields.push(
-      { name: 'Threshold', value: formatMoney(tracker.threshold_price, currency), inline: true },
+      { name: 'Target', value: formatMoney(tracker.threshold_price, currency), inline: true },
       // A record low can be above the target.
       ...(currentPrice <= tracker.threshold_price
         ? [{ name: 'Savings', value: formatMoney(tracker.threshold_price - currentPrice, currency), inline: true }]
@@ -185,7 +185,7 @@ export async function sendDiscordBasketAlert(
     : baseDescription;
 
   const embed: Record<string, unknown> = {
-    title: `Bundle Ready: ${project.name}`,
+    title: `Project ready: ${project.name}`,
     color: 0x00c853,
     description,
     fields: [
@@ -220,8 +220,8 @@ export async function sendDiscordPurchaseArm(
   const embed = {
     title: `🛒 Ready to buy: ${trackerName}`,
     color: 0xff9900,
-    description: `Hit **${formatMoney(currentPrice)}** (your limit ${formatMoney(threshold)}).`,
-    fields: [{ name: 'Approve', value: `[Review & buy →](${buyUrl})` }],
+    description: `Hit **${formatMoney(currentPrice)}** (your target ${formatMoney(threshold)}).`,
+    fields: [{ name: 'Next', value: `[Buy it yourself on Amazon →](${buyUrl})` }],
   };
   try {
     const resp = await notifyFetch(webhookUrl, {

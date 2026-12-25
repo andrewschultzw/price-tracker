@@ -31,7 +31,7 @@ describe('WelcomeModal', () => {
   it('renders modal when hasNoTrackers is true and localStorage is empty', () => {
     renderWithRouter(<WelcomeModal hasNoTrackers={true} />);
     expect(screen.getByText('Welcome to Price Tracker')).toBeInTheDocument();
-    expect(screen.getByText('Add your first tracker')).toBeInTheDocument();
+    expect(screen.getByText('Add your first item')).toBeInTheDocument();
     expect(screen.getByText('Set up notifications')).toBeInTheDocument();
     expect(screen.getByText('Browse community deals')).toBeInTheDocument();
   });
@@ -67,7 +67,7 @@ describe('WelcomeModal', () => {
   it('contains working links to /add, /settings, and /deals', () => {
     renderWithRouter(<WelcomeModal hasNoTrackers={true} />);
 
-    const addLink = screen.getByText('Add your first tracker').closest('a');
+    const addLink = screen.getByText('Add your first item').closest('a');
     const settingsLink = screen.getByText('Set up notifications').closest('a');
     const dealsLink = screen.getByText('Browse community deals').closest('a');
 

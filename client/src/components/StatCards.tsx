@@ -150,7 +150,7 @@ export default function StatCards({ trackers, counts, onSelectFilter }: Props) {
                 type="button"
                 onClick={s.onClick}
                 className="text-left w-full p-0 bg-transparent border-0 block"
-                title={s.isSavings ? 'Celebrate your savings' : `View all ${s.label.toLowerCase()} trackers`}
+                title={s.isSavings ? 'Celebrate your savings' : `View all ${s.label.toLowerCase()} items`}
               >
                 {body}
               </button>

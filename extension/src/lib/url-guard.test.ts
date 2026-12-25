@@ -48,7 +48,7 @@ describe('unsupportedReason', () => {
       // Real http(s), but localhost isn't a real retailer — guards against
       // accidentally tracking a dev server.
       expect(unsupportedReason('http://localhost:3000/p/1')).toBe(
-        'This page doesn\'t look like a retailer product page.',
+        'This page doesn\'t look like a store\'s product page.',
       );
     });
 
@@ -58,13 +58,13 @@ describe('unsupportedReason', () => {
       // pages — a tracker with a LAN IP can't be scraped by the prod
       // service anyway.
       expect(unsupportedReason('http://192.168.1.1/p/1')).toBe(
-        'This page doesn\'t look like a retailer product page.',
+        'This page doesn\'t look like a store\'s product page.',
       );
     });
 
     it('completely malformed URL', () => {
-      expect(unsupportedReason('not-a-url')).toMatch(/usable URL/);
-      expect(unsupportedReason('')).toMatch(/usable URL/);
+      expect(unsupportedReason('not-a-url')).toMatch(/link we can use/);
+      expect(unsupportedReason('')).toMatch(/link we can use/);
     });
   });
 });
@@ -101,7 +101,7 @@ describe('isBlockedRetailerHost', () => {
 describe('blockedRetailerReason', () => {
   it('returns a Home-Depot-branded reason for homedepot.com', () => {
     expect(blockedRetailerReason('https://www.homedepot.com/p/x/123')).toMatch(/Home Depot/);
-    expect(blockedRetailerReason('https://www.homedepot.com/p/x/123')).toMatch(/scraper/i);
+    expect(blockedRetailerReason('https://www.homedepot.com/p/x/123')).toMatch(/let us read its prices/);
   });
 
   it('returns a Best-Buy-branded reason for bestbuy.com', () => {

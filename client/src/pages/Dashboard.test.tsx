@@ -120,7 +120,7 @@ describe('Dashboard', () => {
     expect(screen.getByText('Widget')).toBeInTheDocument();
   });
 
-  it('asks someone with items and no alerts; once email is on, the cards stop saying "notify off"', async () => {
+  it('asks someone with items and no alerts; once email is on, the cards stop saying "alerts off"', async () => {
     mockHappyPath([belowTargetTracker]);
     vi.mocked(api.getSettings).mockResolvedValue({});
     vi.mocked(api.listWebPushDevices).mockResolvedValue([]);
@@ -129,12 +129,12 @@ describe('Dashboard', () => {
     vi.mocked(api.updateSettings).mockResolvedValue({});
     render(<MemoryRouter><Dashboard /></MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', { name: 'Email me' }));
-    expect(await screen.findByText('notify off')).toBeInTheDocument();
+    expect(await screen.findByText('alerts off')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Turn on and send a test' }));
     const arrived = await screen.findByRole('button', { name: 'Yes' });
     vi.mocked(api.getSettings).mockResolvedValue({ email_recipient: 'dana@household.example' });
     fireEvent.click(arrived);
-    await waitFor(() => expect(screen.queryByText('notify off')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('alerts off')).toBeNull());
     expect(screen.queryByRole('heading', { name: /price drops/ })).toBeNull();
   });
 
@@ -142,7 +142,7 @@ describe('Dashboard', () => {
     mockHappyPath([]);
     vi.mocked(api.getAlertChoices).mockClear();
     render(<MemoryRouter><Dashboard /></MemoryRouter>);
-    await screen.findByText('No trackers yet');
+    await screen.findByText('No items yet');
     expect(api.getAlertChoices).not.toHaveBeenCalled();
   });
 
@@ -177,7 +177,7 @@ describe('Dashboard', () => {
       renderAt('/', allFixtures);
       await waitFor(() => screen.getByRole('heading', { name: /dashboard/i }));
 
-      const search = screen.getByPlaceholderText(/filter trackers/i);
+      const search = screen.getByPlaceholderText(/filter items/i);
       fireEvent.change(search, { target: { value: 'ssd' } });
 
       expect(screen.getByText('SSD 1TB')).toBeInTheDocument();
@@ -340,7 +340,7 @@ describe('Dashboard', () => {
       expect(errorsChip).toHaveTextContent('0');
       expect(errorsChip).toHaveAttribute('aria-pressed', 'true');
 
-      expect(screen.getByText(/no trackers match this filter/i)).toBeInTheDocument();
+      expect(screen.getByText(/no items match this filter/i)).toBeInTheDocument();
       expect(screen.queryByText('Widget')).not.toBeInTheDocument();
     });
   });
