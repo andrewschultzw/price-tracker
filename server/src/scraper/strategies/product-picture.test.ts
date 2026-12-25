@@ -99,8 +99,10 @@ describe('extractProductPicture', () => {
     for (const image of ['data:image/png;base64,AAAA', 'javascript:alert(1)', 'file:///etc/hosts', `https://cdn.shop.example/${'a'.repeat(3000)}`, 7, null, {}, []]) {
       expect(own(ld(product({ image })))).toBeNull();
     }
+    // No such character: left as it is, and the rest of the page is still read.
+    expect(own('<meta property="og:image" content="https://cdn.shop.example/a.jpg?t=&#99999999999;">'))
+      .toEqual({ url: 'https://cdn.shop.example/a.jpg?t=&#99999999999;', fromProduct: false });
     expect(own('<script type="application/ld+json">{nonsense</script>')).toBeNull();
-    expect(own('<meta property="og:image" content="&#99999999999;">')).toBeNull(); // no such character
     expect(own(`<script type="application/ld+json">${'['.repeat(50_000)}${']'.repeat(50_000)}</script>`)).toBeNull();
   });
 

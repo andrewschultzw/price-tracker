@@ -22,7 +22,12 @@ export function decodeEntities(s: string): string {
     .replace(/&quot;/g, '"')
     .replace(/&#0?39;|&apos;/g, "'")
     .replace(/&nbsp;/g, ' ')
-    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)));
+    .replace(/&#(\d+);/g, (entity, n) => characterFor(Number(n)) ?? entity);
+}
+
+/** The character with this number, or null when there is none: past the last one, or half of a pair. */
+function characterFor(n: number): string | null {
+  return n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : null;
 }
 
 /**
