@@ -12,12 +12,16 @@ interface DashboardToolbarProps {
   counts: Record<DashboardFilter, number>
   sort: DashboardSortMode
   query: string
+  /** The tag shown, '' for all, and every tag there is to choose. */
+  tag: string
+  tags: string[]
+  onTagChange: (tag: string) => void
   onQueryChange: (q: string) => void
   onFilterChange: (f: DashboardFilter) => void
   onSortChange: (s: DashboardSortMode) => void
 }
 
-export default function DashboardToolbar({ filter, counts, sort, query, onQueryChange, onFilterChange, onSortChange }: DashboardToolbarProps) {
+export default function DashboardToolbar({ filter, counts, sort, query, tag, tags, onTagChange, onQueryChange, onFilterChange, onSortChange }: DashboardToolbarProps) {
   return (
     <div className="flex flex-wrap items-center gap-2 mb-4">
       <div className="relative">
@@ -58,16 +62,32 @@ export default function DashboardToolbar({ filter, counts, sort, query, onQueryC
           )
         })}
       </div>
-      <label className="ml-auto flex items-center gap-2 text-xs text-text-muted">
-        Sort
-        <select
-          value={sort}
-          onChange={e => onSortChange(e.target.value as DashboardSortMode)}
-          className="bg-surface border border-border rounded-lg px-2 py-1.5 text-sm text-text focus:outline-none focus:border-primary/60"
-        >
-          {Object.entries(SORT_LABELS).map(([v, label]) => <option key={v} value={v}>{label}</option>)}
-        </select>
-      </label>
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-x-4 gap-y-2 min-w-0">
+        {/* No tags, no choice; but one asked for in the address can always be left again. */}
+        {(tags.length > 0 || tag !== '') && (
+          <label className="flex items-center gap-2 text-xs text-text-muted min-w-0">
+            Tag
+            <select
+              value={tag}
+              onChange={e => onTagChange(e.target.value)}
+              className="min-w-0 max-w-36 bg-surface border border-border rounded-lg px-2 py-1.5 text-sm text-text focus:outline-none focus:border-primary/60"
+            >
+              <option value="">All tags</option>
+              {(tag === '' || tags.includes(tag) ? tags : [tag, ...tags]).map(t => <option key={t} value={t}>{t}</option>)}
+            </select>
+          </label>
+        )}
+        <label className="flex items-center gap-2 text-xs text-text-muted">
+          Sort
+          <select
+            value={sort}
+            onChange={e => onSortChange(e.target.value as DashboardSortMode)}
+            className="bg-surface border border-border rounded-lg px-2 py-1.5 text-sm text-text focus:outline-none focus:border-primary/60"
+          >
+            {Object.entries(SORT_LABELS).map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+          </select>
+        </label>
+      </div>
     </div>
   )
 }

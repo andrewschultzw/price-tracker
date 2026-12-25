@@ -50,8 +50,29 @@ function matchesQuery(t: Tracker, q: string): boolean {
   try { return new URL(t.url).hostname.toLowerCase().includes(needle) } catch { return false }
 }
 
-export function filterTrackers(trackers: Tracker[], filter: DashboardFilter, query: string): Tracker[] {
-  return trackers.filter(t => matchesFilter(t, filter) && matchesQuery(t, query.trim()))
+/** What makes two tags the same, as on the server (server/src/db/tags.ts keyOf). */
+const tagKey = (tag: string) => tag.replace(/\p{Default_Ignorable_Code_Point}/gu, '').replace(/\s+/g, ' ').trim().normalize('NFC').toLowerCase()
+
+const hasTag = (t: Tracker, tag: string) => (t.tags ?? []).some(own => tagKey(own) === tagKey(tag))
+
+/** Every tag on these items, once each, in alphabetical order. */
+export function tagsIn(trackers: Tracker[]): string[] {
+  const byKey = new Map<string, string>()
+  for (const tag of trackers.flatMap(t => t.tags ?? [])) if (!byKey.has(tagKey(tag))) byKey.set(tagKey(tag), tag)
+  return [...byKey.values()].sort((a, b) => a.localeCompare(b))
+}
+
+/**
+ * The tag an address asks for (?tag=garden), spelled as on the items; one
+ * that is on none stays as it came, so that the page can say so. '' for none.
+ */
+export function parseTag(raw: string | null, known: string[]): string {
+  const asked = (raw ?? '').trim()
+  return known.find(tag => tagKey(tag) === tagKey(asked)) ?? asked
+}
+
+export function filterTrackers(trackers: Tracker[], filter: DashboardFilter, query: string, tag = ''): Tracker[] {
+  return trackers.filter(t => matchesFilter(t, filter) && matchesQuery(t, query.trim()) && (tag === '' || hasTag(t, tag)))
 }
 
 export function filterCounts(trackers: Tracker[]): Record<DashboardFilter, number> {

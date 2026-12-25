@@ -63,9 +63,11 @@ export interface DashboardLayout {
  *      category.
  *   3. Within each bucket categories render before individual trackers.
  *
+ * `collapse: false` leaves rule 1 out: every item gets its own place.
+ *
  * The function is pure so it can be unit-tested in isolation.
  */
-export function buildDashboardLayout(trackers: Tracker[]): DashboardLayout {
+export function buildDashboardLayout(trackers: Tracker[], { collapse = true } = {}): DashboardLayout {
   const byDomain = new Map<string, Tracker[]>()
   for (const t of trackers) {
     const h = canonicalDomain(t.url)
@@ -77,7 +79,7 @@ export function buildDashboardLayout(trackers: Tracker[]): DashboardLayout {
   const collapsedDomains = new Set<string>()
   const categories: { hostname: string; trackers: Tracker[] }[] = []
   for (const [domain, group] of byDomain) {
-    if (group.length > CATEGORY_COLLAPSE_THRESHOLD) {
+    if (collapse && group.length > CATEGORY_COLLAPSE_THRESHOLD) {
       collapsedDomains.add(domain)
       categories.push({ hostname: domain, trackers: group })
     }

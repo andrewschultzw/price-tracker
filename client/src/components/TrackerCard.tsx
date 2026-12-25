@@ -52,6 +52,9 @@ function getFaviconUrl(url: string): string {
   return `/api/favicon?domain=${encodeURIComponent(hostname)}`
 }
 
+/** How many of an item's tags its card shows; its page has them all. */
+const TAGS_SHOWN = 3
+
 interface Props {
   tracker: Tracker
   sparklineData: number[]
@@ -116,6 +119,7 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
   const atHistoricalLow =
     tracker.ai_verdict_tier === 'BUY' && minPrice != null && price != null && Math.abs(price - minPrice) < 0.01
   const note = targetNote(tracker)
+  const tags = tracker.tags ?? []
   const sellerCount = tracker.seller_count ?? 1
   const needingYou = tracker.stores_needing_you ?? 0
   const failingStores = tracker.errored_seller_count ?? 0
@@ -313,6 +317,17 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
           </div>
         </div>
       </div>
+
+      {tags.length > 0 && (
+        <ul aria-label="Tags" className="mt-3 flex flex-wrap gap-1.5 text-[11px] text-text-muted">
+          {tags.slice(0, TAGS_SHOWN).map(tag => (
+            <li key={tag} className="max-w-full truncate border border-border rounded-full px-2 py-0.5">{tag}</li>
+          ))}
+          {tags.length > TAGS_SHOWN && (
+            <li className="px-1 py-0.5" title={tags.slice(TAGS_SHOWN).join(', ')}>{tags.length - TAGS_SHOWN} more</li>
+          )}
+        </ul>
+      )}
 
       {tracker.problem && (
         <div className={`mt-3 text-xs rounded-lg px-3 py-2 flex items-start justify-between gap-3 ${

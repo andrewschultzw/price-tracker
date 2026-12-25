@@ -12,7 +12,7 @@ import { AlertSetupCard } from '../components/AlertSetupCard'
 import DashboardToolbar from '../components/DashboardToolbar'
 import useTitle from '../useTitle'
 import { buildDashboardLayout, isErrored, isBelowTarget } from '../lib/dashboard-sort'
-import { parseFilter, parseSort, filterTrackers, filterCounts, sortTrackers, FILTER_LABELS } from '../lib/dashboard-filter'
+import { parseFilter, parseSort, parseTag, tagsIn, filterTrackers, filterCounts, sortTrackers, FILTER_LABELS } from '../lib/dashboard-filter'
 import { countByFailureKind } from '../lib/failure-kind'
 import { alertsConfigured } from '../lib/alert-channels'
 import { useAlertSetup } from '../lib/use-alert-setup'
@@ -39,9 +39,11 @@ export default function Dashboard() {
   // component state — it's transient, not something you'd want to link to.
   const filter = parseFilter(searchParams.get('filter'))
   const sort = parseSort(searchParams.get('sort'))
+  const tags = useMemo(() => tagsIn(trackers), [trackers])
+  const tag = parseTag(searchParams.get('tag'), tags)
   useTitle(filter === 'all' ? 'Dashboard' : `Dashboard — ${FILTER_LABELS[filter]}`)
 
-  const setParam = (key: 'filter' | 'sort', value: string, defaultValue: string) => {
+  const setParam = (key: 'filter' | 'sort' | 'tag', value: string, defaultValue: string) => {
     const next = new URLSearchParams(searchParams)
     if (value === defaultValue) next.delete(key)
     else next.set(key, value)
@@ -101,8 +103,8 @@ export default function Dashboard() {
   const counts = useMemo(() => filterCounts(trackers), [trackers])
   const failureGroups = useMemo(() => countByFailureKind(trackers.filter(isErrored)), [trackers])
   const visibleTrackers = useMemo(
-    () => sortTrackers(filterTrackers(trackers, filter, query), sort),
-    [trackers, filter, query, sort],
+    () => sortTrackers(filterTrackers(trackers, filter, query, tag), sort),
+    [trackers, filter, query, tag, sort],
   )
 
   if (loading) {
@@ -140,9 +142,11 @@ export default function Dashboard() {
   // below-target, then active, then paused, with same-domain overflow
   // collapsed into CategoryCards). Any explicit sort (price/recent/alpha)
   // overrides that grouping — the user asked for one specific order, so we
-  // render a flat list instead of re-bucketing on top of it.
+  // render a flat list instead of re-bucketing on top of it. With a tag
+  // chosen no store is folded up: its page lists all its items, whatever
+  // their tags.
   const items = sort === 'smart'
-    ? buildDashboardLayout(visibleTrackers).items
+    ? buildDashboardLayout(visibleTrackers, { collapse: tag === '' }).items
     : visibleTrackers.map(tracker => ({ kind: 'tracker' as const, tracker }))
 
   return (
@@ -182,6 +186,9 @@ export default function Dashboard() {
         counts={counts}
         sort={sort}
         query={query}
+        tag={tag}
+        tags={tags}
+        onTagChange={t => setParam('tag', t, '')}
         onQueryChange={setQuery}
         onFilterChange={f => setParam('filter', f, 'all')}
         onSortChange={s => setParam('sort', s, 'smart')}
@@ -221,7 +228,7 @@ export default function Dashboard() {
 
       {items.length === 0 ? (
         <div className="flex items-center justify-center h-40 text-text-muted text-sm">
-          No items match this filter — {FILTER_LABELS[filter]}.
+          No items{tag && ` tagged "${tag}"`} match this filter — {FILTER_LABELS[filter]}.
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">

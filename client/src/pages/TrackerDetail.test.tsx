@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import * as api from '../api'
 import TrackerDetail from './TrackerDetail'
 import type { PriceRecord, Tracker, TrackerUrl } from '../types'
@@ -78,6 +78,104 @@ describe('TrackerDetail: Check Now', () => {
     fireEvent.click(button)
     await waitFor(() => expect(vi.mocked(api.getTracker).mock.calls.length).toBeGreaterThan(loadsBefore))
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+})
+
+describe('TrackerDetail: tags', () => {
+  it('has them, and nothing about them when the server sends none', async () => {
+    vi.mocked(api.getTracker).mockResolvedValue({ ...TRACKER, tags: ['Garden'] })
+    const { unmount } = renderPage()
+    expect(await screen.findByRole('group', { name: 'Tags' })).toHaveTextContent('Garden')
+    unmount()
+    vi.mocked(api.getTracker).mockResolvedValue(TRACKER)
+    renderPage()
+    await screen.findByRole('button', { name: /check now/i })
+    expect(screen.queryByRole('group', { name: 'Tags' })).toBeNull()
+  })
+
+  it('one added while the page reloads stays, though the reload began before it', async () => {
+    vi.mocked(api.getTracker).mockResolvedValue({ ...TRACKER, tags: [] })
+    renderPage()
+    const button = await screen.findByRole('button', { name: /check now/i })
+    let finish: (t: Tracker) => void = () => {}
+    vi.mocked(api.getTracker).mockReturnValueOnce(new Promise(r => { finish = r }))
+    const loads = vi.mocked(api.getTracker).mock.calls.length
+    vi.mocked(api.checkTracker).mockResolvedValueOnce({ ...TRACKER, store_checks: {} })
+    fireEvent.click(button)
+    await waitFor(() => expect(vi.mocked(api.getTracker).mock.calls.length).toBeGreaterThan(loads))
+
+    vi.mocked(api.addTag).mockResolvedValueOnce({ tags: ['Garden'] })
+    fireEvent.click(screen.getByRole('button', { name: 'Add tag' }))
+    fireEvent.change(screen.getByLabelText('New tag'), { target: { value: 'Garden' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    expect(await screen.findByRole('button', { name: 'Remove tag Garden' })).toBeInTheDocument()
+
+    finish({ ...TRACKER, name: 'Acme Log Splitter, new name', tags: [] })
+    expect(await screen.findByText('Acme Log Splitter, new name')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Remove tag Garden' })).toBeInTheDocument()
+  })
+})
+
+describe("TrackerDetail: another item's tags, and later loads", () => {
+  const shown = () => screen.queryAllByRole('button', { name: /^Remove tag/ }).map(b => b.getAttribute('aria-label'))
+  const item = (id: number, tags: string[]) => ({ ...TRACKER, id, name: `Item ${id}`, tags })
+  const flush = () => act(async () => { await new Promise(r => setTimeout(r, 0)) })
+  /** Item 7 open, with a tag being added to it; its answer comes when called. */
+  async function adding() {
+    vi.mocked(api.getTracker).mockResolvedValueOnce(item(7, ['Old']))
+    render(
+      <MemoryRouter initialEntries={['/tracker/7']}>
+        <Link to="/tracker/8">to eight</Link>
+        <Routes><Route path="/tracker/:id" element={<TrackerDetail />} /></Routes>
+      </MemoryRouter>,
+    )
+    let answer: (r: { tags: string[] }) => void = () => {}
+    vi.mocked(api.addTag).mockReturnValueOnce(new Promise(r => { answer = r }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Add tag' }))
+    fireEvent.change(screen.getByLabelText('New tag'), { target: { value: 'Garden' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    return () => act(async () => answer({ tags: ['Garden', 'Old'] }))
+  }
+
+  it('an answer that comes while the next item loads stays off that item', async () => {
+    const answer = await adding()
+    let eight: (t: Tracker) => void = () => {}
+    vi.mocked(api.getTracker).mockReturnValueOnce(new Promise(r => { eight = r }))
+    fireEvent.click(screen.getByText('to eight'))
+    await flush()
+    await answer()
+    await act(async () => eight(item(8, ['Eight'])))
+    await waitFor(() => expect(shown()).toEqual(['Remove tag Eight']))
+  })
+
+  it('and so does one that comes once the next item is open', async () => {
+    const answer = await adding()
+    vi.mocked(api.getTracker).mockResolvedValueOnce(item(8, ['Eight']))
+    fireEvent.click(screen.getByText('to eight'))
+    await waitFor(() => expect(shown()).toEqual(['Remove tag Eight']))
+    await answer()
+    expect(shown()).toEqual(['Remove tag Eight'])
+  })
+
+  it('a load that begins after a change brings what was changed elsewhere', async () => {
+    await (await adding())()
+    expect(shown()).toEqual(['Remove tag Garden', 'Remove tag Old'])
+    vi.mocked(api.getTracker).mockResolvedValue(item(7, ['From another tab']))
+    vi.mocked(api.checkTracker).mockResolvedValueOnce({ ...TRACKER, store_checks: {} })
+    fireEvent.click(screen.getByRole('button', { name: /check now/i }))
+    await waitFor(() => expect(shown()).toEqual(['Remove tag From another tab']))
+  })
+
+  it('recording a purchase keeps them, though its answer has none', async () => {
+    await (await adding())()
+    vi.mocked(api.getTracker).mockReturnValue(new Promise(() => {}))
+    vi.mocked(api.createPurchase).mockResolvedValueOnce({
+      purchase: { id: 1, tracker_id: 7, price: 40, quantity: 1, purchased_at: '2026-01-02' }, tracker: { ...TRACKER, name: 'Item 7, bought', status: 'purchased' },
+    } as never)
+    fireEvent.click(screen.getByRole('button', { name: 'I bought this' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Purchase' }))
+    expect(await screen.findByRole('heading', { name: 'Item 7, bought' })).toBeInTheDocument()
+    expect(shown()).toEqual(['Remove tag Garden', 'Remove tag Old'])
   })
 })
 
