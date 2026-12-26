@@ -1,0 +1,1 @@
+When you go straight from one item to another, a half-typed store link or an open "I bought this" window no longer comes along. If a change is still being saved when you leave an item, its result no longer shows up on the next one.

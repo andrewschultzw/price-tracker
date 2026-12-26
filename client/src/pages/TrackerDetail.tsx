@@ -65,8 +65,37 @@ const CHART_RANGES = [
   { value: 'all', label: 'All' },
 ]
 
+/**
+ * A page for each item, so nothing typed, opened or under way at one turns up
+ * at the next. Kept from item to item: the chart's range, and what is known
+ * about the user's alerts, which needs no second reading.
+ */
 export default function TrackerDetail() {
   const { id } = useParams<{ id: string }>()
+  const [range, setRange] = useState('30d')
+  const [hasItem, setHasItem] = useState(false)
+  const alertSetup = useAlertSetup(hasItem)
+  return (
+    <ItemPage
+      key={id}
+      trackerId={Number(id)}
+      range={range}
+      setRange={setRange}
+      alertSetup={alertSetup}
+      onLoaded={() => setHasItem(true)}
+    />
+  )
+}
+
+interface ItemPageProps {
+  trackerId: number
+  range: string
+  setRange: (range: string) => void
+  alertSetup: ReturnType<typeof useAlertSetup>
+  onLoaded: () => void
+}
+
+function ItemPage({ trackerId, range, setRange, alertSetup, onLoaded }: ItemPageProps) {
   const navigate = useNavigate()
   // Set by the share-target flow when a shared link matched this tracker.
   const sharedDuplicate = !!(useLocation().state as { sharedDuplicate?: boolean } | null)?.sharedDuplicate
@@ -81,7 +110,7 @@ export default function TrackerDetail() {
   const [turnedOn, setTurnedOn] = useState(false)
   // The chart's readings, and what they are for; its own load, so a slow or
   // failed one never holds up or hides the rest.
-  const [chart, setChart] = useState<{ trackerId: number; range: string; prices: PriceRecord[] } | null>(null)
+  const [chart, setChart] = useState<{ range: string; prices: PriceRecord[] } | null>(null)
   const [chartError, setChartError] = useState<string | null>(null)
   // The store whose link is being changed, and the last change made here.
   const [linkOf, setLinkOf] = useState<TrackerUrl | null>(null)
@@ -89,11 +118,10 @@ export default function TrackerDetail() {
   const [linkChanged, setLinkChanged] = useState<{ old: NewLink; storeId?: number; added: boolean } | null>(null)
   const [allTimeLow, setAllTimeLow] = useState<{ price: number; at: string } | null>(null)
   const [alerts, setAlerts] = useState<NotificationHistoryRow[]>([])
-  const [range, setRange] = useState('30d')
   const [loading, setLoading] = useState(true)
-  // The last check asked for here: of which item, which stores were failing
-  // before it, and how it went at each.
-  const [lastCheck, setLastCheck] = useState<{ trackerId: number; state: 'running' | 'failed' | 'done'; stores: StoreChecks; failing: number[] } | null>(null)
+  // The last check asked for here: which stores were failing before it, and
+  // how it went at each.
+  const [check, setCheck] = useState<{ state: 'running' | 'failed' | 'done'; stores: StoreChecks; failing: number[] } | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [missing, setMissing] = useState(false)
   // A change in the top card that didn't go through.
@@ -110,38 +138,29 @@ export default function TrackerDetail() {
   const [purchases, setPurchases] = useState<Purchase[]>([])
   const [purchasesError, setPurchasesError] = useState<string | null>(null)
 
-  const trackerId = Number(id)
-  const check = lastCheck?.trackerId === trackerId ? lastCheck : null
   const checking = check?.state === 'running'
   const checkFailed = check?.state === 'failed'
   useTitle(tracker?.name || 'Item')
   const priceStats = usePriceStats(tracker)
-  const alertSetup = useAlertSetup(tracker !== null)
-  // A failure belongs to the tracker it happened on.
-  useEffect(() => {
-    setLoadError(null)
-    setMissing(false)
-    setActionError(null)
-    setChartError(null)
-    setEditing(false)
-    setTurnedOn(false)
-    setLinkOf(null)
-    setLinkBack(undefined)
-    setLinkChanged(null)
-  }, [trackerId])
-  // How a check went is news until the item is left, paused or resumed.
+  // How a check went is news until the item is paused or resumed.
   const paused = tracker?.status === 'paused'
-  useEffect(() => setLastCheck(c => c?.state === 'running' ? c : null), [trackerId, paused])
+  useEffect(() => setCheck(c => c?.state === 'running' ? c : null), [paused])
 
-  // Only the newest load may answer: a slow one may be for another tracker.
+  // The page was left. A check or a save that finishes now has nothing to
+  // read again, and nowhere to lead.
+  const left = useRef(false)
+  useEffect(() => {
+    left.current = false
+    return () => { left.current = true }
+  }, [])
+  // Only the newest load may answer.
   const latest = useRef(0)
-  // What the page shows now. A check or a save reloads when it finishes, and
-  // the range or tracker may have changed since it was started.
-  const showing = useRef({ trackerId, range })
+  // The range chosen now: it may have changed since a check or a save was started.
+  const rangeNow = useRef(range)
   // Counts the tag changes made here: a load that began before one has older tags.
   const tagChanges = useRef(0)
   const load = async () => {
-    const { trackerId } = showing.current
+    if (left.current) return
     const mine = ++latest.current
     const tagsThen = tagChanges.current
     let boughtError: string | null = null
@@ -163,7 +182,7 @@ export default function TrackerDetail() {
       ])
       if (mine !== latest.current) return
       const keepTags = tagsThen !== tagChanges.current
-      setTracker(prev => (keepTags && prev?.id === t.id ? { ...t, tags: prev.tags } : t))
+      setTracker(prev => (keepTags && prev ? { ...t, tags: prev.tags } : t))
       setAlerts(notifs)
       setSellers(sellerRows)
       setOverlap(overlapData)
@@ -178,6 +197,7 @@ export default function TrackerDetail() {
       setLoadError(null)
       setMissing(false)
       setLoading(false)
+      onLoaded()
     } catch (err) {
       const message = errorText(err)
       if (mine !== latest.current) return
@@ -192,12 +212,12 @@ export default function TrackerDetail() {
 
   const latestChart = useRef(0)
   const loadChart = async () => {
-    const { trackerId, range } = showing.current
+    const range = rangeNow.current
     const mine = ++latestChart.current
     try {
       const prices = await getPriceHistory(trackerId, range === 'all' ? undefined : range)
       if (mine !== latestChart.current) return
-      setChart({ trackerId, range, prices })
+      setChart({ range, prices })
       setChartError(null)
     } catch (err) {
       const message = errorText(err)
@@ -208,9 +228,10 @@ export default function TrackerDetail() {
 
   /** After something changed: the whole page. */
   const reload = async () => {
+    if (left.current) return
     // Where the alert rules stand can change while the price stays the same.
     // Not waited for: a slow one must not hold up what the check found.
-    if (showing.current.trackerId === trackerId) void priceStats.reload()
+    void priceStats.reload()
     await Promise.all([load(), loadChart()])
   }
 
@@ -218,8 +239,6 @@ export default function TrackerDetail() {
 
   /** After what counts changed: the usual and lowest prices too, even when the price is the same. */
   const reloadCounted = async (justTurnedOn: boolean) => {
-    // Another item is open by now: this one has nothing left to show.
-    if (showing.current.trackerId !== trackerId) return
     setTurnedOn(justTurnedOn)
     await reload()
   }
@@ -240,6 +259,13 @@ export default function TrackerDetail() {
     }
   }
 
+  /** A change to a store that didn't go through: also logged, for when the page was left meanwhile. */
+  const storeFailed = (what: string, err: unknown) => {
+    const reason = errorText(err)
+    if (reason !== null) console.error('tracker detail: change failed', { trackerId, what, error: reason })
+    setSellerError(reason)
+  }
+
   const handleAddSeller = async () => {
     setSellerError(null)
     const trimmed = newSellerUrl.trim()
@@ -253,7 +279,7 @@ export default function TrackerDetail() {
       // Reload to pick up the freshly-scraped price on the tracker card
       await reload()
     } catch (err) {
-      setSellerError(errorText(err))
+      storeFailed('add a store', err)
     } finally {
       setAddingSellerBusy(false)
     }
@@ -271,7 +297,7 @@ export default function TrackerDetail() {
       await updateTrackerUrlCondition(trackerId, sellerId, c)
     } catch (err) {
       setSellers(before)
-      setSellerError(errorText(err))
+      storeFailed("change a store's condition", err)
       return
     }
     await reloadCounted(wasLastNew)
@@ -285,7 +311,7 @@ export default function TrackerDetail() {
       setSellers(updated)
       await reload()
     } catch (err) {
-      setSellerError(errorText(err))
+      storeFailed('remove a store', err)
     }
   }
 
@@ -304,12 +330,11 @@ export default function TrackerDetail() {
   }
 
   useEffect(() => {
-    showing.current = { trackerId, range }
     load()
     return () => { latest.current++ }
   }, [trackerId])
   useEffect(() => {
-    showing.current = { trackerId, range }
+    rangeNow.current = range
     loadChart()
     return () => { latestChart.current++ }
   }, [trackerId, range])
@@ -330,11 +355,10 @@ export default function TrackerDetail() {
 
   const handleCheck = async () => {
     const failing = sellers.filter(s => !!s.problem || s.status !== 'active' || s.consecutive_failures > 0).map(s => s.id)
-    const mine = { trackerId, state: 'running' as const, stores: {}, failing }
-    setLastCheck(mine)
-    // Unless another item's check has been started since.
+    const mine = { state: 'running' as const, stores: {}, failing }
+    setCheck(mine)
     const finish = (state: 'failed' | 'done', stores: StoreChecks = {}) =>
-      setLastCheck(c => c === mine ? { trackerId, state, stores, failing } : c)
+      setCheck(c => c === mine ? { state, stores, failing } : c)
     try {
       const { store_checks } = await checkTracker(trackerId)
       await reload()
@@ -385,8 +409,7 @@ export default function TrackerDetail() {
       </div>
     )
   }
-  // Another tracker's data is never shown under this one's address.
-  if (loadError && tracker?.id !== trackerId) {
+  if (loadError && !tracker) {
     return (
       <div>
         {backToDashboard}
@@ -394,7 +417,7 @@ export default function TrackerDetail() {
       </div>
     )
   }
-  if (loading || !tracker || tracker.id !== trackerId) {
+  if (loading || !tracker) {
     return <div className="flex items-center justify-center h-64 text-text-muted">Loading...</div>
   }
   // The tracker's store says the currency: its key (the page the store
@@ -429,7 +452,7 @@ export default function TrackerDetail() {
   // maybeArmPurchase). One already armed always shows, so it can be turned off.
   const showArm = !!tracker.buy_armed
     || (sellers.length > 0 ? sellers.map(s => s.url) : [tracker.url]).some(url => /(^|\.)amazon\.com$/i.test(getHostname(url)))
-  const prices = chart?.trackerId === trackerId ? chart.prices : null
+  const prices = chart?.prices ?? null
   // The range asked for hasn't come (yet).
   const stale = chart?.range !== range
   const openTools = () => {
@@ -661,7 +684,7 @@ export default function TrackerDetail() {
         </p>
 
         {(!!tracker.count_all_conditions || sellers.some(s => s.condition !== 'new')) && (
-          <WhatCounts key={`counts ${tracker.id}`} tracker={tracker} turnedOn={turnedOn && !sellers.some(s => s.condition === 'new')} onChanged={() => reloadCounted(false)} />
+          <WhatCounts tracker={tracker} turnedOn={turnedOn && !sellers.some(s => s.condition === 'new')} onChanged={() => reloadCounted(false)} />
         )}
 
         {/* Switched on, so said here and not only in the closed part. */}
@@ -714,12 +737,11 @@ export default function TrackerDetail() {
         </div>
         {tracker.tags && (
           <ItemTags
-            key={`tags ${tracker.id}`}
             trackerId={tracker.id}
             tags={tracker.tags}
             onChanged={tags => {
               tagChanges.current++
-              setTracker(prev => (prev && prev.id === tracker.id ? { ...prev, tags } : prev))
+              setTracker(prev => (prev ? { ...prev, tags } : prev))
             }}
           />
         )}
@@ -1017,7 +1039,7 @@ export default function TrackerDetail() {
             Alerts are off. <Link to="/settings" className="text-primary">Turn on</Link>
           </p>
         )}
-        <TargetSettings key={tracker.id} tracker={tracker} stats={priceStats.stats} newOnly={newOnly} onTrackerUpdated={setTracker} />
+        <TargetSettings tracker={tracker} stats={priceStats.stats} newOnly={newOnly} onTrackerUpdated={setTracker} />
         {alerts.length > 0 && (
           <div className="mt-6">
             <h3 className="font-semibold mb-2">Past alerts</h3>
@@ -1034,7 +1056,7 @@ export default function TrackerDetail() {
         open={toolsOpen}
         onOpenChange={setToolsOpen}
         onChanged={load}
-        onDeleted={() => navigate('/')}
+        onDeleted={() => { if (!left.current) navigate('/') }}
       />
 
       {linkOf && (
@@ -1044,8 +1066,6 @@ export default function TrackerDetail() {
           back={linkBack}
           onClose={closeLink}
           onChanged={(change, justTurnedOn) => {
-            // Another item is open by now: this change is not its.
-            if (showing.current.trackerId !== trackerId) return
             closeLink()
             setLinkChanged({
               old: { url: linkOf.url, condition: linkOf.condition },
@@ -1054,7 +1074,7 @@ export default function TrackerDetail() {
               added: change.added,
             })
             // The check before it was of the old link.
-            setLastCheck(null)
+            setCheck(null)
             setSellers(change.stores)
             reloadCounted(justTurnedOn)
           }}
@@ -1071,7 +1091,7 @@ export default function TrackerDetail() {
           onSubmit={async (values) => {
             const { purchase, tracker: updated } = await createPurchase(trackerId, values)
             setPurchases([purchase, ...purchases])
-            setTracker(prev => (prev?.id === updated.id ? { ...updated, tags: prev.tags } : updated))
+            setTracker(prev => (prev ? { ...updated, tags: prev.tags } : updated))
             // No toast lib in this app — the banner + updated status badge
             // serve as the confirmation. Reload to refresh stats / sparkline.
             await reload()
