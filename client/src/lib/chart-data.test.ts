@@ -40,6 +40,18 @@ describe('a store whose link was changed', () => {
     expect(linkChanges).toEqual([])
   })
 
+  it('two stores read again in the same second share one mark', () => {
+    const [c, d] = ['https://c.example/p/1', 'https://d.example/p/1']
+    const { sellers, linkChanges } = buildChartData([
+      before(1), after(3),
+      rec({ id: 11, price: 80, scraped_at: '2026-04-01 10:00:00', seller_url: null, replaced_by_url: d }),
+      rec({ id: 12, price: 70, scraped_at: '2026-04-03 10:00:00', seller_url: d }),
+      rec({ id: 13, price: 60, scraped_at: '2026-04-03 10:00:00', seller_url: c }),
+    ])
+    expect(sellers).toHaveLength(3)
+    expect(linkChanges).toEqual(['2026-04-03 10:00:00'])
+  })
+
   it('another store beside it is not marked, and a removed one has no line', () => {
     const { sellers, linkChanges } = buildChartData([before(1), after(2), rec({ id: 3, price: 70, scraped_at: '2026-04-01 09:00:00', seller_url: A }), rec({ id: 4, price: 1, scraped_at: '2026-04-01 08:00:00', seller_url: null })])
     expect(sellers.map(s => s.label)).toEqual(['b.example', 'shop.example'])

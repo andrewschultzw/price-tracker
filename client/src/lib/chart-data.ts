@@ -99,8 +99,9 @@ function linkChangesIn(records: PriceRecord[]): string[] {
   for (const r of records) {
     if (r.replaced_by_url && r.scraped_at > (lastBefore.get(r.replaced_by_url) ?? '')) lastBefore.set(r.replaced_by_url, r.scraped_at)
   }
-  return [...lastBefore].flatMap(([url, last]) =>
-    records.filter(r => r.seller_url === url && r.scraped_at >= last).map(r => r.scraped_at).sort().slice(0, 1))
+  // Once each: two stores can be read again in the same second.
+  return [...new Set([...lastBefore].flatMap(([url, last]) =>
+    records.filter(r => r.seller_url === url && r.scraped_at >= last).map(r => r.scraped_at).sort().slice(0, 1)))]
 }
 
 /**

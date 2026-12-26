@@ -51,6 +51,8 @@ export const RETRY_FOR_MS = 30 * 1000;
  * browser or a Shopify place.
  */
 export const READ_LIMIT_MS = 120 * 1000;
+/** The least time before a link that got nowhere is tried again. */
+const AGAIN_MS = 50;
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -298,7 +300,11 @@ async function step(go: Go): Promise<void> {
   }
   if (closing || go.ended) return;
   if (go.stop.signal.aborted) return end(go, 'stopped');
-  if (line?.state === 'turn') return; // its store was loaded meanwhile: it keeps its place
+  if (line?.state === 'turn') {
+    // Its store was loaded meanwhile: it keeps its place. Never again at once,
+    // so that one that gets nowhere can't take up the whole server.
+    return sleep(AGAIN_MS, go.stop.signal);
+  }
   go.since = null;
   turns = turns.filter(g => g !== go);
   if (nextLine(go)) turns.push(go);

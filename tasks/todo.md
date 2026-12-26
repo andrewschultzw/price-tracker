@@ -81,6 +81,12 @@ Deployed and live at `prices.schultzsolutions.tech` (CT 302, `192.168.1.166:3100
 - [ ] "Several links": when several users' links have each waited over a minute at one store, they all go before a preview there, one gap (5 s) each. Let a waiting preview go after each such link.
 - [ ] "Several links": in `addLine` (`server/src/many-links/goes.ts`), if a lookup after the item was made throws, the line says it couldn't be read although the item exists. Adding the link again answers "You have this item already".
 
+### Small ones (from `fix/repeated-block`, 2026-12-26, Low)
+
+- [ ] In `tick()` (`server/src/scheduler/cron.ts`), a Shopify check that could not be queued still uses a place in the round it was tried in: `shopifyRoom--` comes before the check that it was queued.
+- [ ] On the item page (`client/src/pages/TrackerDetail.tsx`), opening another item without a reload keeps what was half typed under "Add store" (link, condition, error) and an open "I bought this" window. An "Add store" answer that comes after the switch shows the first item's stores until the page is read again.
+- [ ] Update `@isaacs/nonrecursive-glob-match` (client, comes with the lint tool) from 1.1.0 to the current version.
+
 ### Maintenance scripts (from `fix/sweep-explicit-start`, 2026-12-24, Low)
 
 - [ ] Started through a linked path, `canary-sweep.ts` and `ai-smoke.ts` do nothing and don't say so: they compare the path they were started with to their own, and a link is another path. Compare the real paths, with a test.
