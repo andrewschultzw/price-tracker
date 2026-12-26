@@ -10,7 +10,7 @@
     "test": "vitest run"
   },
   "devDependencies": {
-    "@crxjs/vite-plugin": "^2.0.0-beta.25",
+    "@crxjs/vite-plugin": "^2.5.0",
     "@types/chrome": "^0.0.260",
     "@types/node": "^20.10.0",
     "jsdom": "^29.1.1",
