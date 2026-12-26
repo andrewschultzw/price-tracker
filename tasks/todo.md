@@ -84,7 +84,7 @@ Deployed and live at `prices.schultzsolutions.tech` (CT 302, `192.168.1.166:3100
 ### Small ones (from `fix/repeated-block`, 2026-12-26, Low)
 
 - [ ] In `tick()` (`server/src/scheduler/cron.ts`), a Shopify check that could not be queued still uses a place in the round it was tried in: `shopifyRoom--` comes before the check that it was queued.
-- [ ] On the item page (`client/src/pages/TrackerDetail.tsx`), opening another item without a reload keeps what was half typed under "Add store" (link, condition, error) and an open "I bought this" window. An "Add store" answer that comes after the switch shows the first item's stores until the page is read again.
+- [ ] On the item page, a purchase (`PurchaseModal.tsx`), a target or alert choice (`TargetSettings.tsx`) or a tag (`ItemTags.tsx`) that fails after another page was opened is neither shown nor logged. Log it, as the page's other changes do.
 - [ ] Update `@isaacs/nonrecursive-glob-match` (client, comes with the lint tool) from 1.1.0 to the current version.
 
 ### Maintenance scripts (from `fix/sweep-explicit-start`, 2026-12-24, Low)

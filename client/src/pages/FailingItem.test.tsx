@@ -158,9 +158,10 @@ describe('an item with one store', () => {
     fireEvent.click(within(notice()).getByRole('button', { name: 'Try now' }));
     const loads = vi.mocked(api.getTracker).mock.calls.length;
     first(ran({ 1: 'failed' }));
-    await waitFor(() => expect(vi.mocked(api.getTracker).mock.calls.length).toBeGreaterThan(loads));
     await new Promise(r => setTimeout(r, 20));
     expect(within(notice()).getByRole('button', { name: 'Trying...' })).toBeDisabled();
+    // Nor is this one read again for it.
+    expect(vi.mocked(api.getTracker).mock.calls).toHaveLength(loads);
   });
 
   it('a result is old news once the item was stopped and resumed', async () => {
