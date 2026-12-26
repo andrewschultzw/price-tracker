@@ -86,6 +86,7 @@ Deployed and live at `prices.schultzsolutions.tech` (CT 302, `192.168.1.166:3100
 - [ ] In `tick()` (`server/src/scheduler/cron.ts`), a Shopify check that could not be queued still uses a place in the round it was tried in: `shopifyRoom--` comes before the check that it was queued.
 - [ ] On the item page, a purchase (`PurchaseModal.tsx`), a target or alert choice (`TargetSettings.tsx`) or a tag (`ItemTags.tsx`) that fails after another page was opened is neither shown nor logged. Log it, as the page's other changes do.
 - [ ] Update `@isaacs/nonrecursive-glob-match` (client, comes with the lint tool) from 1.1.0 to the current version.
+- [ ] Update `css-select` (extension, comes with `@crxjs/vite-plugin`) from 5 to 7, once the plugin moves to a `node-html-parser` that asks for it (9.0.20 or later). Don't force it with an override: `closest()` in `node-html-parser` 7 fails with it.
 
 ### Maintenance scripts (from `fix/sweep-explicit-start`, 2026-12-24, Low)
 
