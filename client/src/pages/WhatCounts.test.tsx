@@ -119,6 +119,61 @@ describe('an item with a new and a refurbished store', () => {
   })
 })
 
+describe('beside the tags', () => {
+  const LAMP = { id: 8, name: 'Made-up lamp', tags: ['Garden'] }
+  const counts = () => screen.getAllByText(/^Count refurbished, open-box and warehouse/).length
+  const tagRows = () => screen.getAllByRole('group', { name: 'Tags' }).length
+  const settled = () => screen.findByText(/New prices only\. Tracked for 31 days/)
+
+  it('the switch and the tags are there once, however often the page is drawn again', async () => {
+    await show({ tags: ['Music'] })
+    await settled()
+    expect([counts(), tagRows()]).toEqual([1, 1])
+    vi.mocked(api.updateTracker).mockResolvedValue(ITEM)
+    for (const on of [1, 0, 1]) {
+      serve({ tags: ['Music'], count_all_conditions: on })
+      fireEvent.click(theSwitch())
+      await waitFor(() => expect((theSwitch() as HTMLInputElement).checked).toBe(on === 1))
+      await waitFor(() => expect(theSwitch()).toBeEnabled())
+      expect([counts(), tagRows()]).toEqual([1, 1])
+    }
+  })
+
+  it('the next item has its own switch, which saves for that item', async () => {
+    await show({ tags: ['Music'], count_all_conditions: 1 })
+    await screen.findByText(/Tracked for 31 days/)
+    expect(theSwitch()).toBeChecked()
+    serve({ ...LAMP, count_all_conditions: 0 })
+    go('/tracker/8')
+    await screen.findByRole('heading', { name: 'Made-up lamp' })
+    await settled()
+    expect([counts(), tagRows()]).toEqual([1, 1])
+    expect(theSwitch()).not.toBeChecked()
+    expect(screen.queryByText('Music')).toBeNull()
+    vi.mocked(api.updateTracker).mockResolvedValue(ITEM)
+    serve({ ...LAMP, count_all_conditions: 1 })
+    fireEvent.click(theSwitch())
+    await waitFor(() => expect(theSwitch()).toBeChecked())
+    expect(api.updateTracker).toHaveBeenCalledExactlyOnceWith(8, { count_all_conditions: 1 })
+  })
+
+  it('a tag being typed stays while the switch is used, and goes with its item', async () => {
+    await show({ tags: ['Music'] })
+    await settled()
+    fireEvent.click(screen.getByRole('button', { name: 'Add tag' }))
+    fireEvent.change(screen.getByLabelText('New tag'), { target: { value: 'half a t' } })
+    vi.mocked(api.updateTracker).mockResolvedValue(ITEM)
+    serve({ tags: ['Music'], count_all_conditions: 1 })
+    fireEvent.click(theSwitch())
+    await waitFor(() => expect(theSwitch()).toBeChecked())
+    expect(screen.getByLabelText('New tag')).toHaveValue('half a t')
+    serve(LAMP)
+    go('/tracker/8')
+    await screen.findByRole('heading', { name: 'Made-up lamp' })
+    expect(screen.queryByLabelText('New tag')).toBeNull()
+  })
+})
+
 describe('no new price at the moment', () => {
   it('out of stock new: says so with the last new price, never the refurbished one as the price', async () => {
     await show({ price_gap: 'no_new_price', price_gap_reason: 'out_of_stock' })

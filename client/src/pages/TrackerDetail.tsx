@@ -661,7 +661,7 @@ export default function TrackerDetail() {
         </p>
 
         {(!!tracker.count_all_conditions || sellers.some(s => s.condition !== 'new')) && (
-          <WhatCounts key={tracker.id} tracker={tracker} turnedOn={turnedOn && !sellers.some(s => s.condition === 'new')} onChanged={() => reloadCounted(false)} />
+          <WhatCounts key={`counts ${tracker.id}`} tracker={tracker} turnedOn={turnedOn && !sellers.some(s => s.condition === 'new')} onChanged={() => reloadCounted(false)} />
         )}
 
         {/* Switched on, so said here and not only in the closed part. */}
@@ -714,7 +714,7 @@ export default function TrackerDetail() {
         </div>
         {tracker.tags && (
           <ItemTags
-            key={tracker.id}
+            key={`tags ${tracker.id}`}
             trackerId={tracker.id}
             tags={tracker.tags}
             onChanged={tags => {
