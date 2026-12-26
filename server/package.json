@@ -42,8 +42,8 @@
     "@types/supertest": "^7.2.0",
     "@types/web-push": "^3.6.4",
     "supertest": "^7.2.2",
-    "tsx": "^4.19.0",
+    "tsx": "^4.22.5",
     "typescript": "^5.7.0",
-    "vitest": "^4.1.3"
+    "vitest": "^4.1.12"
   }
 }
