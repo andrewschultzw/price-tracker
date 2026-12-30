@@ -57,9 +57,12 @@ export default function Login() {
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-sm font-medium text-text-muted mb-1.5">Email</label>
+              <label htmlFor="login-email" className="block text-sm font-medium text-text-muted mb-1.5">Email</label>
               <input
+                id="login-email"
+                name="email"
                 type="email"
+                autoComplete="username"
                 value={email}
                 onChange={e => setEmail(e.target.value)}
                 required
@@ -68,9 +71,12 @@ export default function Login() {
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-text-muted mb-1.5">Password</label>
+              <label htmlFor="login-password" className="block text-sm font-medium text-text-muted mb-1.5">Password</label>
               <input
+                id="login-password"
+                name="password"
                 type="password"
+                autoComplete="current-password"
                 value={password}
                 onChange={e => setPassword(e.target.value)}
                 required
