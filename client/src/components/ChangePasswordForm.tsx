@@ -29,7 +29,7 @@ export function ChangePasswordForm({
   const [submitting, setSubmitting] = useState(false);
   // A change that starts after a logout began could set fresh cookies after
   // it (the logout waits only for changes already under way).
-  const { loggingOut } = useAuth();
+  const { user, loggingOut } = useAuth();
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -65,19 +65,21 @@ export function ChangePasswordForm({
           {error}
         </div>
       )}
+      {/* Not shown: tells a password manager which account the new password is for. */}
+      {user && <input type="text" name="email" autoComplete="username" value={user.email} readOnly hidden />}
       <div>
         <label htmlFor="cp-current" className="block text-sm font-medium text-text-muted mb-1.5">{currentLabel}</label>
-        <input id="cp-current" type="password" autoComplete="current-password" required
+        <input id="cp-current" name="current_password" type="password" autoComplete="current-password" required
           value={current} onChange={e => setCurrent(e.target.value)} className={inputClass} />
       </div>
       <div>
         <label htmlFor="cp-new" className="block text-sm font-medium text-text-muted mb-1.5">New password</label>
-        <input id="cp-new" type="password" autoComplete="new-password" required minLength={8} maxLength={200}
+        <input id="cp-new" name="new_password" type="password" autoComplete="new-password" required minLength={8} maxLength={200}
           value={next} onChange={e => setNext(e.target.value)} className={inputClass} />
       </div>
       <div>
         <label htmlFor="cp-confirm" className="block text-sm font-medium text-text-muted mb-1.5">New password again</label>
-        <input id="cp-confirm" type="password" autoComplete="new-password" required maxLength={200}
+        <input id="cp-confirm" name="confirm_password" type="password" autoComplete="new-password" required maxLength={200}
           value={confirm} onChange={e => setConfirm(e.target.value)} className={inputClass} />
       </div>
       {showRevokeOption && (
