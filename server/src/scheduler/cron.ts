@@ -1,4 +1,5 @@
-import cron from 'node-cron';
+import type { ScheduledTask } from 'node-cron';
+import { scheduleJob } from '../lib/scheduled-job.js';
 import PQueue from 'p-queue';
 import { normalizeTrackerUrl, isShortLinkUrl } from '../lib/normalize-url.js';
 import {
@@ -81,7 +82,7 @@ import { currencyFor, formatMoney } from '../lib/currency.js';
 const PUBLIC_ORIGIN = 'https://prices.schultzsolutions.tech';
 
 const queue = new PQueue({ concurrency: config.maxConcurrentScrapes });
-let task: cron.ScheduledTask | null = null;
+let task: ScheduledTask | null = null;
 
 /** Seller fields every successful check (priced or out of stock) resets. */
 const HEALTHY_SELLER_RESET = {
@@ -1587,7 +1588,7 @@ export function startScheduler(): void {
   recoverEmailOutbox().catch(err => {
     logger.error({ err: err instanceof Error ? err.message : String(err) }, 'Email outbox recovery failed');
   });
-  task = cron.schedule('* * * * *', tick);
+  task = scheduleJob('price checks', '* * * * *', tick, { timezone: 'UTC' });
   logger.info('Scheduler started (checking every minute)');
 }
 

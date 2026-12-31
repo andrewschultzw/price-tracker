@@ -1,5 +1,6 @@
 // server/src/ai/backfill-cron.ts
-import cron from 'node-cron';
+import type { ScheduledTask } from 'node-cron';
+import { scheduleJob } from '../lib/scheduled-job.js';
 import { getTrackersWithStaleSummary } from '../db/queries.js';
 import { generateSummaryForTracker } from './generators.js';
 import { expireStaleIntents } from '../db/purchase-intents.js';
@@ -65,14 +66,14 @@ export async function runBackfillSweep(): Promise<{ attempted: number }> {
   return { attempted: summary.attempted };
 }
 
-let task: cron.ScheduledTask | null = null;
+let task: ScheduledTask | null = null;
 
 export function startBackfillCron(): void {
   if (task) return;
-  // Nightly at 03:00.
-  task = cron.schedule('0 3 * * *', () => {
+  // Nightly at 03:00, the server's own time.
+  task = scheduleJob('nightly sweep', '0 3 * * *', () => {
     runBackfillSweep().catch(err => logger.error({ err: String(err) }, 'ai_backfill_sweep_unhandled'));
-  });
+  }, { lateByMs: 60 * 60_000 });
 }
 
 export function stopBackfillCron(): void {
