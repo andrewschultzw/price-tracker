@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
-import { ChevronRight, Download, Pause, Play, ShoppingBag, Trash2, Zap } from 'lucide-react'
-import { deleteTracker, downloadPriceHistory, setTrackerArm, updateTracker, SessionExpiredError } from '../api'
+import { ChevronRight, Download, Pause, Play, ShoppingBag, Zap } from 'lucide-react'
+import { downloadPriceHistory, setTrackerArm, updateTracker, SessionExpiredError } from '../api'
 import { doorbusterState } from '../lib/doorbuster'
 import { errorText } from '../lib/error-text'
 import type { Tracker } from '../types'
@@ -14,11 +14,10 @@ interface Props {
   onOpenChange: (open: boolean) => void
   /** Read the tracker again after a change. */
   onChanged: () => Promise<void>
-  onDeleted: () => void
 }
 
 /** The rarely needed controls, closed until asked for. */
-export function MoreTools({ tracker, showArm, open, onOpenChange, onChanged, onDeleted }: Props) {
+export function MoreTools({ tracker, showArm, open, onOpenChange, onChanged }: Props) {
   return (
     <details
       id="more-tools"
@@ -30,7 +29,7 @@ export function MoreTools({ tracker, showArm, open, onOpenChange, onChanged, onD
         <ChevronRight className="w-5 h-5 text-text-muted transition-transform group-open:rotate-90 flex-shrink-0" />
         <h2 className="text-lg font-semibold flex-shrink-0">More tools</h2>
         <span className="text-xs text-text-muted">
-          Doorbuster, {showArm ? 'buying help, ' : ''}downloads, pause, delete
+          Doorbuster, {showArm ? 'buying help, ' : ''}downloads, pause
         </span>
       </summary>
       <div className="px-4 sm:px-6 pb-4 sm:pb-6 divide-y divide-border">
@@ -42,7 +41,7 @@ export function MoreTools({ tracker, showArm, open, onOpenChange, onChanged, onD
         />
         {showArm && <Arm key={`arm ${tracker.id} ${tracker.buy_quantity}`} tracker={tracker} onChanged={onChanged} />}
         <Downloads tracker={tracker} />
-        <PauseAndDelete tracker={tracker} onChanged={onChanged} onDeleted={onDeleted} />
+        <PauseOrResume tracker={tracker} onChanged={onChanged} />
       </div>
     </details>
   )
@@ -247,7 +246,7 @@ function Downloads({ tracker }: Pick<Props, 'tracker'>) {
   )
 }
 
-function PauseAndDelete({ tracker, onChanged, onDeleted }: Pick<Props, 'tracker' | 'onChanged' | 'onDeleted'>) {
+function PauseOrResume({ tracker, onChanged }: Pick<Props, 'tracker' | 'onChanged'>) {
   const { busy, error, run } = useChange(tracker.id)
   // Pause from any live state (an all-dormant tracker shows as 'error' and
   // must still be pausable); Resume only from a manual pause or purchase.
@@ -258,25 +257,12 @@ function PauseAndDelete({ tracker, onChanged, onDeleted }: Pick<Props, 'tracker'
       () => updateTracker(tracker.id, { status: stopped ? 'active' : 'paused' }))
     if (done) await onChanged()
   }
-  const remove = async () => {
-    if (!confirm('Delete this item and all its price history?')) return
-    if (await run('delete this item', () => deleteTracker(tracker.id))) onDeleted()
-  }
 
   return (
     <Tool icon={<Pause className="w-4 h-4 text-text-muted" />} title="Stop checking">
-      <div className="flex flex-wrap gap-2">
-        <button onClick={toggle} disabled={busy} className={PLAIN}>
-          {stopped ? <><Play className="w-4 h-4" /> Resume</> : <><Pause className="w-4 h-4" /> Pause</>}
-        </button>
-        <button
-          onClick={remove}
-          disabled={busy}
-          className="flex items-center gap-2 px-4 py-2 bg-danger/10 text-danger hover:bg-danger/20 rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
-        >
-          <Trash2 className="w-4 h-4" /> Delete
-        </button>
-      </div>
+      <button onClick={toggle} disabled={busy} className={PLAIN}>
+        {stopped ? <><Play className="w-4 h-4" /> Resume</> : <><Pause className="w-4 h-4" /> Pause</>}
+      </button>
       {error && <Problem>{error}</Problem>}
     </Tool>
   )

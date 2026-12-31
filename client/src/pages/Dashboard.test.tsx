@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
+import { act, render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import Dashboard from './Dashboard';
 import * as api from '../api';
@@ -470,5 +470,77 @@ describe('Dashboard', () => {
       await waitFor(() =>
         expect(vi.mocked(api.getTrackers).mock.calls.length).toBe(getTrackersCallsBefore + 1));
     });
+  });
+});
+
+describe('deleting an item from its card', () => {
+  beforeEach(() => { vi.spyOn(window, 'confirm').mockReturnValue(true); });
+  const press = (name: string) => fireEvent.click(screen.getByRole('button', { name: `Delete ${name}` }));
+
+  it('takes the card away, corrects the counts and reads the list again', async () => {
+    renderAt('/', [baseTracker, belowTargetTracker]);
+    expect(await screen.findByText(/2 items/)).toBeInTheDocument();
+    vi.mocked(api.deleteTracker).mockResolvedValue(undefined);
+    vi.mocked(api.getTrackers).mockClear().mockResolvedValue([belowTargetTracker]);
+    press('Widget');
+    await waitFor(() => expect(screen.queryByText('Widget')).toBeNull());
+    expect(screen.getByText(/1 item ·/)).toHaveTextContent('1 item · 1 active');
+    expect(screen.getByText('SSD 1TB')).toBeInTheDocument();
+    expect(api.deleteTracker).toHaveBeenCalledWith(1);
+    await waitFor(() => expect(api.getTrackers).toHaveBeenCalledTimes(1));
+  });
+
+  it('the card is gone even if reading the list again fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    renderAt('/', [baseTracker, belowTargetTracker]);
+    await screen.findByText('Widget');
+    vi.mocked(api.deleteTracker).mockResolvedValue(undefined);
+    vi.mocked(api.getTrackers).mockRejectedValue(new Error('made-up failure'));
+    press('Widget');
+    expect(await screen.findByText(/made-up failure/)).toBeInTheDocument();
+    expect(screen.queryByText('Widget')).toBeNull();
+    expect(screen.getByText(/1 item ·/)).toBeInTheDocument();
+  });
+
+  it("a list asked for before the delete doesn't bring the card back", async () => {
+    renderAt('/', [baseTracker, belowTargetTracker]);
+    await screen.findByText('Widget');
+    // A check's reload that is slow to answer, with the item still in it.
+    let late: (list: Tracker[]) => void = () => {};
+    vi.mocked(api.getTrackers).mockClear().mockReturnValueOnce(new Promise(r => { late = r; }));
+    fireEvent.click(screen.getAllByTitle('Check now')[0]);
+    await waitFor(() => expect(api.getTrackers).toHaveBeenCalledTimes(1));
+    vi.mocked(api.deleteTracker).mockResolvedValue(undefined);
+    vi.mocked(api.getTrackers).mockResolvedValue([belowTargetTracker]);
+    press('Widget');
+    await waitFor(() => expect(screen.queryByText('Widget')).toBeNull());
+    await act(async () => { late([baseTracker, belowTargetTracker]); });
+    expect(screen.queryByText('Widget')).toBeNull();
+  });
+
+  it('a list asked for before the delete that fails late says nothing', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    renderAt('/', [baseTracker, belowTargetTracker]);
+    await screen.findByText('Widget');
+    let fail: (err: Error) => void = () => {};
+    vi.mocked(api.getTrackers).mockClear().mockReturnValueOnce(new Promise((_, r) => { fail = r; }));
+    fireEvent.click(screen.getAllByTitle('Check now')[0]);
+    await waitFor(() => expect(api.getTrackers).toHaveBeenCalledTimes(1));
+    vi.mocked(api.deleteTracker).mockResolvedValue(undefined);
+    vi.mocked(api.getTrackers).mockResolvedValue([belowTargetTracker]);
+    press('Widget');
+    await waitFor(() => expect(api.getTrackers).toHaveBeenCalledTimes(2));
+    await act(async () => { fail(new Error('made-up failure')); });
+    expect(screen.queryByText(/made-up failure/)).toBeNull();
+    expect(screen.getByText('SSD 1TB')).toBeInTheDocument();
+  });
+
+  it('after the last one, the page for no items', async () => {
+    renderAt('/', [baseTracker]);
+    await screen.findByText('Widget');
+    vi.mocked(api.deleteTracker).mockResolvedValue(undefined);
+    vi.mocked(api.getTrackers).mockResolvedValue([]);
+    press('Widget');
+    expect(await screen.findByRole('heading', { name: 'No items yet' })).toBeInTheDocument();
   });
 });

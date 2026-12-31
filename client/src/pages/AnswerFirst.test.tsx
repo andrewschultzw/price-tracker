@@ -128,9 +128,11 @@ describe('the order of the page', () => {
       expect(parts[i - 1].compareDocumentPosition(parts[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
     expect(tools().open).toBe(false);
-    for (const name of ['Pause', 'Delete', 'CSV', 'JSON', 'Save Doorbuster']) {
+    for (const name of ['Pause', 'CSV', 'JSON', 'Save Doorbuster']) {
       expect(within(tools()).getByRole('button', { name, hidden: true })).toBeInTheDocument();
     }
+    // Delete is at the top, not here too.
+    expect(tools()).not.toHaveTextContent(/delete/i);
   });
 
   it('a paused item offers Resume without opening More tools', async () => {
@@ -376,5 +378,53 @@ describe('the target', () => {
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Made-up pot' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(api.updateTracker).toHaveBeenCalledWith(7, { name: 'Made-up pot', check_interval_minutes: 360 }));
+  });
+});
+
+describe('Delete', () => {
+  const button = () => screen.getByRole('button', { name: 'Delete' });
+  const press = (answer: boolean) => {
+    const ask = vi.spyOn(globalThis, 'confirm').mockReturnValue(answer);
+    fireEvent.click(button());
+    return ask;
+  };
+
+  it('is last in the row of "I bought this", and asks first: "Cancel" sends nothing', async () => {
+    await show();
+    const row = screen.getByRole('button', { name: 'I bought this' }).parentElement!;
+    expect(row.lastElementChild).toBe(button());
+    const question = press(false).mock.calls[0][0]!;
+    for (const words of ['Delete "Made-up kettle"?', "can't be undone", 'price history', 'recorded as bought', 'pause it instead']) {
+      expect(question).toContain(words);
+    }
+    expect(api.deleteTracker).not.toHaveBeenCalled();
+    expect(screen.getByRole('heading', { name: 'Made-up kettle' })).toBeInTheDocument();
+  });
+
+  it('sends one request, then goes to the dashboard', async () => {
+    await show();
+    vi.mocked(api.deleteTracker).mockResolvedValue(undefined);
+    press(true);
+    expect(button()).toBeDisabled();
+    fireEvent.click(button());
+    expect(await screen.findByText('the dashboard')).toBeInTheDocument();
+    expect(vi.mocked(api.deleteTracker).mock.calls).toEqual([[7]]);
+  });
+
+  it('one already deleted in another tab goes to the dashboard too', async () => {
+    await show();
+    vi.mocked(api.deleteTracker).mockRejectedValue(Object.assign(new Error('gone'), { status: 404 }));
+    press(true);
+    expect(await screen.findByText('the dashboard')).toBeInTheDocument();
+  });
+
+  it('a failure is said and logged, and the page stays', async () => {
+    await show();
+    vi.mocked(api.deleteTracker).mockRejectedValue(new Error('made-up failure'));
+    press(true);
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't delete this item. Try again.");
+    expect(console.error).toHaveBeenCalledWith('tracker detail: delete failed', { trackerId: 7, error: 'made-up failure' });
+    expect(screen.getByRole('heading', { name: 'Made-up kettle' })).toBeInTheDocument();
+    expect(button()).toBeEnabled();
   });
 });

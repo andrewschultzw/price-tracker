@@ -1,0 +1,1 @@
+You can now delete an item straight from its card, or with the Delete button at the top of its page. We ask first, because its price history and anything you recorded as bought for it are deleted too.
