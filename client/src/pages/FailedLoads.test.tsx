@@ -340,7 +340,6 @@ describe('a failed save is shown', () => {
 
   it.each([
     ['Pause', "Couldn't pause this item.", () => vi.mocked(api.updateTracker)],
-    ['Delete', "Couldn't delete this item.", () => vi.mocked(api.deleteTracker)],
     ['+ Add to wishlist', "Couldn't add this to your wishlist.", () => vi.mocked(api.setTrackerWishlist)],
     ['Help me buy at this price', "Couldn't turn buying help on.", () => vi.mocked(api.setTrackerArm)],
   ] as Array<[string, string, () => { mockRejectedValueOnce: (e: unknown) => unknown }]>)('on an item, %s: says so and stays', async (name, text, call) => {

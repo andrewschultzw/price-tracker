@@ -18,7 +18,7 @@ const tracker = (overrides: Partial<Tracker> = {}) => ({
 }) as Tracker
 
 const card = (t: Tracker) => render(
-  <MemoryRouter><TrackerCard tracker={t} sparklineData={[]} onUpdate={() => {}} /></MemoryRouter>,
+  <MemoryRouter><TrackerCard tracker={t} sparklineData={[]} onUpdate={() => {}} onDeleted={() => {}} /></MemoryRouter>,
 )
 
 beforeEach(() => { vi.restoreAllMocks() })
@@ -67,7 +67,7 @@ describe('the advice on a card and on the item page', () => {
 
 describe('the "at low" chip', () => {
   const atLow = (tier: Tracker['ai_verdict_tier']) => render(
-    <MemoryRouter><TrackerCard tracker={tracker({ ai_verdict_tier: tier })} minPrice={59} sparklineData={[]} onUpdate={() => {}} /></MemoryRouter>,
+    <MemoryRouter><TrackerCard tracker={tracker({ ai_verdict_tier: tier })} minPrice={59} sparklineData={[]} onUpdate={() => {}} onDeleted={() => {}} /></MemoryRouter>,
   )
 
   it('shows at a good price', () => {

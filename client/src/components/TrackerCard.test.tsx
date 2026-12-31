@@ -1,12 +1,13 @@
-import { describe, it, expect, vi, afterEach } from 'vitest'
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { checkTracker } from '../api'
+import { checkTracker, deleteTracker } from '../api'
 import TrackerCard from './TrackerCard'
 import type { StoreChecks, Tracker } from '../types'
+import { SessionExpiredError } from '../lib/error-text'
 import { formatLocalTime } from '../lib/local-time'
 
-vi.mock('../api', () => ({ checkTracker: vi.fn() }))
+vi.mock('../api', () => ({ checkTracker: vi.fn(), deleteTracker: vi.fn() }))
 
 const DEFERRED = "Shopify is limiting our checks right now; we'll retry after 2026-01-02T15:42:00Z."
 
@@ -33,7 +34,7 @@ function tracker(overrides: Partial<Tracker> = {}): Tracker {
 function renderCard(t: Tracker) {
   return render(
     <MemoryRouter>
-      <TrackerCard tracker={t} sparklineData={[]} onUpdate={() => {}} />
+      <TrackerCard tracker={t} sparklineData={[]} onUpdate={() => {}} onDeleted={() => {}} />
     </MemoryRouter>,
   )
 }
@@ -109,7 +110,7 @@ describe("TrackerCard: prices in the store's currency", () => {
   it('a regional store shows its own currency for the price and the target', () => {
     render(
       <MemoryRouter>
-        <TrackerCard tracker={tracker({ url: 'https://www.amazon.co.uk/dp/B0MADEUP01' })} sparklineData={[]} minPrice={1200} onUpdate={() => {}} />
+        <TrackerCard tracker={tracker({ url: 'https://www.amazon.co.uk/dp/B0MADEUP01' })} sparklineData={[]} minPrice={1200} onUpdate={() => {}} onDeleted={() => {}} />
       </MemoryRouter>,
     )
     expect(screen.getByText('£1299.99')).toBeInTheDocument()
@@ -157,7 +158,7 @@ describe('TrackerCard: clicking the card', () => {
     return render(
       <MemoryRouter initialEntries={['/']}>
         <Routes>
-          <Route path="/" element={<TrackerCard tracker={t} sparklineData={[]} onUpdate={() => {}} />} />
+          <Route path="/" element={<TrackerCard tracker={t} sparklineData={[]} onUpdate={() => {}} onDeleted={() => {}} />} />
           <Route path="/tracker/:id" element={<div>DETAIL PAGE</div>} />
         </Routes>
       </MemoryRouter>,
@@ -227,7 +228,7 @@ describe('TrackerCard: Check now', () => {
   function renderCheck(onUpdate = vi.fn()) {
     render(
       <MemoryRouter>
-        <TrackerCard tracker={tracker()} sparklineData={[]} onUpdate={onUpdate} />
+        <TrackerCard tracker={tracker()} sparklineData={[]} onUpdate={onUpdate} onDeleted={() => {}} />
       </MemoryRouter>,
     )
     return onUpdate
@@ -264,7 +265,7 @@ describe('TrackerCard: Check now', () => {
   ])('says when a check asked for here read nothing: %s', async (_, store_checks, more, words) => {
     vi.mocked(checkTracker).mockResolvedValue({ ...tracker(), store_checks })
     const onUpdate = vi.fn()
-    render(<MemoryRouter><TrackerCard tracker={tracker(more)} sparklineData={[]} onUpdate={onUpdate} /></MemoryRouter>)
+    render(<MemoryRouter><TrackerCard tracker={tracker(more)} sparklineData={[]} onUpdate={onUpdate} onDeleted={() => {}} /></MemoryRouter>)
     fireEvent.click(screen.getByRole('button', { name: /check now/i }))
     await waitFor(() => expect(onUpdate).toHaveBeenCalled())
     expect(screen.queryByRole('status')?.textContent ?? null).toBe(words)
@@ -276,7 +277,7 @@ describe('TrackerCard: Check now', () => {
     vi.mocked(checkTracker).mockRejectedValue(new Error('network down'))
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const card = (t: Tracker) => (
-      <MemoryRouter><TrackerCard tracker={t} sparklineData={[]} onUpdate={() => {}} /></MemoryRouter>
+      <MemoryRouter><TrackerCard tracker={t} sparklineData={[]} onUpdate={() => {}} onDeleted={() => {}} /></MemoryRouter>
     )
     const { rerender } = render(card(tracker()))
     fireEvent.click(screen.getByRole('button', { name: /check now/i }))
@@ -286,5 +287,133 @@ describe('TrackerCard: Check now', () => {
     expect(screen.getByRole('alert')).toBeInTheDocument()
     rerender(card(tracker({ last_checked_at: '2026-01-02 15:00:00' })))
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+})
+
+describe('TrackerCard: Delete', () => {
+  beforeEach(() => { vi.mocked(deleteTracker).mockReset() })
+  afterEach(() => vi.restoreAllMocks())
+
+  function renderDelete(more: Partial<Tracker> = {}, answer = true) {
+    const ask = vi.spyOn(window, 'confirm').mockReturnValue(answer)
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const onDeleted = vi.fn()
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <Routes>
+          <Route path="/" element={<TrackerCard tracker={tracker(more)} sparklineData={[]} onUpdate={() => {}} onDeleted={onDeleted} />} />
+          <Route path="/tracker/:id" element={<div>DETAIL PAGE</div>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    return { ask, open, onDeleted }
+  }
+  const button = () => screen.getByRole('button', { name: 'Delete Acme Log Splitter' })
+
+  it('asks first, naming the item and what goes with it; "Cancel" sends nothing', () => {
+    const { ask, onDeleted } = renderDelete({}, false)
+    expect(button()).toHaveAttribute('title', 'Delete')
+    fireEvent.click(button())
+    expect(ask).toHaveBeenCalledTimes(1)
+    const question = ask.mock.calls[0][0]!
+    for (const words of ['Delete "Acme Log Splitter"?', "can't be undone", 'price history', 'recorded as bought', 'pause it instead']) {
+      expect(question).toContain(words)
+    }
+    expect(deleteTracker).not.toHaveBeenCalled()
+    expect(onDeleted).not.toHaveBeenCalled()
+    expect(button()).toBeEnabled()
+    expect(screen.queryByText('DETAIL PAGE')).toBeNull()
+  })
+
+  it.each(['paused', 'purchased'] as const)("a %s item isn't checked anyway: pausing isn't offered", status => {
+    const { ask } = renderDelete({ status }, false)
+    fireEvent.click(button())
+    expect(ask.mock.calls[0][0]).toContain("can't be undone")
+    expect(ask.mock.calls[0][0]).not.toContain('pause')
+  })
+
+  it("sends one request, however often it is pressed, and doesn't open the item", async () => {
+    let done = () => {}
+    vi.mocked(deleteTracker).mockReturnValue(new Promise<void>(r => { done = () => r() }))
+    const { ask, open, onDeleted } = renderDelete()
+    fireEvent.click(button())
+    expect(button()).toBeDisabled()
+    fireEvent.click(button())
+    fireEvent(button(), new MouseEvent('auxclick', { bubbles: true, button: 1 }))
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect(onDeleted).not.toHaveBeenCalled()
+    done()
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(deleteTracker).mock.calls).toEqual([[1]])
+    expect(open).not.toHaveBeenCalled()
+    expect(screen.queryByText('DETAIL PAGE')).toBeNull()
+  })
+
+  it('a middle click on it opens no tab and deletes nothing', () => {
+    const { ask, open } = renderDelete()
+    fireEvent(button(), new MouseEvent('auxclick', { bubbles: true, button: 1 }))
+    expect(open).not.toHaveBeenCalled()
+    expect(ask).not.toHaveBeenCalled()
+  })
+
+  it('a failure is said and logged, and the card stays; trying again clears it', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.mocked(deleteTracker).mockRejectedValueOnce(new Error('made-up failure')).mockResolvedValueOnce(undefined)
+    const { onDeleted } = renderDelete()
+    fireEvent.click(button())
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't delete this item. Try again.")
+    expect(logged).toHaveBeenCalledWith('tracker card: delete failed', { trackerId: 1, error: 'made-up failure' })
+    expect(onDeleted).not.toHaveBeenCalled()
+    fireEvent.click(button())
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it.each([
+    ['a check that worked', { last_checked_at: '2026-02-02 09:00:00' }],
+    ['a change to the item', { updated_at: '2026-02-02 09:00:00' }],
+  ])('the failure message goes after %s', async (_, change) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.mocked(deleteTracker).mockRejectedValue(new Error('made-up failure'))
+    const card = (t: Tracker) => (
+      <MemoryRouter><TrackerCard tracker={t} sparklineData={[]} onUpdate={() => {}} onDeleted={() => {}} /></MemoryRouter>
+    )
+    const { rerender } = render(card(tracker()))
+    fireEvent.click(button())
+    await screen.findByRole('alert')
+    rerender(card(tracker()))
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    rerender(card(tracker(change)))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('the failure message goes when the next question is cancelled', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.mocked(deleteTracker).mockRejectedValue(new Error('made-up failure'))
+    const { ask } = renderDelete()
+    fireEvent.click(button())
+    await screen.findByRole('alert')
+    ask.mockReturnValue(false)
+    fireEvent.click(button())
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(deleteTracker).toHaveBeenCalledTimes(1)
+  })
+
+  it('one already deleted in another tab is just gone', async () => {
+    vi.mocked(deleteTracker).mockRejectedValue(Object.assign(new Error('gone'), { status: 404 }))
+    const { onDeleted } = renderDelete()
+    fireEvent.click(button())
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('a session that ended shows no failure: the page is on its way to sign in', async () => {
+    vi.mocked(deleteTracker).mockRejectedValue(new SessionExpiredError())
+    const { onDeleted } = renderDelete()
+    fireEvent.click(button())
+    await waitFor(() => expect(button()).toBeEnabled())
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(onDeleted).not.toHaveBeenCalled()
   })
 })

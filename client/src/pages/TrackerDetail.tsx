@@ -1,7 +1,7 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useParams, useNavigate, useLocation, Link } from 'react-router-dom'
-import { ArrowLeft, Bell, ExternalLink, RefreshCw, Play, Pencil, Plus, Link2, X, Store, Users, TrendingDown, Zap, ShoppingBag } from 'lucide-react'
+import { ArrowLeft, Bell, ExternalLink, RefreshCw, Play, Pencil, Plus, Link2, X, Store, Users, TrendingDown, Trash2, Zap, ShoppingBag } from 'lucide-react'
 import {
   getTracker, getPriceHistory, checkTracker, updateTracker,
   getTrackerStats, getNotificationHistory,
@@ -24,6 +24,7 @@ import { WhatCounts } from '../components/WhatCounts'
 import { CONDITION_CHOICES, CONDITION_LABELS, conditionCounts, noNewPriceReason, noPriceTitle, priceLabel } from '../lib/condition'
 import { doorbusterState } from '../lib/doorbuster'
 import { useAlertSetup } from '../lib/use-alert-setup'
+import { DELETE_FAILED, useDeleteItem } from '../lib/use-delete-item'
 import { usePriceStats } from '../lib/use-price-stats'
 import PurchaseModal from '../components/PurchaseModal'
 import PurchasedBanner from '../components/PurchasedBanner'
@@ -153,6 +154,7 @@ function ItemPage({ trackerId, range, setRange, alertSetup, onLoaded }: ItemPage
     left.current = false
     return () => { left.current = true }
   }, [])
+  const { deleting, failed: deleteFailed, remove } = useDeleteItem(tracker, 'tracker detail', () => { if (!left.current) navigate('/') })
   // Only the newest load may answer.
   const latest = useRef(0)
   // The range chosen now: it may have changed since a check or a save was started.
@@ -667,11 +669,21 @@ function ItemPage({ trackerId, range, setRange, alertSetup, onLoaded }: ItemPage
               <button onClick={startEdit} className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-surface-hover text-text-muted hover:text-text rounded-lg text-sm font-medium transition-colors">
                 <Pencil className="w-4 h-4" /> Edit
               </button>
+              <button
+                onClick={remove}
+                disabled={deleting}
+                className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-danger/10 text-danger hover:bg-danger/20 rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
+              >
+                <Trash2 className="w-4 h-4" /> Delete
+              </button>
             </>
           )}
         </div>
         {actionError && (
           <p role="alert" className="mt-3 text-sm rounded-lg px-3 py-2 text-danger bg-danger/10">{actionError}</p>
+        )}
+        {deleteFailed && (
+          <p role="alert" className="mt-3 text-sm rounded-lg px-3 py-2 text-danger bg-danger/10">{DELETE_FAILED}</p>
         )}
         {checkFailed && !problem && (
           <div role="alert" className="mt-3 text-xs rounded-lg px-3 py-2 text-danger bg-danger/10">
@@ -1056,7 +1068,6 @@ function ItemPage({ trackerId, range, setRange, alertSetup, onLoaded }: ItemPage
         open={toolsOpen}
         onOpenChange={setToolsOpen}
         onChanged={load}
-        onDeleted={() => { if (!left.current) navigate('/') }}
       />
 
       {linkOf && (

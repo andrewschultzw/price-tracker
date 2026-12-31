@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, Folder } from 'lucide-react'
 import { getTrackers, getTrackerStats, getSettings } from '../api'
@@ -24,9 +24,13 @@ export default function Category() {
   const [loadError, setLoadError] = useState<string | null>(null)
   useTitle(domain || 'Store')
 
+  // Only the newest load may answer: one from before a delete still has the item.
+  const latest = useRef(0)
   const load = async () => {
+    const mine = ++latest.current
     try {
       const [data, trackerStats, settings] = await Promise.all([getTrackers(), getTrackerStats(), getSettings()])
+      if (mine !== latest.current) return
       setTrackers(data.filter(t => canonicalDomain(t.url) === domain))
       setStats(trackerStats)
       setLoaded(true)
@@ -35,12 +39,19 @@ export default function Category() {
       setNotificationsConfigured(await alertsConfigured(settings))
     } catch (err) {
       const message = errorText(err)
+      if (mine !== latest.current) return
       // On its way to the sign-in page: stay as it is.
       if (message === null) return
       console.error('Failed to load trackers', err)
       setLoadError(message)
       setLoading(false)
     }
+  }
+
+  // Taken away at once, so it is gone even if the load after it fails.
+  const handleDeleted = (id: number) => {
+    setTrackers(before => before.filter(t => t.id !== id))
+    void load()
   }
 
   useEffect(() => { load() }, [domain])
@@ -79,7 +90,7 @@ export default function Category() {
         <div className="min-w-0">
           <h1 className="text-2xl font-bold truncate">{domain}</h1>
           <p className="text-text-muted text-sm mt-0.5">
-            {trackers.length} item{trackers.length !== 1 ? 's' : ''}
+            {sorted.length} item{sorted.length !== 1 ? 's' : ''}
             {errored.length > 0 && <span className="text-danger"> &middot; {errored.length} error{errored.length !== 1 ? 's' : ''}</span>}
           </p>
         </div>
@@ -96,6 +107,7 @@ export default function Category() {
               sparklineData={stats[tracker.id]?.sparkline || []}
               minPrice={stats[tracker.id]?.min_price ?? null}
               onUpdate={load}
+              onDeleted={() => handleDeleted(tracker.id)}
               notificationsConfigured={notificationsConfigured}
             />
           ))}

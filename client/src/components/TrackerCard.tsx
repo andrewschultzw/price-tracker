@@ -1,5 +1,5 @@
 import { Link, useNavigate } from 'react-router-dom'
-import { ExternalLink, Clock, RefreshCw, BellOff, TrendingDown, Store, Users, Zap } from 'lucide-react'
+import { ExternalLink, Clock, RefreshCw, BellOff, TrendingDown, Store, Trash2, Users, Zap } from 'lucide-react'
 import type { Tracker } from '../types'
 import ProductPicture from './ProductPicture'
 import StatusBadge from './StatusBadge'
@@ -11,6 +11,7 @@ import { checkTracker } from '../api'
 import { useEffect, useState } from 'react'
 import { localizeTimes } from '../lib/local-time'
 import { problemShort } from '../lib/problem'
+import { DELETE_FAILED, useDeleteItem } from '../lib/use-delete-item'
 import { SafeLink, LinkedText } from './SafeLink'
 import { currencyFor, formatMoney } from '../lib/money'
 
@@ -60,6 +61,8 @@ interface Props {
   sparklineData: number[]
   minPrice?: number | null
   onUpdate: () => void
+  /** The item was deleted here: take the card away. */
+  onDeleted: () => void
   notificationsConfigured?: boolean
   overlapCount?: number
   /**
@@ -77,10 +80,11 @@ interface Props {
   glow?: boolean
 }
 
-export default function TrackerCard({ tracker, sparklineData, minPrice = null, onUpdate, notificationsConfigured = true, overlapCount, isPurchased = false, glow = false }: Props) {
+export default function TrackerCard({ tracker, sparklineData, minPrice = null, onUpdate, onDeleted, notificationsConfigured = true, overlapCount, isPurchased = false, glow = false }: Props) {
   const [checking, setChecking] = useState(false)
   // The check asked for here: 'failed' couldn't be run, 'no_luck' read none of the stores.
   const [checkResult, setCheckResult] = useState<'failed' | 'no_luck' | null>(null)
+  const { deleting, failed: deleteFailed, remove } = useDeleteItem(tracker, 'tracker card', onDeleted)
   const navigate = useNavigate()
   // Fresh results from elsewhere (Check All, the scheduler) retire a stale
   // message.
@@ -134,10 +138,10 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
   })()
 
   // The whole card opens the tracker, but the card isn't one big <a>: it holds
-  // store links and a button, and <a> can't contain either. The name is the
+  // store links and buttons, and <a> can't contain either. The name is the
   // real link (keyboard, screen readers, right click); a click anywhere else
   // on the card follows it, and a middle or Ctrl/Cmd click opens a new tab.
-  // Clicks on the card's own links and button, and drags that select text,
+  // Clicks on the card's own links and buttons, and drags that select text,
   // are left alone. An overlay link would be simpler but would hide the
   // card's hover tooltips. Keyboard focus on the name outlines the whole card
   // (an outline, not a ring: .bit-border-glow's unlayered box-shadow would
@@ -301,11 +305,12 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
         </div>
         <div className="flex flex-col items-end gap-2 flex-shrink-0">
           <Sparkline data={sparklineData} className="opacity-60 group-hover:opacity-100 transition-opacity" />
-          <div className="flex items-center gap-3">
-            <div className="text-xs text-text-muted flex items-center gap-1">
-              <Clock className="w-3 h-3" />
-              {timeAgo(tracker.last_checked_at)}
-            </div>
+          <div className="text-xs text-text-muted flex items-center gap-1">
+            <Clock className="w-3 h-3" />
+            {timeAgo(tracker.last_checked_at)}
+          </div>
+          {/* Under the time, not beside it: the price and its advice need the width. */}
+          <div className="flex items-center gap-4">
             <button
               onClick={handleCheck}
               disabled={checking}
@@ -313,6 +318,16 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
               title="Check now"
             >
               <RefreshCw className={`w-4 h-4 ${checking ? 'animate-spin' : ''}`} />
+            </button>
+            <button
+              type="button"
+              onClick={remove}
+              disabled={deleting}
+              aria-label={`Delete ${tracker.name}`}
+              className="p-1.5 rounded-lg text-text-muted hover:bg-danger/10 hover:text-danger focus-visible:bg-danger/10 focus-visible:text-danger transition-colors disabled:opacity-50"
+              title="Delete"
+            >
+              <Trash2 className="w-4 h-4" />
             </button>
           </div>
         </div>
@@ -365,6 +380,9 @@ export default function TrackerCard({ tracker, sparklineData, minPrice = null, o
         <div role="alert" className="mt-3 text-xs rounded-lg px-3 py-2 text-danger bg-danger/10">
           Couldn't check this item. Try again.
         </div>
+      )}
+      {deleteFailed && (
+        <div role="alert" className="mt-3 text-xs rounded-lg px-3 py-2 text-danger bg-danger/10">{DELETE_FAILED}</div>
       )}
     </div>
   )

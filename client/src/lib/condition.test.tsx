@@ -29,7 +29,7 @@ const SOLD_OUT = item({
   uncounted: { tracker_url_id: 2, url: 'https://outlet.example/drill', condition: 'refurb', price: 60 },
 })
 const NO_NEW_STORE = item({ ...SOLD_OUT, last_price: null, price_condition: null, price_gap: 'no_new_store', price_gap_reason: null })
-const card = (tracker: Tracker) => render(<MemoryRouter><TrackerCard tracker={tracker} sparklineData={[]} minPrice={90} onUpdate={() => {}} /></MemoryRouter>)
+const card = (tracker: Tracker) => render(<MemoryRouter><TrackerCard tracker={tracker} sparklineData={[]} minPrice={90} onUpdate={() => {}} onDeleted={() => {}} /></MemoryRouter>)
 
 describe('the choices', () => {
   it('has every condition once, New first, each starting with its short name; all but New say what they mean', () => {

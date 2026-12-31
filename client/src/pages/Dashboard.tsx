@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Plus, Package, RefreshCw } from 'lucide-react'
 import { getTrackers, getTrackerStats, getSettings, getOverlapCounts, checkTracker } from '../api'
@@ -50,9 +50,13 @@ export default function Dashboard() {
     setSearchParams(next, { replace: true })
   }
 
+  // Only the newest load may answer: one from before a delete still has the item.
+  const latest = useRef(0)
   const load = async () => {
+    const mine = ++latest.current
     try {
       const [data, trackerStats, settings, counts] = await Promise.all([getTrackers(), getTrackerStats(), getSettings(), getOverlapCounts()])
+      if (mine !== latest.current) return
       setTrackers(data)
       setStats(trackerStats)
       setOverlapCounts(counts)
@@ -62,12 +66,19 @@ export default function Dashboard() {
       setNotificationsConfigured(await alertsConfigured(settings))
     } catch (err) {
       const message = errorText(err)
+      if (mine !== latest.current) return
       // On its way to the sign-in page: stay as it is.
       if (message === null) return
       console.error('Failed to load trackers', err)
       setLoadError(message)
       setLoading(false)
     }
+  }
+
+  // Taken away at once, so it is gone even if the load after it fails.
+  const handleDeleted = (id: number) => {
+    setTrackers(before => before.filter(t => t.id !== id))
+    void load()
   }
 
   useEffect(() => { load() }, [])
@@ -240,6 +251,7 @@ export default function Dashboard() {
                 sparklineData={stats[item.tracker.id]?.sparkline || []}
                 minPrice={stats[item.tracker.id]?.min_price ?? null}
                 onUpdate={load}
+                onDeleted={() => handleDeleted(item.tracker.id)}
                 notificationsConfigured={notificationsConfigured}
                 overlapCount={overlapCounts[item.tracker.id] ?? 0}
                 isPurchased={item.tracker.status === 'purchased'}
