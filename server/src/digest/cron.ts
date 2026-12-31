@@ -6,7 +6,8 @@
  * week's slot is consumed) unless digest_always=true.
  */
 
-import cron from 'node-cron';
+import type { ScheduledTask } from 'node-cron';
+import { scheduleJob } from '../lib/scheduled-job.js';
 import { getDb } from '../db/connection.js';
 import { getSetting, setSetting } from '../db/queries.js';
 import { getEnabledChannels, type EnabledChannels } from '../scheduler/cron.js';
@@ -126,12 +127,12 @@ async function tick(): Promise<void> {
   }
 }
 
-let task: cron.ScheduledTask | null = null;
+let task: ScheduledTask | null = null;
 
 export function startDigestCron(): void {
   if (task) return;
   // Minute 7 — clear of the minute-0 scraper burst.
-  task = cron.schedule('7 * * * *', () => { void tick(); });
+  task = scheduleJob('weekly digest', '7 * * * *', tick, { timezone: 'UTC', lateByMs: 10 * 60_000 });
   logger.info('Weekly digest cron started (hourly check, minute 7)');
 }
 
